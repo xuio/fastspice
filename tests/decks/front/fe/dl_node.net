@@ -1,0 +1,7 @@
+* $ inside node names
+V1 a 0 1
+R1 a n$1 1k
+R2 n$1 0 1k
+.op
+.meas op x FIND I(V1)
+.end

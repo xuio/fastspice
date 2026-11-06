@@ -1,0 +1,12 @@
+* delay inside a subcircuit (two instances, td parameter)
+B2 a 0 V=cos(2*pi*1k*time)
+R2 a 0 1k
+.subckt dl in out td=1u
+B1 out 0 V=delay(V(in), {td})
+R1 out 0 1k
+.ends
+X1 a y dl td=50u
+X2 a z dl td=100u
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

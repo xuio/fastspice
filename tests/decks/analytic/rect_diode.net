@@ -1,0 +1,10 @@
+* rect_diode: half-wave diode rectifier into 1k, Vp = 100 V (Shockley drop)
+V1 in 0 SIN(0 100 1k)
+D1 in out DX
+R1 out 0 1k
+.model DX D(Is=1e-14 N=1)
+.tran 0 5m
+.meas tran vavg AVG V(out) FROM=1m
+.meas tran vmax MAX V(out)
+.options plotwinsize=0
+.end

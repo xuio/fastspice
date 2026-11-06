@@ -1,0 +1,7 @@
+* PULSE, Tmax 1u and .options maxstep 0.2u
+V1 a 0 PULSE(0 1 0 1n 1n 5u 10u)
+R1 a 0 1k
+.options maxstep=0.2u
+.tran 0 30u 0 1u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,15 @@
+* .param/.func in .meas across .step
+.param a=2
+.param b=a*3
+.func f(x)=x*a+b
+V1 n 0 1
+R1 n 0 1k
+.tran 0 1u 0 0.1u
+.meas tran m1 param b
+.meas tran m2 param f(2)
+.meas tran m3 param a
+.meas tran m4 find V(n)*{b} at 0.5u
+.meas tran m5 param b+m1
+.step param a list 1 2
+.options plotwinsize=0
+.end

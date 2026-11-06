@@ -1,0 +1,17 @@
+* SAMPLEHOLD level mode (n4 S/H): input = t[us] + 0.25
+Vin in 0 PWL(0 0.25 10u 10.25)
+Vsh sh 0 PWL(0 1 3u 1 3.001u 0 6u 0 6.001u 1 7u 1 7.001u 0)
+Vck ck 0 PULSE(0 3 1u 1u 1u 2u 6u)
+Veq eq 0 PWL(0 0 1u 0.5 2u 0.5 2.5u 0)
+Vs2 s2 0 PWL(0 0 2u 0 2.001u 1 4u 1 4.001u 0)
+A1 in 0 0 sh 0 0 o1 0 SAMPLEHOLD
+A2 in 0 0 ck 0 0 o2 0 SAMPLEHOLD
+A3 in 0 0 ck 0 0 o3 0 SAMPLEHOLD ref=2.5
+A4 in 0 0 eq 0 0 o4 0 SAMPLEHOLD
+A5 in 0 0 s2 0 0 o5 0 SAMPLEHOLD tau=1u
+A6 in 0 0 s2 0 0 o6 0 SAMPLEHOLD tau=1u ic=2
+A7 in 0 0 sh 0 0 o7 0 SAMPLEHOLD vhigh=8 vlow=1 cout=200p
+R7 o7 0 10k
+.tran 0 10u 0 10n
+.options numdgt=15 plotwinsize=0
+.end

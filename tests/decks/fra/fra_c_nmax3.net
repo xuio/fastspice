@@ -1,0 +1,12 @@
+* probe p2 c_nmax3
+E1 n1 0 0 B 100
+R1 n1 n2 1k
+C1 n2 0 159.155n
+E2 n3 0 n2 0 1
+R2 n3 n4 1k
+C2 n4 0 795.775p
+E3 A 0 n4 0 1
+@1 A B fstart=1k fend=64k oct=1 pp0=10m tsettle=1m nmax=3
+.fra
+.save V(A) V(B)
+.end

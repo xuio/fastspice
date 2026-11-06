@@ -1,0 +1,8 @@
+* resistor model / tc: rm_model_tc3
+V1 a 0 1
+R1 a 0 RM 1k
+.model RM RES(TC1=0 TC2=0 TC3=1e-5)
+.temp 50
+.op
+.meas op m0 FIND I(V1)
+.end

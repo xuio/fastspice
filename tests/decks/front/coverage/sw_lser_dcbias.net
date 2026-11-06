@@ -1,0 +1,18 @@
+* SW Lser with a DC current at the operating point: hard two-way (P), smooth two-way (Q), hard
+* with Vser (G2) across 1 V + sine; does the transient start from the op's series current?
+VP np 0 SIN(1 1 2k)
+SP np 0 c 0 MP
+VQ nq 0 SIN(1 1 2k)
+SQ nq 0 cs 0 MQ
+VG ng 0 SIN(1 1 2k)
+SG ng 0 c 0 MG
+Vctl c 0 1
+Vcs cs 0 0.62
+.model MP SW(Ron=10 Roff=1Meg Vt=0.5 Lser=100u)
+.model MQ SW(Ron=10 Roff=1Meg Vt=0.5 Vh=-0.2 Lser=100u)
+.model MG SW(Ron=10 Roff=1Meg Vt=0.5 Vser=0.3 Lser=100u)
+.options reltol=1e-6
+.tran 0 200u 0 0.5u
+.save V(np) I(SP) V(nq) I(SQ) V(ng) I(SG)
+.options numdgt=15 plotwinsize=0
+.end

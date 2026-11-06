@@ -1,0 +1,7 @@
+* a capacitor's Lser gets no default damping (LTspice ring amplitude 190-200 ns 9.0757e-4, fixture lr_lser.raw)
+V1 in 0 PULSE(0 1 1n 0.1n 0.1n 1 2)
+R1 in n 1m
+C1 n 0 1n Lser=1n
+.tran 0.05n 200n 0 0.05n
+.options plotwinsize=0 numdgt=15
+.end

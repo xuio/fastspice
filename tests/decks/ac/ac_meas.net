@@ -1,0 +1,21 @@
+* .meas ac forms: dB, phase, group delay, real/imag, derivative-free functions
+V1 in 0 AC 1
+R1 in m 100
+L1 m out 10m Rser=0
+C1 out 0 1u
+R2 out 0 50
+.ac dec 50 10 100k
+.meas AC pk MAX mag(V(out))
+.meas AC fpk WHEN mag(V(out))=pk
+.meas AC db1 FIND db(V(out)) AT 1.5k
+.meas AC ph1 FIND ph(V(out)) AT 1.5k
+.meas AC re1 FIND re(V(out)) AT 1.5k
+.meas AC im1 FIND im(V(out)) AT 1.5k
+.meas AC gd1 FIND gd(V(out)) AT 1.5k
+.meas AC bw TRIG mag(V(out))=pk/sqrt(2) RISE=1 TARG mag(V(out))=pk/sqrt(2) FALL=1
+.meas AC i1 FIND I(L1) AT 1.5k
+.meas AC ir FIND I(R2) AT 1.5k
+.meas AC ic FIND I(C1) AT 1.5k
+.meas AC iv FIND I(V1) AT 1.5k
+.meas AC z FIND V(in)/I(V1) AT 1.5k
+.end

@@ -1,0 +1,8 @@
+* resistor model / tc: rm_tc_list_par
+V1 a 0 1
+.param t1=0.01 t2=1e-4 t3=0 t4=0
+R1 a 0 1k tc = {t1} {t2} {t3} {t4} noiseless
+.temp 50
+.op
+.meas op m0 FIND I(V1)
+.end

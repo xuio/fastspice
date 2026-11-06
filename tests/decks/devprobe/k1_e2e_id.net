@@ -1,0 +1,27 @@
+* e2e: ideal diodes (half-wave RC rectifier, smoothed/limited, reverse-limited clamp, full bridge)
+V1 in 0 SIN(0 5 1k)
+D1 in o1 DR
+R1 o1 0 100
+C1 o1 0 10u
+D2 in o2 DS
+R2 o2 0 50
+D3 o3 in DZ
+R3 o3 0 20
+D4 in p DB
+D5 0 p DB
+D6 q in DB
+D7 q 0 DB
+R4 p q 1k
+.model DR D(Ron=10m Roff=1Meg Vfwd=0.7)
+.model DS D(Ron=0.1 Roff=100k Vfwd=0.4 epsilon=0.3 Ilimit=40m)
+.model DZ D(Ron=0.5 Roff=1Meg Vfwd=0.5 Vrev=2 Rrev=1 revepsilon=0.2 Revilimit=50m)
+.model DB D(Ron=0.05 Roff=1e12 epsilon=1m Vfwd=0.00714674)
+.tran 0 3m 0 1u
+.meas tran vo1max MAX V(o1) FROM=2m TO=3m
+.meas tran vo1min MIN V(o1) FROM=2m TO=3m
+.meas tran io2max MAX I(D2)
+.meas tran vo3min MIN V(o3)
+.meas tran vbr MAX V(p,q) FROM=2m TO=3m
+.meas tran vo2at FIND V(o2) AT=2.25m
+.options plotwinsize=0 numdgt=15
+.end

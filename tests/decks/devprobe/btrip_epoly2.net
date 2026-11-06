@@ -1,0 +1,9 @@
+* probe E POLY(2)
+Vs s 0 SIN(0 1 1k)
+Rs s 0 1k
+Vz z 0 0
+E1 a 0 POLY(2) s 0 z 0 0 100 0
+R1 a 0 1k
+.tran 0 0.3m 0 0.3m
+.options plotwinsize=0 numdgt=15
+.end

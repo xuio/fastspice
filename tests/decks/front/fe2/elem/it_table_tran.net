@@ -1,0 +1,12 @@
+* I source table, ramped voltage
+V1 a 0 PWL(0 0 1 4)
+I1 a 0 table(1 0 3 2m)
+.tran 0 1 0 1m
+.options plotwinsize=0
+.meas tran i0 FIND I(V1) AT=0.1
+.meas tran i1 FIND I(V1) AT=0.3
+.meas tran i2 FIND I(V1) AT=0.4
+.meas tran i3 FIND I(V1) AT=0.45
+.meas tran i4 FIND I(V1) AT=0.6
+.meas tran i5 FIND I(V1) AT=0.9
+.end

@@ -1,0 +1,6 @@
+* I source table with descending x
+V1 a 0 2
+I1 a 0 table(3 2m 1 0)
+.op
+.meas op m0 FIND I(V1)
+.end

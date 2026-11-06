@@ -1,0 +1,25 @@
+* opfloat probe of_pd_gmin9: pump clamped to [0, 2.4] with .options gmin=1e-9
+Va a 0 0
+Vb b 0 0
+Ve e 0 1
+A11 a b e 0 0 0 q1 0 PHASEDET Iout=.5u Vhigh=2.4 Vlow=0 Cout=6p
+C11 q1 0 50p Rser=250K
+Itest1 0 q1 -1e-24
+A12 a b e 0 0 0 q2 0 PHASEDET Iout=.5u Vhigh=2.4 Vlow=0 Cout=6p
+C12 q2 0 50p Rser=250K
+Itest2 0 q2 1e-24
+A13 a b e 0 0 0 q3 0 PHASEDET Iout=.5u Vhigh=2.4 Vlow=0 Cout=6p
+C13 q3 0 50p Rser=250K
+Itest3 0 q3 1e-23
+A14 a b e 0 0 0 q4 0 PHASEDET Iout=.5u Vhigh=2.4 Vlow=0 Cout=6p
+C14 q4 0 50p Rser=250K
+Itest4 0 q4 1e-22
+A15 a b e 0 0 0 q5 0 PHASEDET Iout=.5u Vhigh=2.4 Vlow=0 Cout=6p
+C15 q5 0 50p Rser=250K
+Itest5 0 q5 1e-20
+A16 a b e 0 0 0 q6 0 PHASEDET Iout=.5u Vhigh=2.4 Vlow=0 Cout=6p
+C16 q6 0 50p Rser=250K
+Itest6 0 q6 1e-15
+.options gmin=1e-9
+.op
+.end

@@ -1,0 +1,6 @@
+* PWL starting at 10u
+V1 a 0 PWL(10u 0 11u 1 12u 0 14u 1)
+R1 a 0 1k
+.tran 0 20m
+.options plotwinsize=0 numdgt=15
+.end

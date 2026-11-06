@@ -1,0 +1,21 @@
+* Chua's circuit: the double-scroll chaotic attractor
+* What it is: the simplest electronic circuit that is chaotic. Two capacitors, an inductor,
+*   a resistor and a piecewise-linear negative resistor (the "Chua diode", here a B-source
+*   with slopes -0.757 mS inside +-1 V and -0.409 mS outside). The voltages never repeat.
+* What to look at: the XY view V(c2) against V(c1): the trajectory circles one equilibrium,
+*   jumps unpredictably to the other and back, tracing the two "scrolls". In the Plot view
+*   V(c1) switches irregularly between positive and negative excursions.
+* Try this: change R1 from 1.75k to 1.9k (a single scroll: chaos around one equilibrium)
+*   or 1.95k (a simple limit cycle). The route to chaos lies in between.
+R1 c1 c2 1.75k
+C1 c1 0 10n
+C2 c2 0 100n
+L1 c2 0 18m Rser=12.5
+* Chua diode: i = Gb*v + (Ga-Gb)/2 * (|v+1| - |v-1|)
+B1 c1 0 I=-0.409m*V(c1) + 0.5*(-0.757m+0.409m)*(abs(V(c1)+1)-abs(V(c1)-1))
+.ic V(c1)=0.1
+.tran 0 40m 0 2u
+.meas tran vmax MAX V(c1)
+.meas tran vmin MIN V(c1)
+.meas tran imax MAX I(L1)
+.end

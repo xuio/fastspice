@@ -1,0 +1,6 @@
+* D numeric model name, not defined
+V1 a 0 0.6
+D1 a 0 300pA
+.op
+.meas op x FIND I(V1)
+.end

@@ -1,0 +1,9 @@
+* q4 base
+* keys: 
+V1 s 0 PULSE(0 1 1u 1u 1u 5u 10u)
+R1 s a 100
+S1 a 0 s 0 M
+.model M SW(Ron=10 Roff=1k Vt=-0.5 Vser=0.3)
+.tran 0 20u 0 0.1u
+.options plotwinsize=0 numdgt=15
+.end

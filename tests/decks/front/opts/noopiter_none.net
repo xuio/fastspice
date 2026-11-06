@@ -1,0 +1,8 @@
+* noopiter probe none
+V1 a 0 5
+R1 a b 1k
+D1 b 0 dd
+.model dd D(Is=1e-14)
+.op
+
+.end

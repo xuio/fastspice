@@ -1,0 +1,12 @@
+* X instance parameters separated by commas (LTspice examples LTP8800-1A, AD5423)
+.subckt div a b p=1 q=1
+R1 a b {p*1k}
+R2 b 0 {q*1k}
+.ends
+V1 in 0 1
+X1 in o1 div p = 2, q=3
+X2 in o2 div p=2 q=3
+X3 in o3 div p=2,q=3
+X4 in o4 div
+.op
+.end

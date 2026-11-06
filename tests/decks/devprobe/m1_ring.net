@@ -1,0 +1,18 @@
+* MOS1 intrinsic (TOX) charges: trapezoidal ringing of a charge whose capacitance vanishes
+* (the drain charge is 0 in saturation). The gate falls (RC) through triode into saturation;
+* the drain hangs on 10k, so any persistent alternating drain charge current shows as a ringing
+* v(d), which the peak detector (D1, C1) turns into a slowly varying v(c) that output
+* smoothing cannot hide. v(c) settles at max(v(d)) - Vf without ringing.
+V1 in 0 PULSE(0 4 10u 10n 10n 100u 300u)
+R1 in g 10k
+Vdd vdd 0 2
+Rd vdd d 10k
+M1 d g 0 0 MT L=100u W=100u
+D1 d c DX
+C1 c 0 1n
+R2 c 0 100Meg
+.model DX D(is=1e-14)
+.model MT nmos(level=1 vto=1 kp=50u tox=20n)
+.tran 0 500u 0 100u
+.options plotwinsize=0 numdgt=15
+.end

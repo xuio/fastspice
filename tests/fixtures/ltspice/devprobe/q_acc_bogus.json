@@ -1,0 +1,38 @@
+{
+"deck": "q_acc_bogus.net",
+"returncode": 0,
+"log": [
+"Error on line 5 : .model mb npn(is=1e-16 zzz=3)",
+"* Unrecognized parameter \"zzz\" -- ignored",
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+".dc: Increment so large that there's only one step."
+],
+"plot": "DC transfer characteristic",
+"flags": "real double forward nocompression",
+"names": [
+"vb",
+"v(c)",
+"v(b)",
+"ic(q1)",
+"ib(q1)",
+"ie(q1)",
+"i(vc)",
+"i(vb)"
+],
+"rows": [
+[
+0.72,
+3.0,
+0.72,
+0.00012285992909110335,
+1.2285977080094172e-06,
+-0.00012408852679911278,
+-0.00012285992909110292,
+-1.2285977080094183e-06
+]
+]
+}

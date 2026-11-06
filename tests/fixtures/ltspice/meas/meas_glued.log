@@ -1,0 +1,40 @@
+Circuit: * probe: .meas FUNC( without space
+Start Time: Sun Oct 25 18:26:23 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Direct Newton iteration for .op point succeeded.
+
+avg_s: AVG(v(out))=0.557354 FROM 0 TO 0.0019
+avg_p: AVG(v(out))=0.557354 FROM 0 TO 0.0019
+rms_s: RMS(v(out))=0.822447 FROM 0.0002 TO 0.0019
+rms_p: RMS(v(out))=0.822447 FROM 0.0002 TO 0.0019
+max_s: MAX(v(out))=1.36223 FROM 0 TO 0.0019
+max_p: MAX(v(out))=1.36223 FROM 0 TO 0.0019
+min_s: MIN(v(out))=-0.346724 FROM 0 TO 0.0019
+min_p: MIN(v(out))=-0.346724 FROM 0 TO 0.0019
+pp_s: PP(v(out))=1.70895 FROM 0 TO 0.0019
+pp_p: PP(v(out))=1.70895 FROM 0 TO 0.0019
+integ_s: INTEG(i(r1))=-7.85859e-08 FROM 0 TO 0.0019
+integ_p: INTEG(i(r1))=-7.85859e-08 FROM 0 TO 0.0019
+avg_np: AVG(v(out))=0.52252 FROM 0 TO 0.002
+max_np: MAX(v(out))=1.36223 FROM 0 TO 0.002
+find_s: v(out)=0.0495456 at 0.001
+find_p: (v(out))=0.0495456 at 0.001
+deriv_p: D((v(out)))=4503.39 at 0.001
+fw_s: v(in)=1.18584 at 0.000120123
+fw_p: (v(in))=1.18584 at 0.000120123
+wh_p: (v(out)=0.8) AT 0.000120123
+tt_p=-0.000507296 FROM 0.000627419 TO 0.000120123
+avgx_p: AVG((v(out))*2)=1.11471 FROM 0 TO 0.0019
+avgm_s: AVG(max(v(out),0.5))=0.796461 FROM 0 TO 0.0019
+findm_s: max(v(out),0.5)=0.5 at 0.001
+findm2_s: v(in)+ max(v(out),0.5)=0.999998 at 0.001
+
+Measurement "maxm_p" FAIL'ed
+avgl_p: AVG(v(out))=0.557354 FROM 0 TO 0.0019
+avgsp_p: AVG(v(out))=0.557354 FROM 0 TO 0.0019
+
+Total elapsed time: 0.006 seconds.

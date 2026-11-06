@@ -1,0 +1,10 @@
+* adev2 probe tf_pd: PHASEDET tripdt=1n: a crossings (10.05u up, 30.05u down), b (20.05u, 40.05u)
+Va a 0 PWL(0 0 10.0006u 0 10.1006u 1 30.0006u 1 30.1006u 0)
+Vb b 0 PWL(0 0 20.0006u 0 20.1006u 1 40.0006u 1 40.1006u 0)
+A1 a b 0 0 0 0 q1 0 PHASEDET Iout=100u tripdt=1n
+R1 q1 0 1k
+RL_q1 q1 0 1Meg
+.tran 0 60u 0 100n
+.options plotwinsize=0
+.save V(q1)
+.end

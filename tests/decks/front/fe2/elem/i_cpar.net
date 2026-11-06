@@ -1,0 +1,5 @@
+* probe: I source with Cpar
+I1 0 a 1m Cpar=1n
+R1 a 0 1k
+.tran 1u
+.end

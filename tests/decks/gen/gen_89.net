@@ -1,0 +1,18 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=89 cfg=b57474c0f62c6287 topology=graph attempt=0
+V1 0 n1 27
+V2 n1 n2 PULSE(0 12 12u 8u 6u 55u)
+L1 n3 n1 12m
+D1 n4 n2 DM1
+R1 n4 n5 22k
+R2 n3 n2 18k
+C1 0 n4 270n
+C2 n1 n5 2.7n
+R3 n2 n4 1.2k
+.model DM1 D(Is=180f N=1.1 Rs=10m Cjo=6.8p Tt=470n)
+.options plotwinsize=0
+.tran 1u 1m
+.meas tran m1 AVG V(n2) FROM=500u
+.meas tran m2 INTEG I(V2)
+.meas tran m3 AVG V(n2) FROM=500u
+.end

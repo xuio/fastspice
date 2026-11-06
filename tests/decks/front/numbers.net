@@ -1,0 +1,31 @@
+* number parsing: is "5u" read as 5*1e-6 (two roundings) or as 5e-6 (one rounding)? and k, q digits
+* differences scaled to O(1): (5*1e-6 - 5e-6)*1e22 = -0.847, (2.2*1e-6-2.2e-6)*1e22 = 0, ...
+.param p5u=5u p5e=5e-6
+V1 n 0 1
+R1 n 0 1k
+B1 b1 0 V=(5u-5e-6)*1e22
+B2 b2 0 V=(p5u-p5e)*1e22
+B3 b3 0 V=(4.7k-4700)*1e13
+B4 b4 0 V=(3.3n-3.3e-9)*1e25
+B5 b5 0 V=(0.1u-1e-7)*1e23
+R2 b1 0 1
+R3 b2 0 1
+R4 b3 0 1
+R5 b4 0 1
+R6 b5 0 1
+.tran 1u
+.meas tran m5u param (5u-5e-6)*1e22
+.meas tran mp5u param (p5u-p5e)*1e22
+.meas tran m47k param (4.7k-4700)*1e13
+.meas tran m33n param (3.3n-3.3e-9)*1e25
+.meas tran m01u param (0.1u-1e-7)*1e23
+.meas tran b5u find V(b1) at=0.5u
+.meas tran bp5u find V(b2) at=0.5u
+.meas tran b47k find V(b3) at=0.5u
+.meas tran b33n find V(b4) at=0.5u
+.meas tran b01u find V(b5) at=0.5u
+.meas tran kd param (k-1.38e-23)*1e29
+.meas tran qd param (q-1.602e-19)*1e25
+.meas tran ed param (e-2.718281828)*1e10
+.meas tran pid param (pi-3.14159265)*1e9
+.end

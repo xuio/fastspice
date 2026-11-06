@@ -1,0 +1,9 @@
+* probe g_and_all
+V1 in 0 PULSE(0 1 1u 10n 10n 0.3u 4u)
+V2 in2 0 PULSE(0 1 0.9u 10n 10n 0.6u 8u)
+A1 in in2 0 0 0 qb q 0 AND trise=10n minon=1u minoff=1.5u verr=-.4 slope=2e5
+RL1 q 0 100k
+RL2 qb 0 100k
+.tran 0 16u 0 5n
+.options plotwinsize=0 numdgt=15
+.end

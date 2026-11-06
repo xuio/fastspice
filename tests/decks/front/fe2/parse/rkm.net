@@ -1,0 +1,24 @@
+* RKM numbers: digits after the scale letters are the fraction
+V1 a 0 1
+R1 a 0 1k5
+R2 a 0 1meg5
+R3 a 0 1.5k5
+R4 a 0 1k5ohm
+R5 a 0 {1k5}
+.param p=2k5
+R6 a 0 {p}
+R7 a 0 3m3
+R8 a 0 10u5meg
+D1 a 0 DX
+.model DX D(Ron=4k7 Roff=1G Vfwd=0)
+.tran 0 1u 0 10n
+.meas tran r1 FIND 1/I(R1) AT=0.5u
+.meas tran r2 FIND 1/I(R2) AT=0.5u
+.meas tran r3 FIND 1/I(R3) AT=0.5u
+.meas tran r4 FIND 1/I(R4) AT=0.5u
+.meas tran r5 FIND 1/I(R5) AT=0.5u
+.meas tran r6 FIND 1/I(R6) AT=0.5u
+.meas tran r7 FIND 1/I(R7) AT=0.5u
+.meas tran r8 FIND 1/I(R8) AT=0.5u
+.meas tran d1 FIND 1/I(D1) AT=0.5u
+.end

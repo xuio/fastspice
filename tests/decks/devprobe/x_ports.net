@@ -1,0 +1,12 @@
+* subcircuit call with more nodes than the definition has ports (backlog C10): does
+* LTspice ignore the extra node, refuse, or read it as something else? X1 one extra node, X2 exact.
+V1 a 0 1
+X1 a b c DIV
+X2 a d DIV
+R1 c 0 1k
+.subckt DIV in out
+R1 in out 1k
+R2 out 0 1k
+.ends
+.op
+.end

@@ -1,0 +1,18 @@
+LTspice 17.2.4 for MacOS
+Circuit: * fs-testgen behavioral circuit
+Start Time: Thu Oct  8 15:19:12 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Direct Newton iteration for .op point succeeded.
+
+m1: PP(v(s2))=3.28396 FROM 0.0005 TO 0.001
+m2: INTEG(i(v2))=-0.000235631 FROM 0 TO 0.001
+m3: INTEG(v(s1))=0.0085952 FROM 0 TO 0.001
+m4: MAX(v(s1))=68 FROM 0 TO 0.001
+m5: PP(i(v2))=0.586422 FROM 0.0005 TO 0.001
+
+Total elapsed time: 0.004 seconds.
+

@@ -1,0 +1,52 @@
+{
+"deck": "dc_lin.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+".OP point found by inspection."
+],
+"plot": "DC transfer characteristic",
+"flags": "real double forward linear nocompression",
+"names": [
+"v1",
+"v(a)",
+"i(r1)",
+"i(v1)"
+],
+"rows": [
+[
+0.0,
+0.0,
+0.0,
+0.0
+],
+[
+0.25,
+0.25,
+0.00025,
+-0.00025
+],
+[
+0.5,
+0.5,
+0.0005,
+-0.0005
+],
+[
+0.75,
+0.75,
+0.00075,
+-0.00075
+],
+[
+1.0,
+1.0,
+0.001,
+-0.001
+]
+]
+}

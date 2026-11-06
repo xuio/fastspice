@@ -1,0 +1,14 @@
+* I source load: knee vs value
+V1 x 0 0
+E1 a1 0 x 0 1
+I1 a1 0 1u load
+E2 a2 0 x 0 1
+I2 a2 0 1m load
+E3 a3 0 x 0 1
+I3 a3 0 10m load
+E4 a4 0 x 0 1
+I4 a4 0 1 load
+E5 a5 0 x 0 1
+I5 a5 0 100 load
+.dc V1 -0.2 3 1m
+.end

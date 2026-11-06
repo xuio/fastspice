@@ -1,0 +1,5 @@
+LTspice 17.2.4 for MacOS
+Circuit: * probe op_andand: B1 V=V(a)&&V(b)
+Start Time: Thu Oct  8 15:19:15 2026
+Fatal Error: -- Grammatical Error --
+v(a)&&v(b)

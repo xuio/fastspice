@@ -1,0 +1,632 @@
+//! Circuit IR. Plain data, serde-serializable, independent of tiers.
+//!
+//! Changes are additive (new enum variants, new fields with defaults, new optional
+//! sections).
+//!
+//! Numbering and order rules (normative):
+//! - [`UnknownId`] 0 is ground. Then netlist nodes in order of first appearance in the flattened
+//!   netlist (top level first, then subcircuit instances depth-first in instance order). Then the
+//!   **branch** unknowns of voltage-defined elements (V, L, E, H, voltage-type behavioral,
+//!   Laplace with voltage output, ...) in instance order, so `I(V1)` and `.save I(...)` resolve
+//!   in the IR.
+//! - Device-internal unknowns that depend on parameters (diode `rs`, MOS `rd`/`rs`, A-device
+//!   slewing nodes, ...) are NOT in the IR: devices allocate them at S1 through the planner,
+//!   appended after the IR unknowns, named `<instance>#<role>`.
+//! - Instances are in canonical order = flattened netlist order. The spec's summation and
+//!   tie-breaking rules refer to this order.
+//!
+//! Precise rules as implemented by fs-front (clarifications, no change of the above):
+//! - Flattened netlist order: the elements of a scope in card order (X cards skipped), then the
+//!   subcircuit instances of that scope in X-card order, each flattened recursively. Synthetic
+//!   instances of parasitic expansion follow their element.
+//! - Netlist nodes ([`UnknownKind::Node`]) are numbered by first appearance among the terminals
+//!   of that instance list; nodes that only appear on an X line or in an expression are not
+//!   unknowns (an expression-only node is a front-end error). Then the [`UnknownKind::Internal`]
+//!   nodes of parasitic expansion (`<element>#n1`, ...) by first appearance, then the branch
+//!   unknowns (named `i(<instance>)`) in instance order: Vsource, Inductor, FluxInductor, Vcvs,
+//!   Ccvs, BehavioralV, CapRser, and Laplace with `output = "v"`.
+//! - Names are lower case; subcircuit contents are prefixed with the instance path (`x1.x2.r5`,
+//!   node `x1.n3`); ground is `0` (also written `gnd`); `.global` nodes (and `$G_` nodes in
+//!   PSpice-dialect files) are not prefixed. Subcircuit-local models get the instance prefix.
+//!
+//! Parameter keywords emitted by fs-front (the element value is always `value`):
+//! - Resistor/Capacitor/Inductor: `value`, plus given card parameters (`tc` as a
+//!   [`Value::List`], `ic`, ...). Inductor `rser` is kept as a parameter (absent = the device's
+//!   1 mOhm default; explicit 0 = none). BehavioralR `r`, ChargeCap `q`, FluxInductor `flux`
+//!   (expressions in [`Leaf::X`]).
+//! - BehavioralV `v`, BehavioralI `i` (always [`Value::Expr`]), plus B-source options
+//!   (`ic`, `rpar`, `cpar`, `tripdv`, `tripdt`); `btrip` = 1 marks the forms under the LTspice
+//!   trip step rule (B `V=`/`I=`, E/G `VALUE=`, E/G `TABLE {x} =`, E/G and F/H `POLY(n)`).
+//! - Vcvs/Vccs/Cccs/Ccvs: `value` = gain. Mutual: `k`. Laplace: `output` = `"v"`/`"i"`.
+//! - Diode, switches, semiconductors: positional area as `area`, `off`/`on` flags as 1.0, and
+//!   the given `key=value` parameters. LtADevice: `type` (lower-case string) plus parameters.
+//! - LtMachine (`.machine` blocks): `tripdt`, `state`, `rule`, `output` (see
+//!   [`InstKind::LtMachine`]); named `<prefix>@machine<k>` (k-th block of its scope, from 1).
+//! - Isource `load` = 1.0 when given. `m` and `temp` go to [`Instance::m`]/[`Instance::temp`].
+
+pub mod expr;
+pub mod fx;
+pub mod hash;
+pub mod istr;
+pub mod output;
+
+pub use expr::{ExprId, ExprNode, ExprPool, Leaf, Op};
+pub use istr::IStr;
+
+use serde::{Deserialize, Serialize};
+
+pub type UnknownId = u32;
+pub type InstId = u32;
+pub type ModelId = u32;
+pub type FileId = u32;
+
+/// Ground.
+pub const GROUND: UnknownId = 0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UnknownKind {
+    Ground,
+    /// A netlist node (voltage unknown; vntol in the convergence test).
+    Node,
+    /// A synthetic node from parasitic expansion (voltage unknown).
+    Internal,
+    /// A branch current (abstol in the convergence test).
+    Branch,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Unknown {
+    /// LTspice-style flattened name, lower case (`x1.n3`; branches `i(v1)`-style names are
+    /// derived by the output layer from the owning instance).
+    pub name: IStr,
+    pub kind: UnknownKind,
+}
+
+/// Device kinds. New kinds are appended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InstKind {
+    Resistor,
+    Capacitor,
+    /// `C ... Q=f(x)`: charge-defined capacitor; `x` is the branch voltage (Leaf::X).
+    ChargeCap,
+    Inductor,
+    /// `L ... Flux=f(x)`; `x` is the branch current.
+    FluxInductor,
+    /// K: params `k`, coupled inductors in `controls`.
+    Mutual,
+    Vsource,
+    Isource,
+    Vcvs,
+    Vccs,
+    /// F: controlling source in `controls[0]`.
+    Cccs,
+    /// H: controlling source in `controls[0]`.
+    Ccvs,
+    /// B `V=` and E `VALUE=`/`TABLE=`/`POLY` (voltage output, has a branch): param `v` = Expr.
+    BehavioralV,
+    /// B `I=` and G `VALUE=`/`TABLE=`/`POLY`: param `i` = Expr.
+    BehavioralI,
+    /// B `R=` / R with a run-time expression: param `r` = Expr.
+    BehavioralR,
+    /// E/G `LAPLACE=`; see [`Instance::laplace`].
+    Laplace,
+    Diode,
+    IdealDiode,
+    /// LTspice SW (voltage-controlled).
+    LtSwitch,
+    /// LTspice CSW (current-controlled; controlling source in `controls[0]`).
+    LtCSwitch,
+    /// PSpice VSWITCH.
+    PSwitch,
+    /// PSpice ISWITCH.
+    PCSwitch,
+    Vdmos,
+    Mos1,
+    Mos2,
+    Mos3,
+    Bsim3,
+    /// BSIM4 4.6.1 (LTspice LEVEL=14/54).
+    Bsim4,
+    Bjt,
+    Jfet,
+    TLine,
+    /// LTspice A-device: 8 terminals (in1..in5, inverted out, out, common), param `type` = Str.
+    LtADevice,
+    /// LTspice `.machine` state machine. Terminals:
+    /// one `(n+, n-)` pair per `.output` in card order (`n-` = ground for a single node). Params
+    /// in card order: `tripdt` (Num, only when given); one `state` = `List[Str(name),
+    /// Num(value)]` per `.state` (the first is the initial state); one `rule` =
+    /// `List[Num(from), Num(to), Expr(condition)]` per `.rule` (state indices, `from` = -1 for
+    /// `*`); one `output` = `Expr` per `.output`. In these expressions [`Leaf::X`] is the
+    /// machine's state value.
+    LtMachine,
+    /// A Verilog-A module instance (`N`/`X` element whose `.model` type names a module of a
+    /// `.hdl` file). Terminals = module ports in header order; `model` is
+    /// the `.model` card (its type name = module name); params are instance overrides.
+    Va,
+    /// A linear capacitor with series resistance as one branch (default; `.options fs_crser=0` opts out)
+    /// terminals (a, b), a branch unknown `i(<name>)` (current a -> b), params
+    /// `value` (C), `rser` (nonzero) and the capacitor's own (`ic`, `tc`, `temp`, ...). Rpar and
+    /// Cpar stay synthetic siblings; with Lser the R/L/C chain is kept.
+    CapRser,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Value {
+    /// Folded exactly in binary64 with LTspice semantics and fs-libm.
+    Num(f64),
+    Str(String),
+    /// Run-time expression (depends on unknowns, time, ...).
+    Expr(ExprId),
+    /// Comma lists such as `tc=a,b`.
+    List(Vec<Value>),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Param {
+    /// Canonical lower-case keyword.
+    pub key: IStr,
+    pub value: Value,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SrcLoc {
+    pub file: FileId,
+    pub line: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Instance {
+    /// Flattened LTspice-style name, lower case (`x1.r5`).
+    pub name: IStr,
+    pub kind: InstKind,
+    /// Terminals in the element's netlist order.
+    pub terminals: Vec<UnknownId>,
+    /// Branch unknown for voltage-defined elements.
+    pub branch: Option<UnknownId>,
+    pub model: Option<ModelId>,
+    /// GIVEN parameters in card order, after `.param` evaluation; devices resolve them by keyword
+    /// with their own defaults. The element value (R, C, L, gain, ...) has key
+    /// `value`.
+    pub params: Vec<Param>,
+    /// Other instances this one reads: controlling V source of F/H/W, coupled inductors of K.
+    pub controls: Vec<InstId>,
+    /// Independent source waveform (V, I).
+    pub source: Option<Source>,
+    pub laplace: Option<Laplace>,
+    /// Multiplier `m` (default 1).
+    pub m: f64,
+    /// Instance temperature if given (`temp=`), else the circuit temperature applies.
+    pub temp: Option<f64>,
+    pub flags: InstFlags,
+    pub loc: Option<SrcLoc>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstFlags {
+    /// Created by parasitic expansion (`<element>#<role>`).
+    pub synthetic: bool,
+    /// Its branch current is read by F/H/W, an `I()` in an expression, or a K (G8 rule).
+    pub sensed_i: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Model {
+    pub name: String,
+    /// Lower-case model type as written (`d`, `sw`, `csw`, `vswitch`, `nmos`, `pmos`, `vdmos`,
+    /// `npn`, `res`, ...), after AKO resolution.
+    pub type_name: String,
+    /// GIVEN model parameters in card order (after AKO inheritance and binning).
+    pub params: Vec<Param>,
+    pub loc: Option<SrcLoc>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Source {
+    /// DC value (`DC v` or a bare value).
+    pub dc: Option<f64>,
+    /// AC magnitude and phase (degrees).
+    pub ac: Option<(f64, f64)>,
+    pub wave: Option<Wave>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WaveKind {
+    Pulse,
+    Sin,
+    Exp,
+    Sffm,
+    Pwl,
+    /// The stimulus of an LTspice `@` FRA device: `args` is the encoded segment schedule
+    /// (fs-spec `fra::Schedule::encode`).
+    Fra,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Wave {
+    pub kind: WaveKind,
+    /// Coefficients as written, count = given count, NOT padded (defaults that depend on
+    /// tstep/tstop are applied by fs-spec::wave). For PWL: empty (see `pwl`).
+    pub args: Vec<f64>,
+    /// LTspice Ncycles for PULSE/SIN.
+    pub ncycles: Option<f64>,
+    /// PWL points with absolute times (relative `+t` resolved by the front end).
+    pub pwl: Vec<(f64, f64)>,
+    pub pwl_repeat: Option<PwlRepeat>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum PwlRepeat {
+    Forever,
+    Times(u32),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Laplace {
+    /// Input expression.
+    pub input: ExprId,
+    /// H(s) = num(s)/den(s), ascending powers of s.
+    pub num: Vec<f64>,
+    pub den: Vec<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Method {
+    /// LTspice default: trap stepping + output smoothing.
+    ModTrap,
+    Trap,
+    Gear,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Analysis {
+    Tran {
+        tstep: f64,
+        tstop: f64,
+        tstart: f64,
+        tmax: Option<f64>,
+        uic: bool,
+        startup: bool,
+    },
+    Op,
+    Ac {
+        sweep: Sweep,
+        points: f64,
+        fstart: f64,
+        fstop: f64,
+        /// `.ac list f1 f2 ...` frequencies as written (`sweep == List`). Additive.
+        #[serde(default)]
+        list: Vec<f64>,
+    },
+    Dc {
+        /// Nested sweeps, outermost first.
+        sweeps: Vec<DcSweep>,
+    },
+    Noise {
+        output: String,
+        input: String,
+        sweep: Sweep,
+        points: f64,
+        fstart: f64,
+        fstop: f64,
+        /// `.noise ... list f1 f2 ...` frequencies as written (`sweep == List`). Additive.
+        #[serde(default)]
+        list: Vec<f64>,
+    },
+    Tf {
+        output: String,
+        input: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Sweep {
+    Lin,
+    Oct,
+    Dec,
+    List,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DcSweep {
+    /// Lower-case source name, or `temp` for a temperature sweep.
+    pub source: String,
+    pub start: f64,
+    pub stop: f64,
+    /// Increment (`lin`), or points per decade/octave (`dec`/`oct`).
+    pub step: f64,
+    /// Sweep type (`.dc [lin|oct|dec] ...`). Additive.
+    #[serde(default)]
+    pub kind: DcKind,
+    /// The values of a `list` level (`kind == List`; `start`/`stop` are its first and last
+    /// value, `step` is 0). Additive.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub list: Vec<f64>,
+}
+
+/// `.dc` sweep type. Additive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DcKind {
+    /// No type word (linear; the raw file has no `linear` flag).
+    #[default]
+    Plain,
+    /// `lin` given (linear; raw flag `linear`).
+    Lin,
+    Oct,
+    Dec,
+    /// `list v1 v2 ...` (values in `DcSweep::list`, strictly ascending; raw flag `linear`)
+    /// Additive.
+    List,
+}
+
+/// Options the spec reads; `None` = not given (defaults: fs_spec::defaults).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Options {
+    pub reltol: Option<f64>,
+    pub abstol: Option<f64>,
+    pub vntol: Option<f64>,
+    pub chgtol: Option<f64>,
+    pub trtol: Option<f64>,
+    pub gmin: Option<f64>,
+    pub gshunt: Option<f64>,
+    pub cshunt: Option<f64>,
+    pub pivrel: Option<f64>,
+    pub pivtol: Option<f64>,
+    pub itl1: Option<u32>,
+    pub itl4: Option<u32>,
+    pub maxstep: Option<f64>,
+    pub method: Option<Method>,
+    pub maxord: Option<u32>,
+    pub plotwinsize: Option<u32>,
+    pub noopiter: bool,
+    pub gminsteps: Option<i32>,
+    pub srcsteps: Option<i32>,
+    pub tnom: Option<f64>,
+    /// Everything else, verbatim (lower-case name). A non-default value of an option the engine
+    /// does not understand is a decline.
+    pub other: Vec<Param>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum SaveItem {
+    V(UnknownId),
+    /// Current through an instance (branch or device current).
+    I(InstId),
+    /// Current into a subcircuit instance through one of its ports, `Ix(U1:p)`: index into
+    /// [`Circuit::ports`].
+    Port(u32),
+    /// One terminal current of a multi-terminal device, `.save Id(M1)`: the instance and
+    /// LTspice's probe name (`"Id"`, `"Ig"`, `"Ib"`, `"Is"`, `"Ic"`, `"Ie"`, `"Ia"`)
+    Term(InstId, String),
+    /// `.print V(*)`: every top-level node voltage LTspice writes by default (no subcircuit
+    /// internals; a deck whose top-level devices have internal nodes is declined, plan; probes devprobe/print_w_vstar,
+    /// _m_vstar).
+    AllV,
+    /// `.print I(*)`: every current of a top-level element (all terminal currents of a
+    /// multi-terminal device, `Is(Q1)` included) and every port current of a top-level
+    /// subcircuit instance (probe devprobe/print_w_istar)
+    AllI,
+}
+
+/// LTspice's terminal currents of a multi-terminal device kind, in its column order
+/// (probes devprobe/of3_*): what `.save I(M1)` saves and which `.save Id(M1)`-style kinds name a
+/// column. Empty for two-terminal elements (their one current is `I(..)`).
+pub fn term_currents(kind: InstKind) -> &'static [&'static str] {
+    match kind {
+        InstKind::Mos1 | InstKind::Mos2 | InstKind::Mos3 | InstKind::Bsim3 | InstKind::Bsim4 => {
+            &["Id", "Ig", "Ib", "Is"]
+        }
+        InstKind::Vdmos | InstKind::Jfet => &["Id", "Ig", "Is"],
+        InstKind::Bjt => &["Ic", "Ib", "Is", "Ie"],
+        InstKind::TLine => &["Ia", "Ib", "Ic", "Id"],
+        // the A-device com current, then n7 and n6 (each written by LTspice only when the pin
+        // is not on com; probes devprobe/adp_*)
+        InstKind::LtADevice => &["I8", "I7", "I6"],
+        _ => &[],
+    }
+}
+
+/// One port of a subcircuit (X) instance (`Ix`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SubcktPort {
+    /// Lower-case instance path as the flattened names' prefix without the dot (`xu1`,
+    /// `xu1.x2`).
+    pub inst: String,
+    /// Lower-case formal port name of the subcircuit definition (`out`).
+    pub port: String,
+    /// The node the port connects to (the outer net); `None` when that net is no unknown
+    /// (nothing but X lines connect to it), 0 for ground.
+    pub node: Option<UnknownId>,
+    /// The (instance, terminal position) pairs written as this port inside the instance,
+    /// nested instances included: the terminals whose current is the port's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terms: Vec<(InstId, u32)>,
+}
+
+/// `.meas` card, carried as text; fs-out parses and evaluates it (port of meas.py).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MeasCard {
+    pub text: String,
+    pub loc: Option<SrcLoc>,
+}
+
+/// `.four <freq> [Nharmonics] [Nperiods] <trace> ...` (LTspice: Fourier analysis of the end of
+/// the transient run, printed into the log; fs-out computes and formats it). Additive.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FourCard {
+    /// Fundamental frequency (Hz), > 0.
+    pub freq: f64,
+    /// Harmonics printed, the fundamental included (LTspice default 9; a given 0 means 9).
+    pub nharm: u32,
+    /// Periods analysed as given: >= 1, 0 (= 1) or negative (= the whole run).
+    pub nperiods: i64,
+    /// LTspice prints nothing for this card (a non-integer `Nperiods` such as `2.5` or `1.0`),
+    /// only the card's blank line.
+    pub ignored: bool,
+    pub traces: Vec<FourTrace>,
+    pub loc: Option<SrcLoc>,
+}
+
+/// One `.four` trace.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FourTrace {
+    /// LTspice's spelling: `V`/`I` upper case, the argument lower case (`V(out,b)`,
+    /// `I(vswitch)`); text after the closing parenthesis is dropped like LTspice does.
+    pub text: String,
+    /// `I(<independent V source with a SIN waveform>)`: the SIN phase argument in degrees
+    /// (0 when not given). LTspice then prints a power factor.
+    pub sin_phase: Option<f64>,
+}
+
+/// The `.step` point this circuit belongs to.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StepPoint {
+    /// Index in the step set (0 when there is no `.step`).
+    pub index: u32,
+    /// Swept names and values for this point, outermost first (`temp` for `.step temp`).
+    pub values: Vec<(String, f64)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Circuit {
+    pub title: String,
+    pub files: Vec<String>,
+    pub unknowns: Vec<Unknown>,
+    pub instances: Vec<Instance>,
+    pub models: Vec<Model>,
+    /// `.hdl` Verilog-A source files (resolved paths, card order).
+    #[serde(default)]
+    pub hdl: Vec<String>,
+    pub exprs: ExprPool,
+    /// From the front end: at most one, the analysis LTspice runs (`.op` next to another
+    /// analysis is dropped; two others are an error).
+    pub analyses: Vec<Analysis>,
+    pub options: Options,
+    /// `.ic`: unknown (node voltage or branch current) and value.
+    pub ic: Vec<(UnknownId, f64)>,
+    pub nodeset: Vec<(UnknownId, f64)>,
+    /// Circuit temperature (`.temp`), default 27.
+    pub temp: f64,
+    /// Resolved `.save` set; empty = save everything.
+    pub saves: Vec<SaveItem>,
+    pub meas: Vec<MeasCard>,
+    pub step: StepPoint,
+    /// Top-level `.param` values at this step point (parameter semantics, exact doubles), in
+    /// card order, for `.meas` PARAM and `{}` substitution (fs-out). Parameters that do not
+    /// evaluate to a number are omitted. Additive.
+    #[serde(default)]
+    pub params: Vec<(String, f64)>,
+    /// Top-level `.func` definitions, in card order, for `.meas`. Additive.
+    #[serde(default)]
+    pub funcs: Vec<FuncDef>,
+    /// `.four` cards in card order (fs-out). Additive (`.four`).
+    #[serde(default)]
+    pub fours: Vec<FourCard>,
+    /// `.dc`: the first point of the sweep is solved but not written (no row: neither in the
+    /// raw file nor for `.meas`). Set by the front end on the outer points of a nested `.dc`
+    /// after the first, under LTspice's plotwinsize rule (fs-front `nested_dc_drop`).
+    /// Additive.
+    #[serde(default)]
+    pub dc_drop_first: bool,
+    /// Every subcircuit instance's ports in flattening order (instances depth-first in X-card
+    /// order, ports in definition order), for `Ix(U1:p)` (not
+    /// serialized when empty, so the IR hashes of circuits without X instances are unchanged).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<SubcktPort>,
+    /// The instances in LTspice's netlist order (subcircuit contents in place of their X line),
+    /// for the output column order; empty when it equals the instance order
+    /// (not serialized when empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub out_order: Vec<InstId>,
+    /// LTspice `@` FRA devices of a `.fra` analysis, in card order (not serialized when
+    /// empty, so the IR hashes of other circuits are unchanged).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fras: Vec<FraDev>,
+    /// `.tran ... uic` start values implied by `.ic`: the internal nodes of a
+    /// capacitor's Rser/Lser chain take the `.ic` value of the capacitor's first terminal, so
+    /// the capacitor starts at its `.ic` voltage as in LTspice 17.2.4. Applied before `ic`
+    /// (an explicit `.ic` wins); unused without `uic`. Not serialized when empty, so the IR
+    /// hashes of other circuits are unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ic_implied: Vec<(UnknownId, f64)>,
+}
+
+/// One `@` FRA device: its stimulus source and what fs-out analyses.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FraDev {
+    /// Device name without the `@` (`1` for `@1`): the output names `fra_<n>`, `gain_<n>`.
+    pub name: String,
+    /// Node names as the transient columns spell them (`V(<node>)`; `0` = ground).
+    pub out: String,
+    pub inp: String,
+    pub intnode: Option<String>,
+    pub refnode: Option<String>,
+    /// Impedance mode: a current stimulus, output `impedance_<n>`.
+    pub zm: bool,
+    /// `enabled=0`: no stimulus, an empty FRA raw.
+    pub enabled: bool,
+    /// The encoded schedule (fs-spec `fra::Schedule::encode`).
+    pub schedule: Vec<f64>,
+}
+
+/// A `.func name(args) body` definition as text (lower-case name and arguments).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FuncDef {
+    pub name: String,
+    pub args: Vec<String>,
+    pub body: String,
+}
+
+impl Circuit {
+    /// Structural validation (indices in range, topological expression order, unknown 0 is
+    /// ground). Always run before planning.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.unknowns.first().map(|u| u.kind) != Some(UnknownKind::Ground) {
+            return Err("unknown 0 must be ground".into());
+        }
+        let nu = self.unknowns.len() as u32;
+        let ni = self.instances.len() as u32;
+        for (i, inst) in self.instances.iter().enumerate() {
+            let bad = inst
+                .terminals
+                .iter()
+                .chain(inst.branch.iter())
+                .any(|&u| u >= nu)
+                || inst.controls.iter().any(|&c| c >= ni)
+                || inst.model.is_some_and(|m| m as usize >= self.models.len());
+            if bad {
+                return Err(format!(
+                    "instance {i} ({}) has an index out of range",
+                    inst.name
+                ));
+            }
+        }
+        self.exprs.validate(nu, ni)
+    }
+
+    /// Canonical JSON (for tests and bug reports).
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("IR serializes")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_roundtrip_is_bit_exact() {
+        let mut c = Circuit::default();
+        c.unknowns.push(Unknown {
+            name: "0".into(),
+            kind: UnknownKind::Ground,
+        });
+        // 2*pi*20000: the default (non-roundtrip) serde_json float parser loses 1 ulp here
+        let v = 2.0 * std::f64::consts::PI * 20000.0;
+        c.exprs.push(ExprNode::Const(v));
+        c.exprs.push(ExprNode::Const(5.0 * 1e-6));
+        let back: Circuit = serde_json::from_str(&c.to_json()).unwrap();
+        assert_eq!(back, c);
+        c.validate().unwrap();
+    }
+}

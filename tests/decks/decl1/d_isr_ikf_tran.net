@@ -1,0 +1,8 @@
+* diode Isr with Ikf in .tran (TT charge)
+V1 a 0 SIN(0 2 100k)
+R1 a b 100
+D1 b 0 DT
+.model DT D(Is=181.3f Isr=1.747p N=1 Nr=2 Ikf=1m Rs=0.5 Bv=50 Ibv=10u Cjo=20p M=.3 Vj=.4 Tt=100n)
+.tran 30u
+.options numdgt=15
+.end

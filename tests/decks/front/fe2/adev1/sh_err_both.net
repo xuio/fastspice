@@ -1,0 +1,7 @@
+* SAMPLEHOLD with CLK and S/H both connected (LTspice: fatal)
+Vin in 0 1
+Vh h 0 1
+A1 in 0 h h 0 0 o 0 SAMPLEHOLD
+R1 o 0 1k
+.op
+.end

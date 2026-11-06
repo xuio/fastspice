@@ -1,0 +1,6 @@
+* probe: ideal diode noise, off region
+I1 0 a DC 1e-7 AC 1
+D1 a 0 DM 
+.model DM D(Ron=10 Roff=1Meg Vfwd=0.5)
+.noise V(a) I1 dec 1 1 1k
+.end

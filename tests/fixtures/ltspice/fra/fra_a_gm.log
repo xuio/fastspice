@@ -1,0 +1,48 @@
+LTspice 17.2.4 for MacOS
+Circuit: * probe p3 a_gm
+Start Time: Wed Oct 14 19:36:40 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+FRA @1 - Simultaneous frequencies [200000] Hz applied from time 0 to 0.00200665 sec
+FRA @1 - Simultaneous frequencies [181019] Hz applied from time 0.00200665 to 0.00401262 sec
+FRA @1 - Simultaneous frequencies [152219] Hz applied from time 0.00401262 to 0.00601971 sec
+FRA @1 - Simultaneous frequencies [128000] Hz applied from time 0.00601971 to 0.00802815 sec
+FRA @1 - Simultaneous frequencies [107635] Hz applied from time 0.00802815 to 0.0100382 sec
+FRA @1 - Simultaneous frequencies [90509.7] Hz applied from time 0.0100382 to 0.0120501 sec
+FRA @1 - Simultaneous frequencies [76109.3] Hz applied from time 0.0120501 to 0.0140643 sec
+FRA @1 - Simultaneous frequencies [64000] Hz applied from time 0.0140643 to 0.0160812 sec
+FRA @1 - Simultaneous frequencies [53817.4] Hz applied from time 0.0160812 to 0.0181012 sec
+FRA @1 - Simultaneous frequencies [45254.8] Hz applied from time 0.0181012 to 0.0201251 sec
+FRA @1 - Simultaneous frequencies [38054.6] Hz applied from time 0.0201251 to 0.0221535 sec
+FRA @1 - Simultaneous frequencies [32000] Hz applied from time 0.0221535 to 0.0241872 sec
+FRA @1 - Simultaneous frequencies [26908.7] Hz applied from time 0.0241872 to 0.0262274 sec
+FRA @1 - Simultaneous frequencies [22627.4] Hz applied from time 0.0262274 to 0.0282751 sec
+FRA @1 - Simultaneous frequencies [19027.3] Hz applied from time 0.0282751 to 0.0303319 sec
+FRA @1 - Simultaneous frequencies [16000] Hz applied from time 0.0303319 to 0.0323994 sec
+FRA @1 - Simultaneous frequencies [13454.3] Hz applied from time 0.0323994 to 0.0344796 sec
+FRA @1 - Simultaneous frequencies [11313.7] Hz applied from time 0.0344796 to 0.0365751 sec
+FRA @1 - Simultaneous frequencies [9513.66] Hz applied from time 0.0365751 to 0.0386886 sec
+FRA @1 - Simultaneous frequencies [8000] Hz applied from time 0.0386886 to 0.0408236 sec
+FRA @1 - Simultaneous frequencies [6727.17] Hz applied from time 0.0408236 to 0.0429842 sec
+FRA @1 - Simultaneous frequencies [5656.85] Hz applied from time 0.0429842 to 0.0451751 sec
+FRA @1 - Simultaneous frequencies [4756.83] Hz applied from time 0.0451751 to 0.0474021 sec
+FRA @1 - Simultaneous frequencies [4000] Hz applied from time 0.0474021 to 0.0496721 sec
+FRA @1 - Simultaneous frequencies [3363.59] Hz applied from time 0.0496721 to 0.0519932 sec
+FRA @1 - Simultaneous frequencies [2828.43] Hz applied from time 0.0519932 to 0.054375 sec
+FRA @1 - Simultaneous frequencies [2378.41] Hz applied from time 0.054375 to 0.0568291 sec
+FRA @1 - Simultaneous frequencies [2000] Hz applied from time 0.0568291 to 0.0593691 sec
+FRA @1 - Simultaneous frequencies [1681.79] Hz applied from time 0.0593691 to 0.0620113 sec
+FRA @1 - Simultaneous frequencies [1414.21] Hz applied from time 0.0620113 to 0.064775 sec
+FRA @1 - Simultaneous frequencies [1189.21] Hz applied from time 0.064775 to 0.0676831 sec
+FRA @1 - Simultaneous frequencies [1000] Hz applied from time 0.0676831 to 0.0707631 sec
+FRA @1 - Simultaneous frequencies [840.896] Hz applied from time 0.0707631 to 0.0740475 sec
+FRA @1 - Simultaneous frequencies [707.107] Hz applied from time 0.0740475 to 0.0775748 sec
+FRA @1 - Simultaneous frequencies [594.604] Hz applied from time 0.0775748 to 0.0813912 sec
+FRA @1 - Simultaneous frequencies [500] Hz applied from time 0.0813912 to 0.0855512 sec
+.OP point found by inspection.
+FRA Instance 1: F(0dB) = 19.353 kHz, Phase Margin = 23.0 degrees, Gain Margin = 6.7 dB at 29.344 kHz
+Total elapsed time: 0.344 seconds.
+

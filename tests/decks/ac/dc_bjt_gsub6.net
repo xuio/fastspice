@@ -1,0 +1,22 @@
+* B6: Newton conductance of the substrate gmin: each substrate node is held only by its
+* junction gmin and 1T to 1 V; LTspice's OP is exact for m up to 100 (an m-scaled Jacobian would stop off)
+Vb b 0 0
+Vc c 0 -2
+Vx x 0 1
+R1 x s1 1e12
+R2 x s2 1e12
+R3 x s3 1e12
+R4 x s4 1e12
+R5 x s5 1e12
+R6 x s6 1e12
+Q1 c b 0 s1 QV
+Q2 c b 0 s2 QV m=10
+Q3 c b 0 s3 QV m=100
+Q4 c b 0 s4 QL
+Q5 c b 0 s5 QL m=10
+Q6 c b 0 s6 QL m=100
+.model QV pnp(is=1e-30 bf=80 iss=1e-30)
+.model QL lpnp(is=1e-30 bf=40 iss=1e-30)
+.op
+.options plotwinsize=0 numdgt=15 gmin=1e-9
+.end

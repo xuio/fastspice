@@ -1,0 +1,8 @@
+* absdelay(V(a), 10u) step cap
+B2 a 0 V=cos(2*pi*1k*time)
+R2 a 0 1k
+B1 y 0 V=absdelay(V(a), 10u)
+R1 y 0 1k
+.tran 0 1m 0 1m
+.options plotwinsize=0 numdgt=15
+.end

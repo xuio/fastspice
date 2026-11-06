@@ -1,0 +1,10 @@
+* ctx sqrtn: sqrt(-4) in .param and .meas
+.param p=sqrt(-4)
+V1 one 0 1
+R1 one 0 1k
+.tran 0 1u 0 0.1u
+.meas tran mp param p
+.meas tran mc param sqrt(-4)
+.meas tran mf find sqrt(-4) at=0.5u
+.options plotwinsize=0 numdgt=15
+.end

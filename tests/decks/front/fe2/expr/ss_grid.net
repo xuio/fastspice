@@ -1,0 +1,125 @@
+* softstart(a,b) grid in .param (values via .meas param)
+.param s0=softstart(-1,0)
+.param s1=softstart(-1,1)
+.param s2=softstart(-1,2)
+.param s3=softstart(-1,7)
+.param s4=softstart(-1,-1)
+.param s5=softstart(-0.5,0)
+.param s6=softstart(-0.5,1)
+.param s7=softstart(-0.5,2)
+.param s8=softstart(-0.5,7)
+.param s9=softstart(-0.5,-1)
+.param s10=softstart(0,0)
+.param s11=softstart(0,1)
+.param s12=softstart(0,2)
+.param s13=softstart(0,7)
+.param s14=softstart(0,-1)
+.param s15=softstart(0.1,0)
+.param s16=softstart(0.1,1)
+.param s17=softstart(0.1,2)
+.param s18=softstart(0.1,7)
+.param s19=softstart(0.1,-1)
+.param s20=softstart(0.5,0)
+.param s21=softstart(0.5,1)
+.param s22=softstart(0.5,2)
+.param s23=softstart(0.5,7)
+.param s24=softstart(0.5,-1)
+.param s25=softstart(0.9,0)
+.param s26=softstart(0.9,1)
+.param s27=softstart(0.9,2)
+.param s28=softstart(0.9,7)
+.param s29=softstart(0.9,-1)
+.param s30=softstart(1,0)
+.param s31=softstart(1,1)
+.param s32=softstart(1,2)
+.param s33=softstart(1,7)
+.param s34=softstart(1,-1)
+.param s35=softstart(1.5,0)
+.param s36=softstart(1.5,1)
+.param s37=softstart(1.5,2)
+.param s38=softstart(1.5,7)
+.param s39=softstart(1.5,-1)
+.param s40=softstart(2,0)
+.param s41=softstart(2,1)
+.param s42=softstart(2,2)
+.param s43=softstart(2,7)
+.param s44=softstart(2,-1)
+.param s45=softstart(2.5,0)
+.param s46=softstart(2.5,1)
+.param s47=softstart(2.5,2)
+.param s48=softstart(2.5,7)
+.param s49=softstart(2.5,-1)
+.param s50=softstart(3.2,0)
+.param s51=softstart(3.2,1)
+.param s52=softstart(3.2,2)
+.param s53=softstart(3.2,7)
+.param s54=softstart(3.2,-1)
+.param s55=softstart(10,0)
+.param s56=softstart(10,1)
+.param s57=softstart(10,2)
+.param s58=softstart(10,7)
+.param s59=softstart(10,-1)
+V1 a 0 1
+R1 a 0 1k
+.op
+.meas op m0 param s0
+.meas op m1 param s1
+.meas op m2 param s2
+.meas op m3 param s3
+.meas op m4 param s4
+.meas op m5 param s5
+.meas op m6 param s6
+.meas op m7 param s7
+.meas op m8 param s8
+.meas op m9 param s9
+.meas op m10 param s10
+.meas op m11 param s11
+.meas op m12 param s12
+.meas op m13 param s13
+.meas op m14 param s14
+.meas op m15 param s15
+.meas op m16 param s16
+.meas op m17 param s17
+.meas op m18 param s18
+.meas op m19 param s19
+.meas op m20 param s20
+.meas op m21 param s21
+.meas op m22 param s22
+.meas op m23 param s23
+.meas op m24 param s24
+.meas op m25 param s25
+.meas op m26 param s26
+.meas op m27 param s27
+.meas op m28 param s28
+.meas op m29 param s29
+.meas op m30 param s30
+.meas op m31 param s31
+.meas op m32 param s32
+.meas op m33 param s33
+.meas op m34 param s34
+.meas op m35 param s35
+.meas op m36 param s36
+.meas op m37 param s37
+.meas op m38 param s38
+.meas op m39 param s39
+.meas op m40 param s40
+.meas op m41 param s41
+.meas op m42 param s42
+.meas op m43 param s43
+.meas op m44 param s44
+.meas op m45 param s45
+.meas op m46 param s46
+.meas op m47 param s47
+.meas op m48 param s48
+.meas op m49 param s49
+.meas op m50 param s50
+.meas op m51 param s51
+.meas op m52 param s52
+.meas op m53 param s53
+.meas op m54 param s54
+.meas op m55 param s55
+.meas op m56 param s56
+.meas op m57 param s57
+.meas op m58 param s58
+.meas op m59 param s59
+.end

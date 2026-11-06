@@ -1,0 +1,11 @@
+* Ix in .ac
+V1 in 0 0 ac 1
+R1 in a 1k
+X1 a 0 rc
+.subckt rc p n
+C1 p m 1n
+R2 m n 500
+.ends
+.ac dec 5 1k 1meg
+.options plotwinsize=0 numdgt=15
+.end

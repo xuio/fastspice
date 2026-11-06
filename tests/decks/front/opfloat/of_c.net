@@ -1,0 +1,15 @@
+* opfloat probe of_c: reference: only a capacitor
+C11 q1 0 50p
+Itest1 0 q1 -1e-24
+C12 q2 0 50p
+Itest2 0 q2 1e-24
+C13 q3 0 50p
+Itest3 0 q3 1e-23
+C14 q4 0 50p
+Itest4 0 q4 1e-22
+C15 q5 0 50p
+Itest5 0 q5 1e-20
+C16 q6 0 50p
+Itest6 0 q6 1e-15
+.op
+.end

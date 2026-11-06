@@ -1,0 +1,9 @@
+* variable td 10u from a source node
+B2 a 0 V=cos(2*pi*1k*time)
+R2 a 0 1k
+V3 td 0 10u
+B1 y 0 V=delay(V(a), V(td))
+R1 y 0 1k
+.tran 0 1m 0 1m
+.options plotwinsize=0 numdgt=15
+.end

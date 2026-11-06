@@ -1,0 +1,15 @@
+[package]
+name = "fs-emi"
+description = "Emulated CISPR 16-1-1 EMI receiver, CISPR 32 conducted limits and the final-measurement table (post-processing of transient waveforms; shared by the CLI and the wasm build)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs-dsp.workspace = true
+fs-libm.workspace = true
+
+[lints]
+workspace = true

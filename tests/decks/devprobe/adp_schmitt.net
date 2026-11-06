@@ -1,0 +1,7 @@
+* adp_schmitt: SCHMITT both outputs loaded, slewing
+Vin in 0 SIN(0.5 1 2Meg)
+A1 in 0 0 0 0 qb q 0 SCHMITT Vt=0.5 Vh=0.1 Trise=20n Tfall=20n
+R1 qb 0 1k
+R2 q 0 2k
+.tran 1u
+.end

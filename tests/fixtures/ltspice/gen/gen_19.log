@@ -1,0 +1,16 @@
+LTspice 17.2.4 for MacOS
+Circuit: * fs-testgen ladder circuit
+Start Time: Thu Oct  8 15:17:06 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = Gear
+.OP point found by inspection.
+
+m1: MIN(v(n7))=0 FROM 0 TO 8e-05
+m2: v(n1)=6.8 at 5.28e-05
+m3: RMS(v(n11))=1.91453e-06 FROM 4e-05 TO 8e-05
+
+Total elapsed time: 0.004 seconds.
+

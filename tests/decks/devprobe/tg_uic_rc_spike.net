@@ -1,0 +1,13 @@
+* Uic start of an RC with tau = 610 ohm * 9 pF = 5.5 ns at maxstep 1u. The t = 0 state
+* (C discharged) is no equilibrium: the charging current starts at 15 V / 610 ohm = 24.6 mA and
+* decays with tau. LTspice's first step is min(1e-5*maxstep, 1e-9) = 10 ps, so its peak current
+* resolves the spike; a first step longer than tau misses it.
+V1 in 0 15
+R1 in out 610
+C1 out 0 9p
+R2 out 0 100k
+.tran 0 100u 0 1u uic
+.meas tran ipk MAX I(R1)
+.meas tran vend FIND V(out) AT=100u
+.meas tran qin INTEG I(R1) FROM=0 TO=100n
+.end

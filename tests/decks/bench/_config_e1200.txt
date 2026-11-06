@@ -1,0 +1,4 @@
+fs-testgen GEN_VERSION=1
+seeds=900001..900004
+hash=662b3e6c0afed72d
+dev=RCLVIDMQ topo=bench nodes=3-12 dens=0.8 waves=WaveSet { dc: false, pulse: true, sin: true, pwl: true, exp: true, omit_trailing: true } ops=OpSet { binops: [Or, Xor, And, Lt, Gt, Le, Ge, Eq, Add, Sub, Mul, Div, Pow], funcs: [Abs, Acos, Acosh, Asin, Asinh, Atan, Atan2, Atanh, Buf, Ceil, Cos, Cosh, Exp, Floor, Hypot, If, Int, Inv, Limit, Ln, Log, Log10, Max, Min, Pow, Pwr, Pwrs, Round, Sgn, Sin, Sinh, Sqrt, Table, Tan, Tanh, U, Uramp], ternary: false, unary_not: true } depth=4 edges=false parens=false styles=[Si, Exp, Plain] ic=0 uic=0 methods=[ModTrap, Trap, Gear] meas=2-5 pws0=true params=true tstart=0 dcm=true att=64 elems=1200

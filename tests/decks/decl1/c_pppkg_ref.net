@@ -1,0 +1,9 @@
+* reference for c_pppkg
+V1 a 0 PULSE(0 1 0 1u 1u 0.5m 1m)
+R1 a b 1k
+C1 b 0 330n Rser=0.009 Lser=0
+C2 b 0 100n
+L1 b c 10u
+R2 c 0 10
+.tran 2m
+.end

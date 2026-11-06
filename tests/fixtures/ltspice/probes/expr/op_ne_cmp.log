@@ -1,0 +1,16 @@
+LTspice 17.2.4 for MacOS
+Circuit: * probe op_ne_cmp: B1 V=(V(a)!=V(b))<=V(c)
+Start Time: Thu Oct  8 15:19:15 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Direct Newton iteration for .op point succeeded.
+
+r1: AVG(v(o))=0 FROM 0 TO 0.002
+r2: v(o)=0 at 0.00037
+r3: MAX(v(o))=0 FROM 0 TO 0.002
+
+Total elapsed time: 0.002 seconds.
+

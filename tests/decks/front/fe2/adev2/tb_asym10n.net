@@ -1,0 +1,6 @@
+* slow3x6 b_r10n_f20u_t10n (own probe): Q and _Q driven, only Q has the band
+V1 IN 0 PULSE(0 1 1u 10n 10n 50u 100u)
+A1 IN 0 0 0 0 QB Q 0 SCHMITT Vt=0.5 Vh=0.1 Trise=10n Tfall=20u tripdt=10n
+.options plotwinsize=0
+.tran 0 120u
+.end

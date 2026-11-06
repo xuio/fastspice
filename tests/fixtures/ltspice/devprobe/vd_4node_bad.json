@@ -1,0 +1,7 @@
+{
+"deck": "vd_4node_bad.net",
+"returncode": 255,
+"log": [
+"Fatal Error: MOSFET m1: the Vertical DMOS FET requires the source and bulk to be the same node."
+]
+}

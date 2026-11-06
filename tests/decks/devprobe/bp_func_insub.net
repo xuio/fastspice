@@ -1,0 +1,11 @@
+* duplicate .func probe insub
+X1 p sub
+R2 p 0 1k
+.subckt sub out
+.func f(x) {3*x}
+.func f(x) {4*x}
+B2 out 0 V=f(1)
+.ends
+.op
+.options plotwinsize=0 numdgt=15
+.end

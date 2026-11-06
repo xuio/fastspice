@@ -1,0 +1,98 @@
+{
+  "deck": "analytic/laplace2.net",
+  "deck_fnv64": "a1453393b82d2013",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "errors": [],
+    "meas": {
+      "vend": 1.0003,
+      "vmax": 1.37029,
+      "vpk": 1.37015
+    },
+    "meas_errors": [],
+    "method": "modified trap",
+    "op": [
+      ".OP point found by inspection."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "nocompression"
+    ],
+    "npoints": 1,
+    "nvars": 5,
+    "offset": 0.0,
+    "plotname": "Operating Point",
+    "vars": [
+      [
+        "V(in)",
+        "voltage"
+      ],
+      [
+        "V(out)",
+        "voltage"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(E1)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ]
+    ]
+  },
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 948,
+    "nvars": 6,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(in)",
+        "voltage"
+      ],
+      [
+        "V(out)",
+        "voltage"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(E1)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.034
+}

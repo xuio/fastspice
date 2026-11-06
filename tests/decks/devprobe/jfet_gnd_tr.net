@@ -1,0 +1,19 @@
+* C19b scope: OP and TRAN terminal currents of JFETs with two terminals on node 0 (G+S: J7/J8,
+* D+G: J9/J10; with and without RD/RS) and of G/F with both outputs on node 0
+Vdx dx 0 SINE(5 1 1Meg)
+J7 dx 0 0 JR
+J8 dx 0 0 JZ
+Vsx sx 0 SINE(0.3 0.2 1Meg)
+J9 0 0 sx JR
+J10 0 0 sx JZ
+Vc c 0 SINE(0.5 0.2 1Meg)
+G1 0 0 c 0 2m
+Vf f 0 SINE(0 1 1Meg)
+Rf f fx 1k
+Vsn fx 0 0
+F1 0 0 Vsn 3
+.model JR njf(vto=-2.2 beta=1.2m lambda=0.02 rd=12 rs=8 cgs=4p cgd=1.5p pb=0.9 fc=0.6 m=0.38 is=1e-14 n=1.1 b=0.9)
+.model JZ njf(vto=-2.2 beta=1.2m lambda=0.02 cgs=4p cgd=1.5p pb=0.9 fc=0.6 m=0.38 is=1e-14 n=1.1 b=0.9)
+.tran 0 1.2u 0 10n
+.options plotwinsize=0
+.end

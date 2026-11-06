@@ -1,0 +1,6 @@
+* delay(time, 10u)
+B1 y 0 V=delay(time, 10u)
+R1 y 0 1k
+.tran 0 1m 0 1m
+.options plotwinsize=0 numdgt=15
+.end

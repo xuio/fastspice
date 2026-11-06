@@ -1,0 +1,29 @@
+* sw_lser_far with uic: the series inductors start at 0 A
+Vc2 c2 0 1
+VR ac 0 SIN(0 5 20k)
+S3 rect ac c2 0 MRC
+CR rect 0 2u Rser=0
+RR rect 0 100
+.model MRC SW(Ron=1 Roff=10Meg Vt=0.5 Vh=-0.2 Vser=0.7 Ilimit=0.5 Lser=1n)
+VL s6 0 5
+RL s6 n6 2
+CL n6 0 100n Rser=0
+S6 0 n6 c6 0 MLS
+Vc6 c6 0 PWL(0 0 20u 1 30u 1 50u 0)
+.model MLS SW(Ron=50m Roff=100k Vt=0.5 Vh=-0.4 Vser=0.6 Ilimit=1 Lser=1n)
+VH s7 0 SIN(0 3 30k)
+RH s7 n7 1
+S7 n7 0 c7 0 MH
+Vc7 c7 0 PULSE(0 1 5u 1u 1u 10u 25u)
+.model MH SW(Ron=1 Roff=1k Vt=0.5 Ilimit=0.5 Lser=1u)
+VB nb 0 2
+S4 nb 0 c4 0 MB
+Vc4 c4 0 0.62
+.model MB SW(Ron=10 Roff=1Meg Vt=0.5 Vh=-0.2 Vser=-0.3 Ilimit=1 Lser=100u)
+VB5 n5 0 -2
+S5 n5 0 c4 0 MB5
+.model MB5 SW(Ron=10 Roff=1Meg Vt=0.5 Vh=-0.2 Vser=0.3 Ilimit=1 Lser=100u)
+.tran 0 50u 0 20n uic
+.save V(rect) I(S3) V(n6) I(S6) V(n7) I(S7) I(S4) I(S5)
+.options numdgt=15 plotwinsize=0
+.end

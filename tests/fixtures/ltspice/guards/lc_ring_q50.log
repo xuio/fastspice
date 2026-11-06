@@ -1,0 +1,15 @@
+LTspice 17.2.4 for MacOS
+Circuit: * lc_ring_q50: must not degrade: free series LC ring, Q=50, .ic + uic
+Start Time: Thu Oct  8 15:19:13 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Per .tran options, skipping operating point for transient analysis.
+
+per=0.000100143 FROM 7.52662e-05 TO 0.000175409
+vmax20: MAX(v(a))=0.28422 FROM 0.0019501 TO 0.0020501
+
+Total elapsed time: 0.011 seconds.
+

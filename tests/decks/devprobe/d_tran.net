@@ -1,0 +1,11 @@
+* diode charge: junction capacitance and transit time under a linear voltage ramp
+V1 a 0 PWL(0 -5 1m 0.75)
+D1 a 0 DQ
+V2 b 0 PWL(0 -5 1m 0.75)
+D2 b 0 DQ2
+.model DQ D(Is=1e-14 N=1 Cjo=10p Vj=0.7 M=0.4 Tt=5n Fc=0.5)
+.model DQ2 D(Is=1e-12 N=1.5 Cjo=50p Vj=0.5 M=0.33 Tt=0 Fc=0.8)
+.tran 1u 1m 0 1u
+.options reltol=1e-6
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,9 @@
+* OTA probe t_tau: tau= changes the transient at the 1e-15 level (refused)
+VS s 0 SIN(0.5 0.3 20k)
+VR r 0 0.5
+VE e 0 PWL(0 0 20u 0 20.1u 1 60u 1 60.1u 0.3 80u 0.3 80.1u 0)
+A1 r s e 0 0 0 o1 0 OTA g=100u iout=20u Cout=10p Rout=100k vhigh=2 vlow=0
+A2 r s e 0 0 0 o2 0 OTA g=100u iout=20u Cout=10p Rout=100k vhigh=2 vlow=0 tau=10u
+.tran 0 100u 0 50n
+.options plotwinsize=0 numdgt=15
+.end

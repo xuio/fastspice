@@ -1,0 +1,6 @@
+* MODULATOR without space (LTspice: fatal)
+Vfm fm 0 0
+A1 fm 0 0 0 0 0 o 0 MODULATOR mark=1k
+R1 o 0 1k
+.op
+.end

@@ -1,0 +1,6 @@
+* noise: inductor Rpar (L large: open at the probe frequencies)
+V1 in 0 AC 1
+R1 in a 1k
+L1 a 0 1Meg Rpar=1k Rser=0
+.noise V(a) V1 dec 1 1 1k
+.end

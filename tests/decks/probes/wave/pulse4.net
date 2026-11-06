@@ -1,0 +1,9 @@
+* probe wave pulse4: V1 PULSE(0 1 10u 1u)
+V1 a 0 PULSE(0 1 10u 1u)
+R1 a 0 1k
+.meas tran r1 AVG V(a)
+.meas tran r2 FIND V(a) AT=0.37m
+.meas tran r3 MAX V(a)
+.options plotwinsize=0
+.tran 0 2m
+.end

@@ -1,0 +1,30 @@
+LTspice 17.2.4 for MacOS
+Circuit: * four probe: exact B-source waveform, coarse grid (no maxstep), double raw
+Start Time: Thu Oct  8 19:27:17 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Direct Newton iteration for .op point succeeded.
+N-Period=1
+Fourier components of V(a)
+DC component:0.5
+
+Harmonic	Frequency	 Fourier 	Normalized	 Phase  	Normalized
+ Number 	  [Hz]   	Component	 Component	[degree]	Phase [deg]
+    1   	 1.000e+3	 9.997e-1	 1.000e+0	   72.81°	    0.00°
+    2   	 2.000e+3	 8.349e-7	 8.351e-7	   -1.00°	  -73.81°
+    3   	 3.000e+3	 2.992e-1	 2.992e-1	  147.30°	   74.48°
+    4   	 4.000e+3	 8.319e-7	 8.322e-7	   -2.01°	  -74.82°
+    5   	 5.000e+3	 9.922e-2	 9.925e-2	   -0.00°	  -72.81°
+    6   	 6.000e+3	 8.270e-7	 8.272e-7	   -3.02°	  -75.83°
+    7   	 7.000e+3	 8.238e-7	 8.240e-7	   -3.53°	  -76.34°
+    8   	 8.000e+3	 8.201e-7	 8.203e-7	   -4.04°	  -76.85°
+    9   	 9.000e+3	 8.159e-7	 8.161e-7	   -4.56°	  -77.37°
+Partial Harmonic Distortion: 31.527412%
+Total Harmonic Distortion:   31.527414%
+
+
+Total elapsed time: 0.002 seconds.
+

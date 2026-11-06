@@ -1,0 +1,19 @@
+* mc_order: mc() in .param (unused / used twice), flat(), gauss() draw order and shape
+.options numdgt=15
+.param p0={mc(5,0.1)}
+.param p1={mc(2,0.5)}
+I1 0 a 1
+R1 a 0 {p1}
+I2 0 b 1
+R2 b 0 {p1}
+I3 0 c 1
+R3 c 0 {mc(20,0.5)}
+I4 0 d 1
+R4 d 0 {flat(1)+2}
+I5 0 e 1
+R5 e 0 {gauss(1)+10}
+I6 0 f 1
+R6 f 0 {mc(200,0.5)}
+.step param run 1 400 1
+.op
+.end

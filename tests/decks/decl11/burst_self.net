@@ -1,0 +1,19 @@
+* burst b24_self
+A1 in 0 in3 0 in2 0 s 0 AND Trise=10n burst=A1
+A3 in 0 in3 0 in2 0 st 0 AND Trise=10n
+A5 in 0 0 0 0 sq 0 0 SCHMITT Vt=.5 Vh=.1 burst=A5
+A6 in 0 0 0 0 sqt 0 0 SCHMITT Vt=.5 Vh=.1
+A7 in in3 0 0 0 0 f 0 SRFLOP burst=A7
+A8 in in3 0 0 0 0 ft 0 SRFLOP
+R3 s 0 1k
+R4 st 0 1k
+R5 sq 0 1k
+R6 sqt 0 1k
+R7 f 0 1k
+R8 ft 0 1k
+V1 in 0 PULSE(0 1 2u 10n 10n 3u 10u)
+V2 in2 0 SIN(0.5 0.3 37k)
+V3 in3 0 PULSE(0 1 0 10n 10n 1u 4u)
+.options numdgt=15
+.tran 0 100u 0 10n
+.end

@@ -1,0 +1,14 @@
+* follow-up probe rp_iref: I(B) of a B current source with Rpar=, read by another B
+* source's expression, includes the parallel resistor's current like the I(B) output column
+* (B2 copies it into the ideal supply Vs: I(Vs) shows the value read)
+Vs s 0 5
+B1 0 r I=2 Rpar=1
+R1 r 0 1k
+B2 s 0 I=I(B1)
+Vn n 0 1
+B3 n 0 I=1m NoJacob Rpar=1k
+B4 s3 0 I=I(B3)
+Vs3 s3 0 5
+.options plotwinsize=0 numdgt=15
+.tran 2u
+.end

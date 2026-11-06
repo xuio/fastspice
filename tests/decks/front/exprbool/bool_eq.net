@@ -1,0 +1,32 @@
+* B-source boolean probes: eq (make_exprbool.py)
+Vc0 c0 0 0
+Vc1 c1 0 1
+Vc2 c2 0 2
+Vc3 c3 0 3
+Vch ch 0 0.5
+Vc03 c03 0 0.3
+Vc07 c07 0 0.7
+Vcm1 cm1 0 -1
+Be11 pe11 0 V=V(c1)==V(c1)
+Re11 pe11 0 1k
+Be10 pe10 0 V=V(c1)==V(c0)
+Re10 pe10 0 1k
+Bech pech 0 V=V(c3)==V(c3)==V(c1)
+Rech pech 0 1k
+Bltch pltch 0 V=V(c3)<V(c2)<V(c1)
+Rltch pltch 0 1k
+Beadd peadd 0 V=V(c3)==V(c1)+V(c2)
+Readd peadd 0 1k
+Bne pne 0 V=V(c1)<>V(c0)
+Rne pne 0 1k
+Betern petern 0 V=V(c1)==V(c1)?V(c3):V(c2)
+Retern petern 0 1k
+Beor peor 0 V=V(c0)==V(c1)|V(c1)
+Reor peor 0 1k
+Beneg peneg 0 V=-V(c1)==V(cm1)
+Reneg peneg 0 1k
+Bkeadd pkeadd 0 V=3==1+2
+Rkeadd pkeadd 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

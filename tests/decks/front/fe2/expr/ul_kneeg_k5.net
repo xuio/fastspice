@@ -1,0 +1,5 @@
+* dnlim(x,0,0.5) around the knee, x = 0.503-time, Gear
+B1 o 0 V=dnlim(0.503-time,0,0.5)
+.tran 0 6m 0 1u
+.options plotwinsize=0 numdgt=15 method=gear
+.end

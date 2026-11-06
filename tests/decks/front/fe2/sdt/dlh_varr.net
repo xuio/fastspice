@@ -1,0 +1,9 @@
+* variable td ramping 10u..40u
+B2 a 0 V=cos(2*pi*1k*time)
+R2 a 0 1k
+V3 td 0 PWL(0 10u 1m 40u)
+B1 y 0 V=delay(V(a), V(td))
+R1 y 0 1k
+.tran 0 1m 0 1m
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,46 @@
+* port_float: subckt pin connected to nothing outside: Ix must be 0 (KCL); VDMOS / MOS / D / C inside
+V1 a 0 PULSE(0 5 0 1u 1u 50u 100u)
+X1 a f1 FLV
+X2 a f2 FLN
+X3 a f3 FLD
+X4 a f4 FLC
+X5 a f5 FLM
+.subckt FLV a p
+R1 a n1 100
+M1 n1 0 p p PX
+M2 p 0 n2 n2 PX
+R2 n2 0 1k
+C6 p 0 2.2u
+.ends
+.subckt FLN a p
+R1 a n1 100
+M1 n1 a p p NX
+M2 p a n2 n2 NX
+R2 n2 0 1k
+C6 p 0 2.2u
+.ends
+.subckt FLD a p
+R1 a n1 100
+D1 n1 p DX
+D2 p n2 DX
+R2 n2 0 1k
+C6 p 0 2.2u
+.ends
+.subckt FLC a p
+R1 a p 1k
+C6 p 0 2.2u
+.ends
+.subckt FLM a p
+R1 a n1 100
+M1 n1 a p p NM W=100u L=1u
+M2 p a n2 n2 NM W=100u L=1u
+R2 n2 0 1k
+C6 p 0 2.2u
+.ends
+.model PX VDMOS(pchan Vto=-1 Kp=1 Rd=0.1 Rs=0.05 Cgdmax=1n Cgdmin=100p Cgs=1n Cjo=1n)
+.model NX VDMOS(Vto=1 Kp=1 Rd=0.1 Rs=0.05 Cgdmax=1n Cgdmin=100p Cgs=1n Cjo=1n)
+.model DX D(Is=1e-14 Cjo=10p Rs=1)
+.model NM NMOS(Level=1 Kp=100u Vto=1 Cgso=1n Cgdo=1n Cbd=1p Cbs=1p)
+.options plotwinsize=0 numdgt=15
+.tran 0 300u 0 1u
+.end

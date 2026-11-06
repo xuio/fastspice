@@ -1,0 +1,8 @@
+* resistor model / tc: rm_tnom_r
+V1 a 0 1
+R1 a 0 RM 1k
+.model RM RES(R=2 TC1=0.01 TNOM=17)
+.temp 40
+.op
+.meas op m0 FIND I(V1)
+.end

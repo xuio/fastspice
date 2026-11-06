@@ -1,0 +1,6 @@
+* R= zero at the first iterate directly across a source
+V1 a 0 1
+R18 a 0 R=V(a)*1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

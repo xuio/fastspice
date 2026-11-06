@@ -1,0 +1,94 @@
+LTspice 17.2.4 for MacOS
+Circuit: * fs-testgen bench circuit
+Start Time: Fri Oct  9 14:57:20 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = Gear
+Instance "m1": Length shorter than recommended for a level 1 MOSFET.
+Instance "m6": Length shorter than recommended for a level 1 MOSFET.
+Instance "m7": Length shorter than recommended for a level 1 MOSFET.
+Instance "m10": Length shorter than recommended for a level 1 MOSFET.
+Instance "m12": Length shorter than recommended for a level 1 MOSFET.
+Instance "m12": Width narrower than recommended for a level 1 MOSFET.
+Instance "m13": Length shorter than recommended for a level 1 MOSFET.
+Instance "m14": Length shorter than recommended for a level 1 MOSFET.
+Instance "m15": Length shorter than recommended for a level 1 MOSFET.
+Instance "m16": Length shorter than recommended for a level 1 MOSFET.
+Instance "m21": Length shorter than recommended for a level 1 MOSFET.
+Instance "m23": Length shorter than recommended for a level 1 MOSFET.
+Instance "m23": Width narrower than recommended for a level 1 MOSFET.
+Instance "m26": Length shorter than recommended for a level 1 MOSFET.
+Instance "m29": Length shorter than recommended for a level 1 MOSFET.
+Instance "m29": Width narrower than recommended for a level 1 MOSFET.
+Instance "m33": Length shorter than recommended for a level 1 MOSFET.
+Instance "m33": Width narrower than recommended for a level 1 MOSFET.
+Instance "m39": Length shorter than recommended for a level 1 MOSFET.
+Instance "m39": Width narrower than recommended for a level 1 MOSFET.
+Instance "m43": Length shorter than recommended for a level 1 MOSFET.
+Instance "m43": Width narrower than recommended for a level 1 MOSFET.
+Instance "m44": Length shorter than recommended for a level 1 MOSFET.
+Instance "m46": Length shorter than recommended for a level 1 MOSFET.
+Instance "m2": Length shorter than recommended for a level 1 MOSFET.
+Instance "m3": Length shorter than recommended for a level 1 MOSFET.
+Instance "m5": Length shorter than recommended for a level 1 MOSFET.
+Instance "m9": Length shorter than recommended for a level 1 MOSFET.
+Instance "m11": Length shorter than recommended for a level 1 MOSFET.
+Instance "m18": Length shorter than recommended for a level 1 MOSFET.
+Instance "m20": Length shorter than recommended for a level 1 MOSFET.
+Instance "m22": Length shorter than recommended for a level 1 MOSFET.
+Instance "m24": Length shorter than recommended for a level 1 MOSFET.
+Instance "m28": Length shorter than recommended for a level 1 MOSFET.
+Instance "m31": Length shorter than recommended for a level 1 MOSFET.
+Instance "m36": Length shorter than recommended for a level 1 MOSFET.
+Instance "m47": Length shorter than recommended for a level 1 MOSFET.
+Instance "m52": Length shorter than recommended for a level 1 MOSFET.
+Instance "m4": Length shorter than recommended for a level 1 MOSFET.
+Instance "m8": Length shorter than recommended for a level 1 MOSFET.
+Instance "m17": Length shorter than recommended for a level 1 MOSFET.
+Instance "m19": Length shorter than recommended for a level 1 MOSFET.
+Instance "m25": Length shorter than recommended for a level 1 MOSFET.
+Instance "m27": Length shorter than recommended for a level 1 MOSFET.
+Instance "m30": Length shorter than recommended for a level 1 MOSFET.
+Instance "m32": Length shorter than recommended for a level 1 MOSFET.
+Instance "m34": Length shorter than recommended for a level 1 MOSFET.
+Instance "m35": Length shorter than recommended for a level 1 MOSFET.
+Instance "m37": Length shorter than recommended for a level 1 MOSFET.
+Instance "m38": Length shorter than recommended for a level 1 MOSFET.
+Instance "m38": Width narrower than recommended for a level 1 MOSFET.
+Instance "m40": Length shorter than recommended for a level 1 MOSFET.
+Instance "m41": Length shorter than recommended for a level 1 MOSFET.
+Instance "m42": Length shorter than recommended for a level 1 MOSFET.
+Instance "m45": Length shorter than recommended for a level 1 MOSFET.
+Instance "m48": Length shorter than recommended for a level 1 MOSFET.
+Instance "m49": Length shorter than recommended for a level 1 MOSFET.
+Instance "m50": Length shorter than recommended for a level 1 MOSFET.
+Instance "m51": Length shorter than recommended for a level 1 MOSFET.
+Early termination of direct N-R iteration.
+Direct Newton iteration failed to find .op point.  (Use ".option noopiter" to skip.)
+Starting Gmin stepping
+Gmin = 10
+Gmin = 1.07374
+Gmin = 0.115292
+Gmin = 0.0123794
+Gmin = 0.00132923
+Gmin = 0.000142725
+Gmin = 1.5325e-05
+Gmin = 1.6455e-06
+Gmin = 1.76685e-07
+Gmin = 1.89714e-08
+Gmin = 2.03704e-09
+Gmin = 2.18725e-10
+Gmin = 2.34854e-11
+Gmin = 2.52173e-12
+Gmin = 2.70769e-13
+Gmin = 0
+Gmin stepping succeeded in finding the operating point.
+
+
+m1: MAX(v(o192))=3.85356e-06 FROM 0 TO 0.003
+m2: INTEG(v(d68))=0.0203353 FROM 0 TO 0.003
+
+Total elapsed time: 0.210 seconds.
+

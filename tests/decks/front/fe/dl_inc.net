@@ -1,0 +1,7 @@
+* $ comments in an included library
+V1 a 0 1
+X1 a 0 dsub
+.lib dl_inc.lib
+.op
+.meas op x FIND I(V1)
+.end

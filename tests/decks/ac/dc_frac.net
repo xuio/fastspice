@@ -1,0 +1,6 @@
+* .dc axis rounding: 0.1 steps over a range not on the grid
+V1 a 0 0
+R1 a 0 1k
+.dc V1 -0.3 0.75 0.1
+.options plotwinsize=0 numdgt=15
+.end

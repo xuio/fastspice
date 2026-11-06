@@ -1,0 +1,12 @@
+* skip_retry: fs-testgen seed 3000144 minimised; diverges to ~1e307 V, Newton fails at h = 1e-9 and the attempt is retried at the same (t, h): T1 exact-skip must write its recorded states (check mode)
+V1 0 n1 PWL(0 1.17 120u -1.911 460u -195m 580u -2.223 7.38m -2.418 8.2m 858m)
+E1 n1 n2 n4 n1 -1.4
+L1 n1 n3 27m
+R1 0 n4 1.5k
+D1 n3 n7 DM2
+C1 n2 n4 1.2u
+L2 n7 n2 33m
+G1 n7 n1 n2 n3 10m
+.model DM2 D(Is=150f N=1.4 Rs=560m Cjo=270p Tt=820n)
+.tran 0 20m 0 140u
+.end

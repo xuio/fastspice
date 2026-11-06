@@ -1,0 +1,33 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "fastspice"
+description = "Fast headless circuit simulator for LTspice/PSpice netlists (Rust engine)"
+readme = "README.md"
+license = "MIT-0"
+requires-python = ">=3.9"
+dynamic = ["version"]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+]
+
+[project.optional-dependencies]
+numpy = ["numpy"]
+
+[tool.maturin]
+# Rust half: fastspice._native (src/lib.rs); Python half: python/fastspice/.
+module-name = "fastspice._native"
+python-source = "python"
+manifest-path = "Cargo.toml"
+# pyo3's `extension-module` and `abi3-py39` are always on (Cargo.toml): one wheel per platform
+# for CPython >= 3.9.
+profile = "release"
+strip = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

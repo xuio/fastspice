@@ -1,0 +1,7 @@
+* .lib file section
+V1 a 0 1
+X1 a 0 lsub
+.lib lss.lib sec
+.op
+.meas op m0 FIND I(V1)
+.end

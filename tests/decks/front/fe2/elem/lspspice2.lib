@@ -1,0 +1,4 @@
+* PSpice library without sections
+.subckt psub p q PARAMS: k=1
+R1 p q {1k*k}
+.ends psub

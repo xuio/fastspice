@@ -1,0 +1,12 @@
+* Id Ig Is of an N-JFET (gate forward biased a little)
+V1 d 0 5
+V2 g 0 0.4
+J1 d g s JN
+R1 s 0 100
+B1 o1 0 V=Id(J1)
+B2 o2 0 V=Ig(J1)
+B3 o3 0 V=Is(J1)
+.model JN NJF(Vto=-2 Beta=1m Lambda=0.01 Is=1n)
+.op
+.options plotwinsize=0 numdgt=15
+.end

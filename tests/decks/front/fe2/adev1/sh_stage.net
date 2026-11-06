@@ -1,0 +1,25 @@
+* SAMPLEHOLD output stage: held ic, forced output ramped from -15 to 15 V
+Vs s 0 PWL(0 -15 10m 15)
+Vk k 0 1
+Vlo lo 0 0
+Vm0 s o0 0
+A0 0 0 lo 0 0 0 o0 0 SAMPLEHOLD ic=.5
+Vm1 s o1 0
+A1 0 0 lo 0 0 0 o1 0 SAMPLEHOLD ic=.5 vhigh=.8 vlow=.2
+Vm2 s o2 0
+A2 0 0 lo 0 0 0 o2 0 SAMPLEHOLD ic=.5 vhigh=.8 vlow=.2 rclamp=5
+Vm3 s o3 0
+A3 0 0 lo 0 0 0 o3 0 SAMPLEHOLD ic=.5 vhigh=.8
+Vm4 s o4 0
+A4 0 0 lo 0 0 0 o4 0 SAMPLEHOLD ic=.5 vlow=.2
+Vm5 s o5 0
+A5 0 0 lo 0 0 0 o5 0 SAMPLEHOLD ic=.5 vhigh=.8 vlow=.2 rout=10
+Vm6 s o6 0
+A6 0 0 lo 0 0 0 o6 0 SAMPLEHOLD ic=.5 vhigh=.8 vlow=.2 rout=10 rclamp=1
+Vm7 s o7 0
+A7 0 0 lo 0 0 0 o7 0 SAMPLEHOLD ic=.5 rout=0
+Vm8 s o8 0
+A8 0 k lo k k k o8 k SAMPLEHOLD ic=.5 vhigh=.8 vlow=.2
+.tran 0 10m 0 10u
+.options numdgt=15 plotwinsize=0
+.end

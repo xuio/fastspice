@@ -1,0 +1,13 @@
+* diode Ibvl/Nbvl low-level breakdown
+V1 a 0 0
+D1 a 0 DA
+D2 a 0 DB
+D3 a 0 DC 2
+D4 a 0 DD
+.model DA D(Is=1e-14 Bv=50 Ibv=1m Ibvl=1u Nbvl=3)
+.model DB D(Is=1e-14 Bv=50 Ibv=1m Ibvl=1u)
+.model DC D(Is=1e-14 Bv=50 Ibv=1m Nbv=2 Ibvl=1u Nbvl=5)
+.model DD D(Is=1e-14 Bv=50 Nbvl=4)
+.dc V1 -52 0.5 2m
+.options numdgt=15
+.end

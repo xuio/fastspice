@@ -1,0 +1,7 @@
+* G table point -.0.4 (5-node form)
+V1 a 0 -0.45
+G1 0 o a 0 table(-1,3,-.0.4,2,0,1)
+R1 o 0 1
+.op
+.options plotwinsize=0 numdgt=15
+.end

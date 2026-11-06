@@ -1,0 +1,70 @@
+{
+"deck": "dc_param.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"Direct Newton iteration for .op point succeeded.",
+"Operating Bias Point Solution:",
+"V(a)                             1   voltage",
+"V(b)                           0.5   voltage",
+"I(R1)                       0.0005   device_current",
+"I(R2)                       0.0005   device_current",
+"I(V1)                      -0.0005   device_current",
+"tnom = 27",
+"temp = 27",
+"method = modified trap"
+],
+"plot": "Operating Point",
+"flags": "real double nocompression stepped",
+"names": [
+"rx",
+"v(a)",
+"v(b)",
+"i(r1)",
+"i(r2)",
+"i(v1)"
+],
+"rows": [
+[
+1000.0,
+1.0,
+0.5,
+0.0005,
+0.0005,
+-0.0005
+],
+[
+2000.0,
+1.0,
+0.3333333333333333,
+0.0003333333333333334,
+0.0003333333333333333,
+-0.0003333333333333334
+],
+[
+3000.0,
+1.0,
+0.25,
+0.00025,
+0.00025,
+-0.00025
+],
+[
+4000.0,
+1.0,
+0.2,
+0.0002,
+0.0002,
+-0.0002
+],
+[
+5000.0,
+1.0,
+0.16666666666666666,
+0.0001666666666666667,
+0.00016666666666666666,
+-0.0001666666666666667
+]
+]
+}

@@ -1,0 +1,6 @@
+* is the Rpar of a B I= source a noisy resistor in .noise?
+V1 in 0 AC 1
+R1 in o 1k
+B1 o 0 I=1m*V(in) Rpar=2k
+.noise V(o) V1 dec 1 1k 1k
+.end

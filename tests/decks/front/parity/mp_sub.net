@@ -1,0 +1,14 @@
+* subcircuit .param is not visible to .meas
+.param g=5
+.subckt s p
+.param g=7
+.param h=9
+R1 p 0 {g}k
+.ends
+X1 n s
+V1 n 0 1
+.tran 0 1u 0 0.1u
+.meas tran m1 param g
+.meas tran m2 param h
+.options plotwinsize=0
+.end

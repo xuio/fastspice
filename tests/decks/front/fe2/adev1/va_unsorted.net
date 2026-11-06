@@ -1,0 +1,8 @@
+* VARISTOR unsorted table (LTspice runs; fastspice refuses)
+V1 c 0 0
+Vp p 0 20
+Vm p o 0
+A1 c 0 0 0 0 0 o 0 VARISTOR table(2 1 0 0 -2 3)
+.dc V1 -3 3 0.25
+.options numdgt=15 plotwinsize=0
+.end

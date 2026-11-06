@@ -1,0 +1,21 @@
+* .step param temp is a parameter only: the circuit stays at 27 C (a diode, a resistor TC and
+* MOS1 keep their 27 C values; at 400 C MOS1 with Vbs = 0 would have a negative phi), while
+* {temp} in expressions is the stepped value
+VD a 0 0.6
+D1 a 0 DD
+VG g 0 1
+VD1 d1 0 0.5
+M1 d1 g 0 0 MM
+VR r 0 1
+R1 r 0 1k tc1=0.01
+VP p 0 1
+R2 p 0 {1k*(1+Temp/100)}
+.model DD D(IS=1e-14)
+.model MM NMOS(KP=1 VTO=10m)
+.step param Temp list 0 400
+.tran 1n
+.meas tran idd FIND I(VD) AT 1n
+.meas tran id1 FIND I(VD1) AT 1n
+.meas tran ir FIND I(VR) AT 1n
+.meas tran ip FIND I(VP) AT 1n
+.end

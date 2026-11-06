@@ -1,0 +1,32 @@
+* fs_nfcap vs G6 Def Con: line-minimized from a public corpus deck
+* (switch edge on a resistive bus, diode-clamped RC, a dangling charged C/R/L remnant). At the
+* switch edge at 4.1 us Newton fails at steps near hmin(t); with the Newton-fail ceiling kept
+* across the Def Con raise every following normal step went back below hmin, failed and raised
+* again, until the uncontrolled-point budget ended the run (rescue budget, t = 4.2 us).
+VDD vdd 0 3.3
+RUP vdd bus 3.3k
+VCTL ctl 0 PULSE(3.3 0 100n 1n 1n 1u 2u)
+SOD bus 0 ctl 0 SWOD
+.model SWOD SW(Ron=10 Roff=1G Vt=1 Vh=.1)
+CGUN gunn 0 150p IC=-8k
+RGUN gunn gunnr 330
+VSWN swn 0 PULSE(0 3.3 2u .1n .1n 300n 10u)
+LPATH elecn entryn 2n
+DTVS entryn 0 DTVS
+RSENSE entryn sensen 4.7k
+CPIN sensen 0 15p
+DPINH sensen vdd DINT
+DPINL 0 sensen DINT
+VAON aon 0 3.3
+.model DTVS D(Is=1n Rs=.25 N=1.2 Bv=6 Ibv=1m Cjo=.45p)
+.model DINT D(Is=1n Rs=2 N=1.2 Cjo=2p)
+* the ceiling is off by default since on here, the probe is about the ceiling
+.options fs_nfcap=6
+* and FSSPEC-1's first step: with LTspice's first step after uic (the default) the
+* switch edge fails Newton 4 times and needs no Def Con raise, so the probe is gone
+.options fs_uicfirst=0
+* and no switch-crossing location (default since v1.0.3): it locates the switch edge, which
+* still fails Newton but raises no Def Con (g6_raises 0), so the probe is gone
+.options fs_swloc=0
+.tran 0 5u 0 .05n uic
+.end

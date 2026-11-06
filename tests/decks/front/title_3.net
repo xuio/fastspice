@@ -1,0 +1,6 @@
+* tt3 empty title
+.TITLE
+V1 a 0 1
+R1 a 0 1k
+.op
+.end

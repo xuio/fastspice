@@ -1,0 +1,46 @@
+{
+"deck": "relcnt_q22.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"WARNING: Node O4 is floating.",
+"WARNING: Node O5 is floating.",
+"WARNING: Less than two connections to node o4.  This node is used by a1.",
+"WARNING: Less than two connections to node o5.  This node is used by a1.",
+"WARNING: Less than two connections to node o6.  This node is used by a1.",
+"WARNING: Less than two connections to node o7.  This node is used by a1.",
+"Direct Newton iteration for .op point succeeded."
+],
+"plot": "Transient Analysis",
+"flags": "real double forward nocompression",
+"names": [
+"time",
+"v(c)",
+"v(o4)",
+"v(o5)",
+"v(o6)",
+"v(o7)"
+],
+"rows": [
+[
+0.0,
+1.0,
+1000000000.0,
+1000000000.0,
+1.0,
+2.0
+],
+[
+1.9999999999999998e-05,
+1.0,
+1000000000.0,
+1000000000.0,
+1.0,
+2.0
+]
+]
+}

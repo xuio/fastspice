@@ -1,0 +1,15 @@
+* four probe: nperiods 2.5 and -1 on a whole span, Ix(), zero trace, 101 harmonics
+V1 s 0 SIN(0 1 1k)
+R1 s b 1k
+D1 b 0 dmod
+.model dmod D
+V2 z 0 0
+R2 z 0 1k
+.tran 0 3m 0 5u
+.four 1k 2 2.5 V(b)
+.four 1k 2 -1 V(b)
+.four 1k 2 Ix(D1:1)
+.four 1k 2 V(z)
+.four 1k 101 V(b)
+.options plotwinsize=0
+.end

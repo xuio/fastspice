@@ -1,0 +1,8 @@
+* I source load at the OP with a resistor
+V1 a 0 1
+R1 a b 1k
+I1 b 0 1m load
+R2 a c 100
+I2 c 0 5m load
+.op
+.end

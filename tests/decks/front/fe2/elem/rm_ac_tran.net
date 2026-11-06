@@ -1,0 +1,7 @@
+* resistor model / tc: rm_ac_tran
+V1 a 0 1
+R1 a 0 1k AC 5k tc1=0.01
+.temp 50
+.op
+.meas op m0 FIND I(V1)
+.end

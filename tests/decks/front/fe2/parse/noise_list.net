@@ -1,0 +1,13 @@
+* .noise with a frequency list
+V1 in 0 AC 1
+R1 in out 1k
+C1 out 0 1n
+R2 out 0 10k
+.noise V(out) V1 list 10K 100K 1meg
+.meas noise n0 FIND V(onoise) AT 10K
+.meas noise g0 FIND V(inoise) AT 10K
+.meas noise n1 FIND V(onoise) AT 100K
+.meas noise g1 FIND V(inoise) AT 100K
+.meas noise n2 FIND V(onoise) AT 1meg
+.meas noise g2 FIND V(inoise) AT 1meg
+.end

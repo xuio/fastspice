@@ -1,0 +1,8 @@
+* probe I table (current 100 A amplitude)
+Vs a b SIN(0 100 1k)
+Rb b 0 1
+I1 a 0 table(-100,-100,100,100)
+R1 a 0 1k
+.tran 0 0.3m 0 0.3m
+.options plotwinsize=0 numdgt=15
+.end

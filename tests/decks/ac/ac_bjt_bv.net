@@ -1,0 +1,32 @@
+* BJT BVcbo avalanche multiplication in AC: unit sources on base or collector; RB/RC/RE, pnp, with excess phase
+Vb1 b1 0 0.72 AC 1
+Vc1 c1 0 10
+Q1 c1 b1 0 QA
+Vb2 b2 0 0.72
+Vc2 c2 0 10 AC 1
+Q2 c2 b2 0 QA
+Vb3 b3 0 0.75 AC 1
+Vc3 c3 0 9
+Q3 c3 b3 0 QB
+Vb4 b4 0 0.75
+Vc4 c4 0 9 AC 1
+Q4 c4 b4 0 QB
+Vb5 b5 0 -0.7 AC 1
+Vc5 c5 0 -6
+Q5 c5 b5 0 QC
+Vb6 b6 0 -0.7
+Vc6 c6 0 -6 AC 1
+Q6 c6 b6 0 QC
+Vb7 b7 0 0.72 AC 1
+Vc7 c7 0 10
+Q7 c7 b7 0 QD
+Vb8 b8 0 0.72
+Vc8 c8 0 10 AC 1
+Q8 c8 b8 0 QD
+.model QA npn(is=1e-16 bf=100 vaf=50 bvcbo=12 nbvcbo=4 cje=1p cjc=0.5p tf=0.3n)
+.model QB npn(is=1e-16 bf=80 vaf=40 ikf=10m bvcbo=11 rb=50 rc=5 re=1 cje=1p cjc=0.5p)
+.model QC pnp(is=1e-16 bf=60 var=20 bvcbo=8 nbvcbo=3 cje=1p cjc=0.6p)
+.model QD npn(is=1e-16 bf=100 vaf=50 bvcbo=12 nbvcbo=4 tf=0.5n ptf=60 cje=1p cjc=0.5p)
+.ac dec 2 1 10G
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.end

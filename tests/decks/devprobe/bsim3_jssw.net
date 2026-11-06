@@ -1,0 +1,16 @@
+* p1 jssw: ignored or alias of jsw?
+VG g 0 1
+VD d 0 0
+m0 d g 0 0 k0 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m1 d g 0 0 k1 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m2 d g 0 0 k2 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m3 d g 0 0 k3 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m4 d g 0 0 k4 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+.model k0 nmos level=8 tox=1e-8 vth0=0.5 u0=0.04 js=1e-4 cj=1e-3 cjsw=1e-9 mj=0.5 mjsw=0.33 pb=0.8 
+.model k1 nmos level=8 tox=1e-8 vth0=0.5 u0=0.04 js=1e-4 cj=1e-3 cjsw=1e-9 mj=0.5 mjsw=0.33 pb=0.8 jssw=1e-8
+.model k2 nmos level=8 tox=1e-8 vth0=0.5 u0=0.04 js=1e-4 cj=1e-3 cjsw=1e-9 mj=0.5 mjsw=0.33 pb=0.8 jsw=1e-8
+.model k3 nmos level=8 tox=1e-8 vth0=0.5 u0=0.04 js=1e-4 cj=1e-3 cjsw=1e-9 mj=0.5 mjsw=0.33 pb=0.8 jssw=1e-8 jsw=0
+.model k4 nmos level=8 tox=1e-8 vth0=0.5 u0=0.04 js=1e-4 cj=1e-3 cjsw=1e-9 mj=0.5 mjsw=0.33 pb=0.8 jsw=1e-8 jssw=0
+.dc VD -0.8 1 0.1
+.options plotwinsize=0 numdgt=15
+.end

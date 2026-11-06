@@ -1,0 +1,39 @@
+LTspice 17.2.4 for MacOS
+Circuit: * four layout probe: stepped, no .meas
+Start Time: Thu Oct  8 19:27:17 2026
+solver = Normal
+Maximum thread count: 1
+
+
+
+.OP point found by inspection.
+.step rl=1000
+N-Period=1
+Fourier components of V(b)
+DC component:-0.0735601
+
+Harmonic	Frequency	 Fourier 	Normalized	 Phase  	Normalized
+ Number 	  [Hz]   	Component	 Component	[degree]	Phase [deg]
+    1   	 1.000e+3	 8.659e-1	 1.000e+0	   90.00°	    0.00°
+    2   	 2.000e+3	 1.000e-1	 1.155e-1	    0.00°	  -90.00°
+Partial Harmonic Distortion: 11.553464%
+Total Harmonic Distortion:   13.614075%
+
+
+tnom = 27
+temp = 27
+method = modified trap
+.step rl=2000
+N-Period=1
+Fourier components of V(b)
+DC component:-0.0784963
+
+Harmonic	Frequency	 Fourier 	Normalized	 Phase  	Normalized
+ Number 	  [Hz]   	Component	 Component	[degree]	Phase [deg]
+    1   	 1.000e+3	 8.574e-1	 1.000e+0	   90.00°	    0.00°
+    2   	 2.000e+3	 1.049e-1	 1.224e-1	    0.00°	  -90.00°
+Partial Harmonic Distortion: 12.240128%
+Total Harmonic Distortion:   14.283754%
+
+Total elapsed time: 0.003 seconds.
+

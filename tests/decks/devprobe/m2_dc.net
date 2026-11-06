@@ -1,0 +1,27 @@
+* MOS level 2 Id-Vds families (incl. reverse mode, body bias, pmos mirror, rd/rs, defaults)
+Vd d 0 0
+Vg g 0 0
+Vb b 0 -1
+Edn dn 0 d 0 -1
+Egn gn 0 g 0 -1
+Ebn bn 0 b 0 -1
+M1 d g 0 0 MA L=1u W=1m
+M2 d g 0 b MB L=2u W=20u
+M3 d g 0 0 MC L=2u W=20u
+M4 d g 0 b MD L=1u W=10u
+M5 dn gn 0 bn ME L=2u W=20u
+M6 d g 0 0 MF L=2u W=20u
+M7 d g 0 0 MG 
+M8 d g 0 0 MH L=3u W=30u
+.model MA nmos(level=2 kp=50u vto=0.7 lambda=0.02)
+.model MB nmos(level=2 kp=50u vto=0.7 gamma=0.5 phi=0.7 tox=25n ucrit=1e4 uexp=0.2 utra=0.3)
+.model MC nmos(level=2 tox=20n nsub=1e16 uo=500 xj=0.3u ld=0.1u delta=0.5 nfs=1e11 vmax=1.2e5 neff=2)
+.model MD nmos(level=2 kp=60u vto=0.8 gamma=0.4 tox=25n nsub=3e15 xj=0.4u)
+.model ME pmos(level=2 kp=25u vto=-0.9 lambda=0.03 gamma=0.45 tox=25n)
+.model MF nmos(level=2 kp=60u vto=0.8 rd=20 rs=10 is=1e-14 lambda=0.02)
+.model MG nmos(level=2)
+.model MH nmos(level=2 kp=60u vto=0.8 tox=30n nfs=5e11 xj=0.5u nsub=1e15)
+.dc Vd -1 6 0.1 Vg 0 6 1
+.options reltol=1e-9 abstol=1e-15 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

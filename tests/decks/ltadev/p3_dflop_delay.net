@@ -1,0 +1,49 @@
+* A-device probe 3: DFLOP (edge, PRE/CLR priority, initial state, Td), inertial Td threshold, default Ref with Vhigh=5
+Vd d 0 PULSE(0 5 0.25u 1n 1n 1.5u 3u)
+Vck ck 0 PULSE(0 5 1u 1n 1n 0.5u 1u)
+Vpre pre 0 PULSE(0 5 6.2u 1n 1n 0.3u 20u)
+Vclr clr 0 PULSE(0 5 6.4u 1n 1n 0.6u 20u)
+A1 d 0 ck pre clr qn1 q1 0 DFLOP Vhigh=5 Vlow=0 Ref=2.5 Td=20n
+A2 d 0 ck 0 0 qn2 q2 0 DFLOP Vhigh=5 Vlow=0 Ref=2.5
+* pulses of 50/99/101/150 ns into Td=100n
+Vp1 p1 0 PULSE(0 5 1u 0.1n 0.1n 50n 20u)
+Vp2 p2 0 PULSE(0 5 1u 0.1n 0.1n 99n 20u)
+Vp3 p3 0 PULSE(0 5 1u 0.1n 0.1n 101n 20u)
+Vp4 p4 0 PULSE(0 5 1u 0.1n 0.1n 150n 20u)
+A11 p1 0 0 0 0 nb11 o11 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Td=100n
+A12 p2 0 0 0 0 nb12 o12 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Td=100n
+A13 p3 0 0 0 0 nb13 o13 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Td=100n
+A14 p4 0 0 0 0 nb14 o14 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Td=100n
+A15 p1 0 0 0 0 nb15 o15 0 SCHMITT Vhigh=5 Vlow=0 Vt=2.5 Vh=0.1 Td=100n
+A16 p4 0 0 0 0 nb16 o16 0 SCHMITT Vhigh=5 Vlow=0 Vt=2.5 Vh=0.1 Td=100n
+A17 p1 p4 0 0 0 nb17 o17 0 AND Vhigh=5 Vlow=0 Ref=2.5 Td=100n
+* default Ref with Vhigh=5 (ramp 0..5 V over 10 us)
+Vr r 0 PWL(0 0 10u 5)
+A18 r 0 0 0 0 nb18 o18 0 BUF Vhigh=5 Vlow=0
+A19 r 0 0 0 0 nb19 o19 0 SCHMITT Vhigh=5 Vlow=0 Vh=0.1
+* loads so every output node exists in both simulators
+RL_qn1 qn1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qn2 qn2 0 1Meg
+RL_q2 q2 0 1Meg
+RL_nb11 nb11 0 1Meg
+RL_o11 o11 0 1Meg
+RL_nb12 nb12 0 1Meg
+RL_o12 o12 0 1Meg
+RL_nb13 nb13 0 1Meg
+RL_o13 o13 0 1Meg
+RL_nb14 nb14 0 1Meg
+RL_o14 o14 0 1Meg
+RL_nb15 nb15 0 1Meg
+RL_o15 o15 0 1Meg
+RL_nb16 nb16 0 1Meg
+RL_o16 o16 0 1Meg
+RL_nb17 nb17 0 1Meg
+RL_o17 o17 0 1Meg
+RL_nb18 nb18 0 1Meg
+RL_o18 o18 0 1Meg
+RL_nb19 nb19 0 1Meg
+RL_o19 o19 0 1Meg
+.tran 0 10u 0 0.5n
+.options plotwinsize=0
+.end

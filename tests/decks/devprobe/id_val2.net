@@ -1,0 +1,50 @@
+* LTspice ideal diode: which smoothed+limited knees (epsilon > 0 with a limit) lose the C1 join
+* Forward and reverse branch per diode; Ron = Rrev, epsilon = revepsilon.
+V1 a 0 0
+D1 a 0 DW1
+D2 a 0 DW2
+D3 a 0 DW3
+D4 a 0 DW4
+D5 a 0 DW5
+D6 a 0 DW6
+D7 a 0 DW7
+D8 a 0 DW8
+D9 a 0 DW9
+D10 a 0 DW10
+D11 a 0 DW11
+D12 a 0 DW12
+D13 a 0 DW13
+D14 a 0 DW14
+D15 a 0 DW15
+D16 a 0 DW16
+D17 a 0 DW17
+D18 a 0 DW18
+D19 a 0 DW19
+D20 a 0 DW20
+D21 a 0 DW21
+D22 a 0 DW22
+.model DW1 D(Ron=1 Roff=1.05 Vfwd=0.3 epsilon=0.2 Ilimit=0.4 Vrev=1 Rrev=1 revepsilon=0.2 Revilimit=0.4)
+.model DW2 D(Ron=1 Roff=1.2 Vfwd=0.3 epsilon=0.2 Ilimit=0.4 Vrev=1 Rrev=1 revepsilon=0.2 Revilimit=0.4)
+.model DW3 D(Ron=1 Roff=1.5 Vfwd=0.3 epsilon=0.2 Ilimit=0.4 Vrev=1 Rrev=1 revepsilon=0.2 Revilimit=0.4)
+.model DW4 D(Ron=1 Roff=2 Vfwd=0.3 epsilon=0.2 Ilimit=0.4 Vrev=1 Rrev=1 revepsilon=0.2 Revilimit=0.4)
+.model DW5 D(Ron=1 Roff=3 Vfwd=0.3 epsilon=0.2 Ilimit=0.4 Vrev=1 Rrev=1 revepsilon=0.2 Revilimit=0.4)
+.model DW6 D(Ron=1 Roff=5 Vfwd=0.3 epsilon=0.2 Ilimit=0.4 Vrev=1 Rrev=1 revepsilon=0.2 Revilimit=0.4)
+.model DW7 D(Ron=1 Roff=10 Vfwd=0.3 epsilon=0.2 Ilimit=0.4 Vrev=1 Rrev=1 revepsilon=0.2 Revilimit=0.4)
+.model DW8 D(Ron=1 Roff=30 Vfwd=0.3 epsilon=0.2 Ilimit=0.4 Vrev=1 Rrev=1 revepsilon=0.2 Revilimit=0.4)
+.model DW9 D(Ron=1 Roff=100 Vfwd=0.3 epsilon=0.2 Ilimit=0.4 Vrev=1 Rrev=1 revepsilon=0.2 Revilimit=0.4)
+.model DW10 D(Ron=1 Roff=1000 Vfwd=0.3 epsilon=0.2 Ilimit=0.4 Vrev=1 Rrev=1 revepsilon=0.2 Revilimit=0.4)
+.model DW11 D(Ron=0.1 Roff=0.12 Vfwd=0.3 epsilon=0.05 Ilimit=0.1 Vrev=1 Rrev=0.1 revepsilon=0.05 Revilimit=0.1)
+.model DW12 D(Ron=0.1 Roff=0.2 Vfwd=0.3 epsilon=0.05 Ilimit=0.1 Vrev=1 Rrev=0.1 revepsilon=0.05 Revilimit=0.1)
+.model DW13 D(Ron=0.1 Roff=0.3 Vfwd=0.3 epsilon=0.05 Ilimit=0.1 Vrev=1 Rrev=0.1 revepsilon=0.05 Revilimit=0.1)
+.model DW14 D(Ron=0.1 Roff=0.5 Vfwd=0.3 epsilon=0.05 Ilimit=0.1 Vrev=1 Rrev=0.1 revepsilon=0.05 Revilimit=0.1)
+.model DW15 D(Ron=0.1 Roff=1 Vfwd=0.3 epsilon=0.05 Ilimit=0.1 Vrev=1 Rrev=0.1 revepsilon=0.05 Revilimit=0.1)
+.model DW16 D(Ron=0.1 Roff=2 Vfwd=0.3 epsilon=0.05 Ilimit=0.1 Vrev=1 Rrev=0.1 revepsilon=0.05 Revilimit=0.1)
+.model DW17 D(Ron=0.1 Roff=10 Vfwd=0.3 epsilon=0.05 Ilimit=0.1 Vrev=1 Rrev=0.1 revepsilon=0.05 Revilimit=0.1)
+.model DW18 D(Ron=1 Roff=1.1 Vfwd=0.3 epsilon=1 Ilimit=0.1 Vrev=1 Rrev=1 revepsilon=1 Revilimit=0.1)
+.model DW19 D(Ron=1 Roff=2 Vfwd=0.3 epsilon=1 Ilimit=0.1 Vrev=1 Rrev=1 revepsilon=1 Revilimit=0.1)
+.model DW20 D(Ron=1 Roff=5 Vfwd=0.3 epsilon=1 Ilimit=0.1 Vrev=1 Rrev=1 revepsilon=1 Revilimit=0.1)
+.model DW21 D(Ron=1 Roff=20 Vfwd=0.3 epsilon=1 Ilimit=0.1 Vrev=1 Rrev=1 revepsilon=1 Revilimit=0.1)
+.model DW22 D(Ron=1 Roff=200 Vfwd=0.3 epsilon=1 Ilimit=0.1 Vrev=1 Rrev=1 revepsilon=1 Revilimit=0.1)
+.dc V1 -4 3 5m
+.options plotwinsize=0 numdgt=15
+.end

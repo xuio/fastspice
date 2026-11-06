@@ -1,0 +1,8 @@
+* PWL with a trigger
+Vc c 0 PULSE(0 1 0.3m 1u 1u 1 2)
+V1 a 0 PWL(0 0 0.1m 1 0.2m 1) trigger V(c)>0.5
+R1 a 0 1k
+.tran 1m
+.meas tran x FIND V(a) AT=0.35m
+.meas tran y FIND V(a) AT=0.9m
+.end

@@ -1,0 +1,6 @@
+* RKM tail after an exponent (unprobed form 1e3k5)
+V1 a 0 1
+R1 a 0 1e3k5
+.tran 0 1u 0 10n
+.meas tran r1 FIND 1/I(R1) AT=0.5u
+.end

@@ -1,0 +1,7 @@
+* noise: reverse-biased diode (shot and flicker below the knee), gmin noise
+V1 in 0 DC -1 AC 1
+R1 in a 1Meg
+D1 a 0 DX
+.model DX D(IS=1e-14 KF=1e-14)
+.noise V(a) V1 dec 1 1 1k
+.end

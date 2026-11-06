@@ -1,0 +1,10 @@
+* ctx lg30: log10(1e-30) in .param and .meas
+.param p=log10(1e-30)
+V1 one 0 1
+R1 one 0 1k
+.tran 0 1u 0 0.1u
+.meas tran mp param p
+.meas tran mc param log10(1e-30)
+.meas tran mf find log10(1e-30) at=0.5u
+.options plotwinsize=0 numdgt=15
+.end

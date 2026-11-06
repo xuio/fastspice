@@ -1,0 +1,43 @@
+{
+"deck": "x_name11.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"WARNING: Less than two connections to node b.  This node is used by r5.",
+"Direct Newton iteration for .op point succeeded.",
+"Operating Bias Point Solution:",
+"V(a)                             1   voltage",
+"V(div)                         0.5   voltage",
+"V(b)                             0   voltage",
+"I(R5)                            0   device_current",
+"I(V1)                      -0.0005   device_current",
+"Ix(1:IN)                    0.0005   subckt_current",
+"Ix(1:OUT)                        0   subckt_current"
+],
+"plot": "Operating Point",
+"flags": "real double nocompression",
+"names": [
+"v(a)",
+"v(div)",
+"v(b)",
+"i(r5)",
+"i(v1)",
+"ix(1:in)",
+"ix(1:out)"
+],
+"rows": [
+[
+1.0,
+0.5,
+0.0,
+0.0,
+-0.0005,
+0.0005,
+0.0
+]
+]
+}

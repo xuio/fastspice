@@ -1,0 +1,21 @@
+* noise: column order across every noisy element letter
+R1 in a 1k
+S1 a 0 c 0 SWM
+M1 a b 0 0 MN
+Q1 a b 0 QN
+J1 a b 0 JN
+D1 a 0 DX
+C1 a 0 1n Rser=100
+L1 a b 1m Rpar=10k
+R2 b 0 1k
+W1 a 0 Vc SWI
+V1 in 0 AC 1 Rser=10
+Vc c 0 1
+.model SWM SW(Ron=10k Roff=1Meg Vt=0.5)
+.model SWI CSW(Ron=20k Roff=1Meg It=1m)
+.model MN NMOS(KP=1m VTO=1)
+.model QN NPN(IS=1e-15 BF=100 RB=100)
+.model JN NJF(BETA=1m VTO=-2 RD=20)
+.model DX D(IS=1e-14 RS=5)
+.noise V(a) V1 dec 1 1 1k
+.end

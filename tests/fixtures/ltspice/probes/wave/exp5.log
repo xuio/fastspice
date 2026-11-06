@@ -1,0 +1,16 @@
+LTspice 17.2.4 for MacOS
+Circuit: * probe wave exp5: V1 EXP(0 1 10u 20u 500u)
+Start Time: Thu Oct  8 15:19:16 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+.OP point found by inspection.
+
+r1: AVG(v(a))=0.234994 FROM 0 TO 0.002
+r2: v(a)=1 at 0.00037
+r3: MAX(v(a))=1 FROM 0 TO 0.002
+
+Total elapsed time: 0.002 seconds.
+

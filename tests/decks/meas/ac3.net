@@ -1,0 +1,23 @@
+* complex AVG/RMS/INTEG, FROM/TO beyond the sweep, no-op measurements
+V1 a 0 AC 1 -60
+R1 a out 1k
+C1 out 0 40n
+.ac dec 5 1k 10k
+.meas AC a_c AVG V(out)
+.meas AC a_p AVG V(out) FROM 1500 TO 7300
+.meas AC r_c RMS V(out)
+.meas AC r_p RMS V(out) FROM 1500 TO 7300
+.meas AC i_c INTEG V(out)
+.meas AC i_p INTEG V(out) FROM 1500 TO 7300
+.meas AC i_o INTEG V(out) FROM 500 TO 20k
+.meas AC iom INTEG mag(V(out)) FROM 500 TO 20k
+.meas AC am_lo AVG mag(V(out)) FROM 500 TO 4k
+.meas AC rm_o RMS mag(V(out)) FROM 500 TO 20k
+.meas AC mn_hi MIN mag(V(out)) FROM 4k TO 30k
+.meas AC mx_o MAX V(out) FROM 500 TO 20k
+.meas AC f_o FIND mag(V(out)) AT 20k
+.meas AC a2 AVG V(out)*V(out)
+.meas AC w0 FROM=2k TO=7k
+.meas AC w2 ERRX V(out)
+.options plotwinsize=0
+.end

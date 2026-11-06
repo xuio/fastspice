@@ -1,0 +1,20 @@
+{
+ "deck": "highq_lc.net",
+ "description": "must not degrade: series RLC Q=50 driven at 0.99 f0 (settling tau 1.59 ms)",
+ "checks": [
+  {
+   "meas": "vpp",
+   "expect": 71.2447897195,
+   "rtol": 0.01,
+   "atol": 1e-09,
+   "formula": "2|1/(jwC Z)|, Q=50 (numerical damping or frequency warping moves it)"
+  },
+  {
+   "meas": "ipp",
+   "expect": 1.12255708465,
+   "rtol": 0.01,
+   "atol": 1e-09,
+   "formula": "2/|Z|"
+  }
+ ]
+}

@@ -1,0 +1,45 @@
+* tran probe 2: .meas forms not covered by tr1 (fastspice fs-out acceptance)
+.param tlo=0.4m thi=2.1m lvl=0.5
+V1 in 0 PULSE(0 1 0.1m 0.2m 0.3m 0.4m 1.2m)
+R1 in out 1k
+C1 out 0 100n
+B1 pw 0 V=V(out)*V(in)
+R2 pw 0 1k
+V2 tri 0 PWL(0 0 1m 2 2m -1 3m 0.5)
+R3 tri 0 1k
+.tran 0 3m 0 2u
+.meas TRAN pw1 INTEG V(out)*I(R1) FROM 0.5m TO 2.5m
+.meas TRAN pw2 AVG V(in)*V(out)
+.meas TRAN pw3 RMS V(in)-V(out) FROM tlo TO thi
+.meas TRAN df1 FIND V(in,out) AT=thi
+.meas TRAN wl2 WHEN V(out)=lvl FALL=LAST
+.meas TRAN wtd WHEN V(tri)=V(out) TD=1.5m CROSS=1
+.meas TRAN tt1 TRIG V(in) VAL=0.5 RISE=2 TARG V(out) VAL=0.5 RISE=2
+.meas TRAN tt2 TRIG V(tri) VAL=1 FALL=1 TARG V(tri) VAL=0 FALL=1
+.meas TRAN tt3 TRIG V(out) VAL=0.6 RISE=LAST TARG V(out) VAL=0.4 FALL=1
+.meas TRAN tt4 MAX V(tri) TRIG V(in) VAL=0.5 RISE=1 TARG V(in) VAL=0.5 RISE=2
+.meas TRAN tt5 TRIG V(in) VAL=0.5 TD=0.5m RISE=1 TARG AT=2.5m
+.meas TRAN atm FIND V(tri) AT=wl2
+.meas TRAN fxp FIND abs(V(tri))+limit(V(out),0.2,0.4)+if(V(in)>0.5,1,0) AT 1.7m
+.meas TRAN fx2 FIND table(V(tri),-1,10,0,0,2,4) AT 0.75m
+.meas TRAN fx3 FIND sqrt(V(tri))+pwr(V(tri),2)+min(V(out),V(tri))+max(V(out),V(tri)) AT 2.5m
+.meas TRAN fx4 FIND time*1k AT 1.3m
+.meas TRAN fx5 FIND V(out)**2-V(tri)^1 AT 1.3m
+.meas TRAN dv2 DERIV V(tri) AT 1m
+.meas TRAN dv3 DERIV V(out)*2 AT=1.7m
+.measure TRAN mx2 MAX V(tri)
+.meas mn2 MIN V(tri) FROM 1m
+.meas TRAN pp2 PP V(tri) TO 2.5m
+.meas TRAN fl1 FIND V(out) AT 4m
+.meas TRAN fl2 PARAM fl1*2
+.meas TRAN fl3 WHEN V(out)=10
+.meas TRAN fl4 WHEN V(out)=0.5 RISE=50
+.meas TRAN pa1 PARAM tlo*1000+lvl
+.meas TRAN pa2 PARAM pa3/2
+.meas TRAN pa3 PARAM tt1*1e6
+.meas TRAN in3 INTEG I(V2)
+.meas TRAN fw2 FIND V(tri) WHEN V(out)=V(tri)*0.5 RISE=1
+.meas TRAN mxe MAX V(out) FROM 2.5m TO 4m
+.meas TRAN rmx RMS V(tri)
+.options plotwinsize=0
+.end

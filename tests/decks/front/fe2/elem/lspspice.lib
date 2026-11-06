@@ -1,0 +1,5 @@
+* PSpice library (PSpice dialect cards) that reads another library with a section
+.subckt psub p q PARAMS: k=1
+R1 p q {1k*k}
+.ends psub
+.lib lss.lib sec

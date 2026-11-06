@@ -1,0 +1,27 @@
+{
+ "deck": "laplace2.net",
+ "description": "E LAPLACE second order wn = 2pi 10k, zeta = 0.3: overshoot",
+ "checks": [
+  {
+   "meas": "vmax",
+   "expect": 1.37232610493,
+   "rtol": 0.01,
+   "atol": 1e-09,
+   "formula": "1 + exp(-pi zeta/sqrt(1-zeta^2))"
+  },
+  {
+   "meas": "vpk",
+   "expect": 1.37232610493,
+   "rtol": 0.01,
+   "atol": 1e-09,
+   "formula": "peak at pi/wd"
+  },
+  {
+   "meas": "vend",
+   "expect": 1.0,
+   "rtol": 0.01,
+   "atol": 1e-09,
+   "formula": "final value"
+  }
+ ]
+}

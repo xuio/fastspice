@@ -1,0 +1,6 @@
+* ctx pwrs0: pwrs(0,-1) as a B-source constant (.op)
+B1 b 0 V=pwrs(0,-1)
+R1 b 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

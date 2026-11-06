@@ -1,0 +1,9 @@
+* noise: NPN in saturation, RB without IRB (qb-modulated base resistance)
+VCC vcc 0 2
+RC vcc c 2k
+VB bb 0 DC 0.9 AC 1
+RBB bb b 2k
+Q1 c b 0 QN
+.model QN NPN(IS=1e-15 BF=100 BR=3 RB=200 RBM=20 IKF=5m VAF=40 RC=10 RE=1 KF=1e-15 AF=1.2)
+.noise V(c) VB dec 2 1 10Meg
+.end

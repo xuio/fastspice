@@ -1,0 +1,23 @@
+* af_va: VARISTOR value without a name, table with a blank
+Vu a 0 2
+Vv o 0 10
+Vm1 o o1 0
+A1 a 0 0 0 0 0 o1 0 VARISTOR G=3 Rclamp=1k
+Vm2 o o2 0
+A2 a 0 0 0 0 0 o2 0 VARISTOR 3 Rclamp=1k
+Vm3 o o3 0
+A3 a 0 0 0 0 0 o3 0 VARISTOR Rclamp=1k
+Vm4 o o4 0
+A4 0 a 0 0 0 0 o4 0 VARISTOR table(0 0 4 2) Rclamp=1k
+Vm5 o o5 0
+A5 0 a 0 0 0 0 o5 0 VARISTOR table (0 0 4 2) Rclamp=1k
+Vm6 o o6 0
+A6 a 0 0 0 0 0 o6 0 VARISTOR 3 G=5 Rclamp=1k
+.tran 1u
+.meas tran i1 find I(Vm1) at=0.5u
+.meas tran i2 find I(Vm2) at=0.5u
+.meas tran i3 find I(Vm3) at=0.5u
+.meas tran i4 find I(Vm4) at=0.5u
+.meas tran i5 find I(Vm5) at=0.5u
+.meas tran i6 find I(Vm6) at=0.5u
+.end

@@ -1,0 +1,30 @@
+* gen_67 B4: inv(s & !s) with s = sin(2 pi time/T)
+Vc1 c1 0 1
+Ba a 0 V=inv(sin(2*pi*time/2.7m)&(!sin(2*pi*time/2.7m)))
+Ra a fa 680
+Ca fa 0 680u
+Bb b 0 V=sin(2*pi*time/2.7m)&(!sin(2*pi*time/2.7m))
+Rb b 0 1k
+Bc c 0 V=!sin(2*pi*time/2.7m)
+Rc c 0 1k
+Bd d 0 V=inv(V(b))
+Rd d 0 1k
+Be e 0 V=inv(sin(2*pi*time/2.7m)&0)
+Re e 0 1k
+Bf f 0 V=inv(V(c1)&(!V(c1)))
+Rf f 0 1k
+Bg g 0 V=sin(2*pi*time/2.7m)
+Rg g 0 1k
+.tran 0 30m 9m
+.options plotwinsize=0
+.meas tran a0 FIND V(a) AT 9m
+.meas tran aavg AVG V(a)
+.meas tran amin MIN V(a)
+.meas tran bmax MAX V(b)
+.meas tran cavg AVG V(c)
+.meas tran davg AVG V(d)
+.meas tran eavg AVG V(e)
+.meas tran favg AVG V(f)
+.meas tran fai INTEG V(fa)
+.meas tran fa0 FIND V(fa) AT 9m
+.end

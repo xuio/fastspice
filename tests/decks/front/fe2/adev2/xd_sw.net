@@ -1,0 +1,28 @@
+* adev2 probe xd_sw: A-device output driving hard switches onto small caps
+V1 chain 0 PWL(0 0 20n 0 120n 1 400n 1 410n 0)
+Vc chrg_cap 0 1
+A3 chain 0 0 0 0 0 L1 0 SCHMITT Vt=0.1 Vh=4m Tripdt=1n
+A28 chain 0 0 0 0 _L2 0 0 SCHMITT Vt=0.6 Vh=4m Tripdt=1n
+A29 _L2 0 chrg_cap 0 L1 0 pre 0 AND
+B2 0 vn I=-5
+R33 vn 0 1
+B3 0 n14 I=-4
+R31 n14 0 1
+S7 vn n028 pre 0 sw10
+C17 0 n028 0.05p
+S15 pc n14 pre 0 sw10
+Cpc pc 0 0.2p
+S31 vn n017 pre 0 sw10
+C7 n017 0 30f
+Vd dis 0 PULSE(1 0 10n 1n 1n 1u 2u)
+Sd1 n028 0 dis 0 sw10
+Sd2 pc 0 dis 0 sw10
+Sd3 n017 0 dis 0 sw10
+.model sw10 SW(Ron=10 Roff=1G Vt=0.5 Vh=0)
+.tran 0 200n 0 500n
+.options plotwinsize=0
+.save V(n028) V(pc) V(n017) V(pre)
+.meas tran v028 FIND V(n028) AT=100n
+.meas tran vpc FIND V(pc) AT=100n
+.meas tran v017 FIND V(n017) AT=100n
+.end

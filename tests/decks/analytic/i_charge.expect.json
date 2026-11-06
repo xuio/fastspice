@@ -1,0 +1,27 @@
+{
+ "deck": "i_charge.net",
+ "description": "current source charging a capacitor (1 mA into 1 uF, 1 GOhm leak)",
+ "checks": [
+  {
+   "meas": "v1",
+   "expect": 0.999999499984,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "I R (1 - e^(-t/RC))"
+  },
+  {
+   "meas": "v2",
+   "expect": 1.99999799999,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "I R (1 - e^(-t/RC))"
+  },
+  {
+   "meas": "t1v",
+   "expect": 0.00100000050003,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "-RC ln(1 - 1/(IR))"
+  }
+ ]
+}

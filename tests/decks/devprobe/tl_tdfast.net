@@ -1,0 +1,9 @@
+* T line: Td much smaller than the edges (Td 10p, edges 2n)
+V1 src 0 PULSE(0 1 1n 2n 2n 5n 20n)
+Rs src a 25
+T1 a 0 b 0 Z0=50 Td=10p
+RL b 0 100
+CL b 0 1p
+.tran 0.1n 30n
+.options plotwinsize=0 numdgt=15
+.end

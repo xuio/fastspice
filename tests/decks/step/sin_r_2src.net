@@ -1,0 +1,8 @@
+* two SIN sources 1k and 3k
+V1 a 0 SIN(0 1 1k)
+R1 a 0 1k
+V2 b 0 SIN(0 1 3k)
+R2 b 0 1k
+.tran 0 100m
+.options plotwinsize=0 numdgt=15
+.end

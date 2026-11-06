@@ -1,0 +1,16 @@
+* op_latch_kept: foldback latch (class; probe l_100k_5k_100k_1): a 1 A load current into OUT is sunk by M1 while
+* its gate is held high; M2 pulls the gate low when OUT is high (foldback). Two DC solutions:
+* regulating (OUT ~0.1 V) and latched (M1 off, OUT = 1 A * Rleak). The direct Newton's OP is beyond the envelope but gmin
+* stepping finds no solution inside it: the direct Newton's solution is kept, as with fs_openv=0.
+V1 vg 0 10
+Rg vg g 100k
+I1 0 out 1
+Rleak out 0 5k
+M1 out g 0 0 NM
+R3 out x 100k
+R4 x 0 1k
+M2 g x 0 0 NM2
+.model NM NMOS(Vto=2 Kp=1)
+.model NM2 NMOS(Vto=1 Kp=1m)
+.op
+.end

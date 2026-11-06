@@ -1,0 +1,13 @@
+{
+"deck": "bp_mix_m20.net",
+"returncode": 255,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded.",
+"Fatal Error: Unsupported mixture of time dependent and arbitrary behavior in .AC analysis."
+]
+}

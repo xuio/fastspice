@@ -1,0 +1,7 @@
+* D element, only an SW model of that name
+V2 b 0 2
+D1 b 0 S
+.model S SW(Ron=10 Roff=1Meg Vt=0.5 Vh=0)
+.op
+.meas op m0 FIND I(V2)
+.end

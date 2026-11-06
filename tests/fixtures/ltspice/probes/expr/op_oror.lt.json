@@ -1,0 +1,25 @@
+{
+  "deck": "probes/expr/op_oror.net",
+  "deck_fnv64": "0cf08a2d97c9db6f",
+  "error": "Fatal Error: -- Grammatical Error --",
+  "exit_code": 255,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": null,
+    "errors": [
+      "Fatal Error: -- Grammatical Error --"
+    ],
+    "meas": {},
+    "meas_errors": [],
+    "method": null,
+    "op": [],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": null,
+  "raw": null,
+  "timed_out": false,
+  "wall_s": 0.03
+}

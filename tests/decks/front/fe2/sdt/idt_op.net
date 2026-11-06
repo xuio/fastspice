@@ -1,0 +1,8 @@
+* idt at .op
+B1 y 0 V=idt(1, 0.5)
+R1 y 0 1k
+B2 z 0 V=idt(V(y))
+R2 z 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

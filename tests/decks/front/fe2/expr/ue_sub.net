@@ -1,0 +1,11 @@
+* I() of an element that does not exist, inside a subcircuit
+V1 a 0 1
+X1 a o cell
+.subckt cell i o
+R1 i 0 1k
+B1 o 0 I=-(I(Gnone)+I(R1))
+.ends cell
+R2 o 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

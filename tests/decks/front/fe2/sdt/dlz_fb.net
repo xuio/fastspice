@@ -1,0 +1,6 @@
+* delay in a loop: y = 1 - 0.5*delay(V(y), 50u)
+B1 y 0 V=1-0.5*delay(V(y), 50u)
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

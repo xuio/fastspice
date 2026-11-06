@@ -1,0 +1,139 @@
+* tl_classab_bjt: six-channel discrete class-AB audio power amplifier, SMPTE IMD test (Tier-L long analog deck)
+* Purpose: fastspice Tier-L full-length timing deck: continuous analog, no switching
+*   converter, no digital logic. Per channel a three-stage bipolar amplifier (degenerated input
+*   pair with current-source tail and current-mirror load, Miller-compensated VAS with current-
+*   source load, Vbe-multiplier bias, Darlington emitter-follower output, gain 23) into a Zobel network,
+*   output inductor and an electro-mechanical loudspeaker model; all channels share one bridge-
+*   rectifier supply from power-on; each channel gets an SMPTE-style intermodulation two-tone
+*   (60 Hz + 7 kHz at 4:1 and five shifted pairs) for many periods.
+* Author: fastspice project. Licence: the fastspice repository licence.
+* Models: generic Gummel-Poon NPN/PNP (small-signal, driver, power) and diode .model cards written
+*   for this deck (no vendor models).
+* unregulated supply from power-on: centre-tapped 2 x 26 Vrms secondary (winding R + leakage L),
+* bridge rectifier, 10 mF reservoirs with ESR
+VTA ta 0 SINE(0 37 50)
+VTB tb 0 SINE(0 -37 50)
+RWA ta ta1 0.25
+LWA ta1 sa 0.5m
+RWB tb tb1 0.25
+LWB tb1 sb 0.5m
+* RC snubbers across the secondary halves
+RSNA sa sna 10
+CSNA sna 0 100n
+RSNB sb snb 10
+CSNB snb 0 100n
+DR1 sa vp drect
+DR2 sb vp drect
+DR3 vn sa drect
+DR4 vn sb drect
+CRP vp esrp 10m
+RESP esrp 0 0.02
+CRN esrn vn 10m
+RESN esrn 0 0.02
+RBLP vp 0 4.7k
+RBLN 0 vn 4.7k
+* six channels, each its own SMPTE-style pair (low tone : high tone = 4 : 1)
+VA1 ia1 0 SINE(0 0.64 60)
+VB1 in1 ia1 SINE(0 0.16 7k)
+XA1 in1 out1 vp vn amp
+XS1 out1 spk1 spk
+VA2 ia2 0 SINE(0 0.64 50)
+VB2 in2 ia2 SINE(0 0.16 6k)
+XA2 in2 out2 vp vn amp
+XS2 out2 spk2 spk
+VA3 ia3 0 SINE(0 0.64 70)
+VB3 in3 ia3 SINE(0 0.16 8k)
+XA3 in3 out3 vp vn amp
+XS3 out3 spk3 spk
+VA4 ia4 0 SINE(0 0.64 40)
+VB4 in4 ia4 SINE(0 0.16 5k)
+XA4 in4 out4 vp vn amp
+XS4 out4 spk4 spk
+VA5 ia5 0 SINE(0 0.64 80)
+VB5 in5 ia5 SINE(0 0.16 9k)
+XA5 in5 out5 vp vn amp
+XS5 out5 spk5 spk
+VA6 ia6 0 SINE(0 0.64 30)
+VB6 in6 ia6 SINE(0 0.16 4k)
+XA6 in6 out6 vp vn amp
+XS6 out6 spk6 spk
+*
+.subckt amp in out vp vn
+CIN in b1 2.2u
+RIN b1 0 22k
+* input pair, current-source tail, PNP mirror load
+Q1 c1 fb e1 qss_n
+Q2 c2 b1 e2 qss_n
+RE1 e1 t 100
+RE2 e2 t 100
+Q3 t nb3 s3 qss_n
+RS3 s3 vn 330
+D1 nb3 nd dsig
+D2 nd vn dsig
+RB3 0 nb3 22k
+Q4 c1 c1 m4 qss_p
+Q5 c2 c1 m5 qss_p
+RM4 vp m4 100
+RM5 vp m5 100
+* voltage-amplifier stage, current-source load, Miller compensation
+Q6 vh c2 s6 qss_p
+RS6 vp s6 47
+CM c2 vh 100p
+Q7 vl nb3 s7 qss_n
+RS7 s7 vn 160
+* Vbe multiplier
+Q8 vh bm vl qss_n
+RBM1 vh bm 2.5k
+RBM2 bm vl 1k
+CBM vh vl 10u
+* drivers and output devices
+Q9 vp vh dh qdrv_n
+Q10 vn vl dl qdrv_p
+RDD dh dl 220
+Q11 vp dh eh qpwr_n
+Q12 vn dl el qpwr_p
+REH eh out 0.22
+REL el out 0.22
+* feedback (gain 1 + 22k/1k)
+RF out fb 22k
+RG fb g 1k
+CG g 0 100u
+* supply decoupling
+CDP vp 0 100n
+CDN vn 0 100n
+.ends amp
+*
+* Zobel, output inductor, two-way electro-mechanical speaker model (fs about 65 Hz)
+.subckt spk out sp
+RZO out z 10
+CZO z 0 100n
+LO out sp 1u
+RLO out sp 10
+RVC sp v1 6
+LVC v1 v2 0.4m
+RMS v2 0 30
+LMS v2 0 15m
+CMS v2 0 400u
+.ends spk
+*
+.model qss_n NPN(Is=6f Bf=220 Vaf=90 Br=4 Ikf=80m Rb=20 Re=0.5 Rc=2 Cje=8p Vje=0.75 Mje=0.33
++ Cjc=3.5p Vjc=0.75 Mjc=0.33 Tf=0.35n Tr=60n Xti=3 Eg=1.11)
+.model qss_p PNP(Is=5f Bf=180 Vaf=60 Br=4 Ikf=80m Rb=25 Re=0.6 Rc=2.5 Cje=9p Vje=0.75 Mje=0.33
++ Cjc=4.5p Vjc=0.75 Mjc=0.33 Tf=0.5n Tr=80n Xti=3 Eg=1.11)
+.model qdrv_n NPN(Is=1e-13 Bf=120 Vaf=120 Ikf=1 Rb=8 Re=0.1 Rc=0.3 Cje=60p Cjc=25p Tf=4n Tr=300n)
+.model qdrv_p PNP(Is=1e-13 Bf=110 Vaf=100 Ikf=1 Rb=8 Re=0.1 Rc=0.3 Cje=70p Cjc=35p Tf=5n Tr=300n)
+.model qpwr_n NPN(Is=5e-12 Bf=80 Vaf=100 Ikf=8 Rb=3 Re=0.02 Rc=0.05 Cje=1n Cjc=300p Tf=25n Tr=1u)
+.model qpwr_p PNP(Is=5e-12 Bf=70 Vaf=90 Ikf=7 Rb=3 Re=0.02 Rc=0.05 Cje=1.2n Cjc=400p Tf=30n Tr=1u)
+.model drect D(Is=5n Rs=8m N=1.6 Cjo=150p M=0.4 Vj=0.7 Tt=3u Bv=200)
+.model dsig D(Is=4n Rs=0.6 N=1.9 Cjo=4p M=0.33 Vj=0.75 Tt=6n Bv=100)
+* playground copy: I(VTA) added to .save so that ita_rms below can be measured
+.save V(vp) V(vn) V(in1) V(out1) V(out2) V(out3) V(out4) V(out5) V(out6) V(spk1) V(spk4) I(VTA)
+.tran 0 1 0
+.meas tran out1_pp PP V(out1) FROM 0.5 TO 1
+.meas tran out4_pp PP V(out4) FROM 0.5 TO 1
+.meas tran out1_rms RMS V(out1) FROM 0.5 TO 1
+.meas tran out6_avg AVG V(out6) FROM 0.5 TO 1
+.meas tran vp_min MIN V(vp) FROM 0.5 TO 1
+.meas tran ita_rms RMS I(VTA) FROM 0.5 TO 1
+.meas tran out1_end FIND V(out1) AT 1
+.end

@@ -1,0 +1,18 @@
+* Nested .step: RLC low-pass, 5 damping resistors x 3 capacitors (15 curves)
+* What it is: a series-RLC low-pass (L = 1 mH) whose resistor comes from a list and whose
+*   capacitor is swept on an outer .step, so every R is combined with every C.
+* What to look at: V(out) of the 15 runs (one curve per step): the resonance moves with C
+*   (f0 = 1/(2*pi*sqrt(L*C))) and the peak drops as R grows. The Meas tab lists peak gain and
+*   peak frequency for each combination.
+.param R=10 C=1u
+.step param R list 2 5 10 20 50
+.step param C list 1u 2.2u 4.7u
+Vin in 0 AC 1
+R1 in x {R}
+L1 x out 1m
+C1 out 0 {C}
+RL out 0 1k
+.ac dec 100 100 100k
+.meas AC pk MAX mag(V(out))
+.meas AC fpk WHEN mag(V(out))=pk
+.end

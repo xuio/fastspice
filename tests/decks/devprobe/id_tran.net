@@ -1,0 +1,15 @@
+* LTspice ideal diode transient: half-wave rectifier with RC load, bridge with smoothing, reverse limit
+V1 in 0 SIN(0 5 1k)
+D1 in o1 DR
+R1 o1 0 100
+C1 o1 0 10u
+D2 in o2 DS
+R2 o2 0 50
+D3 o3 in DZ
+R3 o3 0 20
+.model DR D(Ron=10m Roff=1Meg Vfwd=0.7)
+.model DS D(Ron=0.1 Roff=100k Vfwd=0.4 epsilon=0.3 Ilimit=40m)
+.model DZ D(Ron=0.5 Roff=1Meg Vfwd=0.5 Vrev=2 Rrev=1 revepsilon=0.2 Revilimit=50m)
+.tran 1u 3m 0 1u
+.options plotwinsize=0 numdgt=15
+.end

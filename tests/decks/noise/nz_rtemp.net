@@ -1,0 +1,7 @@
+* noise: resistor divider at .temp 100
+V1 in 0 AC 1
+R1 in out 1k
+R2 out 0 3k
+.temp 100
+.noise V(out) V1 dec 1 1 1k
+.end

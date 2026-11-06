@@ -1,0 +1,27 @@
+* fs-testgen graph circuit
+* G6 crawl WARNING reproducer: a fuzz deck, tstop cut from 20m to 3.1703m, maxstep kept at 20m/1024
+* (the Def Con crawl reaches 50k points below the step floor at t ~ 3.1703 ms)
+* fs-testgen v1 seed=4827198 cfg=b57474c0f62c6287 topology=graph attempt=0
+V1 0 n1 EXP(0 47)
+V2 n2 n1 EXP(0 10 2.6m 2.7m 10.4m 2.2m)
+D1 n1 n3 DM1
+R1 n4 0 8.2
+D2 n5 n1 DM2
+S1 0 n6 n7 n5 SM3
+R2 n1 n7 180
+R3 n4 0 820
+S2 n4 n7 n7 n1 SM4
+H1 n3 n7 V2 82
+C1 0 n6 68u
+C2 n6 n4 12u
+R4 n2 n3 1
+.model DM1 D(Is=3.9p N=1.4 Rs=47m Cjo=5.6p BV=560 IBV=220u)
+.model DM2 D(Is=470p N=1.8 Rs=82m Cjo=470p)
+.model SM3 SW(Ron=680m Roff=39meg Vt=1.8 Vh=0)
+.model SM4 SW(Ron=39m Roff=560meg Vt=1 Vh=160m)
+.options method=trap
+.options plotwinsize=0
+.tran 0 3.1703m 0 19.53125u
+.meas tran m3 MAX I(V2)
+.meas tran m5 MAX V(n6)
+.end

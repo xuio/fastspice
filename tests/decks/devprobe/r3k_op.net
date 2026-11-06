@@ -1,0 +1,67 @@
+* r3k_op: input threshold of Isink stages without a written Vlow/Rlow/Rout, .op
+Vi1 i1 0 1
+A1 i1 0 0 0 0 qb1 q1 0 BUF Isink=2m
+R1a qb1 0 1k
+R1b q1 0 2k
+Vi2 i2 0 1
+A2 i2 0 0 0 0 qb2 q2 0 BUF Isink=2m Ref=0.5
+R2a qb2 0 1k
+R2b q2 0 2k
+Vi3 i3 0 1e3
+A3 i3 0 0 0 0 qb3 q3 0 BUF Isink=2m
+R3a qb3 0 1k
+R3b q3 0 2k
+Vi4 i4 0 1e12
+A4 i4 0 0 0 0 qb4 q4 0 BUF Isink=2m
+R4a qb4 0 1k
+R4b q4 0 2k
+Vi5 i5 0 -1
+A5 i5 0 0 0 0 qb5 q5 0 BUF Isink=2m
+R5a qb5 0 1k
+R5b q5 0 2k
+Vi6 i6 0 1.5
+A6 i6 0 0 0 0 qb6 q6 0 BUF Isink=2m Vhigh=2
+R6a qb6 0 1k
+R6b q6 0 2k
+Vi7 i7 0 1
+A7 i7 0 0 0 0 qb7 q7 0 BUF Isrc=1m Isink=2m Ref=0.5
+R7a qb7 0 1k
+R7b q7 0 2k
+Vi8 i8 0 1
+A8 i8 0 0 0 0 qb8 q8 0 BUF Isink=2m Vlow=0
+R8a qb8 0 1k
+R8b q8 0 2k
+Vi9 i9 0 1
+A9 i9 0 0 0 0 qb9 q9 0 SCHMITT Vt=.5 Vh=.1 Isink=2m
+R9a qb9 0 1k
+R9b q9 0 2k
+Vi10 i10 0 0
+A10 i10 0 0 0 0 qb10 q10 0 SCHMITT Vt=.5 Vh=.1 Isink=2m
+R10a qb10 0 1k
+R10b q10 0 2k
+Vi11 i11 0 1
+A11 i11 i11 0 0 0 qb11 q11 0 AND Isink=2m
+R11a qb11 0 1k
+R11b q11 0 2k
+Vi12 i12 0 1
+A12 i12 0 0 0 0 qb12 q12 0 BUF Isink=2m Rlow=0
+R12a qb12 0 1k
+R12b q12 0 2k
+Vi13 i13 0 1
+A13 i13 0 0 0 0 qb13 q13 0 BUF Isink=-2m
+R13a qb13 0 1k
+R13b q13 0 2k
+Vi14 i14 0 1
+A14 i14 0 0 0 0 qb14 q14 0 BUF Isink=2m Vlow=1e-30
+R14a qb14 0 1k
+R14b q14 0 2k
+Vi15 i15 0 0.7
+A15 i15 0 0 0 0 qb15 q15 0 BUF Isink=2m Vhigh=1 Vlow=0.5
+R15a qb15 0 1k
+R15b q15 0 2k
+Vi16 i16 0 1
+A16 i16 0 0 0 0 qb16 q16 0 BUF Isink=2m Rout=1Meg
+R16a qb16 0 1k
+R16b q16 0 2k
+.op
+.end

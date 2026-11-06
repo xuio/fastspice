@@ -1,0 +1,8 @@
+* BSIM3: an unknown parameter on the card (error or ignored?) (k2c; pending LTspice)
+VG g 0 1.5
+VD d 0 2
+M1 d g 0 0 nu W=100u L=2u
+.model nu nmos level=7 version=3.2 tox=2e-8 vth0=0.8 u0=0.05 foo=1
+.op
+.options plotwinsize=0 numdgt=15
+.end

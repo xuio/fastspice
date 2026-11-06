@@ -1,0 +1,9 @@
+* nested .dc: the first source is the inner sweep
+V1 a 0 0
+V2 c 0 0
+R1 a b 1k
+R2 c b 2k
+R3 b 0 1k
+.dc V1 0 2 1 V2 0 1 0.5
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,6 @@
+* $ inside braces
+V1 a 0 1
+R1 a 0 {1k $ 2}
+.op
+.meas op x FIND I(V1)
+.end

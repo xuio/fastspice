@@ -1,0 +1,70 @@
+* p1 dac_nt: DAC5 without table, all 32 words
+Vh h 0 1
+Vs s 0 1.5
+Vm0 s o0 0
+A0 0 0 0 0 0 0 o0 0 DAC5
+Vm1 s o1 0
+A1 h 0 0 0 0 0 o1 0 DAC5
+Vm2 s o2 0
+A2 0 h 0 0 0 0 o2 0 DAC5
+Vm3 s o3 0
+A3 h h 0 0 0 0 o3 0 DAC5
+Vm4 s o4 0
+A4 0 0 h 0 0 0 o4 0 DAC5
+Vm5 s o5 0
+A5 h 0 h 0 0 0 o5 0 DAC5
+Vm6 s o6 0
+A6 0 h h 0 0 0 o6 0 DAC5
+Vm7 s o7 0
+A7 h h h 0 0 0 o7 0 DAC5
+Vm8 s o8 0
+A8 0 0 0 h 0 0 o8 0 DAC5
+Vm9 s o9 0
+A9 h 0 0 h 0 0 o9 0 DAC5
+Vm10 s o10 0
+A10 0 h 0 h 0 0 o10 0 DAC5
+Vm11 s o11 0
+A11 h h 0 h 0 0 o11 0 DAC5
+Vm12 s o12 0
+A12 0 0 h h 0 0 o12 0 DAC5
+Vm13 s o13 0
+A13 h 0 h h 0 0 o13 0 DAC5
+Vm14 s o14 0
+A14 0 h h h 0 0 o14 0 DAC5
+Vm15 s o15 0
+A15 h h h h 0 0 o15 0 DAC5
+Vm16 s o16 0
+A16 0 0 0 0 h 0 o16 0 DAC5
+Vm17 s o17 0
+A17 h 0 0 0 h 0 o17 0 DAC5
+Vm18 s o18 0
+A18 0 h 0 0 h 0 o18 0 DAC5
+Vm19 s o19 0
+A19 h h 0 0 h 0 o19 0 DAC5
+Vm20 s o20 0
+A20 0 0 h 0 h 0 o20 0 DAC5
+Vm21 s o21 0
+A21 h 0 h 0 h 0 o21 0 DAC5
+Vm22 s o22 0
+A22 0 h h 0 h 0 o22 0 DAC5
+Vm23 s o23 0
+A23 h h h 0 h 0 o23 0 DAC5
+Vm24 s o24 0
+A24 0 0 0 h h 0 o24 0 DAC5
+Vm25 s o25 0
+A25 h 0 0 h h 0 o25 0 DAC5
+Vm26 s o26 0
+A26 0 h 0 h h 0 o26 0 DAC5
+Vm27 s o27 0
+A27 h h 0 h h 0 o27 0 DAC5
+Vm28 s o28 0
+A28 0 0 h h h 0 o28 0 DAC5
+Vm29 s o29 0
+A29 h 0 h h h 0 o29 0 DAC5
+Vm30 s o30 0
+A30 0 h h h h 0 o30 0 DAC5
+Vm31 s o31 0
+A31 h h h h h 0 o31 0 DAC5
+.op
+.options plotwinsize=0 numdgt=15
+.end

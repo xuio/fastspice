@@ -1,0 +1,15 @@
+* subcircuit call with the subckt name among the nodes (backlog C10): two different subckt names: v(b) = 1/3 if OTHER, 0.5 if DIV.
+V1 a 0 1
+X1 a b DIV OTHER
+R5 b 0 1G
+.subckt DIV in out params: p=1
+R1 in out 1k
+R2 out 0 {p*1k}
+.ends
+.subckt OTHER in out
+R1 in out 2k
+R2 out 0 1k
+.ends
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,13 @@
+* OTA probe t_cout: Cout is a capacitor from n7 to com inside the device
+VS s 0 PWL(0 0 1u 0 1.001u 0.1 20u 0.1 20.001u -0.05)
+VC cm 0 PWL(0 0 10u 0 10.001u 1)
+A1 0 s 0 0 0 0 o1 0 OTA g=1m iout=100u Cout=1n Rout=10k vhigh=1e308 vlow=-1e308
+A2 0 s 0 0 0 0 o2 0 OTA g=1m iout=100u Cout=1n Rout=10k vhigh=1e308 vlow=-1e308
+R2 o2 0 10k
+A3 cm s cm cm cm cm o3 cm OTA g=1m iout=100u Cout=1n Rout=10k vhigh=1e308 vlow=-1e308
+A4 0 s 0 0 0 0 o4 0 OTA g=1m iout=100u Cout=1n vhigh=1 vlow=-0.2
+A5 0 s 0 0 0 0 o5 0 OTA g=1m linear Cout=1n Rout=100k vhigh=2 vlow=-1 epsilon=0.3 rclamp=100
+A6 0 s 0 0 0 0 o6 0 OTA g=1m iout=100u Rout=1G vhigh=1e308 vlow=-1e308
+.tran 0 40u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,42 @@
+* B-source boolean probes: and (make_exprbool.py)
+Vc0 c0 0 0
+Vc1 c1 0 1
+Vc2 c2 0 2
+Vc3 c3 0 3
+Vch ch 0 0.5
+Vc03 c03 0 0.3
+Vc07 c07 0 0.7
+Vcm1 cm1 0 -1
+Ba11 pa11 0 V=V(c1)&V(c1)
+Ra11 pa11 0 1k
+Ba03 pa03 0 V=V(c03)&V(c1)
+Ra03 pa03 0 1k
+Ba07 pa07 0 V=V(c07)&V(c1)
+Ra07 pa07 0 1k
+Bah pah 0 V=V(ch)&V(c1)
+Rah pah 0 1k
+Bam1 pam1 0 V=V(cm1)&V(c1)
+Ram1 pam1 0 1k
+Ba23 pa23 0 V=V(c2)&V(c3)
+Ra23 pa23 0 1k
+Baeq paeq 0 V=V(c2)&V(c3)==V(c3)
+Raeq paeq 0 1k
+Baor paor 0 V=V(c0)&V(c0)|V(c1)
+Raor paor 0 1k
+Baneg paneg 0 V=V(c1)&-V(c1)
+Raneg paneg 0 1k
+Bagt pagt 0 V=V(c1)&V(c3)>V(c2)
+Ragt pagt 0 1k
+Baadd paadd 0 V=V(c0)&V(c0)+V(c1)
+Raadd paadd 0 1k
+Bo03 po03 0 V=V(c03)|V(c0)
+Ro03 po03 0 1k
+Bo07 po07 0 V=V(c07)|V(c0)
+Ro07 po07 0 1k
+Boeq poeq 0 V=V(c0)|V(c3)==V(c3)
+Roeq poeq 0 1k
+Bkaeq pkaeq 0 V=2&3==3
+Rkaeq pkaeq 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

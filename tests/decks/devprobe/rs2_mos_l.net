@@ -1,0 +1,23 @@
+* probe: L and W on a level-1 / level-3 .model card (instance default?) vs instance values
+V1 g 0 3
+V2 d 0 5
+VmA d dA 0
+VmB d dB 0
+VmC d dC 0
+VmD d dD 0
+VmE d dE 0
+VmF d dF 0
+VmG d dG 0
+MA dA g 0 0 N1L
+MB dB g 0 0 N1
+MC dC g 0 0 N1 L=2u W=10u
+MD dD g 0 0 N1L L=4u
+ME dE g 0 0 N1L W=20u
+MF dF g 0 0 N3L
+MG dG g 0 0 N3 L=2u W=10u
+.model N1L NMOS(level=1 VTO=1 KP=2e-5 L=2u W=10u)
+.model N1 NMOS(level=1 VTO=1 KP=2e-5)
+.model N3L NMOS(level=3 VTO=1 KP=2e-5 L=2u W=10u)
+.model N3 NMOS(level=3 VTO=1 KP=2e-5)
+.dc V1 0 4 0.5
+.end

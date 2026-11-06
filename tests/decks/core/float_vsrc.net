@@ -1,0 +1,8 @@
+* floating island with a voltage source inside: V2 x y and R2 x y
+V1 a 0 1
+R1 a 0 1k
+V2 x y PULSE(0 1 0.1m 1u 1u 1m 2m)
+R2 x y 1k
+.tran 0 1m
+.options plotwinsize=0 numdgt=15
+.end

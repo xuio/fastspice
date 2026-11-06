@@ -1,0 +1,10 @@
+* I source load in a discharge (PWL and DC values)
+C1 a 0 1u IC=1
+I1 a 0 1m load
+C2 b 0 1u IC=0.2
+I2 b 0 PWL(0 0 1m 2m) load
+V3 c 0 SIN(0 0.5 1k)
+R3 c d 100
+I3 d 0 2m load
+.tran 3m uic
+.end

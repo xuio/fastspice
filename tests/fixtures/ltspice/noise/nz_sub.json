@@ -1,0 +1,61 @@
+{
+"deck": "nz_sub.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded."
+],
+"plot": "Noise Spectral Density - (V/Hz\u00bd or A/Hz\u00bd)",
+"flags": "real forward log",
+"header": [
+"Output: out"
+],
+"names": [
+"frequency",
+"gain",
+"v(r9)",
+"v(onoise)",
+"v(inoise)"
+],
+"types": [
+"frequency",
+"gain",
+"voltage",
+"voltage",
+"voltage"
+],
+"rows": [
+[
+1.0,
+0.9009009003639221,
+1.1598932925238614e-09,
+3.8644123456776924e-09,
+4.289497645970641e-09
+],
+[
+10.000000000000002,
+0.9009009003639221,
+1.1598932925238614e-09,
+3.864380815343793e-09,
+4.289462562923063e-09
+],
+[
+100.00000000000004,
+0.9009009003639221,
+1.1598932925238614e-09,
+3.864377706719324e-09,
+4.289459010209384e-09
+],
+[
+1000.0,
+0.9009009003639221,
+1.1598932925238614e-09,
+3.864377262630114e-09,
+4.289459010209384e-09
+]
+]
+}

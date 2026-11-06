@@ -1,0 +1,16 @@
+* OTA probe s_comma: comma-separated parameters
+V1_2 n1_2 0 0.3
+V1_7 n1_7 0 0.5
+A1 0 n1_2 0 0 0 0 n1_7 0 OTA G = 1m, Vhigh = 2, Vlow = 0, Rout = 1k Iout = 55u, Isink = 0, asym, Rclamp = 220m, epsilon = 100m, Cout = 10p
+V2_2 n2_2 0 0.3
+V2_7 n2_7 0 2.1
+A2 0 n2_2 0 0 0 0 n2_7 0 OTA G = 1m, Vhigh = 2, Vlow = 0, Rout = 1k Iout = 55u, Isink = 0, asym, Rclamp = 220m, epsilon = 100m, Cout = 10p
+V3_2 n3_2 0 -0.3
+V3_7 n3_7 0 0.5
+A3 0 n3_2 0 0 0 0 n3_7 0 OTA G = 1m, Vhigh = 2, Vlow = 0, Rout = 1k Iout = 55u, Isink = 0, asym, Rclamp = 220m, epsilon = 100m, Cout = 10p
+V4_2 n4_2 0 0.3
+V4_7 n4_7 0 0.5
+A4 0 n4_2 0 0 0 0 n4_7 0 OTA g=50uS Iout=100uA Rout=780K Cout=0.2pF Vlow=0V Vhigh=4V
+.op
+.options numdgt=15
+.end

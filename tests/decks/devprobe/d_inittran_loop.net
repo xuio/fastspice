@@ -1,0 +1,24 @@
+* d_inittran_loop: INITTRAN limits a diode's vd against the accepted point (state1), not the stale state0.
+* Shunt regulator: a 10k-gain error amp (G1) holds V(reg) at 2*V(ref) = 2.5 V through a clamped
+* behavioural driver (B1, 0..4.3 A into 1 ohm), D2 conducts ~25 mA at the OP (above
+* vcrit's current vte/sqrt(2) ~ 18 mA, so pnjlim from a stale vd = 0 fires). No reactive
+* elements: the transient must stay at the OP (LTspice 17.2.4: flat, 14 points).
+V1 vdd 0 5
+R1 ea 0 1
+R2 reg sense 1G
+R3 sense 0 1G
+I1 0 top 28.5m
+D1 0 reg D
+D2 top drv D
+S1 0 top top 0 SHUNT
+D3 top reg D
+R4 top drv 8k
+D4 reg vdd D
+B1 0 drv I=dnlim(0,uplim(V(vdd)-0.7,V(ea),1n),1n) Rpar=1
+G1 0 ea vref sense 10k
+I2 0 vref 1.25
+R5 vref 0 1
+.model SHUNT sw(level=2 Roff=10Meg Ron=3 Vt=2.3 Vh=-1.2)
+.model D D(N=1)
+.tran 20n
+.end

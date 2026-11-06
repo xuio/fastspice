@@ -1,0 +1,6 @@
+* fs_lrpar=0: no default damping (I(V1) = -1 mA exactly)
+V1 n 0 1
+L1 n 0 1u Rser=1k
+.tran 0.1n 2n 0 0.1n
+.options plotwinsize=0 numdgt=15 fs_lrpar=0
+.end

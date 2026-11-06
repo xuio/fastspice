@@ -1,0 +1,8 @@
+* floating R island with a current source across it: the island's common mode
+V1 a 0 1
+R1 a 0 1k
+R2 x y 1k
+I1 x y 1m
+.tran 0 1m
+.options plotwinsize=0 numdgt=15
+.end

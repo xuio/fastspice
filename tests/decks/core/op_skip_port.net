@@ -1,0 +1,24 @@
+* synthetic (no LTspice fixture): op_skip_tran's clamp circuit with the four table() clamps
+* inside a subcircuit, so the output has subcircuit port-current columns Ix(N:P).
+* Every OP method fails and the transient skips the OP; the t = 0 row's port
+* currents must not be the failed OP's last load (an external deck, method 9).
+.param S=1 I=5m
+.subckt clamp p q
+B1 p q I=table(v(p)-v(q),-5.5,-1n,0,0,10u,{S})
+.ends clamp
+VIN vin 0 5
+G1 0 n vin 0 {I/5}
+RDC n 0 500k
+X1 0 n clamp
+X2 n vin clamp
+X3 0 m clamp
+X4 m n clamp
+RM m 0 1G
+CN n 0 1p
+CM m 0 1p
+R2 vin q 1k
+C2 q 0 1n
+C3 s 0 1n ic=3
+R4 s vin 1k
+.tran 0 5u 0 1n
+.end

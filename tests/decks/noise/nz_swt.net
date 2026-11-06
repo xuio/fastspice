@@ -1,0 +1,11 @@
+* noise: SW on and off at .temp 75
+V1 in 0 AC 1
+R1 in a 1k
+S1 a 0 c 0 SWM
+S2 a 0 d 0 SWM
+Vc c 0 1
+Vd d 0 0
+.model SWM SW(Ron=1k Roff=200k Vt=0.5)
+.temp 75
+.noise V(a) V1 dec 1 1 1k
+.end

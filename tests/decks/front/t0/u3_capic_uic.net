@@ -1,0 +1,10 @@
+* q3 u3_capic_uic
+V1 a 0 SINE(0 1 1k)
+R1 a b 1k
+C1 b 0 100n
+V2 c 0 1
+R3 c d 1k
+C2 d 0 100n ic=0.3
+.tran 0 20u 0 0.1u uic
+.options plotwinsize=0 numdgt=15
+.end

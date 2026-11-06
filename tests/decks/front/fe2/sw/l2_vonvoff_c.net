@@ -1,0 +1,14 @@
+* level 2 with Von/Voff
+Vc c 0 0
+V1 a1 0 1
+S1 a1 0 c 0 M1
+.model M1 SW(level=2 Ron=10 Roff=1Meg Von=0.7 Voff=0.3)
+V2 a2 0 1
+S2 a2 0 c 0 M2
+.model M2 SW(level=2 Ron=10 Roff=1Meg Von=0.3 Voff=0.7)
+V3 a3 0 1
+S3 a3 0 c 0 M3
+.model M3 SW(level=2 Ron=10 Roff=1Meg Von=0.7 Voff=0.3 Vt=0.5 Vh=-0.2)
+.dc Vc -1 2 0.01
+.options numdgt=15 plotwinsize=0
+.end

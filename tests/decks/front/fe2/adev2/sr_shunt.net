@@ -1,0 +1,49 @@
+* adev2 probe sr_shunt: slewing stage with Rhigh/Rlow/Rout: shunt per target state (loads 1 kΩ to ground / to 5 V)
+Vi i 0 PULSE(0 1 1u 1n 1n 9u 20u)
+Vp p 0 5
+A1 i 0 0 0 0 0 q1 0 BUF Vhigh=5 Ref=0.5 Trise=1u Rhigh=100
+R1 q1 0 1k
+A2 i 0 0 0 0 0 q2 0 BUF Vhigh=5 Ref=0.5 Trise=1u Rhigh=100
+R2 q2 p 1k
+A3 i 0 0 0 0 0 q3 0 BUF Vhigh=5 Ref=0.5 Trise=1u Rlow=100
+R3 q3 0 1k
+A4 i 0 0 0 0 0 q4 0 BUF Vhigh=5 Ref=0.5 Trise=1u Rlow=100
+R4 q4 p 1k
+A5 i 0 0 0 0 0 q5 0 BUF Vhigh=5 Ref=0.5 Trise=1u Rhigh=100 Rlow=300
+R5 q5 0 1k
+A6 i 0 0 0 0 0 q6 0 BUF Vhigh=5 Ref=0.5 Trise=1u Rhigh=100 Rlow=300
+R6 q6 p 1k
+A7 i 0 0 0 0 0 q7 0 BUF Vhigh=5 Ref=0.5 Trise=1u Rout=100 Rhigh=50
+R7 q7 0 1k
+A8 i 0 0 0 0 0 q8 0 BUF Vhigh=5 Ref=0.5 Trise=1u Rout=100 Rhigh=50
+R8 q8 p 1k
+A9 i 0 0 0 0 0 q9 0 BUF Vhigh=5 Ref=0.5 Trise=1u Rout=100 Rlow=50
+R9 q9 0 1k
+A10 i 0 0 0 0 0 q10 0 BUF Vhigh=5 Ref=0.5 Trise=1u Rout=100 Rlow=50
+R10 q10 p 1k
+A11 i 0 0 0 0 0 q11 0 BUF Vhigh=5 Ref=0.5 Trise=20n Rhigh=10 Rlow=30
+R11 q11 0 1k
+A12 i 0 0 0 0 0 q12 0 BUF Vhigh=5 Ref=0.5 Trise=20n Rhigh=10 Rlow=30
+R12 q12 p 1k
+A13 i 0 0 0 0 0 q13 0 BUF Vhigh=5 Ref=0.5 Trise=20n Tfall=50n Rlow=20
+R13 q13 0 1k
+A14 i 0 0 0 0 0 q14 0 BUF Vhigh=5 Ref=0.5 Trise=20n Tfall=50n Rlow=20
+R14 q14 p 1k
+RL_q1 q1 0 1Meg
+RL_q2 q2 0 1Meg
+RL_q3 q3 0 1Meg
+RL_q4 q4 0 1Meg
+RL_q5 q5 0 1Meg
+RL_q6 q6 0 1Meg
+RL_q7 q7 0 1Meg
+RL_q8 q8 0 1Meg
+RL_q9 q9 0 1Meg
+RL_q10 q10 0 1Meg
+RL_q11 q11 0 1Meg
+RL_q12 q12 0 1Meg
+RL_q13 q13 0 1Meg
+RL_q14 q14 0 1Meg
+.tran 0 20u 0 10n
+.options plotwinsize=0
+.save V(q1) V(q2) V(q3) V(q4) V(q5) V(q6) V(q7) V(q8) V(q9) V(q10) V(q11) V(q12) V(q13) V(q14)
+.end

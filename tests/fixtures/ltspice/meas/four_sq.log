@@ -1,0 +1,41 @@
+LTspice 17.2.4 for MacOS
+Circuit: * four probe: square wave with fast edges on a voltage-source node (unsmoothed), 20 harmonics
+Start Time: Thu Oct  8 19:27:17 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+.OP point found by inspection.
+N-Period=1
+Fourier components of V(sq)
+DC component:0.300001
+
+Harmonic	Frequency	 Fourier 	Normalized	 Phase  	Normalized
+ Number 	  [Hz]   	Component	 Component	[degree]	Phase [deg]
+    1   	 1.000e+3	 5.150e-1	 1.000e+0	   98.42°	    0.00°
+    2   	 2.000e+3	 3.027e-1	 5.878e-1	 -163.15°	 -261.58°
+    3   	 3.000e+3	 6.557e-2	 1.273e-1	  -64.73°	 -163.15°
+    4   	 4.000e+3	 9.355e-2	 1.816e-1	 -146.30°	 -244.73°
+    5   	 5.000e+3	 1.273e-1	 2.472e-1	  -47.88°	 -146.30°
+    6   	 6.000e+3	 6.236e-2	 1.211e-1	   50.55°	  -47.88°
+    7   	 7.000e+3	 2.811e-2	 5.457e-2	  -31.03°	 -129.45°
+    8   	 8.000e+3	 7.568e-2	 1.469e-1	   67.39°	  -31.03°
+    9   	 9.000e+3	 5.723e-2	 1.111e-1	  165.82°	   67.39°
+   10   	 1.000e+4	 1.872e-6	 3.635e-6	   84.76°	  -13.67°
+   11   	 1.100e+4	 4.682e-2	 9.091e-2	 -177.33°	 -275.76°
+   12   	 1.200e+4	 5.046e-2	 9.797e-2	  -78.91°	 -177.33°
+   13   	 1.300e+4	 1.513e-2	 2.938e-2	   19.52°	  -78.91°
+   14   	 1.400e+4	 2.673e-2	 5.190e-2	  -62.06°	 -160.48°
+   15   	 1.500e+4	 4.244e-2	 8.241e-2	   36.36°	  -62.06°
+   16   	 1.600e+4	 2.339e-2	 4.541e-2	  134.79°	   36.36°
+   17   	 1.700e+4	 1.157e-2	 2.247e-2	   53.21°	  -45.21°
+   18   	 1.800e+4	 3.364e-2	 6.531e-2	  151.64°	   53.21°
+   19   	 1.900e+4	 2.711e-2	 5.263e-2	 -109.94°	 -208.36°
+   20   	 2.000e+4	 1.523e-6	 2.957e-6	  175.35°	   76.93°
+Partial Harmonic Distortion: 73.837665%
+Total Harmonic Distortion:   76.376109%
+
+
+Total elapsed time: 0.002 seconds.
+

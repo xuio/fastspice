@@ -1,0 +1,8 @@
+* B current source IC without Cpar, nonlinear, in .tran
+V1 in 0 SIN(0.5 0.5 10k)
+B1 0 o1 I=1m*V(in)*V(in) IC=3m
+R1 o1 0 1k
+B2 0 o2 I=1m*V(o2) Rpar=1k IC=-1m
+R2 o2 in 1k
+.tran 200u
+.end

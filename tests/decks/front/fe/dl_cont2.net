@@ -1,0 +1,7 @@
+* $ then a continuation
+V1 a 0 1
+R1 a 0 1k $ x
++ tc=0
+.op
+.meas op x FIND I(V1)
+.end

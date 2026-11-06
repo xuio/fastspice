@@ -1,0 +1,6 @@
+* reference: 1e9*time^3/3 directly
+B1 y 0 V=1e9*time*time*time/3
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

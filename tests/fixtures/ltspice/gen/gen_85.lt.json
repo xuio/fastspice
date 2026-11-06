@@ -1,0 +1,129 @@
+{
+  "deck": "gen/gen_85.net",
+  "deck_fnv64": "9c2dcee10062d376",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": 0.001,
+    "errors": [],
+    "meas": {
+      "m1": 0.640104,
+      "m2": 1.13853
+    },
+    "meas_errors": [],
+    "method": "Gear",
+    "op": [
+      "Direct Newton iteration for .op point succeeded."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "nocompression"
+    ],
+    "npoints": 1,
+    "nvars": 9,
+    "offset": 0.0,
+    "plotname": "Operating Point",
+    "vars": [
+      [
+        "V(n1)",
+        "voltage"
+      ],
+      [
+        "V(n2)",
+        "voltage"
+      ],
+      [
+        "V(n3)",
+        "voltage"
+      ],
+      [
+        "I(F1)",
+        "device_current"
+      ],
+      [
+        "I(D1)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(E1)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ],
+      [
+        "I(V2)",
+        "device_current"
+      ]
+    ]
+  },
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 135,
+    "nvars": 10,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(n1)",
+        "voltage"
+      ],
+      [
+        "V(n2)",
+        "voltage"
+      ],
+      [
+        "V(n3)",
+        "voltage"
+      ],
+      [
+        "I(F1)",
+        "device_current"
+      ],
+      [
+        "I(D1)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(E1)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ],
+      [
+        "I(V2)",
+        "device_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.033
+}

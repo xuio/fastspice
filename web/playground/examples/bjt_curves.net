@@ -1,0 +1,17 @@
+* Curve tracer: NPN output characteristics, .dc sweep with .step of the base current
+* What it is: an NPN transistor (generic card with Early voltage, high-injection knee and
+*   series resistances) whose collector voltage is swept 0 .. 10 V while the base current
+*   steps from 10 uA to 100 uA.
+* What to look at: Ic(Q1) against Vce, one curve per base current (saturation region
+*   below about 0.3 V, then the slope set by the Early voltage). The Meas tab lists Ic and the
+*   current gain at Vce = 5 V for each base current.
+.param Ib=10u
+.step param Ib 10u 100u 10u
+Ibase 0 b {Ib}
+Vce c 0 5
+Q1 c b 0 QN
+.model QN NPN(Is=2e-14 Bf=200 Vaf=60 Ikf=50m Rb=10 Rc=1 Re=0.2 Br=4)
+.dc Vce 0 10 0.02
+.meas DC ic5 FIND Ic(Q1) AT 5
+.meas DC beta5 PARAM ic5/Ib
+.end

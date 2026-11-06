@@ -1,0 +1,10 @@
+* element card starting with byte e9 in the deck
+V1 a 0 1
+R1 a 0 1k
+é1 a 0 chr
+.subckt chr p q
+R1 p q 2k
+.ends chr
+.op
+.meas op m0 FIND I(V1)
+.end

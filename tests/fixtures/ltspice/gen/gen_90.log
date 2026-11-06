@@ -1,0 +1,20 @@
+LTspice 17.2.4 for MacOS
+Circuit: * fs-testgen graph circuit
+Start Time: Thu Oct  8 16:28:35 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = Gear
+Direct Newton iteration for .op point succeeded.
+Changing Tseed to 4.88281e-09
+Changing Tseed to 4.88281e-11
+Changing Tseed to 4.88281e-08
+
+m1: MAX(v(n3))=1.25099 FROM 0 TO 0.05
+m2: AVG(v(n7))=1.32909 FROM 0.025 TO 0.05
+m3: AVG(v(n4))=1.33921 FROM 0.025 TO 0.05
+m4: MAX(v(n9))=1.32973 FROM 0 TO 0.05
+
+Total elapsed time: 0.006 seconds.
+

@@ -1,0 +1,7 @@
+* R= zero at the first iterate only, 1k at the OP
+V1 a 0 1
+R2 a x 1k
+R18 x 0 R=V(a)*1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

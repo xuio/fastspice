@@ -1,0 +1,8 @@
+* noise: PSpice VSWITCH in mid transition
+V1 in 0 AC 1
+R1 in a 10k
+S1 a 0 c 0 SWM
+Vc c 0 0.5
+.model SWM VSWITCH(RON=1k ROFF=100k VON=1 VOFF=0)
+.noise V(a) V1 dec 1 1 1k
+.end

@@ -1,0 +1,28 @@
+* capacitor with a bare multiplier token xN (schematic "parallel capacitors"): RC charging,
+* compared with 1u, 2u, m=2 and the parasitic forms
+VP p 0 PULSE(0 1 10u 1u 1u 1m 2m 1)
+R1 p a1 1k
+C1 a1 0 1u
+R2 p a2 1k
+C2 a2 0 1u x2
+R3 p a3 1k
+C3 a3 0 2u
+R4 p a4 1k
+C4 a4 0 1u x2 Rser=100
+R5 p a5 1k
+C5 a5 0 1u m=2 Rser=100
+R6 p a6 1k
+C6 a6 0 1u X3 Rser=100 Lser=10u
+R7 p a7 1k
+C7 a7 0 1u Rser=100 x4
+R8 p a8 1k
+C8 a8 0 1u x1
+R9 p a9 1k
+C9 a9 0 1u x2 Rpar=1k
+R10 p a10 1k
+C10 a10 0 1u x2 Cpar=100n Rser=100
+R11 p a11 1k
+C11 a11 0 1u x2 m=3
+.tran 0 3m 0 1u
+.options plotwinsize=0 numdgt=15
+.end

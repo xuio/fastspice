@@ -1,0 +1,7 @@
+* deck with .ac first and .op after
+V1 a 0 1 AC 1
+R1 a b 1k
+C1 b 0 1u
+.ac list 1 100
+.op
+.end

@@ -1,0 +1,8 @@
+* numdgt=none: double raw and .meas?
+V1 x 0 SINE(1000 1u 1k)
+R1 x 0 1k
+.tran 0 1m 0 1u
+.meas tran f1 find V(x)-1000 at 0.25m
+.meas tran f2 find V(x) at 0.25m
+.options plotwinsize=0
+.end

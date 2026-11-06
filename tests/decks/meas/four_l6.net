@@ -1,0 +1,7 @@
+* four layout probe: .op only deck with .four
+V1 s 0 1
+R1 s b 1k
+R2 b 0 1k
+.op
+.four 1k V(b)
+.end

@@ -1,0 +1,52 @@
+[package]
+name = "fs-cli"
+description = "fastspice command-line binary"
+version = "1.0.3"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs-ir.workspace = true
+fs-front.workspace = true
+fs-core.workspace = true
+fs-out.workspace = true
+fs-spec.workspace = true
+fs-libm.workspace = true
+fs-dsp.workspace = true
+fs-emi.workspace = true
+fs-analysis.workspace = true
+# only to enable T2 for behavioral expressions in the binary (feature `jit`)
+fs-dev = { workspace = true, features = ["jit"] }
+
+# TLS of the tcp transport: TLS 1.3 with the ring
+# provider (no aws-lc: it needs CMake/NASM), rcgen for the self-signed certificate.
+# Not on wasm32: no sockets there (src/tls_wasm.rs stands in), and ring's C parts
+# would need a clang with the WebAssembly backend.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["alloc"] }
+ring = { version = "0.17", default-features = false }
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring", "pem"] }
+
+[dev-dependencies]
+fs-testkit.workspace = true
+fs-wavecmp.workspace = true
+serde_json.workspace = true
+
+[features]
+# Wire the CLI to fs-core's engine API. Enable by default once fs-core lands on main.
+default = ["fs-core-api"]
+fs-core-api = []
+
+[lints]
+workspace = true
+
+# The job logic is a library (`fs_cli`) shared with the Python binding (crates/fs-py).
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "fastspice"
+path = "src/main.rs"

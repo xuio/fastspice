@@ -1,0 +1,7 @@
+* control: a linear .dc sweep continues every point, no .op fallback
+V1 in 0 0
+R1 in x 1k
+R2 x 0 1k
+.dc V1 0 0.3 0.1
+.meas dc a find V(x) at=0.3
+.end

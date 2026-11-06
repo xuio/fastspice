@@ -1,0 +1,13 @@
+* probe .dc temp list 0 27 50 100
+V1 a 0 1
+V2 c 0 0
+R1 a b 1k tc=0.01
+D1 b 0 DX
+R2 c 0 1k
+.model DX D(Is=1e-14)
+.param RX=1k
+R3 a d {RX}
+R4 d 0 1k
+.dc temp list 0 27 50 100
+.options plotwinsize=0 numdgt=15
+.end

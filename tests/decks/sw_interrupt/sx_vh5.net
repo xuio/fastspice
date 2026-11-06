@@ -1,0 +1,13 @@
+* sx_vh5: switch interrupts a load current (LTspice fixture tests/fixtures/ltspice/sw_interrupt)
+C1 q 0 150p IC=15000
+VM1 q qa 0
+S1 qa sb c 0 SWM
+VM2 sb s 0
+R1 s chm 330
+VM3 chm ch 0
+L1 ch 0 5n
+VC c 0 PULSE(0 5 1u 0.5n 0.5n 200n 20u)
+.model SWM SW(Ron=0.5 Roff=1Gig Vt=2 Vh=0.5)
+.tran 0.5n 1.5u 0 0.5n uic
+.options plotwinsize=0 numdgt=15
+.end

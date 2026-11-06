@@ -1,0 +1,121 @@
+LTspice 17.2.4 for MacOS
+Circuit: * canary dc-threshold-pseudo-root: .dc continuation through a VDMOS held at its threshold by a
+Start Time: Sat Oct 10 03:16:18 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Direct Newton iteration failed to find .op point.  (Use ".option noopiter" to skip.)
+Starting Gmin stepping
+Gmin = 10
+Gmin = 1.07374
+Gmin = 0.115292
+Gmin = 0.0123794
+Gmin = 0.00132923
+Gmin = 0.000142725
+Gmin = 1.5325e-05
+Gmin = 1.6455e-06
+Gmin = 1.76685e-07
+Gmin = 1.89714e-08
+Gmin = 2.03704e-09
+Gmin = 2.18725e-10
+Gmin = 2.34854e-11
+vernier = 0.5
+vernier = 0.25
+vernier = 0.125
+vernier = 0.0625
+vernier = 0.03125
+vernier = 0.015625
+vernier = 0.0078125
+vernier = 0.00390625
+vernier = 0.00195312
+vernier = 0.000976562
+Gmin = 2.93568e-11
+vernier = 0.000488281
+Gmin = 0
+Gmin stepping failed
+
+Starting source stepping with srcstepmethod=0
+Source Step = 3.0303%
+Source Step = 33.3333%
+Source Step = 58.3333%
+Source Step = 62.1242%
+Source Step = 62.1538%
+Source Step = 62.1834%
+Source Step = 62.2129%
+Source Step = 62.2425%
+Source Step = 62.2721%
+vernier = 0.00146484
+Source Step = 62.315%
+Source Step = 62.3594%
+Source Step = 62.4038%
+Source Step = 62.4482%
+Source Step = 62.4926%
+vernier = 0.00219727
+Source Step = 62.5547%
+Source Step = 62.6213%
+Source Step = 62.6879%
+Source Step = 62.7545%
+Source Step = 62.8211%
+vernier = 0.0032959
+Source Step = 62.911%
+Source Step = 63.0108%
+Source Step = 63.1107%
+Source Step = 63.2106%
+Source Step = 63.3105%
+vernier = 0.00494385
+Source Step = 63.4403%
+Source Step = 63.5901%
+Source Step = 63.7399%
+Source Step = 63.8898%
+Source Step = 64.0396%
+vernier = 0.00741577
+Source Step = 64.2268%
+Source Step = 64.4516%
+Source Step = 64.6763%
+Source Step = 64.901%
+Source Step = 65.1257%
+vernier = 0.0111237
+Source Step = 65.3954%
+Source Step = 65.7325%
+Source Step = 66.0695%
+Source Step = 66.4066%
+Source Step = 66.7437%
+vernier = 0.0166855
+Source Step = 67.1313%
+Source Step = 67.637%
+Source Step = 68.1426%
+Source Step = 68.6482%
+Source Step = 69.1538%
+vernier = 0.0250282
+Source Step = 69.71%
+Source Step = 70.4684%
+Source Step = 71.2269%
+Source Step = 71.9853%
+Source Step = 72.7437%
+vernier = 0.0375423
+Source Step = 73.5401%
+Source Step = 74.6777%
+Source Step = 75.8154%
+Source Step = 76.953%
+Source Step = 78.0907%
+Source Step = 79.2283%
+vernier = 0.0563135
+Source Step = 80.9348%
+Source Step = 82.6413%
+Source Step = 84.3477%
+Source Step = 86.0542%
+Source Step = 87.7607%
+vernier = 0.0844703
+Source Step = 90.2351%
+Source Step = 92.7948%
+Source Step = 95.3545%
+Source Step = 97.9142%
+Source stepping succeeded in finding the operating point.
+
+
+kg_end: v(kg)=2.34848 at -0.00234848
+
+Total elapsed time: 0.011 seconds.
+

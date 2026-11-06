@@ -1,0 +1,5 @@
+* tiny pivot: 1e-16 S to ground, current-driven (no absolute pivot floor)
+I1 0 a 1e-16
+R1 a 0 1e16
+.op
+.end

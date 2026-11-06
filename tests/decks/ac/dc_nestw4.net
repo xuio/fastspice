@@ -1,0 +1,9 @@
+* dc_nestw4: nested .dc plotwinsize rule (LTspice 17.2.4): inner 101 points, plotwinsize=1000: no drop
+.options plotwinsize=1000
+Vdd vdd 0 1.8
+Vin in 0 0
+R1 in a 1k
+R2 a vdd 1k
+R3 a 0 2k
+.dc Vin 0 0.1 0.001 Vdd 0 2 1
+.end

@@ -1,0 +1,117 @@
+* vd_initjct: VDMOS INITJCT linearization per channel type, read by latch detectors.
+* Block k: latch lk (gain gk on V(qk), clamp D1k) clamps (|V(lk)| ~ 1.01) iff gk*V(qk) at the
+* first Newton iterate exceeds ~1, else ends in the middle; Mk on qk is OFF at the solution (vgs
+* and vgd past cutoff), so only its INITJCT point moves qk. LTspice 17.2.4: channel at vgs = Vto,
+* vds = 0 for both types (off; with ksubthres k: vgst = k*ln2, blocks 9-12 bracket it); body
+* diode at vcrit for nchan (conducts), not for pchan.
+G11 0 l1 l1 0 1
+R11 l1 0 1k
+G12 0 l1 q1 0 1e6
+D11 l1 0 DCL
+Rq1 q1 0 1k
+Vs1 s1 0 -0.1
+Vg1 g1 0 0
+M1 q1 g1 s1 s1 MD1
+.model MD1 VDMOS(Vto=-80m Kp=160m pchan)
+G21 0 l2 l2 0 1
+R21 l2 0 1k
+G22 0 l2 q2 0 1e6
+D21 l2 0 DCL
+Rq2 q2 0 1k
+Vs2 s2 0 -0.1
+Vg2 g2 0 0.4
+M2 q2 g2 s2 s2 MD2
+.model MD2 VDMOS(Vto=0.3 Kp=160m pchan)
+G31 0 l3 l3 0 1
+R31 l3 0 1k
+G32 0 l3 q3 0 1e6
+D31 l3 0 DCL
+Rq3 q3 0 1k
+Vs3 s3 0 0.1
+Vg3 g3 0 0
+M3 q3 g3 s3 s3 MD3
+.model MD3 VDMOS(Vto=100m Kp=160m)
+G41 0 l4 l4 0 1
+R41 l4 0 1k
+G42 0 l4 q4 0 1e6
+D41 l4 0 DCL
+Rq4 q4 0 1k
+Vs4 s4 0 0.1
+Vg4 g4 0 -0.4
+M4 q4 g4 s4 s4 MD4
+.model MD4 VDMOS(Vto=-0.3 Kp=160m)
+G51 0 l5 l5 0 1
+R51 l5 0 1k
+G52 0 l5 q5 0 1e6
+D51 l5 0 DCL
+Rq5 q5 0 1k
+Vs5 s5 0 -0.1
+Vg5 g5 0 0
+M5 q5 g5 s5 s5 MD5
+.model MD5 VDMOS(Vto=-20m Kp=160m pchan)
+G61 0 l6 l6 0 1
+R61 l6 0 1k
+G62 0 l6 q6 0 1e6
+D61 l6 0 DCL
+Rq6 q6 0 1k
+Vs6 s6 0 0.1
+Vg6 g6 0 0
+M6 q6 g6 s6 s6 MD6
+.model MD6 VDMOS(Vto=100m Kp=160m Is=0)
+G71 0 l7 l7 0 1
+R71 l7 0 1k
+G72 0 l7 q7 0 1e6
+D71 l7 0 DCL
+Rq7 q7 0 1k
+Vs7 s7 0 0.1
+Vg7 g7 0 0
+M7 q7 g7 s7 s7 MD7
+.model MD7 VDMOS(Vto=100m Kp=1e-15)
+G81 0 l8 l8 0 1
+R81 l8 0 1k
+G82 0 l8 q8 0 1e6
+D81 l8 0 DCL
+Rq8 q8 0 1k
+Vs8 s8 0 -0.1
+Vg8 g8 0 0
+M8 q8 g8 s8 s8 MD8
+.model MD8 VDMOS(Vto=-80m Kp=1e-15 pchan)
+G91 0 l9 l9 0 1
+R91 l9 0 1k
+G92 0 l9 q9 0 120
+D91 l9 0 DCL
+Rq9 q9 0 1k
+Vs9 s9 0 0.1
+Vg9 g9 0 -0.3
+M9 q9 g9 s9 s9 MD9
+.model MD9 VDMOS(Vto=0.1 Kp=1m ksubthres=0.1 Is=0)
+G101 0 l10 l10 0 1
+R101 l10 0 1k
+G102 0 l10 q10 0 180
+D101 l10 0 DCL
+Rq10 q10 0 1k
+Vs10 s10 0 0.1
+Vg10 g10 0 -0.3
+M10 q10 g10 s10 s10 MD10
+.model MD10 VDMOS(Vto=0.1 Kp=1m ksubthres=0.1 Is=0)
+G111 0 l11 l11 0 1
+R111 l11 0 1k
+G112 0 l11 q11 0 120
+D111 l11 0 DCL
+Rq11 q11 0 1k
+Vs11 s11 0 -0.1
+Vg11 g11 0 0.3
+M11 q11 g11 s11 s11 MD11
+.model MD11 VDMOS(Vto=-0.1 Kp=1m ksubthres=0.1 Is=0 pchan)
+G121 0 l12 l12 0 1
+R121 l12 0 1k
+G122 0 l12 q12 0 180
+D121 l12 0 DCL
+Rq12 q12 0 1k
+Vs12 s12 0 -0.1
+Vg12 g12 0 0.3
+M12 q12 g12 s12 s12 MD12
+.model MD12 VDMOS(Vto=-0.1 Kp=1m ksubthres=0.1 Is=0 pchan)
+.model DCL D(Ron=0.01 Roff=1G Vfwd=1 Vrev=1)
+.op
+.end

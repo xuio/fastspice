@@ -1,0 +1,10 @@
+* OTA probe s_outcom: an output tied to com drives nothing; only I8 is saved
+VA a 0 0.3
+VC c 0 1
+Rc c 0 1k
+A1 a 0 0 0 0 0 0 0 OTA g=1m linear
+A2 a 0 c c c c c c OTA g=1m iout=1m
+A3 a 0 0 0 0 0 c 0 OTA g=1m linear
+.op
+.options numdgt=15
+.end

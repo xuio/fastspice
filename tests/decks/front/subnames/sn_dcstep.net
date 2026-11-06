@@ -1,0 +1,23 @@
+* dc with .step and .save of subcircuit-internal nodes, device currents and subcircuit pin currents
+V1 in 0 1
+Xdrv in out drv
+R9 out 0 {rl}
+.param rl=1k
+.subckt drv a y
+R1 a n1 1k
+X1 n1 y buf
+.ends
+.subckt buf p q
+G1 0 q p 0 1m
+R2 q 0 2k
+D1 p n2 dm
+R3 n2 0 3k
+.model dm D(Is=1e-14)
+.ends
+.step param rl list 1k 4k
+.dc V1 0 2 0.5
+.save V(out) V(drv:n1) V(drv:1:n2) I(drv:R1) I(drv:1:D1) I(drv:1:G1) Ix(drv:a) Ix(drv:y) Ix(drv:1:p)
+.meas dc d1 FIND V(drv:n1) AT 2
+.meas dc d2 FIND I(drv:1:D1) AT 2
+.meas dc d3 FIND I(drv:1:G1) AT 2
+.end

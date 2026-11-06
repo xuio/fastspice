@@ -1,0 +1,61 @@
+* VDMOS subthres alone at 85 C, tnom 27
+VG g 0 0
+VD d 0 5
+VDN dn 0 -5
+EGN gn 0 g 0 -1
+* M1 tc_2.80e-6
+M1 d g 0 M1m
+.model M1m VDMOS(Vto=1 Kp=1 subthres=2.8e-06)
+* M2 tc_2.85e-6
+M2 d g 0 M2m
+.model M2m VDMOS(Vto=1 Kp=1 subthres=2.85e-06)
+* M3 tc_2.90e-6
+M3 d g 0 M3m
+.model M3m VDMOS(Vto=1 Kp=1 subthres=2.9e-06)
+* M4 tc_2.95e-6
+M4 d g 0 M4m
+.model M4m VDMOS(Vto=1 Kp=1 subthres=2.95e-06)
+* M5 tc_3.00e-6
+M5 d g 0 M5m
+.model M5m VDMOS(Vto=1 Kp=1 subthres=3e-06)
+* M6 tc_3.70e-6
+M6 d g 0 M6m
+.model M6m VDMOS(Vto=1 Kp=1 subthres=3.7e-06)
+* M7 tc_3.75e-6
+M7 d g 0 M7m
+.model M7m VDMOS(Vto=1 Kp=1 subthres=3.75e-06)
+* M8 tc_3.80e-6
+M8 d g 0 M8m
+.model M8m VDMOS(Vto=1 Kp=1 subthres=3.8e-06)
+* M9 tv0.028
+M9 d g 0 M9m
+.model M9m VDMOS(Vto=1 Kp=1 subthres=0.000392 lambda=0.1)
+* M10 tv0.03
+M10 d g 0 M10m
+.model M10m VDMOS(Vto=1 Kp=1 subthres=0.00045 lambda=0.1)
+* M11 tv0.032
+M11 d g 0 M11m
+.model M11m VDMOS(Vto=1 Kp=1 subthres=0.000512 lambda=0.1)
+* M12 tv0.05
+M12 d g 0 M12m
+.model M12m VDMOS(Vto=1 Kp=1 subthres=0.00125 lambda=0.1)
+* M13 tv0.1
+M13 d g 0 M13m
+.model M13m VDMOS(Vto=1 Kp=1 subthres=0.005 lambda=0.1)
+* M14 tv0.2
+M14 d g 0 M14m
+.model M14m VDMOS(Vto=1 Kp=1 subthres=0.02 lambda=0.1)
+* M15 tr40_2
+M15 d g 0 M15m
+.model M15m VDMOS(Vto=2 Kp=2 subthres=40u lambda=.002)
+* M16 tr40_0.09
+M16 d g 0 M16m
+.model M16m VDMOS(Vto=2 Kp=0.09 subthres=40u lambda=.002)
+* M17 tr40_0.019
+M17 d g 0 M17m
+.model M17m VDMOS(Vto=2 Kp=0.019 subthres=40u lambda=.002)
+.temp 85
+.dc VG 0 3 0.01
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

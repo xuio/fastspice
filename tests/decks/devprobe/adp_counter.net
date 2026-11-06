@@ -1,0 +1,7 @@
+* adp_counter: COUNTER Phi1 and Phi2 loaded
+Vk k 0 PULSE(0 1 50n 5n 5n 50n 100n)
+A1 k 0 0 0 0 p2 p1 0 COUNTER cycles=3 Rout=100
+R1 p2 0 1k
+R2 p1 0 2k
+.tran 1u
+.end

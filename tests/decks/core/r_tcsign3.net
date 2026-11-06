@@ -1,0 +1,17 @@
+* tempco sign-change warning: subcircuit-local models (one level and nested)
+V1 a 0 1
+XU1 a b sub1
+XOuter a c sub2
+R2 b 0 1k
+R3 c 0 1k
+.subckt sub1 p n
+Rv1 p n Res1 1
+.model Res1 r(TC1=-0.4, TC2=0.002, TNOM=9)
+.ends
+.subckt sub2 p n
+XInner p n sub1
+Rw p n Res2 1
+.model Res2 r(TC1=-0.1)
+.ends
+.op
+.end

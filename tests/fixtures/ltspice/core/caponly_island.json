@@ -1,0 +1,37 @@
+{
+"deck": "caponly_island.net",
+"returncode": 255,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"WARNING: Node C is floating.",
+"WARNING: Node D is floating.",
+"WARNING: Node E is floating.",
+"WARNING: Less than two connections to node c.  This node is used by c1.",
+"WARNING: Less than two connections to node d.  This node is used by c1.",
+"Direct Newton iteration for .op point succeeded.",
+"Singular matrix:  Check node c",
+"Iteration No. 1",
+"Fatal Error: Singular matrix:  check node c",
+"Iteration No. 1",
+"This circuit has floating nodes."
+],
+"plot": "Transient Analysis",
+"flags": "real double forward nocompression",
+"names": [
+"time",
+"v(a)",
+"v(c)",
+"v(d)",
+"v(e)",
+"i(c1)",
+"i(c2)",
+"i(c3)",
+"i(r1)",
+"i(v1)"
+],
+"rows": []
+}

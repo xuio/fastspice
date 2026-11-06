@@ -1,0 +1,5 @@
+* frequency axis: list (unsorted, duplicate)
+V1 a 0 AC 1
+R1 a 0 1k
+.ac list 1k 10 33 1k 0.3
+.end

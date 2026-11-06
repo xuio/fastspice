@@ -1,0 +1,4 @@
+* adevprobe e3 vendor-named file (synthetic content)
+.subckt LT1026 in q
+A1 in 0 0 0 0 0 q 0 TIMER maxon=1u minoff=100n vtgo=.5
+.ends LT1026

@@ -1,0 +1,12 @@
+* probe p1: linear two-pole loop, FRA between A (driver) and B (amp input)
+E1 n1 0 0 B 100
+R1 n1 n2 1k
+C1 n2 0 159.155n
+E2 n3 0 n2 0 1
+R2 n3 n4 1k
+C2 n4 0 795.775p
+E3 A 0 n4 0 1
+@1 A B fstart=1k fend=1Meg oct=2 pp0=10m tavgmin=0 tsettle=2m
+.fra
+.save V(A) V(B)
+.end

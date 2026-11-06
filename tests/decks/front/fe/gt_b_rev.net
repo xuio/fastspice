@@ -1,0 +1,7 @@
+* B table() descending
+V1 a 0 1.5
+B1 0 o I=table(V(a),2,1.5m,1,1m,0,0)
+R1 o 0 1k
+.op
+.meas op x FIND V(o)
+.end

@@ -1,0 +1,6 @@
+* R= expression then a parameter
+V1 a 0 2
+R1 a 0 R=V(a)*1k+ 1k tc=0.01
+.op
+.options plotwinsize=0 numdgt=15
+.end

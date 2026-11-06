@@ -1,0 +1,18 @@
+LTspice 17.2.4 for MacOS
+Circuit: * fs-testgen converter circuit
+Start Time: Thu Oct  8 16:28:33 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = Gear
+.OP point found by inspection.
+
+m1: MIN(v(m))=-46.0616 FROM 0 TO 0.00082
+m2: AVG(v(src))=10.019 FROM 0.00041 TO 0.00082
+m3: RMS(i(v1))=4.59585 FROM 0.00041 TO 0.00082
+m4: i(v1)=0.00293563 at 0.0008036
+m5: v(m)=36.5102 at 0.0006232
+
+Total elapsed time: 0.347 seconds.
+

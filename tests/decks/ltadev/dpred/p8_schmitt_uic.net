@@ -1,0 +1,9 @@
+* p8: deck b2 with uic (both simulators start from 0 V: coincident CLK and D ramps at 2.5 ns)
+V1 z 0 0
+C1 3 0 1n
+R3 3 0 1G
+B2 3 0 I=4.2u*(.5-(V(z)|V(clk)))
+A21 3 0 0 0 0 clk 0 0 SCHMITT vt=1.047 vh=0.306 trise=5n tfall=5n tripdt=1u
+A1 q0b 0 clk 0 0 q0b q0 0 DFLOP trise=5n tfall=5n
+.tran 2m uic
+.end

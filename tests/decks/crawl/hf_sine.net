@@ -1,0 +1,7 @@
+* G6 noise crawl, negative case: smooth LTE-limited fine stepping (5 GHz sine into RC) with a
+* mean step far below 1e-4 maxstep and no LTE rejections must not trip the bound
+V1 a 0 SIN(0 1 5G)
+R1 a b 1k
+C1 b 0 1p
+.tran 0 4u 0 100n
+.end

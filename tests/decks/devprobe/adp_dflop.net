@@ -1,0 +1,8 @@
+* adp_dflop: DFLOP Q and not-Q both loaded
+Vd d 0 PULSE(0 1 100n 5n 5n 300n 600n)
+Vk k 0 PULSE(0 1 50n 5n 5n 100n 200n)
+A1 d 0 k 0 0 qb q 0 DFLOP Rout=100
+R1 qb 0 1k
+R2 q 0 2k
+.tran 1u
+.end

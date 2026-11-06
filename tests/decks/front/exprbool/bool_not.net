@@ -1,0 +1,44 @@
+* B-source boolean probes: not (make_exprbool.py)
+Vc0 c0 0 0
+Vc1 c1 0 1
+Vc2 c2 0 2
+Vc3 c3 0 3
+Vch ch 0 0.5
+Vc03 c03 0 0.3
+Vc07 c07 0 0.7
+Vcm1 cm1 0 -1
+Bn0 pn0 0 V=!V(c0)
+Rn0 pn0 0 1k
+Bn1 pn1 0 V=!V(c1)
+Rn1 pn1 0 1k
+Bn03 pn03 0 V=!V(c03)
+Rn03 pn03 0 1k
+Bn07 pn07 0 V=!V(c07)
+Rn07 pn07 0 1k
+Bnh pnh 0 V=!V(ch)
+Rnh pnh 0 1k
+Bnm1 pnm1 0 V=!V(cm1)
+Rnm1 pnm1 0 1k
+Bn3 pn3 0 V=!V(c3)
+Rn3 pn3 0 1k
+Bnmul pnmul 0 V=!V(c0)*V(c3)
+Rnmul pnmul 0 1k
+Bnadd pnadd 0 V=!V(c0)+V(c1)
+Rnadd pnadd 0 1k
+Bnlt pnlt 0 V=!V(c0)<V(c2)
+Rnlt pnlt 0 1k
+Bnneg pnneg 0 V=!-V(c1)
+Rnneg pnneg 0 1k
+Bnand pnand 0 V=!V(c1)&V(c0)
+Rnand pnand 0 1k
+Bne10 pne10 0 V=V(c1)!=V(c0)
+Rne10 pne10 0 1k
+Bne11 pne11 0 V=V(c1)!=V(c1)
+Rne11 pne11 0 1k
+Bnpow pnpow 0 V=!V(c0)**V(c2)
+Rnpow pnpow 0 1k
+Bkn pkn 0 V=!0*3
+Rkn pkn 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

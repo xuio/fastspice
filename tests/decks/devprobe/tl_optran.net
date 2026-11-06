@@ -1,0 +1,8 @@
+* T line: transient from a DC operating point, then a step
+V1 src 0 PULSE(1 2 5n 1n 1n 20n 100n)
+Rs src a 10
+T1 a 0 b 0 Z0=50 Td=2n
+RL b 0 100
+.tran 0.1n 30n
+.options plotwinsize=0 numdgt=15
+.end

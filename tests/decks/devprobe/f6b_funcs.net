@@ -1,0 +1,45 @@
+* F6b: run-time domain rules of B-source functions over x in {-2 -1 -1e-10 -1e-24 0 1e-30 1e-24 1.6e-24 1.7e-24 1e-20 0.5 0.999999 1 1.000001 2 400 460 470 500 700 1000}
+Vx x 0 {p}
+Vy y 0 {p}
+Vc2 c2 0 2
+Vm3 m3 0 -3
+B1 b1 0 V=1/V(x)
+B2 b2 0 V=V(c2)/V(x)
+B3 b3 0 V=V(x)/V(x)
+B4 b4 0 V=V(x)/V(y)
+B5 b5 0 V=V(m3)/V(x)
+B6 b6 0 V=1e-300/V(x)
+B7 b7 0 V=log(V(x))
+B8 b8 0 V=log10(V(x))
+B9 b9 0 V=ln(V(x))
+B10 b10 0 V=exp(V(x))
+B11 b11 0 V=exp(-V(x))
+B12 b12 0 V=sqrt(V(x))
+B13 b13 0 V=V(x)**0.5
+B14 b14 0 V=(-V(x))**1.5
+B15 b15 0 V=pow(V(x),0.5)
+B16 b16 0 V=V(x)**-1
+B17 b17 0 V=10**V(x)
+B18 b18 0 V=V(x)**V(x)
+B19 b19 0 V=asin(V(x))
+B20 b20 0 V=acos(V(x))
+B21 b21 0 V=acosh(V(x))
+B22 b22 0 V=atanh(V(x))
+B23 b23 0 V=sinh(V(x))
+B24 b24 0 V=cosh(V(x))
+B25 b25 0 V=V(x)*1e200
+B26 b26 0 V=V(x)*V(x)*1e300
+B27 b27 0 V=atan2(V(x),0)
+B28 b28 0 V=1/(V(x)-1)
+B29 b29 0 V=tan(V(x))
+B30 b30 0 V=tanh(V(x))
+B31 b31 0 V=pwr(V(x),-1)
+B32 b32 0 V=pwrs(V(x),-0.5)
+B33 b33 0 V=V(x)**2
+B34 b34 0 V=(-V(x))**2
+B35 b35 0 V=(-V(x))**3
+B36 b36 0 V=log(V(x)+1e-300)
+.step param p list -2 -1 -1e-10 -1e-24 0 1e-30 1e-24 1.6e-24 1.7e-24 1e-20 0.5 0.999999 1 1.000001 2 400 460 470 500 700 1000
+.op
+.options plotwinsize=0 numdgt=15
+.end

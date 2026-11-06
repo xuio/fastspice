@@ -1,0 +1,14 @@
+* m15 transitions between states of equal value
+V1 in 0 PWL(0 0 1m 1 2m 0)
+R1 o1 0 1k
+.machine
+.state a 0
+.state b 0
+.state c 1
+.rule a b V(in) > .5
+.rule b c V(in) > .8
+.output (o1) state
+.endmachine
+.tran 2m
+.options plotwinsize=0
+.end

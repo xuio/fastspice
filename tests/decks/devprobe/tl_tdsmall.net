@@ -1,0 +1,8 @@
+* T line: Td much smaller than maxstep (tstop/1024 ~ 9.8n), slow sine: does Td cap the step?
+V1 src 0 SIN(0 1 1Meg)
+Rs src a 30
+T1 a 0 b 0 Z0=50 Td=1n
+RL b 0 200
+.tran 10n 10u
+.options plotwinsize=0 numdgt=15
+.end

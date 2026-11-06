@@ -1,0 +1,12 @@
+* Q= capacitors with smooth charge curves, voltage driven through a resistor (k2c)
+V1 in 0 SIN(0.5 2 1Meg)
+R1 in a 100
+V2 a a1 0
+C1 a1 0 Q=1n*x+0.2n*x**2
+V3 in2 0 SIN(0 3 1Meg)
+R3 in2 b 100
+V4 b b1 0
+C3 b1 0 Q=1n*tanh(x)
+.tran 0 3u 0 2n
+.options plotwinsize=0 numdgt=15
+.end

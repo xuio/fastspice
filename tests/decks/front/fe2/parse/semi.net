@@ -1,0 +1,25 @@
+* ';' starts a comment at any bracket depth (model line form)
+V1 a 0 0.3
+D1 a 0 DX
+.model DX D(Ron=1 Roff=1G; Vfwd=5m)
+V2 b 0 0.3
+D2 b 0 DY
+.model DY D(Ron=1 Roff=1G Vfwd=0.1;)
+V3 c 0 1
+R1 c 0 2k;3
+.param q=2k;3
+R2 c 0 {q}
+B1 e 0 V=1;+5
+RB e 0 1k
+V4 g 0 0.3
+D3 g 0 DZ
+.model DZ D(Ron=2 ; on resistance
++ Roff=1G Vfwd=0.1)
+.tran 0 1u 0 10n
+.meas tran d1 FIND I(D1) AT=0.5u
+.meas tran d2 FIND I(D2) AT=0.5u
+.meas tran r1 FIND 1/I(R1) AT=0.5u
+.meas tran r2 FIND 1/I(R2) AT=0.5u
+.meas tran b1 FIND V(e) AT=0.5u
+.meas tran d3 FIND I(D3) AT=0.5u
+.end

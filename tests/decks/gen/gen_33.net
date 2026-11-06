@@ -1,0 +1,20 @@
+* fs-testgen ladder circuit
+* fs-testgen v1 seed=33 cfg=b57474c0f62c6287 topology=ladder attempt=0
+V1 n1 0 SIN(4.264e0 8.2e0 1.5e3 1.456e-3 0 0)
+R1 n1 n2 2.7e4
+C1 n2 0 2.7e-8
+R2 n2 n3 1.2e4
+L1 n3 n4 3.9e0
+C2 n4 0 1e-7
+R3 n3 n5 3.9e4
+C3 n5 0 1.5e-8
+R4 n5 0 6.8e4
+.options method=trap
+.options plotwinsize=0
+.tran 0 1e-2 1.6e-3 5e-5
+.meas tran m1 AVG V(n2) FROM=1.6e-3
+.meas tran m2 PP V(n3) FROM=1.6e-3
+.meas tran m3 AVG I(V1) FROM=1.6e-3
+.meas tran m4 AVG V(n1) FROM=1.6e-3
+.meas tran m5 RMS V(n1) FROM=1.6e-3
+.end

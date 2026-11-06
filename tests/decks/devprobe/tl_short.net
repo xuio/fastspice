@@ -1,0 +1,9 @@
+* T line: shorted far end (1 mOhm), mismatched source, ringing; port 2 minus side off ground
+V1 src 0 PULSE(0 1 1n 0.3n 0.3n 30n 100n)
+Rs src a 100
+T1 a 0 b c Z0=75 Td=1.5n
+Rsh b c 1m
+Rg c 0 10
+.tran 0.1n 40n
+.options plotwinsize=0 numdgt=15
+.end

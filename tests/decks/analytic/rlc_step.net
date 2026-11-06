@@ -1,0 +1,12 @@
+* rlc_step: series RLC step, zeta = 0.3162, f0 = 5032.9 Hz
+V1 in 0 PULSE(0 1 1e-06 1p 1p 1 2)
+R1 in a 20
+L1 a b 1m
+C1 b 0 1u
+.tran 0 2m
+.meas tran vpk FIND V(b) AT=0.000105720337
+.meas tran vmax MAX V(b)
+.meas tran t1 WHEN V(b)=1 RISE=1
+.meas tran vend FIND V(b) AT=2m
+.options plotwinsize=0
+.end

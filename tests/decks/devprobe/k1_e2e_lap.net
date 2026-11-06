@@ -1,0 +1,31 @@
+* e2e: Laplace step responses (1st, 2nd order, lead-lag, G output, expression input, subcircuit)
+V1 in 0 PULSE(0 1 10u 1n 1n 1 2)
+V2 in2 0 0.5
+E1 o1 0 in 0 Laplace=1/(1+1e-4*s)
+R1 o1 0 1k
+E2 o2 0 in 0 Laplace=3.94784176e+09/(s*s+37699.1118*s+3.94784176e+09)
+R2 o2 0 1k
+E3 o3 0 in 0 Laplace=(1+2e-4*s)/(1+5e-5*s)
+R3 o3 0 1k
+G6 0 o6 in 0 Laplace=1m/(1+3e-5*s)
+R6 o6 0 1k
+E7 o7 0 LAPLACE {V(in)*V(in2)} = {2/(1+1e-4*s)}
+R7 o7 0 1k
+X8 in o8 LP tau=2e-5
+R8 o8 0 1k
+.subckt LP a b tau=1u
+E1 b 0 a 0 Laplace=1/(1+tau*s)
+.ends
+.tran 0 1m 0 1u
+.meas tran v1a FIND V(o1) AT=110.0005u
+.meas tran v1b FIND V(o1) AT=310.0005u
+.meas tran t50 WHEN V(o1)=0.5 RISE=1
+.meas tran v2max MAX V(o2)
+.meas tran v2end FIND V(o2) AT=1m
+.meas tran v3a FIND V(o3) AT=60.0005u
+.meas tran v3end FIND V(o3) AT=1m
+.meas tran v6a FIND V(o6) AT=40.0005u
+.meas tran v7a FIND V(o7) AT=110.0005u
+.meas tran v8a FIND V(o8) AT=30.0005u
+.options plotwinsize=0 numdgt=15
+.end

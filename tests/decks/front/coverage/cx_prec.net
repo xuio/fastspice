@@ -1,0 +1,9 @@
+* capacitor xN precedence: m before xN, xN before m (the last one wins)
+VP p 0 PULSE(0 1 10u 1u 1u 1m 2m 1)
+R1 p a1 1k
+C1 a1 0 1u m=3 x2
+R3 p a3 1k
+C3 a3 0 1u x2 Rser=100 m=3
+.tran 0 3m 0 1u
+.options plotwinsize=0 numdgt=15
+.end

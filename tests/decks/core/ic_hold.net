@@ -1,0 +1,9 @@
+* .ic without uic: how is the node held in the transient OP, released at step 1?
+V1 a 0 5
+R1 a out 1k
+R2 out 0 1k
+C1 out 0 1u
+.ic V(out)=2
+.tran 0 5m
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,6 @@
+* explicit Rpar=0: no resistor and no default damping (LTspice: same as Rpar=1e30)
+V1 n 0 1
+L1 n 0 1u Rser=1k Rpar=0
+.tran 0.1n 2n 0 0.1n
+.options plotwinsize=0 numdgt=15
+.end

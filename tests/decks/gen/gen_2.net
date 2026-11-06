@@ -1,0 +1,21 @@
+* fs-testgen converter circuit
+* fs-testgen v1 seed=2 cfg=b57474c0f62c6287 topology=converter attempt=0
+V1 vin 0 1e1
+V2 gate 0 PULSE(0 5e0 0 2.2e-8 2.2e-8 1.518e-6 2.2e-6)
+L1 vin sw 3.3e-4
+S1 sw 0 gate 0 SM1
+D1 sw out DM2
+C1 out 0 5.6e-7
+R1 out 0 1.8e2
+.model SM1 SW(Ron=2.2e-1 Roff=1e7 Vt=2.5e0 Vh=0)
+.model DM2 D(Is=1.5e-15 N=1.7e0 Rs=3.9e-1 Cjo=1.5e-11)
+.ic V(out)=1.2e0
+.options method=trap
+.options plotwinsize=0
+.tran 4.4e-8 4.4e-5
+.meas tran m1 FIND V(sw) AT=2.376e-5
+.meas tran m2 INTEG I(V2)
+.meas tran m3 INTEG I(V1)
+.meas tran m4 FIND V(sw) AT=2.684e-5
+.meas tran m5 MIN V(gate)
+.end

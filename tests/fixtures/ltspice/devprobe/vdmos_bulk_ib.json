@@ -1,0 +1,12 @@
+{
+"deck": "vdmos_bulk_ib.net",
+"returncode": 255,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Fatal Error: b1: Unknown device current, ib(m1), called"
+]
+}

@@ -1,0 +1,10 @@
+* noise: N-JFET source output with forward gate current, area 2 m 2
+VDD vdd 0 12
+Ig 0 g 5u
+Vin in 0 DC 0 AC 1
+Rg in g 10k
+J1 vdd g s JN 2 m=2
+Rs s 0 1k
+.model JN NJF(BETA=1m VTO=-2 LAMBDA=0.01 RD=10 RS=10 KF=1e-16 AF=1.3 IS=1e-14)
+.noise V(s) Vin dec 2 1 10Meg
+.end

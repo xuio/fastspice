@@ -1,0 +1,28 @@
+* fs-testgen ladder circuit
+* fs-testgen v1 seed=83 cfg=b57474c0f62c6287 topology=ladder attempt=0
+.param p1=71
+.param p2=67
+.param p3=880m
+I1 0 n1 DC 2.7m
+R1 n1 0 1.5k
+R2 n1 n3 27k
+L1 n3 n2 68m
+C1 n2 0 47n
+L2 n2 n4 3.9m
+C2 n4 0 8.2n
+R3 n4 n5 2.2k
+C3 n5 0 470n
+R4 n5 0 15k
+R5 n5 n6 6.8k
+C4 n6 0 180n
+R6 n6 0 3.9k
+R7 n6 0 3.3k
+K1 L1 L2 290m
+.options plotwinsize=0
+.tran 0 200u 0 800n
+.meas tran m1 MIN V(n5)
+.meas tran m2 MAX V(n1)
+.meas tran m3 FIND V(n6) AT=170u
+.meas tran m4 PP V(n2) FROM=100u
+.meas tran m5 RMS V(n4) FROM=100u
+.end

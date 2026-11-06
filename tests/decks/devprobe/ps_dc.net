@@ -1,0 +1,24 @@
+* PSpice VSWITCH as read by LTspice: conductance vs control voltage, defaults, inverted, degenerate
+Va a 0 1
+Vc c 0 0
+S1 a 0 c 0 SW1
+S2 a 0 c 0 SW2
+S3 a 0 c 0 SW3
+S4 a 0 c 0 SW4
+S5 a 0 c 0 SW5
+S6 a 0 c 0 SW6
+S7 a 0 c 0 SW7
+S8 a 0 c 0 SW8
+S9 a 0 c 0 SW9
+.model SW1 VSWITCH
+.model SW2 VSWITCH(Ron=1 Roff=1e6 Von=0.8 Voff=0.2)
+.model SW3 VSWITCH(Ron=1 Roff=1e12 Von=0 Voff=1)
+.model SW4 VSWITCH(Ron=1 Roff=1e6 Von=0.5 Voff=0.5)
+.model SW5 VSWITCH(Ron=1m Roff=1e9 Von=0.75 Voff=0.25)
+.model SW6 VSWITCH(Ron=2 Roff=1e4)
+.model SW7 VSWITCH(Von=2)
+.model SW8 VSWITCH(Ron=50 Roff=1e15 Von=2.5 Voff=1)
+.model SW9 VSWITCH(Ron=1e-6 Roff=1e3 Von=1.5 Voff=1.4)
+.dc Vc -1 3 5m
+.options plotwinsize=0 numdgt=15
+.end

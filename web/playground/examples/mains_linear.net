@@ -1,0 +1,41 @@
+* Linear mains adapter: 230 VAC -> transformer -> bridge -> reservoir cap -> 5 V regulator
+* What it is: the classic wall-wart / bench-supply front end. A 230 V : 12 V, 50 Hz
+*   transformer (coupled inductors, winding resistances), a four-diode bridge, a 2200 uF
+*   reservoir capacitor and a zener-referenced emitter follower (5.6 V zener + NPN pass
+*   transistor) that holds the output near 5 V at 0.5 A (10 ohm load).
+* What to look at: I(Ls), the secondary current: no current for most of the cycle, then
+*   short, tall spikes at each mains peak while the diodes recharge the reservoir (the
+*   first one, charging the empty capacitor, is the inrush). V(raw) shows the sawtooth
+*   ripple (about 2 V); V(out) stays nearly flat at about 4.9 V.
+* Try this: halve the reservoir (Cres 1100u): the ripple on V(raw) doubles and the charging
+*   spikes get shorter and taller, while V(out) still holds.
+Vmains l n SIN(0 325 50)
+Rn n 0 1Meg
+* 230 V : 12 V transformer, inductance ratio (230/12)^2
+Lp l n 10 Rser=20
+Ls s1 s2 27.2m Rser=0.3
+K1 Lp Ls 0.999
+* the secondary floats; a high resistance gives it a DC reference
+Rs2 s2 0 1Meg
+* bridge rectifier
+D1 s1 raw DRECT
+D2 s2 raw DRECT
+D3 0 s1 DRECT
+D4 0 s2 DRECT
+Cres raw 0 2200u Rser=30m
+* zener reference + emitter follower
+Rb raw base 330
+Dz 0 base DZ5V6
+Cb base 0 10u
+Q1 raw base out NPASS
+Cout out 0 100u
+Rload out 0 10
+.model DRECT D(Is=10n N=1.8 Rs=20m Cjo=30p)
+.model DZ5V6 D(Is=1n N=1 Rs=2 BV=5.6 IBV=5m)
+.model NPASS NPN(Is=1e-13 BF=80 Rb=1 Re=0.05 Rc=0.1 Cjc=50p Cje=200p)
+.tran 0 100m 0 20u
+.meas tran Ipk MAX I(Ls)
+.meas tran Vraw_pp PP V(raw) FROM=60m TO=100m
+.meas tran Vout_avg AVG V(out) FROM=60m TO=100m
+.meas tran Vout_pp PP V(out) FROM=60m TO=100m
+.end

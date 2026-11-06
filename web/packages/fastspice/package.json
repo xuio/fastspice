@@ -1,0 +1,43 @@
+{
+  "name": "fastspice",
+  "version": "1.0.0",
+  "private": true,
+  "description": "fastspice SPICE simulator in the browser (WebAssembly in a Web Worker)",
+  "license": "MIT-0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./raw": {
+      "types": "./dist/raw.d.ts",
+      "default": "./dist/raw.js"
+    },
+    "./probes": {
+      "types": "./dist/probes.d.ts",
+      "default": "./dist/probes.js"
+    },
+    "./fastspice.wasm": "./dist/fastspice.wasm",
+    "./fastspice-relaxed.wasm": "./dist/fastspice-relaxed.wasm",
+    "./fastspice-threads.wasm": "./dist/fastspice-threads.wasm"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-wasm.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@bjorn3/browser_wasi_shim": "0.4.2"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

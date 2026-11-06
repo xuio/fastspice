@@ -1,0 +1,6 @@
+* B-source tripdv/tripdt rule: tripdv only
+B1 a 0 V=100*cos(2*pi*1k*time) tripdv=10
+R1 a 0 1k
+.tran 0 0.3m 0 0.3m
+.options plotwinsize=0 numdgt=15
+.end

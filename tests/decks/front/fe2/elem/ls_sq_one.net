@@ -1,0 +1,7 @@
+* .lib 'file' of a plain file
+V1 a 0 1
+X1 a 0 lsub
+.lib 'lsplain.lib'
+.op
+.meas op m0 FIND I(V1)
+.end

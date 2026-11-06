@@ -1,0 +1,31 @@
+* JFET and MOS2/3 transients: JFET switch with gate caps and RD/RS, pjf follower; MOS3 power switch (corpus-like model, default TOX intrinsic charges, overlap caps); MOS3 and MOS2 CMOS inverters
+Vin in 0 PULSE(-4 0 1u 50n 50n 3u 8u)
+Vdd vdd 0 10
+J1 dj in 0 JA
+Rj vdd dj 2k
+J2 vdd2 g2 sj JB
+Vdd2 vdd2 0 -10
+Rs2 sj 0 3k
+Vg2 g2 0 PULSE(0 -2 2u 100n 100n 2u 6u)
+Vg3 g3 0 PULSE(0 10 1u 30n 30n 3u 8u)
+Rg3 g3 gg3 20
+M3 d3 gg3 0 0 DM L=1u W=10m
+Rl3 vdd d3 50
+Vd5 vd5 0 5
+Vi5 i5 0 PULSE(0 5 1u 5n 5n 3u 8u)
+M5 o5 i5 0 0 N3 L=2u W=10u
+M6 o5 i5 vd5 vd5 P3 L=2u W=20u
+C5 o5 0 50f
+M7 o7 i5 0 0 N2 L=2u W=10u
+M8 o7 i5 vd5 vd5 P2 L=2u W=20u
+C7 o7 0 50f
+.model JA njf(beta=1m vto=-2 lambda=0.02 cgs=5p cgd=2p rd=20 rs=20 is=1e-14)
+.model JB pjf(beta=0.5m vto=1.5 lambda=0.03 cgs=3p cgd=1p)
+.model DM nmos(level=3 kp=100 vto=3.9 theta=0 vmax=1.5e5 eta=0.004 cgso=1n cgdo=0.3n)
+.model N3 nmos(level=3 kp=60u vto=0.7 theta=0.05 vmax=1e5 tox=20n cgso=0.3n cgdo=0.3n cj=2e-4 cjsw=1e-10)
+.model P3 pmos(level=3 kp=25u vto=-0.8 theta=0.08 vmax=8e4 tox=20n cgso=0.3n cgdo=0.3n)
+.model N2 nmos(level=2 kp=60u vto=0.7 lambda=0.02 tox=20n cgso=0.3n cgdo=0.3n)
+.model P2 pmos(level=2 kp=25u vto=-0.8 lambda=0.03 tox=20n cgso=0.3n cgdo=0.3n)
+.tran 0 16u 0 2n
+.options plotwinsize=0 numdgt=15
+.end

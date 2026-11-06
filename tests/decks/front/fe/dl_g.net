@@ -1,0 +1,6 @@
+* PSpice global node $G_X
+V1 $G_X 0 1
+R1 $G_X 0 1k
+.op
+.meas op x FIND I(V1)
+.end

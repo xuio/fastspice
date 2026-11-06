@@ -1,0 +1,5 @@
+* mc_bsrc: mc() in a B source (LTspice: mc(): No such function, fatal)
+B1 e 0 V=mc(2,0.5)
+R5 e 0 1
+.op
+.end

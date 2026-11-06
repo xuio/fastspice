@@ -1,0 +1,8 @@
+* noise: smooth SW (Vh<0) in mid transition
+V1 in 0 AC 1
+R1 in a 10k
+S1 a 0 c 0 SWM
+Vc c 0 0.6
+.model SWM SW(Ron=1k Roff=100k Vt=0.5 Vh=-0.3)
+.noise V(a) V1 dec 1 1 1k
+.end

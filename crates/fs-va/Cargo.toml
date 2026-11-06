@@ -1,0 +1,19 @@
+[package]
+name = "fs-va"
+description = "Own Verilog-A compiler: preprocessor, parser, semantic layer, SSA IR with forward-mode AD, T0 interpreter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs-libm.workspace = true
+fs-spec.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "va-census"
+path = "src/bin/va_census.rs"

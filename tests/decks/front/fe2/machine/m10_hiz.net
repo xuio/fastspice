@@ -1,0 +1,18 @@
+* m10 1G load, capacitor only, RC load
+V1 in 0 PWL(0 0 1m 1 2m 0)
+R1 o1 0 1G
+C2 o2 0 1u
+R3 o3 0 1k
+C3 o3 0 1u
+.machine
+.state s0 1
+.state s1 2
+.rule s0 s1 V(in) > .5
+.rule s1 s0 V(in) < .3
+.output (o1) state
+.output (o2) state
+.output (o3) state
+.endmachine
+.tran 2m
+.options plotwinsize=0
+.end

@@ -1,0 +1,34 @@
+{
+ "deck": "rc_sine.net",
+ "description": "RC low-pass at its corner frequency: gain 1/sqrt2, phase -45 deg",
+ "checks": [
+  {
+   "meas": "vpp",
+   "expect": 1.41421356278,
+   "rtol": 0.003,
+   "atol": 1e-09,
+   "formula": "2A/sqrt(1+(wRC)^2); default stepping"
+  },
+  {
+   "meas": "vrms",
+   "expect": 0.500000000144,
+   "rtol": 0.003,
+   "atol": 1e-09,
+   "formula": "A/sqrt(2(1+(wRC)^2)); default stepping"
+  },
+  {
+   "meas": "tz",
+   "expect": 0.00412725086578,
+   "rtol": 0.001,
+   "atol": 1e-09,
+   "formula": "5th rising crossing of 0.01 V (full solution)"
+  },
+  {
+   "meas": "vfind",
+   "expect": 0.63003675561,
+   "rtol": 0.003,
+   "atol": 1e-09,
+   "formula": "full solution at 9.3 ms"
+  }
+ ]
+}

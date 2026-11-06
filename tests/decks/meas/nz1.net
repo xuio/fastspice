@@ -1,0 +1,19 @@
+* noise probe
+V1 in 0 0 AC 1
+R1 in out 10k
+C1 out 0 10n
+R2 out 0 100k
+.noise V(out) V1 dec 20 10 100k
+.meas NOISE n1 FIND V(onoise) AT 1k
+.meas NOISE n2 INTEG V(onoise) FROM 20 TO 20k
+.meas NOISE n3 INTEG V(onoise)
+.meas NOISE n4 INTEG V(inoise) FROM 20 TO 20k
+.meas NOISE n5 AVG V(onoise) FROM 20 TO 20k
+.meas NOISE n6 RMS V(onoise) FROM 20 TO 20k
+.meas NOISE n7 MAX V(onoise)
+.meas NOISE n8 FIND V(inoise) AT 1k
+.meas NOISE n9 PARAM n2*1e6
+.meas NOISE nx FIND V(onoise) AT 1Meg
+.meas NOISE nix INTEG V(onoise) FROM 20 TO 1Meg
+.options plotwinsize=0
+.end

@@ -1,0 +1,28 @@
+* adp_meas_ac: .meas on AC forms of terminal currents (MOS, BJT, A, R)
+V1 vdd 0 5
+Vg g 0 1.2 AC 1
+Rd vdd d 1k
+M1 d g 0 0 nm
+Vb bb 0 0.75 AC 0.1
+Rb bb b 10k
+Rc vdd c 1k
+Q1 c b 0 qn
+I1 0 w AC 1m
+A1 0 0 0 0 0 0 w 0 BUF Vhigh=3 Vlow=0 Rout=50
+.model nm nmos(kp=1m vto=0.5 lambda=0.01)
+.model qn npn(bf=100 cjc=1p cje=2p)
+.ac list 1k 1Meg
+.meas ac m_mag find mag(Id(M1)) at 1k
+.meas ac m_db find db(Id(M1)) at 1k
+.meas ac m_ph find ph(Id(M1)) at 1Meg
+.meas ac m_re find re(Ic(Q1)) at 1Meg
+.meas ac m_im find im(Ic(Q1)) at 1Meg
+.meas ac m_ib find mag(Ib(Q1)) at 1k
+.meas ac m_ig find mag(Ig(M1)) at 1Meg
+.meas ac m_a7 find mag(I7(A1)) at 1k
+.meas ac m_a8 find db(I8(A1)) at 1k
+.meas ac m_r find ph(I(Rc)) at 1Meg
+.meas ac m_raw find Id(M1) at 1k
+.meas ac m_max max mag(Ic(Q1))
+.meas ac m_ratio find mag(Ic(Q1))/mag(Ib(Q1)) at 1k
+.end

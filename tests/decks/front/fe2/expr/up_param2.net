@@ -1,0 +1,8 @@
+* .param with a missing parenthesis inside braces
+.param q=20
+.param g={1m/Pwr(10,(q/20)}
+V1 a 0 {g}
+R1 a 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

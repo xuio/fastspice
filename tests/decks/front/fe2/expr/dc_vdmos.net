@@ -1,0 +1,13 @@
+* Id Ig Is of a VDMOS in a transient
+V1 d 0 5
+V2 gin 0 PULSE(0 5 10u 1u 1u 20u 50u)
+Rg gin g 100
+M1 d g s VD
+R1 s 0 1
+B1 o1 0 V=Id(M1)
+B2 o2 0 V=Ig(M1)
+B3 o3 0 V=Is(M1)
+.model VD VDMOS(Rg=3 Vto=2 Kp=5 Rd=10m Rs=5m Cgdmax=1n Cgdmin=100p Cgs=2n Cjo=500p Is=1p)
+.tran 100u
+.options plotwinsize=0 numdgt=15
+.end

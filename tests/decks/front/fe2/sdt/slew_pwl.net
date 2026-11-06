@@ -1,0 +1,6 @@
+* V source PWL ramp to 2000 V
+V1 y 0 PWL(0 0 1m 2000)
+R1 y 0 1k
+.tran 0 1m 0 1m
+.options plotwinsize=0 numdgt=15
+.end

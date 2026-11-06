@@ -1,0 +1,12 @@
+* synthetic (no LTspice fixture): op_ptran_rcd with V1 a B source whose value is the DC 5 V
+* for every t >= 0, through an explicit time function: the reference of op_ptran_btime
+.model DX D(Is=1e-14 Cjo=2p)
+B1 in 0 V=if(time<-1,0,5)
+R1 in a 1k
+D1 a 0 DX
+C1 a 0 10n
+R2 a b 2k
+C2 b 0 100n
+R3 b 0 10k
+.tran 1u 10u
+.end

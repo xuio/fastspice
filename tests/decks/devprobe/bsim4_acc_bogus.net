@@ -1,0 +1,10 @@
+* BSIM4 probe (acceptance: bogus); synthetic card
+VG g 0 0.9
+VD d 0 0.9
+VB b 0 -0.2
+m1 d g 0 b x W=1u L=45n AS=1.1e-13 AD=1.2e-13 PS=2.4u PD=2.5u
+.model x nmos level=54 version=4.6.1 binunit=1 paramchk=1 mobmod=0 capmod=2 igcmod=1 igbmod=1 geomod=1 diomod=1 rdsmod=0 rbodymod=1 rgatemod=1 permod=1 acnqsmod=0 trnqsmod=0 tnom=27 toxe=1.4e-9 toxp=1.1e-9 toxm=1.4e-9 epsrox=3.9 wint=6e-9 lint=4e-9 toxref=1.4e-9 xl=-15e-9 vth0=0.43 k1=0.42 k2=0.01 k3=0 k3b=0 w0=2.4e-6 dvt0=1.1 dvt1=1.9 dvt2=-0.01 dsub=0.12 minv=0.04 dvtp0=1.2e-10 dvtp1=0.12 xj=1.5e-8 ngate=1e23 ndep=3e18 nsd=2e20 cdsc=1e-4 voff=-0.12 nfactor=2.1 eta0=0.006 etab=-0.002 vfb=-0.55 u0=0.05 ua=6.5e-10 ub=1.1e-18 uc=-2e-11 vsat=160000 a0=1.1 ags=0.02 a1=0 a2=1 keta=0.035 pclm=0.025 pdiblc1=0.0012 pdiblc2=0.0011 pdiblcb=-0.004 drout=0.55 pvag=1e-20 delta=0.012 pscbe1=8e8 pscbe2=1.1e-7 fprout=0.18 pdits=0.07 pditsd=0.21 pditsl=2.1e6 rsh=6 rdsw=150 rsw=75 rdw=85 prwg=0.05 prwb=0.01 wr=1 alpha0=0.07 alpha1=0.004 beta0=28 agidl=2.2e-4 bgidl=2e9 cgidl=2.5e-4 egidl=0.75 aigbacc=0.011 bigbacc=0.0027 cigbacc=0.0021 nigbacc=1 aigbinv=0.013 bigbinv=0.0042 cigbinv=0.0039 eigbinv=1.1 nigbinv=3 aigc=0.019 bigc=0.0026 cigc=0.0021 aigsd=0.021 bigsd=0.0024 cigsd=0.0019 nigc=1 poxedge=1 pigcd=1 ntox=1 xrcrg1=11 xrcrg2=4.5 cgso=1.2e-10 cgdo=1.0e-10 cgbo=2.4e-11 cgdl=2.5e-10 cgsl=2.7e-10 ckappas=0.03 ckappad=0.035 acde=1 moin=14 noff=0.9 voffcv=0.015 kt1=-0.12 kt2=0.02 ute=-1.4 ua1=4e-9 ub1=7e-18 uc1=-5e-11 at=32000 jss=1e-4 jsws=1.1e-11 jswgs=1e-10 njs=1.02 ijthsfwd=0.01 ijthsrev=0.001 bvs=9 xjbvs=1 jsd=1.2e-4 jswd=1e-11 jswgd=1.1e-10 njd=1 ijthdfwd=0.012 ijthdrev=0.0011 bvd=9.5 xjbvd=1 pbs=0.95 cjs=5.2e-4 mjs=0.48 pbsws=0.9 cjsws=4.8e-10 mjsws=0.32 pbswgs=0.92 cjswgs=3.1e-10 mjswgs=0.31 pbd=0.97 cjd=5.1e-4 mjd=0.5 pbswd=0.91 cjswd=5e-10 mjswd=0.33 pbswgd=0.93 cjswgd=4.9e-10 mjswgd=0.34 tpb=0.005 tcj=0.001 tpbsw=0.004 tcjsw=0.0009 tpbswg=0.005 tcjswg=0.001 xtis=3 xtid=3 rshg=0.5 gbmin=1e-10 rbpb=6 rbpd=14 rbps=16 rbdb=13 rbsb=17 ngcon=1 notabsim4param=1
+.save Id(m1) Ig(m1) Is(m1) Ib(m1)
+.dc VG 0 1.2 0.1
+.options plotwinsize=0 numdgt=15
+.end

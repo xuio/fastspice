@@ -1,0 +1,11 @@
+* q4 b2_exp0
+* keys: v(q)
+V1 s 0 PULSE(0 1 1u 1u 1u 5u 10u)
+R1 s a 100
+S1 a 0 s 0 M
+.model M SW(Ron=10 Roff=1k Vt=-0.5 Vser=0.3)
+B9 q 0 V=exp(0*V(s))
+R9 q 0 1k
+.tran 0 20u 0 0.1u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,17 @@
+{
+ "deck": "charge_pump.net",
+ "description": "must not degrade: switched-capacitor doubler (4 switches, complementary clocks)",
+ "checks": [
+  {
+   "meas": "vavg",
+   "why": "2 Vin minus switch drops at 10 mA",
+   "min": 9.0,
+   "max": 10.0
+  },
+  {
+   "meas": "vmax",
+   "why": "cannot exceed 2 Vin",
+   "max": 10.0
+  }
+ ]
+}

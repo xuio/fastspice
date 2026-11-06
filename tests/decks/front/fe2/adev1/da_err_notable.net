@@ -1,0 +1,8 @@
+* DAC5 without a table (fastspice refuses)
+Vh h 0 1
+Vs s 0 1.5
+Vm s o 0
+A1 h 0 0 0 0 0 o 0 DAC5
+.op
+.options numdgt=15 plotwinsize=0
+.end

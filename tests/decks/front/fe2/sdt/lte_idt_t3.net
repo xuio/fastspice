@@ -1,0 +1,6 @@
+* idt(time^2) alone: t^3/3 has a trap LTE
+B1 y 0 V=1e9*idt(time*time)
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

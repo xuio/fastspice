@@ -1,0 +1,104 @@
+{
+  "deck": "guards/ring_osc.net",
+  "deck_fnv64": "a256dbb8e69035a2",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": 0.129,
+    "errors": [],
+    "meas": {
+      "per": 2.892e-6
+    },
+    "meas_errors": [],
+    "method": "modified trap",
+    "op": [
+      "Per .tran options, skipping operating point for transient analysis."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": null,
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 100022,
+    "nvars": 16,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(x1)",
+        "voltage"
+      ],
+      [
+        "V(c1)",
+        "voltage"
+      ],
+      [
+        "V(x2)",
+        "voltage"
+      ],
+      [
+        "V(c2)",
+        "voltage"
+      ],
+      [
+        "V(x3)",
+        "voltage"
+      ],
+      [
+        "V(c3)",
+        "voltage"
+      ],
+      [
+        "I(B1)",
+        "device_current"
+      ],
+      [
+        "I(B2)",
+        "device_current"
+      ],
+      [
+        "I(B3)",
+        "device_current"
+      ],
+      [
+        "I(C1)",
+        "device_current"
+      ],
+      [
+        "I(C2)",
+        "device_current"
+      ],
+      [
+        "I(C3)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(R2)",
+        "device_current"
+      ],
+      [
+        "I(R3)",
+        "device_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.157
+}

@@ -1,0 +1,12 @@
+* g4b probe: behavioral decision flip; LTspice step/order across it
+V1 in 0 SIN(0 1 1Meg)
+R1 in a 10
+L1 a c 10u
+C1 c 0 2.533n
+Vc ctl 0 SIN(0.5 1 230k)
+E1 x 0 VALUE={if(V(ctl)>0.5, 1, 0)}
+R2 x o 1k
+C2 o 0 100p
+.options plotwinsize=0
+.tran 0 20u 0 1u
+.end

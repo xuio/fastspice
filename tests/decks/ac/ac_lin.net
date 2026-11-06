@@ -1,0 +1,5 @@
+* frequency axis: lin
+V1 a 0 AC 1
+R1 a 0 1k
+.ac lin 11 10 1.7k
+.end

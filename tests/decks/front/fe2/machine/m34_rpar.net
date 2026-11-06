@@ -1,0 +1,15 @@
+* m34 corpus-style load: C with Rpar, an A-device reading the output
+V1 in 0 PWL(0 0 1m 1 2m 0)
+C1 o1 0 1p Rpar=1k
+A1 o1 0 0 0 0 0 q 0 BUF
+R2 q 0 1k
+.machine 2n
+.state LOW 0
+.state HIGH 1
+.rule * LOW V(in) < 0.3
+.rule LOW HIGH V(in) > 0.6
+.output (o1) STATE
+.endmachine
+.tran 2m
+.options plotwinsize=0
+.end

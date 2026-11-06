@@ -1,0 +1,49 @@
+* adev2 probe ic_flops: DFLOP/SRFLOP with ic: hold until a clock, reset/set at the first point, clock high at OP
+Vz z 0 0
+Vh h 0 5
+Vm m 0 2.5
+
+Vc c 0 PULSE(0 5 1u 1n 1n 0.5u 2u)
+A1 z 0 c 0 0 qb1 q1 0 DFLOP Vhigh=5 ic=5
+A2 h 0 c 0 0 qb2 q2 0 DFLOP Vhigh=5 ic=0
+A3 z z 0 0 0 qb3 q3 0 SRFLOP Vhigh=5 ic=5
+A4 z h 0 0 0 qb4 q4 0 SRFLOP Vhigh=5 ic=5
+A5 h z 0 0 0 qb5 q5 0 SRFLOP Vhigh=5 ic=0
+A6 z 0 z h z qb6 q6 0 DFLOP Vhigh=5 ic=0
+A7 z 0 h z z qb7 q7 0 DFLOP Vhigh=5 ic=5
+A8 z 0 z z h qb8 q8 0 DFLOP Vhigh=5 ic=5
+A9 h 0 c 0 0 qb9 q9 0 DFLOP Vhigh=5 ic=5 Td=100n
+A10 z z 0 0 0 qb10 q10 0 SRFLOP Vhigh=5 ic=5 Td=100n
+A11 z 0 0 0 0 qb11 q11 0 DFLOP Vhigh=5 ic=0 Td=100n
+A12 z z 0 0 0 qb12 q12 0 SRFLOP Vhigh=5 ic=0 Td=100n
+A13 h 0 c 0 0 qb13 q13 0 DFLOP Vhigh=5 Td=100n
+RL_qb1 qb1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qb2 qb2 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qb3 qb3 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qb4 qb4 0 1Meg
+RL_q4 q4 0 1Meg
+RL_qb5 qb5 0 1Meg
+RL_q5 q5 0 1Meg
+RL_qb6 qb6 0 1Meg
+RL_q6 q6 0 1Meg
+RL_qb7 qb7 0 1Meg
+RL_q7 q7 0 1Meg
+RL_qb8 qb8 0 1Meg
+RL_q8 q8 0 1Meg
+RL_qb9 qb9 0 1Meg
+RL_q9 q9 0 1Meg
+RL_qb10 qb10 0 1Meg
+RL_q10 q10 0 1Meg
+RL_qb11 qb11 0 1Meg
+RL_q11 q11 0 1Meg
+RL_qb12 qb12 0 1Meg
+RL_q12 q12 0 1Meg
+RL_qb13 qb13 0 1Meg
+RL_q13 q13 0 1Meg
+.tran 0 2u 0 10n
+.options plotwinsize=0
+.save V(qb1) V(q1) V(qb2) V(q2) V(qb3) V(q3) V(qb4) V(q4) V(qb5) V(q5) V(qb6) V(q6) V(qb7) V(q7) V(qb8) V(q8) V(qb9) V(q9) V(qb10) V(q10) V(qb11) V(q11) V(qb12) V(q12) V(qb13) V(q13)
+.end

@@ -1,0 +1,6 @@
+* probe 2: part-number token then a value, no model of that name
+V1 a 0 1
+R1 a 0 2N3904 1k
+.op
+.options numdgt=15
+.end

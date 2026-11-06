@@ -1,0 +1,9 @@
+* negative td from a node: delay(V(a), -10u*V(one))
+B2 a 0 V=cos(2*pi*1k*time)
+R2 a 0 1k
+V3 one 0 1
+B1 y 0 V=delay(V(a), -10u*V(one))
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

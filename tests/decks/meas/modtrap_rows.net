@@ -1,0 +1,10 @@
+* which saved rows does LTspice's modified trap leave unsmoothed? analytic sources only (fastspice fs-out)
+V1 s 0 SINE(0 1 1k)
+V2 p 0 PULSE(0 1 0.2m 50u 50u 0.3m 1m)
+V3 w 0 PWL(0 0 0.33m 0.5 0.7m -0.2 1.234m 0.3)
+R1 s 0 1k
+R2 p 0 1k
+R3 w 0 1k
+.tran 0 2m 0 2u
+.options plotwinsize=0 numdgt=15
+.end

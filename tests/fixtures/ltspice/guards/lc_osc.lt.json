@@ -1,0 +1,57 @@
+{
+  "deck": "guards/lc_osc.net",
+  "deck_fnv64": "6587caa3bfc58b99",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": 0.013,
+    "errors": [],
+    "meas": {
+      "per": 0.000062837,
+      "vmax": 0.969059
+    },
+    "meas_errors": [],
+    "method": "modified trap",
+    "op": [
+      "Per .tran options, skipping operating point for transient analysis."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": null,
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 20018,
+    "nvars": 4,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(a)",
+        "voltage"
+      ],
+      [
+        "I(C1)",
+        "device_current"
+      ],
+      [
+        "I(L1)",
+        "device_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.044
+}

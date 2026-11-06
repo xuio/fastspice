@@ -1,0 +1,38 @@
+* fs-testgen behavioral circuit
+* fs-testgen v1 seed=42 cfg=b57474c0f62c6287 topology=behavioral attempt=0
+V1 s1 0 SIN(0.02 1 68000 0.0000094 0 90)
+R1 s1 0 100
+B1 b2 0 V=limit(log(abs(cos(V(s1)))+0.6),-30,30)
+R2 b2 f10 12000
+C1 f10 0 0.000000022
+B2 b3 0 V=limit(pwr(abs(limit(5.9,-100,100))+0.4,limit(sin(2*pi*time/0.0015),-3,3)),-55,55)
+R3 b3 f11 390
+C2 f11 0 0.00000018
+B3 b4 0 V=limit(abs(6.7)<V(b2),-15,15)
+R4 b4 f12 270
+C3 f12 0 0.0000033
+B4 0 b5 I=limit(asinh(2.5<=V(b4)),-50,50)/1800
+R5 b5 0 470
+R6 b5 f13 1200
+C4 f13 0 0.00000022
+B5 0 b6 I=limit(0==V(b7),-70,70)/1000
+R7 b6 0 390
+R8 b6 f14 150
+C5 f14 0 0.00000015
+B6 b7 0 V=limit(V(f13),-70,70)
+R9 b7 f15 560
+C6 f15 0 0.0000027
+B7 0 b8 I=limit(V(b3),-85,85)/2700
+R10 b8 0 560
+R11 b8 f16 330
+C7 f16 0 0.00000082
+B8 0 b9 I=limit(round(pi)==asinh((abs(limit(cos(V(s1,f12)),-100,100))+0.1)**limit(332,-3,3)),-30,30)/5600
+R12 b9 0 1200
+R13 b9 f17 82000
+C8 f17 0 0.000000033
+.options method=gear
+.options plotwinsize=0
+.tran 0 0.005
+.meas tran m1 INTEG V(b9)
+.meas tran m2 FIND V(b5) AT=0.0045
+.end

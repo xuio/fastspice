@@ -1,0 +1,8 @@
+* uplim/dnlim constant in a B source
+B1 o 0 V=uplim(0.9,1,0.5)
+B2 p 0 V=dnlim(-0.9,-1,0.5)
+R1 o 0 1k
+R2 p 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,7 @@
+* OTA Cout LTE probe: as oc_cout with an external capacitor instead of Cout
+VIN in 0 PULSE(0 1 1u 1n 1n 5u 10u)
+A1 in 0 0 0 0 0 o 0 OTA g=1m linear Rout=10k
+C1 o 0 10p
+.tran 0 20u 0 1u
+.options numdgt=15 plotwinsize=0
+.end

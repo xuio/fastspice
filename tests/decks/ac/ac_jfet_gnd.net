@@ -1,0 +1,30 @@
+* JFET small signal with terminals tied to ground (C19): each of D, G, S on node 0, and G+S, D+G;
+* JR with RD/RS (internal nodes), JZ without (the grounded terminal is the device's own node);
+* JP pjf with the source on 0
+Vgs1 gs1 0 -1 AC 1
+Vds1 ds1 0 8
+J1 ds1 gs1 0 JR
+J2 ds1 gs1 0 JZ
+Vgd1 gd1 0 -11.5 AC 1
+Vsd1 sd1 0 -10
+J3 0 gd1 sd1 JR
+J4 0 gd1 sd1 JZ
+Vdg1 dg1 0 10
+Vsg1 sg1 0 1 AC 1
+J5 dg1 0 sg1 JR
+J6 dg1 0 sg1 JZ
+Vdx dx 0 5 AC 1
+J7 dx 0 0 JR
+J8 dx 0 0 JZ
+Vsx sx 0 0.3 AC 1
+J9 0 0 sx JR
+J10 0 0 sx JZ
+Vgp gp 0 0.8 AC 1
+Vdp dp 0 -6
+J11 dp gp 0 JP
+.model JR njf(vto=-2.2 beta=1.2m lambda=0.02 rd=12 rs=8 cgs=4p cgd=1.5p pb=0.9 fc=0.6 m=0.38 is=1e-14 n=1.1 b=0.9)
+.model JZ njf(vto=-2.2 beta=1.2m lambda=0.02 cgs=4p cgd=1.5p pb=0.9 fc=0.6 m=0.38 is=1e-14 n=1.1 b=0.9)
+.model JP pjf(vto=-1.8 beta=0.8m lambda=0.03 rd=5 rs=3 cgs=3p cgd=1.2p is=2e-14 isr=1e-13 nr=2.2)
+.ac dec 3 1 10G
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.end

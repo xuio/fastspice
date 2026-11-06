@@ -1,0 +1,64 @@
+* af_ota_pos: OTA value without a name
+Va a 0 PWL(0 -2 1m 98)
+Vm1 0 o1 0
+A1 0 a 0 0 0 0 o1 0 OTA g=200m linear
+Vm2 0 o2 0
+A2 0 a 0 0 0 0 o2 0 OTA 200m linear
+Vm3 0 o3 0
+A3 0 a 0 0 0 0 o3 0 OTA linear
+Vm9 0 o9 0
+A9 0 a 0 0 0 0 o9 0 OTA 200m Iout=2
+.tran 0 1m 0 2u
+.meas tran b1_0 find I(Vm1) at=5e-06
+.meas tran b1_1 find I(Vm1) at=7e-06
+.meas tran b1_2 find I(Vm1) at=9e-06
+.meas tran b1_3 find I(Vm1) at=1e-05
+.meas tran b1_4 find I(Vm1) at=1.5e-05
+.meas tran b1_5 find I(Vm1) at=2e-05
+.meas tran b1_6 find I(Vm1) at=2.25e-05
+.meas tran b1_7 find I(Vm1) at=2.5e-05
+.meas tran b1_8 find I(Vm1) at=3e-05
+.meas tran b1_9 find I(Vm1) at=0.00012
+.meas tran b1_10 find I(Vm1) at=0.00042
+.meas tran b1_11 find I(Vm1) at=0.00082
+.meas tran b1_12 find I(Vm1) at=0.00092
+.meas tran b2_0 find I(Vm2) at=5e-06
+.meas tran b2_1 find I(Vm2) at=7e-06
+.meas tran b2_2 find I(Vm2) at=9e-06
+.meas tran b2_3 find I(Vm2) at=1e-05
+.meas tran b2_4 find I(Vm2) at=1.5e-05
+.meas tran b2_5 find I(Vm2) at=2e-05
+.meas tran b2_6 find I(Vm2) at=2.25e-05
+.meas tran b2_7 find I(Vm2) at=2.5e-05
+.meas tran b2_8 find I(Vm2) at=3e-05
+.meas tran b2_9 find I(Vm2) at=0.00012
+.meas tran b2_10 find I(Vm2) at=0.00042
+.meas tran b2_11 find I(Vm2) at=0.00082
+.meas tran b2_12 find I(Vm2) at=0.00092
+.meas tran b3_0 find I(Vm3) at=5e-06
+.meas tran b3_1 find I(Vm3) at=7e-06
+.meas tran b3_2 find I(Vm3) at=9e-06
+.meas tran b3_3 find I(Vm3) at=1e-05
+.meas tran b3_4 find I(Vm3) at=1.5e-05
+.meas tran b3_5 find I(Vm3) at=2e-05
+.meas tran b3_6 find I(Vm3) at=2.25e-05
+.meas tran b3_7 find I(Vm3) at=2.5e-05
+.meas tran b3_8 find I(Vm3) at=3e-05
+.meas tran b3_9 find I(Vm3) at=0.00012
+.meas tran b3_10 find I(Vm3) at=0.00042
+.meas tran b3_11 find I(Vm3) at=0.00082
+.meas tran b3_12 find I(Vm3) at=0.00092
+.meas tran b9_0 find I(Vm9) at=5e-06
+.meas tran b9_1 find I(Vm9) at=7e-06
+.meas tran b9_2 find I(Vm9) at=9e-06
+.meas tran b9_3 find I(Vm9) at=1e-05
+.meas tran b9_4 find I(Vm9) at=1.5e-05
+.meas tran b9_5 find I(Vm9) at=2e-05
+.meas tran b9_6 find I(Vm9) at=2.25e-05
+.meas tran b9_7 find I(Vm9) at=2.5e-05
+.meas tran b9_8 find I(Vm9) at=3e-05
+.meas tran b9_9 find I(Vm9) at=0.00012
+.meas tran b9_10 find I(Vm9) at=0.00042
+.meas tran b9_11 find I(Vm9) at=0.00082
+.meas tran b9_12 find I(Vm9) at=0.00092
+.end

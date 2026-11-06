@@ -1,0 +1,14 @@
+* ic= hold law of Flux= inductors in the transient OP (k2c)
+V1 a 0 0
+R1 a b 10
+L1 b 0 Flux=1u*tanh(x/2) ic=1
+R2 a c 1
+L2 c 0 Flux=100u*tanh(x/2) ic=1
+R3 a d 1
+L3 d 0 Flux=1u*x ic=2
+V4 e 0 1
+R4 e f 1
+L4 f 0 Flux=1u*x ic=0.5 Rser=0.1
+.tran 0 1n 0 0.1n
+.options plotwinsize=0 numdgt=15
+.end

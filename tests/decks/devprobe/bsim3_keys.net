@@ -1,0 +1,34 @@
+* BSIM3 probe (aliases, rd/rs, noise and ignored keys of level 49 cards); synthetic cards
+.temp 60
+VG g 0 1.5
+VD d 0 0
+m1 d g 0 0 k1 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m2 d g 0 0 k2 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m3 d g 0 0 k3 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m4 d g 0 0 k4 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m5 d g 0 0 k5 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m6 d g 0 0 k6 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m7 d g 0 0 k7 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m8 d g 0 0 k8 W=10u L=1u AS=20p AD=20p PS=24u PD=24u M=2
+m9 d g 0 0 k9 W=10u L=1u AS=20p AD=20p PS=24u PD=24u NRD=5
+m10 d g 0 0 k10 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m11 d g 0 0 k11 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m12 d g 0 0 k12 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m0 d g 0 0 k0 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+.model k0 nmos level=49 tox=1e-8 vth0=0.5 u0=0.04 js=1e-5 pb=0.8 cjsw=1e-9
+.model k1 nmos level=49 tox=1e-8 vth0=0.5 u0=0.04 js=1e-5 pb=0.8 cjsw=1e-9 tref=80
+.model k2 nmos level=49 tox=1e-8 vth0=0.5 u0=0.04 js=1e-5 pb=0.8 cjsw=1e-9 tnom=50 tref=80
+.model k3 nmos level=49 tox=1e-8 vth0=0.5 u0=0.04 js=1e-5 pb=0.8 cjsw=1e-9 tref=80 tnom=50
+.model k4 nmos level=49 tox=1e-8 vth0=0.5 u0=0.04 js=1e-5 pb=0.8 cjsw=1e-9 vth0=0.9 vtho=0.7 lvtho=0.05 wvtho=-0.02 pvtho=0.01
+.model k5 nmos level=49 tox=1e-8 vth0=0.5 u0=0.04 js=1e-5 pb=0.8 cjsw=1e-9 ld=0.1u wd=0.05u
+.model k6 nmos level=49 tox=1e-8 vth0=0.5 u0=0.04 js=1e-5 pb=0.8 cjsw=1e-9 n=1.5 php=0.4
+.model k7 nmos level=49 tox=1e-8 vth0=0.5 u0=0.04 js=1e-5 pb=0.8 cjsw=1e-9 nj=1.2 n=1.5
+.model k8 nmos level=49 tox=1e-8 vth0=0.5 u0=0.04 js=1e-5 pb=0.8 cjsw=1e-9 rd=300 rs=200
+.model k9 nmos level=49 tox=1e-8 vth0=0.5 u0=0.04 js=1e-5 pb=0.8 cjsw=1e-9 rd=500 rs=100 rsh=10
+.model k10 nmos level=49 tox=1e-8 vth0=0.5 u0=0.04 js=1e-5 pb=0.8 cjsw=1e-9 rd=0 rs=-5
+.model k11 nmos level=49 tox=1e-8 vth0=0.5 u0=0.04 js=1e-5 pb=0.8 cjsw=1e-9 lintnoi=1e-7 nlev=2 gdsnoi=2 xl=1e-8 xw=-1e-8 cta=1e-3 ctp=1e-3 pta=1e-3 ptp=1e-3 acm=2 hdif=1u ldif=0.1u tlev=1 tlevc=1 sfvtflag=1 vfbflag=1 calcacm=1
+.model k12 nmos level=49 tox=1e-8 vth0=0.5 u0=0.04 js=1e-5 pb=0.8 cjsw=1e-9 binflag=1 rsc=50 rdc=50 lmlt=0.9 wmlt=0.9 eg=1.5 gap1=1e-3 gap2=500 dtemp=10 lref=1e-6 wref=1e-6 xlref=0 xwref=0 alev=1 rlev=1 cjgate=1e-10 nds=2 vnds=0.5 trs=1e-3 trd=1e-3 is=1e-3 lambda=0.1 delvto=0.2 mulu0=0.5 fc=0.5 bex=-1.5
+.save V(d) Id(m0) Id(m1) Id(m2) Id(m3) Id(m4) Id(m5) Id(m6) Id(m7) Id(m8) Id(m9) Id(m10) Id(m11) Id(m12)
+.dc VD -0.8 2 0.1
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,17 @@
+LTspice 17.2.4 for MacOS
+Circuit: * canary g13-nojacob-hold: .dc of a NoJacob B source with Rpar (fixed point o <- 2 V(a) + o/2,
+Start Time: Sat Oct 10 09:10:59 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+.OP point found by inspection.
+
+vo_02: v(o)=0.399218 at 0.2
+vo_04: v(o)=0.798434 at 0.4
+vo_08: v(o)=1.59686 at 0.8
+vo_12: v(o)=2.39685 at 1.2
+
+Total elapsed time: 0.007 seconds.
+

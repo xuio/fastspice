@@ -1,0 +1,21 @@
+* stepped .meas with {} groups: which step's parameters do braces see? (fastspice fs-out)
+.param A=1 B={A*2}
+.step param A list 1 2 3
+V1 x 0 PWL(0 0 1m 1)
+R1 x 0 1k
+.tran 0 1m 0 10u
+.meas TRAN p1 PARAM A*10
+.meas TRAN p2 PARAM {A*10}
+.meas TRAN p3 PARAM B
+.meas TRAN p4 PARAM {B}
+.meas TRAN p5 PARAM A+{A}
+.meas TRAN f1 FIND V(x)*{A} AT 0.5m
+.meas TRAN f2 FIND V(x)*A AT 0.5m
+.meas TRAN f3 FIND V(x) AT {A*0.2m}
+.meas TRAN f4 FIND V(x) AT A*0.2m
+.meas TRAN w1 WHEN V(x)={A*0.2}
+.meas TRAN m1 MAX V(x) FROM 0 TO {A*0.2m}
+.meas TRAN q1 PARAM {p1}
+.meas TRAN q2 PARAM {p1+A}
+.options plotwinsize=0
+.end

@@ -1,0 +1,9 @@
+* adev2 probe xt_buf_edge: BUF edge= (a parameter some library models give)
+Vi i 0 PULSE(0 1 1u 1n 1n 1u 4u)
+A1 i 0 0 0 0 qb1 q1 0 BUF edge=1
+RL_qb1 qb1 0 1Meg
+RL_q1 q1 0 1Meg
+.tran 0 10u
+.options plotwinsize=0
+.save V(qb1) V(q1)
+.end

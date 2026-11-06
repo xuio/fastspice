@@ -1,0 +1,36 @@
+* tables at exact points (.op)
+Ve1 ae1 0 2
+Be1 e1 0 V=table(V(ae1),2,1.5,1,1,0,0)
+Ve2 ae2 0 0
+Be2 e2 0 V=table(V(ae2),2,1.5,1,1,0,0)
+Ve3 ae3 0 0
+Be3 e3 0 V=table(V(ae3),0,0,0,1,1,2)
+Ve4 ae4 0 1
+Be4 e4 0 V=table(V(ae4),0,0,1,1,1,2)
+Ve5 ae5 0 1
+Be5 e5 0 V=table(V(ae5),0,0,1,1,1,2,2,3)
+Ve6 ae6 0 2
+Be6 e6 0 V=table(V(ae6),0,0,2,1,1,3,3,5)
+Ve7 ae7 0 1.5
+Be7 e7 0 V=table(V(ae7),0,0,2,1,1,3,3,5)
+Ve8 ae8 0 2.5
+Be8 e8 0 V=table(V(ae8),0,0,2,1,1,3,3,5)
+Ve9 ae9 0 1
+Be9 e9 0 V=table(V(ae9),3,0,0,1,2,2,1,3)
+Ve10 ae10 0 0.5
+Be10 e10 0 V=table(V(ae10),1,5)
+Ve11 ae11 0 1
+Be11 e11 0 V=table(V(ae11),0,0,1,2,1,4,2,6)
+Ve12 ae12 0 0.5
+Be12 e12 0 V=table(V(ae12),0,0,0,1,1,2)
+Ve13 ae13 0 0.3
+Be13 e13 0 V=table(V(ae13),0,0,0.3,0.1,1,1)
+Ve14 ae14 0 0.7
+Be14 e14 0 V=table(V(ae14),0,0,0.7,0.1,0.3,1,1,1)
+Ve15 ae15 0 -1
+Be15 e15 0 V=table(V(ae15),0,0,1,1)
+Ve16 ae16 0 0
+Be16 e16 0 V=table(V(ae16),0,-0.5,1,1)
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,7 @@
+* single-quoted sub-expression
+V1 a 0 2
+B1 o 0 V=1+'V(a)*2'
+R1 o 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

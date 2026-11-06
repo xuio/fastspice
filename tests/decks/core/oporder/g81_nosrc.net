@@ -1,0 +1,7 @@
+* OP method order: g81 with srcsteps=0 (no source stepping)
+V1 vs 0 10
+R1 vs x 1
+B1 x 0 I=V(x)**81
+.options srcsteps=0
+.op
+.end

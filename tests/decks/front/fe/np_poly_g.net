@@ -1,0 +1,8 @@
+* G POLY(2) pairs with spaces
+V1 a 0 1
+V2 b 0 0.5
+G1 0 o POLY(2) (a, 0) (a, b) 0 1m 2m
+R1 o 0 1k
+.op
+.meas op x FIND V(o)
+.end

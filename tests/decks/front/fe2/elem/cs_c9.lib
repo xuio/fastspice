@@ -1,0 +1,8 @@
+* subcircuit with a c9 element card
+.subckt chs p q
+R1 p q 1k
+É1 p q chr
+.ends chs
+.subckt chr p q
+R1 p q 2k
+.ends chr

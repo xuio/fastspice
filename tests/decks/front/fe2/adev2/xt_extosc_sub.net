@@ -1,0 +1,13 @@
+* adev2 probe xt_extosc_sub: EXTOSC inside a .subckt of a plain netlist
+X1 ct qb1 q1 0 OSC
+.subckt OSC ct qb q c
+A1 ct c c c c qb q c EXTOSC Icharge=5u duty=.9 Vtcap=.5 Vhcap=.5
+.ends OSC
+Ct ct 0 100p
+RL_q1 q1 0 1Meg
+RL_qb qb c 1Meg
+RL_q q c 1Meg
+.tran 0 10u
+.options plotwinsize=0
+.save V(qb) V(q)
+.end

@@ -1,0 +1,10 @@
+* diode Isr with Ikf at 75 C, Tnom 50
+V1 a 0 0
+D1 a 0 DA
+D2 a 0 DC
+.model DA D(Is=1e-14 Isr=1e-10 Nr=2 Ikf=1m Tnom=50 Xti=4 Eg=1.2)
+.model DC D(Is=1e-12 Isr=1e-8 Nr=3 Ikf=1e-7 M=0.4 Vj=0.6 Xti=2)
+.temp 75
+.dc V1 -1 1 2m
+.options numdgt=15
+.end

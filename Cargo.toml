@@ -1,0 +1,90 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/fs-libm",
+    "crates/fs-spec",
+    "crates/fs-ir",
+    "crates/fs-front",
+    "crates/fs-expr",
+    "crates/fs-dev",
+    "crates/fs-lu",
+    "crates/fs-jit",
+    "crates/fs-exprjit",
+    "crates/fs-core",
+    "crates/fs-out",
+    "crates/fs-dsp",
+    "crates/fs-emi",
+    "crates/fs-analysis",
+    "crates/fs-cli",
+    "crates/fs-testgen",
+    "crates/fs-pwl",
+    "crates/fs-py",
+    "crates/fs-wavecmp",
+    "crates/fs-testkit",
+    "crates/fs-va",
+    "crates/fs-rssexec",
+]
+
+[workspace.package]
+version = "1.0.3"
+edition = "2024"
+# The true minimum for the whole workspace: Cranelift 0.132 (fs-jit, fs-exprjit; fs-core and
+# everything above it depend on them) needs 1.93. Checked by building with Rust 1.93.0.
+rust-version = "1.93"
+license = "MIT-0"
+publish = false
+
+[workspace.dependencies]
+fs-libm = { path = "crates/fs-libm" }
+fs-spec = { path = "crates/fs-spec" }
+fs-ir = { path = "crates/fs-ir" }
+fs-wavecmp = { path = "crates/fs-wavecmp" }
+fs-testkit = { path = "crates/fs-testkit" }
+fs-front = { path = "crates/fs-front" }
+fs-expr = { path = "crates/fs-expr" }
+fs-dev = { path = "crates/fs-dev" }
+fs-lu = { path = "crates/fs-lu" }
+fs-jit = { path = "crates/fs-jit" }
+fs-exprjit = { path = "crates/fs-exprjit" }
+fs-core = { path = "crates/fs-core" }
+fs-out = { path = "crates/fs-out" }
+fs-dsp = { path = "crates/fs-dsp" }
+fs-emi = { path = "crates/fs-emi" }
+fs-analysis = { path = "crates/fs-analysis" }
+fs-testgen = { path = "crates/fs-testgen" }
+fs-pwl = { path = "crates/fs-pwl" }
+fs-va = { path = "crates/fs-va" }
+serde = { version = "1", features = ["derive"] }
+# float_roundtrip: exact f64 parsing, so IR JSON round trips are bit-exact
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[workspace.lints.rust]
+# Crates that need unsafe (fs-libm SIMD, fs-lu/fs-core hot kernels, later fs-jit) opt out with
+# `#![allow(unsafe_code)]` at the crate root; every unsafe block carries a `// SAFETY:` comment.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+# Spec crates must not use std transcendentals or NaN-ignoring max/min;
+# the list is in clippy.toml. fs-libm, xtask and fs-testgen opt out.
+disallowed_methods = "deny"
+# With the MSRV at 1.93 clippy suggests rewrites that need Rust > 1.85 across every crate: let
+# chains (1.88) instead of nested `if let` (~85 places), `is_multiple_of` (1.87) and
+# `as_chunks` (1.88) instead of `chunks_exact(N)`. They are mechanical (`cargo clippy --fix`) and
+# wait for a moment without concurrent branches; until then these lints are off (either form is
+# fine in new code). (A clean build shows them: cargo caches clippy results across an MSRV change.)
+collapsible_if = "allow"
+manual_is_multiple_of = "allow"
+chunks_exact_to_as_chunks = "allow"
+
+# dev/test builds (cargo build, cargo test): line tables only (file:line in panics and backtraces,
+# no variable info for a debugger), xbuild 2026-10-09 on the hypervisor: warm `cargo test
+# --workspace --no-run` after an fs-dev edit 15.0 -> 11.4 s, target/ 5.0 -> 2.4 GB. Code and
+# results are unchanged (debug info only). For a debugger session: CARGO_PROFILE_DEV_DEBUG=true.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+debug = 1
+
+[profile.bench]
+debug = 1

@@ -1,0 +1,15 @@
+LTspice 17.2.4 for MacOS
+Circuit: * probe p2 c_nmax3
+Start Time: Wed Oct 14 19:36:41 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+FRA @1 - Simultaneous frequencies [64000] Hz applied from time 0 to 0.00102078 sec
+FRA @1 - Simultaneous frequencies [8000, 16000, 32000] Hz applied from time 0.00102078 to 0.00214828 sec
+FRA @1 - Simultaneous frequencies [1000, 2000, 4000] Hz applied from time 0.00214828 to 0.00416828 sec
+.OP point found by inspection.
+FRA Instance 1: Phase margin not found (gain does not fall through 0dB).
+Total elapsed time: 0.008 seconds.
+

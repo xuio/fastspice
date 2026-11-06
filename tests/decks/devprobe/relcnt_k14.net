@@ -1,0 +1,12 @@
+* probe k14
+V1 clk 0 PULSE(0 1 0.5u 1n 1n 0.5u 1u)
+V4 x 0 3
+A1 clk 0 0 o4 0 o6 o7 0 COUNTER cycles=12 offset=V(x) vhigh=2 duty={11/12} ref=.5
+Ro3 o3 0 100k
+Ro4 o4 0 100k
+Ro5 o5 0 100k
+Ro6 o6 0 100k
+Ro7 o7 0 100k
+.tran 0 30u 0 10n
+.options plotwinsize=0 numdgt=15
+.end

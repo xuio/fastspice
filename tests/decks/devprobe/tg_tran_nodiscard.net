@@ -1,0 +1,10 @@
+* .tran with tstart and nodiscard: .meas windows before tstart
+V1 a 0 SIN(0.25 1 1k)
+R1 a 0 1k
+.tran 0 2m 1m nodiscard
+.meas tran avg_all AVG V(a) FROM 0 TO 2m
+.meas tran avg_pre AVG V(a) FROM 0 TO 1m
+.meas tran max_pre MAX V(a) FROM 0 TO 0.9m
+.meas tran avg_post AVG V(a) FROM 1m TO 2m
+.options plotwinsize=0 numdgt=15
+.end

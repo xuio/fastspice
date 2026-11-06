@@ -1,0 +1,8 @@
+* .param p=exp(500) divided at run time
+.param p=exp(500)
+Vo one 0 1
+B1 b 0 V=V(one)/p
+R1 b 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

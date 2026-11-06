@@ -1,0 +1,6 @@
+* ddt(time^2)
+B1 y 0 V=1e-3*ddt(1e6*time*time)
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

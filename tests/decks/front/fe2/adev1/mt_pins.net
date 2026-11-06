@@ -1,0 +1,29 @@
+* modified-trap smoothing next to A-device pins: m1..m4, g2, o1..o3, k1 unsmoothed; m5, m6 smoothed
+V1 s 0 SINE(0 12 1.3Meg)
+R1 s m1 1k
+R2 m1 0 1k
+A1 m1 0 0 0 0 0 o1 0 VARISTOR
+R3 s o1 10k
+R4 s m2 1k
+R5 m2 0 1k
+A2 m2 0 0 0 0 0 g2 0 BUF Rout=100 vhigh=1
+R6 g2 m6 1k
+R7 m6 0 1k
+V2 ck 0 PULSE(0 1 0 1n 1n 50n 100n)
+A3 s 0 ck 0 0 0 o3 0 SAMPLEHOLD
+R8 o3 0 1k
+R10 s m5 1k
+R11 m5 0 1k
+R12 s k1 1k
+R13 k1 0 1k
+A4 0 k1 k1 k1 k1 k1 k1 k1 VARISTOR
+R14 s m3 1k
+R15 m3 0 1k
+A5 m3 0 0 0 0 0 o5 0 DAC5 table(1k 2k)
+R16 s o5 1k
+R17 s m4 1k
+R18 m4 0 1k
+A6 m4 0 0 0 0 0 o6 0 MODULATOR space=1Meg mark=2Meg
+.tran 0 2u 0 10n
+.options numdgt=15 plotwinsize=0
+.end

@@ -1,0 +1,11 @@
+* W numeric model name
+V1 a 0 1
+Vc c 0 0
+Ic 0 c 2m
+Rc c 0 1
+R1 a b 1k
+W1 b 0 Vc 5
+.model 5 CSW(Ron=10 Roff=1Meg It=1m)
+.op
+.meas op x FIND I(V1)
+.end

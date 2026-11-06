@@ -1,0 +1,5 @@
+* section with a top-level element
+.lib sec
+R2 a 0 1k
+.model dds D(Is=1e-14)
+.endl sec

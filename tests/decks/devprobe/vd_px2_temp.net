@@ -1,0 +1,70 @@
+* VDMOS temperature coefficients at 85 C: Vgs sweep at Vds = 5 V
+* (devices 1-12) and Vds = 0.3 V (devices 13-24, same models)
+VG g 0 0
+VD d 0 5
+VL dl 0 0.3
+VM1 d d1 0
+M1 d1 g 0 MA
+VM2 d d2 0
+M2 d2 g 0 MB
+VM3 d d3 0
+M3 d3 g 0 MC
+VM4 d d4 0
+M4 d4 g 0 MD
+VM5 d d5 0
+M5 d5 g 0 ME
+VM6 d d6 0
+M6 d6 g 0 MF
+VM7 d d7 0
+M7 d7 g 0 MG
+VM8 d d8 0
+M8 d8 g 0 MH
+VM9 d d9 0
+M9 d9 g 0 MI
+VM10 d d10 0
+M10 d10 g 0 MJ
+VM11 d d11 0
+M11 d11 g 0 MK
+VM12 d d12 0
+M12 d12 g 0 ML
+VM13 dl d13 0
+M13 d13 g 0 MA
+VM14 dl d14 0
+M14 d14 g 0 MB
+VM15 dl d15 0
+M15 d15 g 0 MC
+VM16 dl d16 0
+M16 d16 g 0 MD
+VM17 dl d17 0
+M17 d17 g 0 ME
+VM18 dl d18 0
+M18 d18 g 0 MF
+VM19 dl d19 0
+M19 d19 g 0 MG
+VM20 dl d20 0
+M20 d20 g 0 MH
+VM21 dl d21 0
+M21 d21 g 0 MI
+VM22 dl d22 0
+M22 d22 g 0 MJ
+VM23 dl d23 0
+M23 d23 g 0 MK
+VM24 dl d24 0
+M24 d24 g 0 ML
+.model MA VDMOS(Vto=2 Kp=5)
+.model MB VDMOS(Vto=2 Kp=5 bex=-1)
+.model MC VDMOS(Vto=2 Kp=5 bex=-2.5 W=2)
+.model MD VDMOS(Vto=2 Kp=5 vtotc=-5m ksubthres=0.1)
+.model ME VDMOS(Vto=2 Kp=5 Rd=0.5 trd1=5m)
+.model MF VDMOS(Vto=2 Kp=5 Rs=0.3 trs1=4m)
+.model MG VDMOS(Vto=2 Kp=5 Rd=0.5 trd1=5m trd2=1e-4)
+.model MH VDMOS(Vto=2 Kp=5 Rs=0.3 trs1=4m trs2=1e-4)
+.model MI VDMOS(Vto=2 Kp=5 theta=0.2 vtotc=2m)
+.model MJ VDMOS(vt0=2 Kp=5 vtotc=-3m)
+.model MK VDMOS(Vto=2 Kp=5 Rd=0.5 Rs=0.3)
+.model ML VDMOS(Vto=2 Kp=5 vtotc=0)
+.temp 85
+.dc VG 0 8 0.05
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

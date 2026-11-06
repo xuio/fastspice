@@ -1,0 +1,239 @@
+* OTA probe s_noop: Vt Ierr EAclk Ibuck and the noise keys do not change the static law
+V1_1 n1_1 0 0.03
+V1_7 n1_7 0 0.5
+A1 n1_1 0 0 0 0 0 n1_7 0 OTA g=1m iout=100u
+V2_1 n2_1 0 0.03
+V2_7 n2_7 0 0.5
+A2 n2_1 0 0 0 0 0 n2_7 0 OTA g=1m iout=100u vt=0.5
+V3_1 n3_1 0 0.03
+V3_7 n3_7 0 0.5
+A3 n3_1 0 0 0 0 0 n3_7 0 OTA g=1m iout=100u ierr=1m
+V4_1 n4_1 0 0.03
+V4_7 n4_7 0 0.5
+A4 n4_1 0 0 0 0 0 n4_7 0 OTA g=1m iout=100u eaclk=A99
+V5_1 n5_1 0 0.03
+V5_7 n5_7 0 0.5
+A5 n5_1 0 0 0 0 0 n5_7 0 OTA g=1m iout=100u ibuck=1u
+V6_1 n6_1 0 0.03
+V6_7 n6_7 0 0.5
+A6 n6_1 0 0 0 0 0 n6_7 0 OTA g=1m iout=100u ibuck=I(Rx)
+V7_1 n7_1 0 0.03
+V7_7 n7_7 0 0.5
+A7 n7_1 0 0 0 0 0 n7_7 0 OTA g=1m iout=100u ibuck=I7(A99)
+V8_1 n8_1 0 0.03
+V8_7 n8_7 0 0.5
+A8 n8_1 0 0 0 0 0 n8_7 0 OTA g=1m iout=100u en=10n enk=10 in=1p ink=10 incm=1p incmk=10
+V9_1 n9_1 0 0.03
+V9_7 n9_7 0 0.5
+A9 n9_1 0 0 0 0 0 n9_7 0 OTA g=1m iout=100u en=table(freq,10,150n,1k,25n) enk=1
+V10_1 n10_1 0 0.03
+V10_7 n10_7 0 0.5
+A10 n10_1 0 0 0 0 0 n10_7 0 OTA g=1m iout=100u en=4.1n*(1+freq/28k)**1.8
+V11_1 n11_1 0 0.03
+V11_7 n11_7 0 0.5
+A11 n11_1 0 0 0 0 0 n11_7 0 OTA g=1m iout=100u in=((V(x)>1.1 ? 1 : 0) ? .7p : .42p)
+V12_1 n12_1 0 0.03
+V12_3 n12_3 0 0.4
+V12_7 n12_7 0 0.5
+A12 n12_1 0 n12_3 0 0 0 n12_7 0 OTA g=1m iout=100u
+V13_1 n13_1 0 0.03
+V13_3 n13_3 0 0.4
+V13_7 n13_7 0 0.5
+A13 n13_1 0 n13_3 0 0 0 n13_7 0 OTA g=1m iout=100u vt=0.5
+V14_1 n14_1 0 0.03
+V14_3 n14_3 0 0.4
+V14_7 n14_7 0 0.5
+A14 n14_1 0 n14_3 0 0 0 n14_7 0 OTA g=1m iout=100u ierr=1m
+V15_1 n15_1 0 0.03
+V15_3 n15_3 0 0.4
+V15_7 n15_7 0 0.5
+A15 n15_1 0 n15_3 0 0 0 n15_7 0 OTA g=1m iout=100u eaclk=A99
+V16_1 n16_1 0 0.03
+V16_3 n16_3 0 0.4
+V16_7 n16_7 0 0.5
+A16 n16_1 0 n16_3 0 0 0 n16_7 0 OTA g=1m iout=100u ibuck=1u
+V17_1 n17_1 0 0.03
+V17_3 n17_3 0 0.4
+V17_7 n17_7 0 0.5
+A17 n17_1 0 n17_3 0 0 0 n17_7 0 OTA g=1m iout=100u ibuck=I(Rx)
+V18_1 n18_1 0 0.03
+V18_3 n18_3 0 0.4
+V18_7 n18_7 0 0.5
+A18 n18_1 0 n18_3 0 0 0 n18_7 0 OTA g=1m iout=100u ibuck=I7(A99)
+V19_1 n19_1 0 0.03
+V19_3 n19_3 0 0.4
+V19_7 n19_7 0 0.5
+A19 n19_1 0 n19_3 0 0 0 n19_7 0 OTA g=1m iout=100u en=10n enk=10 in=1p ink=10 incm=1p incmk=10
+V20_1 n20_1 0 0.03
+V20_3 n20_3 0 0.4
+V20_7 n20_7 0 0.5
+A20 n20_1 0 n20_3 0 0 0 n20_7 0 OTA g=1m iout=100u en=table(freq,10,150n,1k,25n) enk=1
+V21_1 n21_1 0 0.03
+V21_3 n21_3 0 0.4
+V21_7 n21_7 0 0.5
+A21 n21_1 0 n21_3 0 0 0 n21_7 0 OTA g=1m iout=100u en=4.1n*(1+freq/28k)**1.8
+V22_1 n22_1 0 0.03
+V22_3 n22_3 0 0.4
+V22_7 n22_7 0 0.5
+A22 n22_1 0 n22_3 0 0 0 n22_7 0 OTA g=1m iout=100u in=((V(x)>1.1 ? 1 : 0) ? .7p : .42p)
+V23_1 n23_1 0 0.03
+V23_7 n23_7 0 0.5
+A23 n23_1 0 0 0 0 0 n23_7 0 OTA g=1m linear rout=10k
+V24_1 n24_1 0 0.03
+V24_7 n24_7 0 0.5
+A24 n24_1 0 0 0 0 0 n24_7 0 OTA g=1m linear rout=10k vt=0.5
+V25_1 n25_1 0 0.03
+V25_7 n25_7 0 0.5
+A25 n25_1 0 0 0 0 0 n25_7 0 OTA g=1m linear rout=10k ierr=1m
+V26_1 n26_1 0 0.03
+V26_7 n26_7 0 0.5
+A26 n26_1 0 0 0 0 0 n26_7 0 OTA g=1m linear rout=10k eaclk=A99
+V27_1 n27_1 0 0.03
+V27_7 n27_7 0 0.5
+A27 n27_1 0 0 0 0 0 n27_7 0 OTA g=1m linear rout=10k ibuck=1u
+V28_1 n28_1 0 0.03
+V28_7 n28_7 0 0.5
+A28 n28_1 0 0 0 0 0 n28_7 0 OTA g=1m linear rout=10k ibuck=I(Rx)
+V29_1 n29_1 0 0.03
+V29_7 n29_7 0 0.5
+A29 n29_1 0 0 0 0 0 n29_7 0 OTA g=1m linear rout=10k ibuck=I7(A99)
+V30_1 n30_1 0 0.03
+V30_7 n30_7 0 0.5
+A30 n30_1 0 0 0 0 0 n30_7 0 OTA g=1m linear rout=10k en=10n enk=10 in=1p ink=10 incm=1p incmk=10
+V31_1 n31_1 0 0.03
+V31_7 n31_7 0 0.5
+A31 n31_1 0 0 0 0 0 n31_7 0 OTA g=1m linear rout=10k en=table(freq,10,150n,1k,25n) enk=1
+V32_1 n32_1 0 0.03
+V32_7 n32_7 0 0.5
+A32 n32_1 0 0 0 0 0 n32_7 0 OTA g=1m linear rout=10k en=4.1n*(1+freq/28k)**1.8
+V33_1 n33_1 0 0.03
+V33_7 n33_7 0 0.5
+A33 n33_1 0 0 0 0 0 n33_7 0 OTA g=1m linear rout=10k in=((V(x)>1.1 ? 1 : 0) ? .7p : .42p)
+V34_1 n34_1 0 0.03
+V34_3 n34_3 0 0.4
+V34_7 n34_7 0 0.5
+A34 n34_1 0 n34_3 0 0 0 n34_7 0 OTA g=1m linear rout=10k
+V35_1 n35_1 0 0.03
+V35_3 n35_3 0 0.4
+V35_7 n35_7 0 0.5
+A35 n35_1 0 n35_3 0 0 0 n35_7 0 OTA g=1m linear rout=10k vt=0.5
+V36_1 n36_1 0 0.03
+V36_3 n36_3 0 0.4
+V36_7 n36_7 0 0.5
+A36 n36_1 0 n36_3 0 0 0 n36_7 0 OTA g=1m linear rout=10k ierr=1m
+V37_1 n37_1 0 0.03
+V37_3 n37_3 0 0.4
+V37_7 n37_7 0 0.5
+A37 n37_1 0 n37_3 0 0 0 n37_7 0 OTA g=1m linear rout=10k eaclk=A99
+V38_1 n38_1 0 0.03
+V38_3 n38_3 0 0.4
+V38_7 n38_7 0 0.5
+A38 n38_1 0 n38_3 0 0 0 n38_7 0 OTA g=1m linear rout=10k ibuck=1u
+V39_1 n39_1 0 0.03
+V39_3 n39_3 0 0.4
+V39_7 n39_7 0 0.5
+A39 n39_1 0 n39_3 0 0 0 n39_7 0 OTA g=1m linear rout=10k ibuck=I(Rx)
+V40_1 n40_1 0 0.03
+V40_3 n40_3 0 0.4
+V40_7 n40_7 0 0.5
+A40 n40_1 0 n40_3 0 0 0 n40_7 0 OTA g=1m linear rout=10k ibuck=I7(A99)
+V41_1 n41_1 0 0.03
+V41_3 n41_3 0 0.4
+V41_7 n41_7 0 0.5
+A41 n41_1 0 n41_3 0 0 0 n41_7 0 OTA g=1m linear rout=10k en=10n enk=10 in=1p ink=10 incm=1p incmk=10
+V42_1 n42_1 0 0.03
+V42_3 n42_3 0 0.4
+V42_7 n42_7 0 0.5
+A42 n42_1 0 n42_3 0 0 0 n42_7 0 OTA g=1m linear rout=10k en=table(freq,10,150n,1k,25n) enk=1
+V43_1 n43_1 0 0.03
+V43_3 n43_3 0 0.4
+V43_7 n43_7 0 0.5
+A43 n43_1 0 n43_3 0 0 0 n43_7 0 OTA g=1m linear rout=10k en=4.1n*(1+freq/28k)**1.8
+V44_1 n44_1 0 0.03
+V44_3 n44_3 0 0.4
+V44_7 n44_7 0 0.5
+A44 n44_1 0 n44_3 0 0 0 n44_7 0 OTA g=1m linear rout=10k in=((V(x)>1.1 ? 1 : 0) ? .7p : .42p)
+V45_1 n45_1 0 0.03
+V45_7 n45_7 0 0.5
+A45 n45_1 0 0 0 0 0 n45_7 0 OTA g=1m isrc=90u isink=-120u asym
+V46_1 n46_1 0 0.03
+V46_7 n46_7 0 0.5
+A46 n46_1 0 0 0 0 0 n46_7 0 OTA g=1m isrc=90u isink=-120u asym vt=0.5
+V47_1 n47_1 0 0.03
+V47_7 n47_7 0 0.5
+A47 n47_1 0 0 0 0 0 n47_7 0 OTA g=1m isrc=90u isink=-120u asym ierr=1m
+V48_1 n48_1 0 0.03
+V48_7 n48_7 0 0.5
+A48 n48_1 0 0 0 0 0 n48_7 0 OTA g=1m isrc=90u isink=-120u asym eaclk=A99
+V49_1 n49_1 0 0.03
+V49_7 n49_7 0 0.5
+A49 n49_1 0 0 0 0 0 n49_7 0 OTA g=1m isrc=90u isink=-120u asym ibuck=1u
+V50_1 n50_1 0 0.03
+V50_7 n50_7 0 0.5
+A50 n50_1 0 0 0 0 0 n50_7 0 OTA g=1m isrc=90u isink=-120u asym ibuck=I(Rx)
+V51_1 n51_1 0 0.03
+V51_7 n51_7 0 0.5
+A51 n51_1 0 0 0 0 0 n51_7 0 OTA g=1m isrc=90u isink=-120u asym ibuck=I7(A99)
+V52_1 n52_1 0 0.03
+V52_7 n52_7 0 0.5
+A52 n52_1 0 0 0 0 0 n52_7 0 OTA g=1m isrc=90u isink=-120u asym en=10n enk=10 in=1p ink=10 incm=1p incmk=10
+V53_1 n53_1 0 0.03
+V53_7 n53_7 0 0.5
+A53 n53_1 0 0 0 0 0 n53_7 0 OTA g=1m isrc=90u isink=-120u asym en=table(freq,10,150n,1k,25n) enk=1
+V54_1 n54_1 0 0.03
+V54_7 n54_7 0 0.5
+A54 n54_1 0 0 0 0 0 n54_7 0 OTA g=1m isrc=90u isink=-120u asym en=4.1n*(1+freq/28k)**1.8
+V55_1 n55_1 0 0.03
+V55_7 n55_7 0 0.5
+A55 n55_1 0 0 0 0 0 n55_7 0 OTA g=1m isrc=90u isink=-120u asym in=((V(x)>1.1 ? 1 : 0) ? .7p : .42p)
+V56_1 n56_1 0 0.03
+V56_3 n56_3 0 0.4
+V56_7 n56_7 0 0.5
+A56 n56_1 0 n56_3 0 0 0 n56_7 0 OTA g=1m isrc=90u isink=-120u asym
+V57_1 n57_1 0 0.03
+V57_3 n57_3 0 0.4
+V57_7 n57_7 0 0.5
+A57 n57_1 0 n57_3 0 0 0 n57_7 0 OTA g=1m isrc=90u isink=-120u asym vt=0.5
+V58_1 n58_1 0 0.03
+V58_3 n58_3 0 0.4
+V58_7 n58_7 0 0.5
+A58 n58_1 0 n58_3 0 0 0 n58_7 0 OTA g=1m isrc=90u isink=-120u asym ierr=1m
+V59_1 n59_1 0 0.03
+V59_3 n59_3 0 0.4
+V59_7 n59_7 0 0.5
+A59 n59_1 0 n59_3 0 0 0 n59_7 0 OTA g=1m isrc=90u isink=-120u asym eaclk=A99
+V60_1 n60_1 0 0.03
+V60_3 n60_3 0 0.4
+V60_7 n60_7 0 0.5
+A60 n60_1 0 n60_3 0 0 0 n60_7 0 OTA g=1m isrc=90u isink=-120u asym ibuck=1u
+V61_1 n61_1 0 0.03
+V61_3 n61_3 0 0.4
+V61_7 n61_7 0 0.5
+A61 n61_1 0 n61_3 0 0 0 n61_7 0 OTA g=1m isrc=90u isink=-120u asym ibuck=I(Rx)
+V62_1 n62_1 0 0.03
+V62_3 n62_3 0 0.4
+V62_7 n62_7 0 0.5
+A62 n62_1 0 n62_3 0 0 0 n62_7 0 OTA g=1m isrc=90u isink=-120u asym ibuck=I7(A99)
+V63_1 n63_1 0 0.03
+V63_3 n63_3 0 0.4
+V63_7 n63_7 0 0.5
+A63 n63_1 0 n63_3 0 0 0 n63_7 0 OTA g=1m isrc=90u isink=-120u asym en=10n enk=10 in=1p ink=10 incm=1p incmk=10
+V64_1 n64_1 0 0.03
+V64_3 n64_3 0 0.4
+V64_7 n64_7 0 0.5
+A64 n64_1 0 n64_3 0 0 0 n64_7 0 OTA g=1m isrc=90u isink=-120u asym en=table(freq,10,150n,1k,25n) enk=1
+V65_1 n65_1 0 0.03
+V65_3 n65_3 0 0.4
+V65_7 n65_7 0 0.5
+A65 n65_1 0 n65_3 0 0 0 n65_7 0 OTA g=1m isrc=90u isink=-120u asym en=4.1n*(1+freq/28k)**1.8
+V66_1 n66_1 0 0.03
+V66_3 n66_3 0 0.4
+V66_7 n66_7 0 0.5
+A66 n66_1 0 n66_3 0 0 0 n66_7 0 OTA g=1m isrc=90u isink=-120u asym in=((V(x)>1.1 ? 1 : 0) ? .7p : .42p)
+Vx x 0 1
+Rx x 0 1k
+A99 x 0 0 0 0 0 q99 0 BUF
+Rq q99 0 1k
+.op
+.options numdgt=15
+.end

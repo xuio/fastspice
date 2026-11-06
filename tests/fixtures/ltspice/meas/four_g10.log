@@ -1,0 +1,31 @@
+LTspice 17.2.4 for MacOS
+Circuit: * four probe: gain at harmonic 10 (two series sine sources, double raw)
+Start Time: Thu Oct  8 19:27:17 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+.OP point found by inspection.
+N-Period=1
+Fourier components of V(a)
+DC component:4.49591e-09
+
+Harmonic	Frequency	 Fourier 	Normalized	 Phase  	Normalized
+ Number 	  [Hz]   	Component	 Component	[degree]	Phase [deg]
+    1   	 1.000e+3	 1.000e+0	 1.000e+0	   90.00°	    0.00°
+    2   	 2.000e+3	 9.888e-9	 9.888e-9	   24.95°	  -65.05°
+    3   	 3.000e+3	 1.091e-8	 1.091e-8	   35.01°	  -54.99°
+    4   	 4.000e+3	 1.219e-8	 1.219e-8	   43.19°	  -46.81°
+    5   	 5.000e+3	 1.366e-8	 1.366e-8	   49.74°	  -40.26°
+    6   	 6.000e+3	 1.527e-8	 1.527e-8	   55.01°	  -34.99°
+    7   	 7.000e+3	 1.697e-8	 1.697e-8	   59.28°	  -30.72°
+    8   	 8.000e+3	 1.874e-8	 1.874e-8	   62.79°	  -27.21°
+    9   	 9.000e+3	 2.057e-8	 2.057e-8	   65.72°	  -24.28°
+   10   	 1.000e+4	 4.998e-1	 4.998e-1	   90.00°	   -0.00°
+Partial Harmonic Distortion: 49.983394%
+Total Harmonic Distortion:   49.983393%
+
+
+Total elapsed time: 0.003 seconds.
+

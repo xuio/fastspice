@@ -1,0 +1,9 @@
+* .step lin end point rule: 0.1 increments (rounding), an increment that misses stop, negative increment
+.step param t 0 1 0.1
+.step param u 0 1 0.3
+.step param w 1 0 -0.5
+V1 n 0 {t*100+u*10+w}
+R1 n 0 1
+.tran 1u
+.meas tran x find V(n) at=0.5u
+.end

@@ -1,0 +1,6 @@
+* implicit: y = idt(1e4*(1 - V(y))) (y' = 1e4 (1 - y))
+B1 y 0 V=idt(1e4*(1-V(y)))
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

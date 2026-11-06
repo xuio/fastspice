@@ -1,0 +1,21 @@
+* CSW level 2, epsilon, oneway at level 1
+V1 a 0 0
+I1 0 x1 1m
+Vs1 x1 0 0
+W1 a 0 Vs1 M1
+.model M1 CSW(level=2 Ron=10 Roff=1Meg It=0.5m Ih=-0.2m)
+I2 0 x2 1m
+Vs2 x2 0 0
+W2 a 0 Vs2 M2
+.model M2 CSW(level=2 Ron=10 Roff=1Meg It=0.5m Ih=-0.2m Ilimit=12m Vser=0.3)
+I3 0 x3 1m
+Vs3 x3 0 0
+W3 a 0 Vs3 M3
+.model M3 CSW(level=2 Ron=10 Roff=1Meg It=0.5m Ih=-0.2m epsilon=0.25)
+I4 0 x4 1m
+Vs4 x4 0 0
+W4 a 0 Vs4 M4
+.model M4 CSW(Ron=10 Roff=1k It=0.5m epsilon=0.25 oneway)
+.dc V1 -2 2 0.01
+.options numdgt=15 plotwinsize=0
+.end

@@ -1,0 +1,284 @@
+{
+  "deck": "gen/gen_98.net",
+  "deck_fnv64": "53816c8818abb7c7",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 94982,
+    "elapsed_s": 10.946,
+    "errors": [],
+    "meas": {
+      "m1": -10757.5,
+      "m2": 0.394382,
+      "m3": -22.0,
+      "m4": 437098.0
+    },
+    "meas_errors": [],
+    "method": "Gear",
+    "op": [
+      "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)",
+      "Gmin stepping succeeded in finding the operating point."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "nocompression"
+    ],
+    "npoints": 1,
+    "nvars": 28,
+    "offset": 0.0,
+    "plotname": "Operating Point",
+    "vars": [
+      [
+        "V(n1)",
+        "voltage"
+      ],
+      [
+        "V(n2)",
+        "voltage"
+      ],
+      [
+        "V(n3)",
+        "voltage"
+      ],
+      [
+        "V(n4)",
+        "voltage"
+      ],
+      [
+        "V(n5)",
+        "voltage"
+      ],
+      [
+        "V(n6)",
+        "voltage"
+      ],
+      [
+        "V(n10)",
+        "voltage"
+      ],
+      [
+        "V(n7)",
+        "voltage"
+      ],
+      [
+        "V(n8)",
+        "voltage"
+      ],
+      [
+        "V(n9)",
+        "voltage"
+      ],
+      [
+        "I(F1)",
+        "device_current"
+      ],
+      [
+        "I(H1)",
+        "device_current"
+      ],
+      [
+        "I(H2)",
+        "device_current"
+      ],
+      [
+        "I(D1)",
+        "device_current"
+      ],
+      [
+        "I(L1)",
+        "device_current"
+      ],
+      [
+        "I(L2)",
+        "device_current"
+      ],
+      [
+        "I(I1)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(R2)",
+        "device_current"
+      ],
+      [
+        "I(R3)",
+        "device_current"
+      ],
+      [
+        "I(R4)",
+        "device_current"
+      ],
+      [
+        "I(R5)",
+        "device_current"
+      ],
+      [
+        "I(R6)",
+        "device_current"
+      ],
+      [
+        "I(S1)",
+        "device_current"
+      ],
+      [
+        "I(S2)",
+        "device_current"
+      ],
+      [
+        "I(G1)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ],
+      [
+        "I(V2)",
+        "device_current"
+      ]
+    ]
+  },
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 233357,
+    "nvars": 29,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(n1)",
+        "voltage"
+      ],
+      [
+        "V(n2)",
+        "voltage"
+      ],
+      [
+        "V(n3)",
+        "voltage"
+      ],
+      [
+        "V(n4)",
+        "voltage"
+      ],
+      [
+        "V(n5)",
+        "voltage"
+      ],
+      [
+        "V(n6)",
+        "voltage"
+      ],
+      [
+        "V(n10)",
+        "voltage"
+      ],
+      [
+        "V(n7)",
+        "voltage"
+      ],
+      [
+        "V(n8)",
+        "voltage"
+      ],
+      [
+        "V(n9)",
+        "voltage"
+      ],
+      [
+        "I(F1)",
+        "device_current"
+      ],
+      [
+        "I(H1)",
+        "device_current"
+      ],
+      [
+        "I(H2)",
+        "device_current"
+      ],
+      [
+        "I(D1)",
+        "device_current"
+      ],
+      [
+        "I(L1)",
+        "device_current"
+      ],
+      [
+        "I(L2)",
+        "device_current"
+      ],
+      [
+        "I(I1)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(R2)",
+        "device_current"
+      ],
+      [
+        "I(R3)",
+        "device_current"
+      ],
+      [
+        "I(R4)",
+        "device_current"
+      ],
+      [
+        "I(R5)",
+        "device_current"
+      ],
+      [
+        "I(R6)",
+        "device_current"
+      ],
+      [
+        "I(S1)",
+        "device_current"
+      ],
+      [
+        "I(S2)",
+        "device_current"
+      ],
+      [
+        "I(G1)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ],
+      [
+        "I(V2)",
+        "device_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 10.978
+}

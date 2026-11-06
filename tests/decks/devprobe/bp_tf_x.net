@@ -1,0 +1,10 @@
+* .tf probe x
+V1 in 0 0.5 AC 1
+R0 in a 1k
+Ra a 0 1k
+B2 c 0 V=idt(V(a))
+Rc c x 1k
+Rx x 0 1k
+.tf V(x) V1
+.options plotwinsize=0 numdgt=15
+.end

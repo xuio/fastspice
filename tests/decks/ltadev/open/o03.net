@@ -1,0 +1,8 @@
+* ltadev open-item probe o03: Rhigh with Trise
+Vt t 0 PWL(0 0 1u 0 1.0001u 5)
+A1 t 0 0 0 0 nb o 0 BUF Vhigh=5 Ref=2.5 Rhigh=10 Trise=10n
+RL_o o 0 1k
+RL_nb nb 0 1Meg
+.tran 0 2u 0 1n
+.options plotwinsize=0 numdgt=15
+.end

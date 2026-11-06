@@ -1,0 +1,8 @@
+* noise: smooth one-way level-1 SW (Vser) on its blocking side
+V1 in 0 DC -2 AC 1
+R1 in a 100k
+S1 a 0 c 0 SWM
+Vc c 0 1
+.model SWM SW(Ron=500 Roff=300k Vt=0.5 Vh=-0.2 Vser=0.5)
+.noise V(a) V1 dec 1 1 1k
+.end

@@ -1,0 +1,7 @@
+* caller-scope name on a capacitor IC= (PSpice library)
+.include caller_ic.lib
+X1 a OUTER2
+.tran 1m uic
+.meas tran v0 find V(a) at=0
+.meas tran v1 find V(a) at=0.1m
+.end

@@ -1,0 +1,9 @@
+* delay in an if() arm that is never selected
+B2 a 0 V=cos(2*pi*1k*time)
+R2 a 0 1k
+V3 s 0 0
+B1 y 0 V=if(V(s)>0.5, delay(V(a), 10u), 0)
+R1 y 0 1k
+.tran 0 1m 0 1m
+.options plotwinsize=0 numdgt=15
+.end

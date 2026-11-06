@@ -1,0 +1,12 @@
+* two ports of one X instance on the same node
+V1 in 0 1
+R1 in a 1k
+X1 a a 0 Load
+.subckt Load A B GND
+R1 A B 3k
+R2 B GND 2k
+R3 A GND 4k
+.ends
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,25 @@
+* startup probe: the same source kinds inside a subcircuit, next to a ramped
+* top-level V1; each subcircuit source drives a 1k load inside, its node brought out.
+V1 a 0 3
+R1 a 0 1k
+X1 b c d e f g h SUBK
+.subckt SUBK ob oc od oe of og oh
+I1 0 ob 2m
+R2 ob 0 1k
+V2 oc 0 SIN(1 0.5 10k)
+R3 oc 0 1k
+B1 od 0 V=4
+R4 od 0 1k
+E2 oe 0 value={5}
+R5 oe 0 1k
+G1 0 of value={1m}
+R6 of 0 1k
+V6 og 0 {pv}
+R7 og 0 1k
+V3 oh 0 PWL(0 2 1m 2)
+R8 oh 0 1k
+.ends
+.param pv=1.5
+.tran 0 40u startup
+.options plotwinsize=0 numdgt=15 maxstep=0.25u
+.end

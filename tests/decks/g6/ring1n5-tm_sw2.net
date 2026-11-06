@@ -1,0 +1,16 @@
+* g6 rescue probe: LC ring T=1.5e-09 trigger=sw2 t1=1.5e-08
+* G6META T=1.5e-09 t1=1.5e-08 kind=sw2
+V1 in 0 PWL(0 0 7.5e-12 1)
+R1 in a 0.418879
+L1 a c 1e-06
+C1 c 0 5.69932e-14
+Ven en 0 PWL(0 0 3e-08 2)
+By 0 y I=1m*(abs(V(en)-1)<0.0233333)
+Cy y 0 1p
+Ry y 0 1G
+S1 y 0 y 0 SW1
+.model SW1 SW(Ron=1 Roff=1G Vt=0.5 Vh=0)
+.options plotwinsize=0
+.save V(c) V(y)
+.tran 0 6e-08 0 1e-08
+.end

@@ -1,0 +1,12 @@
+* synthetic (no LTspice fixture): op_ptran_rcd with V1 a B source whose t = 0 value is the DC
+* 5 V (0 V after 1 ns): the pseudo-transient OP holds the expression time at 0 (ptran.rs)
+.model DX D(Is=1e-14 Cjo=2p)
+B1 in 0 V=if(time<1n,5,0)
+R1 in a 1k
+D1 a 0 DX
+C1 a 0 10n
+R2 a b 2k
+C2 b 0 100n
+R3 b 0 10k
+.tran 1u 10u
+.end

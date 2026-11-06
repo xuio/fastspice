@@ -1,0 +1,16 @@
+LTspice 17.2.4 for MacOS
+Circuit: * i_charge: current source charging a capacitor (1 mA into 1 uF, 1 GOhm leak)
+Start Time: Thu Oct  8 15:17:05 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Per .tran options, skipping operating point for transient analysis.
+
+v1: v(out)=1 at 0.001
+v2: v(out)=2 at 0.002
+t1v: v(out)=1 AT 0.001
+
+Total elapsed time: 0.002 seconds.
+

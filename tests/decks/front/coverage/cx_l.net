@@ -1,0 +1,7 @@
+* inductor with a bare multiplier token x2 (may be an error)
+V1 p 0 SIN(0 1 1k)
+R1 p a 1
+L1 a 0 1m x2
+.tran 0 2m 0 1u
+.options plotwinsize=0 numdgt=15
+.end

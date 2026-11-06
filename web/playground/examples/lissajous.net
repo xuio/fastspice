@@ -1,0 +1,13 @@
+* Lissajous figures: two sines at 3:2, phase stepped
+* What it is: two sine sources, 3 kHz and 2 kHz, the way an oscilloscope in XY mode shows
+*   a frequency ratio. .step runs the phase of the 2 kHz sine through 0, 30, 60 and 90 degrees.
+* What to look at: the XY view V(y) against V(x): a closed figure with 3 lobes along one
+*   axis and 2 along the other (the frequency ratio); each phase gives a different shape.
+* Try this: change the 2k to 2.01k: the figure no longer closes and slowly rotates, which
+*   is how frequencies were compared before frequency counters.
+.param ph=0
+Vx x 0 SIN(0 1 3k 0 0 0)
+Vy y 0 SIN(0 1 2k 0 0 {ph})
+.step param ph list 0 30 60 90
+.tran 0 1m 0 2u
+.end

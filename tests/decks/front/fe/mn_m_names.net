@@ -1,0 +1,9 @@
+* M: tokens 4 and 5 both model names (VDMOS)
+V1 d 0 1
+Vg g 0 0
+M1 d g 0 ma mb
+.model ma VDMOS(Kp=200m Vto=-3)
+.model mb VDMOS(Kp=50m Vto=-2)
+.op
+.meas op x FIND I(V1)
+.end

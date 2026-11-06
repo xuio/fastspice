@@ -1,0 +1,16 @@
+* branch pivot rule: brpiv_rs100n with n10c declared before n10 (p4 control: other unknown order, exact without the rule)
+D2 0 n10c DS
+V1 s 0 SINE(21 1 10k)
+R0 s n7 1
+D1 n7 x DB
+V2 x 0 19
+Vp n10 n10c 0
+Rs n7 n10 100n
+.model DB D(IS=1e-12 N=1)
+.model DS D(IS=1e-9 N=1)
+.tran 0 1m 0 1u
+.options plotwinsize=0
+.meas tran ipmax MAX I(Vp)
+.meas tran ipmin MIN I(Vp)
+.meas tran ipavg AVG I(Vp)
+.end

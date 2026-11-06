@@ -1,0 +1,18 @@
+* BJT junction conductance cap: transport, substrate and BVbe exponentials continue linearly beyond slope 1/gmin (area, m and the ISE/ISC leakage terms do not change the cap)
+Vb b 0 0
+Vc c 0 0
+Vs s 0 2
+Q1 c b 0 QA
+Q2 c b 0 QB 10
+Q3 c b 0 s QC
+Q4 c b 0 QD 10
+Q5 c b 0 QP
+Q6 c b 0 QA m=3
+.model QA npn(is=1e-15 bf=100 br=2 nr=2 vaf=10 ikf=10m)
+.model QB npn(is=1e-15 bf=50 ise=1e-13 ne=1.5 isc=1e-13 nc=1.5)
+.model QC npn(is=1e-16 bf=80 iss=1e-15 ns=1.2)
+.model QD npn(is=1e-16 bf=50 bvbe=5 ibvbe=1m nbvbe=1)
+.model QP pnp(is=1e-15 bf=60 nf=1.3)
+.dc Vb -10 3 0.1 Vc -3 3 1.5
+.options plotwinsize=0 numdgt=15
+.end

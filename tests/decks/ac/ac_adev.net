@@ -1,0 +1,13 @@
+* A-devices in AC: input AC on a buffer, output impedance with an AC current into the output
+V1 a 0 0.2 AC 1
+A1 a 0 0 0 0 0 y 0 BUF Vhigh=5 Vlow=0 Rout=100
+R1 y 0 1k
+V2 b 0 0.8 AC 1
+A2 b 0 0 0 0 0 z 0 BUF Vhigh=5 Vlow=0 Rout=100 Cout=1n
+R2 z 0 1k
+I1 0 w AC 1m
+A3 0 0 0 0 0 w 0 0 BUF Vhigh=3 Vlow=0 Rout=50
+I2 0 u AC 1m
+A4 0 0 0 0 0 0 u 0 BUF Vhigh=3 Vlow=0
+.ac list 1 1k 1Meg
+.end

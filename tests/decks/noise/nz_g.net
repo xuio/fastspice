@@ -1,0 +1,6 @@
+* noise: VCCS used as a 1k conductance (controlled sources noiseless?)
+V1 in 0 AC 1
+R1 in a 1k
+G1 a 0 a 0 1m
+.noise V(a) V1 dec 1 1 1k
+.end

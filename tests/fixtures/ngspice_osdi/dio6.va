@@ -1,0 +1,37 @@
+`include "disciplines.vams"
+`include "constants.vams"
+// va6 oracle diode: Shockley with series R, temperature scaling, depletion and diffusion charge
+module dio6(a, c);
+  inout a, c;
+  electrical a, c, ai;
+  parameter real is = 1e-14 from (0:inf);
+  parameter real n = 1 from (0:inf);
+  parameter real rs = 0 from [0:inf);
+  parameter real cjo = 0 from [0:inf);
+  parameter real vj = 0.7 from (0:inf);
+  parameter real m = 0.5 from (0:0.9];
+  parameter real tt = 0 from [0:inf);
+  parameter real xti = 3;
+  parameter real eg = 1.11 from (0:inf);
+  parameter real tnom = 27;
+  real t, tn, vt, ist, vd, id, qj, fc;
+  analog begin
+    t = $temperature;
+    tn = tnom + `P_CELSIUS0;
+    vt = `P_K * t / `P_Q;
+    ist = is * pow(t / tn, xti / n) * exp((t / tn - 1) * eg / (n * vt));
+    if (rs > 0)
+      I(a, ai) <+ V(a, ai) / rs;
+    else
+      V(a, ai) <+ 0;
+    vd = V(ai, c);
+    id = ist * (limexp(vd / (n * vt)) - 1);
+    fc = 0.5 * vj;
+    if (vd < fc)
+      qj = cjo * vj / (1 - m) * (1 - pow(1 - vd / vj, 1 - m));
+    else
+      qj = cjo * vj / (1 - m) * (1 - pow(0.5, 1 - m))
+         + cjo / pow(0.5, 1 + m) * ((1 - 0.5 * (1 + m)) * (vd - fc) + m / (2 * vj) * (vd * vd - fc * fc));
+    I(ai, c) <+ id + ddt(tt * id + qj);
+  end
+endmodule

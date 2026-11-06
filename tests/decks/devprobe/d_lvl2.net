@@ -1,0 +1,28 @@
+* diode `level` (backlog F7): LTspice 17.2.4's level=2 diode is another model
+* (IS, N, RS, BV, IBV, NBV, ... "Unrecognized parameter"; one fixed I-V), declined here
+* (lt:model:D:level2). Levels round half up: 1.9 is level 2, 2.5 and 3 are the junction diode.
+* D1/D4/D6/D7/D10 are level 2; D2 (breakdown), D3, D5 level 1; D8/D9 equal D2.
+V1 a 0 0
+D1 0 a MA
+D2 0 a MB
+D3 0 a MC
+D4 0 a MD
+D5 0 a ME
+D6 0 a MF
+D7 0 a MA
+D8 0 a M3
+D9 0 a M25
+D10 0 a M19
+.model MA D(level=2 BV=5 IBV=1m)
+.model MB D(BV=5 IBV=1m)
+.model MC D()
+.model MD D(level=2 Is=1e-9 N=2 Rs=1 BV=12 NBV=2)
+.model ME D(Is=1e-9 N=2 Rs=1)
+.model MF D(level=2 IBV=1u NBV=2)
+.model M3 D(level=3 BV=5 IBV=1m)
+.model M25 D(level=2.5 BV=5 IBV=1m)
+.model M19 D(level=1.9 BV=5 IBV=1m)
+.dc V1 -0.8 8 0.1
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

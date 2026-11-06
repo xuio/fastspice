@@ -1,0 +1,12 @@
+* d_inittran_tt: forward-biased diode (25 A, TT diffusion charge) at the transient's first step
+* The diode's INITTRAN load must limit against the accepted (OP) junction voltage. Limiting against
+* the rotated-in zero state0 dropped vd from 0.78 V to ~0.09 V, the first iterate threw sw to -1e7 V,
+* and the clamped Q= table charge (flat beyond +-100 V) let Newton cycle to "timestep too small".
+* LTspice 17.2.4: V(sw) stays at the OP (-0.7914 V) for the whole run.
+I1 sw 0 25
+D1 0 sw DX
+C1 sw g Q=table(x,-100,-3e-9,100,3e-9)
+L1 g 0 2n
+.model DX D(IS=8e-12 N=1.045 RS=0.55e-3 TT=4.44e-9 CJO=7.5e-15 VJ=0.5 M=0.625 BV=61)
+.tran 0 700n 0 0.2n
+.end

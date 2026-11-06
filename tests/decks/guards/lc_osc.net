@@ -1,0 +1,9 @@
+* lc_osc: must not degrade: LC oscillator, 100 cycles, only the 1 mOhm Rser loss
+L1 a 0 100u
+C1 a 0 1u
+.ic V(a)=1
+.tran 0 0.00628318531 0 3.14159e-07 uic
+.meas tran per TRIG V(a) VAL=0 RISE=50 TARG V(a) VAL=0 RISE=51
+.meas tran vmax MAX V(a) FROM=0.00618893753 TO=0.00625176938
+.options plotwinsize=0
+.end

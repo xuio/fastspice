@@ -1,0 +1,7 @@
+* NoJacob then Rpar
+I1 0 x 1m
+R1 x 0 1k
+B1 x 0 I=10m*V(x)**3 NoJacob Rpar=2k
+.op
+.options plotwinsize=0 numdgt=15
+.end

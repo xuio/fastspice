@@ -1,0 +1,7 @@
+* probe k07b
+V1 clk 0 PULSE(0 1 0.1u 1n 1n 0.1u 0.2u)
+V2 r 0 PWL(0 0 40u 1 80u 0)
+A1 clk r 0 0 0 o6 o7 0 COUNTER cycles=2 vt=.3 vh=.1
+.tran 0 80u 0 5n
+.options plotwinsize=0 numdgt=15
+.end

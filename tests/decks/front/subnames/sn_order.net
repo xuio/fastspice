@@ -1,0 +1,11 @@
+* node order: X-line order (c a b) vs first use inside the subcircuit (c b a)
+V1 c 0 1
+X1 a b c st
+R8 a 0 1k
+R9 b 0 1k
+.subckt st p q r
+R1 r q 1k
+R2 q p 1k
+.ends
+.op
+.end

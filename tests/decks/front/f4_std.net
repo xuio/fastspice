@@ -1,0 +1,6 @@
+* F4: auto-loading of standard.* libraries (1N4148 is in standard.dio, not defined here)
+V1 n 0 0.6
+D1 n 0 1N4148
+.tran 1u
+.meas tran id find I(V1) at=0.5u
+.end

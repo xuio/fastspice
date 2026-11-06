@@ -1,0 +1,74 @@
+{
+  "deck": "bench/bench_e1200_900001.net",
+  "deck_fnv64": "7258e4ef7809ad01",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": 0.21,
+    "errors": [],
+    "meas": {
+      "m1": 3.85356e-6,
+      "m2": 0.0203353
+    },
+    "meas_errors": [],
+    "method": "Gear",
+    "op": [
+      "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)",
+      "Gmin stepping succeeded in finding the operating point."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "nocompression"
+    ],
+    "npoints": 1,
+    "nvars": 2,
+    "offset": 0.0,
+    "plotname": "Operating Point",
+    "vars": [
+      [
+        "V(d68)",
+        "voltage"
+      ],
+      [
+        "V(o192)",
+        "voltage"
+      ]
+    ]
+  },
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 1128,
+    "nvars": 3,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(d68)",
+        "voltage"
+      ],
+      [
+        "V(o192)",
+        "voltage"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.704
+}

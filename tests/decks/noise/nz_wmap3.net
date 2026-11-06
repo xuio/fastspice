@@ -1,0 +1,82 @@
+* noise: W smooth on/off reading, control sweeps
+V1 in 0 AC 1
+R1 in a 100k
+W1 a 0 Vc1 MC
+Vc1 c1 0 0
+Ic1 0 c1 0.1m
+W2 a 0 Vc2 MC
+Vc2 c2 0 0
+Ic2 0 c2 0.2m
+W3 a 0 Vc3 MC
+Vc3 c3 0 0
+Ic3 0 c3 0.3m
+W4 a 0 Vc4 MC
+Vc4 c4 0 0
+Ic4 0 c4 0.4m
+W5 a 0 Vc5 MC
+Vc5 c5 0 0
+Ic5 0 c5 0.5m
+W6 a 0 Vc6 MC
+Vc6 c6 0 0
+Ic6 0 c6 0.55m
+W7 a 0 Vc7 MC
+Vc7 c7 0 0
+Ic7 0 c7 0.7m
+W8 a 0 Vc8 MC
+Vc8 c8 0 0
+Ic8 0 c8 0.9m
+W9 a 0 Vc9 MC
+Vc9 c9 0 0
+Ic9 0 c9 1.1m
+W10 a 0 Vc10 MD
+Vc10 c10 0 0
+Ic10 0 c10 -1.5m
+W11 a 0 Vc11 MD
+Vc11 c11 0 0
+Ic11 0 c11 -1m
+W12 a 0 Vc12 MD
+Vc12 c12 0 0
+Ic12 0 c12 -0.7m
+W13 a 0 Vc13 MD
+Vc13 c13 0 0
+Ic13 0 c13 -0.5m
+W14 a 0 Vc14 MD
+Vc14 c14 0 0
+Ic14 0 c14 -0.3m
+W15 a 0 Vc15 MD
+Vc15 c15 0 0
+Ic15 0 c15 0.3m
+W16 a 0 Vc16 MD
+Vc16 c16 0 0
+Ic16 0 c16 0.7m
+W17 a 0 Vc17 MD
+Vc17 c17 0 0
+Ic17 0 c17 1.5m
+W18 a 0 Vc18 MC8
+Vc18 c18 0 0
+Ic18 0 c18 0.5m
+W19 a 0 Vc19 MD9
+Vc19 c19 0 0
+Ic19 0 c19 -0.5m
+W20 a 0 Vc20 ME
+Vc20 c20 0 0
+Ic20 0 c20 0.4m
+W21 a 0 Vc21 ME
+Vc21 c21 0 0
+Ic21 0 c21 0.6m
+W22 a 0 Vc22 ME
+Vc22 c22 0 0
+Ic22 0 c22 0.8m
+W23 a 0 Vc23 ME
+Vc23 c23 0 0
+Ic23 0 c23 1.2m
+W24 a 0 Vc24 ME
+Vc24 c24 0 0
+Ic24 0 c24 1.4m
+.model MC ISWITCH(RON=1k ROFF=100k ION=1m IOFF=0.2m)
+.model MD ISWITCH(RON=1k ROFF=100k ION=-1m IOFF=1m)
+.model MC8 ISWITCH(RON=8k ROFF=800k ION=1m IOFF=0.2m)
+.model MD9 ISWITCH(RON=9k ROFF=900k ION=-1m IOFF=1m)
+.model ME CSW(Ron=1k Roff=100k It=1m Ih=-0.5m)
+.noise V(a) V1 dec 1 1 1k
+.end

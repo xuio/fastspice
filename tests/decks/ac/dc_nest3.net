@@ -1,0 +1,9 @@
+* dn3 nested dc with step param
+V1 a 0 0
+V2 b 0 1
+R1 a c {rr}
+D1 c b dd
+.model dd D(Is=1e-14)
+.step param rr 1k 2k 1k
+.dc V1 0 1 0.5 V2 0 1 1
+.end

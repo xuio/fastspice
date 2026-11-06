@@ -1,0 +1,212 @@
+{
+  "deck": "guards/newton_jump_counter_hold.net",
+  "deck_fnv64": "8146c33c43aafa80",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": 0.013,
+    "errors": [],
+    "meas": {
+      "cfin": 8.0,
+      "cmax": 8.0
+    },
+    "meas_errors": [],
+    "method": "modified trap",
+    "op": [
+      "Per .tran options, skipping operating point for transient analysis."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": [
+      "WARNING: Less than two connections to node qb.  This node is used by a1.",
+      "WARNING: Less than two connections to node s8.  This node is used by a9."
+    ]
+  },
+  "ltcache_as_timeout": null,
+  "op_raw": null,
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward"
+    ],
+    "npoints": 1545,
+    "nvars": 42,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(ct)",
+        "voltage"
+      ],
+      [
+        "V(qb)",
+        "voltage"
+      ],
+      [
+        "V(q)",
+        "voltage"
+      ],
+      [
+        "V(s1)",
+        "voltage"
+      ],
+      [
+        "V(s2)",
+        "voltage"
+      ],
+      [
+        "V(s3)",
+        "voltage"
+      ],
+      [
+        "V(s4)",
+        "voltage"
+      ],
+      [
+        "V(s5)",
+        "voltage"
+      ],
+      [
+        "V(s6)",
+        "voltage"
+      ],
+      [
+        "V(s7)",
+        "voltage"
+      ],
+      [
+        "V(clkb)",
+        "voltage"
+      ],
+      [
+        "V(s8)",
+        "voltage"
+      ],
+      [
+        "V(m)",
+        "voltage"
+      ],
+      [
+        "V(cnt)",
+        "voltage"
+      ],
+      [
+        "I(Bm)",
+        "device_current"
+      ],
+      [
+        "I(Bc)",
+        "device_current"
+      ],
+      [
+        "I(Cm)",
+        "device_current"
+      ],
+      [
+        "I(Cc)",
+        "device_current"
+      ],
+      [
+        "I(Rm)",
+        "device_current"
+      ],
+      [
+        "I(Rc)",
+        "device_current"
+      ],
+      [
+        "I(Vs)",
+        "device_current"
+      ],
+      [
+        "I8(A1)",
+        "device_current"
+      ],
+      [
+        "I7(A1)",
+        "device_current"
+      ],
+      [
+        "I6(A1)",
+        "device_current"
+      ],
+      [
+        "I8(A2)",
+        "device_current"
+      ],
+      [
+        "I7(A2)",
+        "device_current"
+      ],
+      [
+        "I8(A3)",
+        "device_current"
+      ],
+      [
+        "I7(A3)",
+        "device_current"
+      ],
+      [
+        "I8(A4)",
+        "device_current"
+      ],
+      [
+        "I7(A4)",
+        "device_current"
+      ],
+      [
+        "I8(A5)",
+        "device_current"
+      ],
+      [
+        "I7(A5)",
+        "device_current"
+      ],
+      [
+        "I8(A6)",
+        "device_current"
+      ],
+      [
+        "I7(A6)",
+        "device_current"
+      ],
+      [
+        "I8(A7)",
+        "device_current"
+      ],
+      [
+        "I7(A7)",
+        "device_current"
+      ],
+      [
+        "I8(A8)",
+        "device_current"
+      ],
+      [
+        "I7(A8)",
+        "device_current"
+      ],
+      [
+        "I8(A9)",
+        "device_current"
+      ],
+      [
+        "I7(A9)",
+        "device_current"
+      ],
+      [
+        "I6(A9)",
+        "device_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.072
+}

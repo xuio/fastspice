@@ -1,0 +1,10 @@
+* dn1 nested dc two levels
+V1 a 0 0
+V2 b 0 1
+R1 a c 1k
+D1 c b dd
+R2 a 0 10k
+.model dd D(Is=1e-14)
+.dc V1 0 2 0.5 V2 0 1 0.5
+.meas dc imax max I(R1)
+.end

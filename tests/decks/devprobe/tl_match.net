@@ -1,0 +1,8 @@
+* T line: matched source and load, PULSE edge delayed by Td
+V1 src 0 PULSE(0 1 1n 0.5n 0.5n 5n 20n)
+Rs src a 50
+T1 a 0 b 0 Z0=50 Td=3n
+RL b 0 50
+.tran 0.1n 40n
+.options plotwinsize=0 numdgt=15
+.end

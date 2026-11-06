@@ -1,0 +1,20 @@
+{
+ "deck": "lc_ring_q50.net",
+ "description": "must not degrade: free series LC ring, Q=50, .ic + uic; envelope at cycle 20",
+ "checks": [
+  {
+   "meas": "per",
+   "expect": 0.000100005000354,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "2pi/wd"
+  },
+  {
+   "meas": "vmax20",
+   "expect": 0.284591660012,
+   "rtol": 0.01,
+   "atol": 1e-09,
+   "formula": "exp(-a 20 Td) = exp(-pi 20/Q) (numerical damping lowers it)"
+  }
+ ]
+}

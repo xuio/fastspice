@@ -1,0 +1,8 @@
+* B reads a node pair, one end unconnected
+V1 a 0 2
+R1 a 0 1k
+B1 o 0 V=V(a,zz)+1
+R2 o 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,14 @@
+* diode small signal: conductance, depletion and diffusion charge, Rs, reverse bias
+V1 a 0 0.65 AC 1
+D1 a 0 DX
+V2 b 0 -2 AC 1
+D2 b 0 DX
+V3 c 0 0.7 AC 1
+D3 c 0 DY
+V4 d 0 0.5 AC 1
+D4 d 0 DX 3
+.model DX D(Is=1e-14 N=1.2 Cjo=10p Vj=0.7 M=0.4 TT=5n)
+.model DY D(Is=2e-14 N=1.0 Rs=2 Cjo=5p TT=1n BV=10 IBV=1u)
+.ac list 1 1k 1Meg 100Meg
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.end

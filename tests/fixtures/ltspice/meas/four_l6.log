@@ -1,0 +1,21 @@
+LTspice 17.2.4 for MacOS
+Circuit: * four layout probe: .op only deck with .four
+Start Time: Thu Oct  8 19:27:17 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Direct Newton iteration for .op point succeeded.
+Operating Bias Point Solution:
+V(s)                             1   voltage
+V(b)                           0.5   voltage
+I(R1)                       0.0005   device_current
+I(R2)                       0.0005   device_current
+I(V1)                      -0.0005   device_current
+
+Note: .fourier statements are only valid with a .tran command.
+      No Fourier analysis performed.
+
+Total elapsed time: 0.001 seconds.
+

@@ -1,0 +1,7 @@
+* float_r with uic (R-only island, nothing injected)
+V1 a 0 1
+R1 a 0 1k
+R2 x y 1k
+.tran 0 1m uic
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,15 @@
+* uplim/dnlim of x = time-1.5 (no Newton involved)
+Bu1 u1 0 V=uplim((time-1.5),1,0.5)
+Bu2 u2 0 V=uplim((time-1.5),1,0.2)
+Bu3 u3 0 V=uplim((time-1.5),1,0)
+Bu4 u4 0 V=uplim((time-1.5),1,-0.5)
+Bu5 u5 0 V=uplim((time-1.5),-1,0.5)
+Bu6 u6 0 V=uplim((time-1.5),1,2)
+Bd1 d1 0 V=dnlim((time-1.5),-1,0.5)
+Bd2 d2 0 V=dnlim((time-1.5),1,0.2)
+Bd3 d3 0 V=dnlim((time-1.5),0,0)
+Bd4 d4 0 V=dnlim((time-1.5),0,-0.3)
+Bd5 d5 0 V=dnlim((time-1.5),-1,2)
+.tran 0 3 0 1m
+.options plotwinsize=0 numdgt=15
+.end

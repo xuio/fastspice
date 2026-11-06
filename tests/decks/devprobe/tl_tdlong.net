@@ -1,0 +1,8 @@
+* T line: Td much larger than maxstep (tstop/1024 ~ 0.98n), Td 100n, mismatched both ends
+V1 src 0 PWL(0 0 10n 1 300n 1 310n -0.5)
+Rs src a 10
+T1 a 0 b 0 Z0=50 Td=100n
+RL b 0 500
+.tran 1n 1u
+.options plotwinsize=0 numdgt=15
+.end

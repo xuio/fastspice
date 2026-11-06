@@ -1,0 +1,34 @@
+{
+ "deck": "ctrl_linear.net",
+ "description": "linear E/F/G/H sources: exact gains",
+ "checks": [
+  {
+   "meas": "epp",
+   "expect": 4.0,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "2 * gain 2 * A"
+  },
+  {
+   "meas": "gpp",
+   "expect": 4.0,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "2 * gm Rg A"
+  },
+  {
+   "meas": "fpp",
+   "expect": 1.2,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "2 * 3 * (A/500) * 100"
+  },
+  {
+   "meas": "hpp",
+   "expect": 2.0,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "2 * 500 * A/500"
+  }
+ ]
+}

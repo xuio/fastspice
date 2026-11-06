@@ -1,0 +1,34 @@
+{
+ "deck": "rl_step.net",
+ "description": "RL step response, i(L) = V/R (1 - exp(-t R/L)), tau = 100 us",
+ "checks": [
+  {
+   "meas": "il1",
+   "expect": 0.00632114237686,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "(1-e^-1)/(R+Rser)"
+  },
+  {
+   "meas": "il5",
+   "expect": 0.0099325212048,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "(1-e^-5)/(R+Rser)"
+  },
+  {
+   "meas": "va1",
+   "expect": 0.367885762314,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "v_L + Rser*i at tau"
+  },
+  {
+   "meas": "t63",
+   "expect": 0.00010099900001,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "td + L/(R+Rser)"
+  }
+ ]
+}

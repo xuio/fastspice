@@ -1,0 +1,8 @@
+* B-source tripdv/tripdt rule: E TABLE=
+Vs s 0 SIN(0 1 1k)
+Rs s 0 1k
+E1 a 0 TABLE {100*V(s)} = (-100,-100) (100,100)
+R1 a 0 1k
+.tran 0 0.3m 0 0.3m
+.options plotwinsize=0 numdgt=15
+.end

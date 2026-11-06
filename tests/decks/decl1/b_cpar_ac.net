@@ -1,0 +1,7 @@
+* B current source Cpar in .ac
+V1 in 0 AC 1
+B1 0 o1 I=1m*V(in) Cpar=10n
+R1 o1 0 1k
+B2 0 o2 I=1m*V(in) Cpar=10n Rpar=1k
+.ac dec 10 1k 10Meg
+.end

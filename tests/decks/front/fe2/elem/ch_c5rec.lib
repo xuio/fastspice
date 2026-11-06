@@ -1,0 +1,5 @@
+* subcircuit instantiating itself through a c5 card (corpus form)
+.subckt chs p q
+R1 p q 1k
+Å1 p q chs
+.ends chs

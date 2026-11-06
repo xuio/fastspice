@@ -1,0 +1,44 @@
+{
+"deck": "idiode_ilim_op.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded.",
+"Semiconductor Device Operating Points:",
+"--- Diodes ---",
+"Name:      d1",
+"Model:     dl",
+"Id:      3.99e-06",
+"Vd:      1.44e-08",
+"Req:     1.00e+03",
+"CAP:     0.00e+00",
+"Operating Bias Point Solution:",
+"V(a)                         1.072   voltage",
+"V(k)                         1.072   voltage",
+"I(D1)                  3.99403e-06   device_current",
+"I(R7)                  3.99999e-06   device_current",
+"I(V1)                 -3.99999e-06   device_current"
+],
+"plot": "Operating Point",
+"flags": "real",
+"names": [
+"v(a)",
+"v(k)",
+"i(d1)",
+"i(r7)",
+"i(v1)"
+],
+"rows": [
+[
+1.071996,
+1.0719959735870361,
+3.9940332499099895e-06,
+3.999984983238392e-06,
+-3.999984983238392e-06
+]
+]
+}

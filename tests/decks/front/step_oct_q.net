@@ -1,0 +1,8 @@
+* unsorted .step lists as first and second card: run order
+.step param s list 3 1 2
+.step param a list 20 10 30
+V1 s 0 {s+a*100}
+R1 s 0 1
+.tran 1u
+.meas tran x find V(s) at=0.5u
+.end

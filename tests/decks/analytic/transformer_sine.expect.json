@@ -1,0 +1,20 @@
+{
+ "deck": "transformer_sine.net",
+ "description": "coupled inductors (K=0.9) with a resistive load, phasor solution",
+ "checks": [
+  {
+   "meas": "vpp",
+   "expect": 2.56719253571,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "2|I2| R2, I2 = -jwM I1/Z2"
+  },
+  {
+   "meas": "ipp",
+   "expect": 0.0729079569458,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "2|I1|, I1 = A/(Z1 + (wM)^2/Z2)"
+  }
+ ]
+}

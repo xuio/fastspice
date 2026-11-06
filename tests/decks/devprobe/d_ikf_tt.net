@@ -1,0 +1,11 @@
+* diode IKF with TT (backlog C12): does the diffusion charge TT*cd use the knee-reduced
+* current? Transient: a ramp through forward bias; the capacitive current of D1 (IKF) vs D2 (no IKF).
+V1 a 0 PWL(0 0 1u 0.9 2u 0.9 3u 0)
+D1 a 0 MB
+D2 a 0 MA
+.model MA D(Is=1e-14 TT=1n)
+.model MB D(Is=1e-14 TT=1n Ikf=1m)
+.tran 0 3u 0 1n
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

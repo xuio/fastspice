@@ -1,0 +1,8 @@
+* ddt(V(a)), V(a) = time^3
+B2 a 0 V=1e9*time*time*time
+R2 a 0 1k
+B1 y 0 V=1e-3*ddt(V(a))
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

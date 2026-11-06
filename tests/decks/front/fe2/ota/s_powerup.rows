@@ -1,0 +1,26 @@
+1	g=1m linear powerup=0	1=0.3 7=0.5
+2	g=1m linear powerup=1	1=0.3 7=0.5
+3	g=1m linear powerup=0.5	1=0.3 7=0.5
+4	g=1m linear powerup=0.4999999	1=0.3 7=0.5
+5	g=1m linear powerup=0.5000001	1=0.3 7=0.5
+6	g=1m linear powerup=-1	1=0.3 7=0.5
+7	g=1m linear powerup=2	1=0.3 7=0.5
+8	g=1m linear powerup=V(pv)>0.5	1=0.3 7=0.5
+9	g=1m linear powerup=V(pv)	1=0.3 7=0.5
+10	g=1m linear powerup=V(pv)-0.2	1=0.3 7=0.5
+11	g=1m linear powerup=V(pv)+0.25	1=0.3 7=0.5
+12	g=1m linear powerup=V(pv,pw)<0	1=0.3 7=0.5
+13	g=1m linear powerup=0 rout=1k ioffset=1u	1=0.3 7=-1.0
+14	g=1m linear powerup=1 rout=1k ioffset=1u	1=0.3 7=-1.0
+15	g=1m linear powerup=0 rout=1k ioffset=1u	1=0.3 7=0.5
+16	g=1m linear powerup=1 rout=1k ioffset=1u	1=0.3 7=0.5
+17	g=1m linear powerup=0 rout=1k ioffset=1u	1=0.3 7=3.0
+18	g=1m linear powerup=1 rout=1k ioffset=1u	1=0.3 7=3.0
+19	g=1m linear powerup=0 rmux=1k	1=0.3 3=1.0 7=0.5
+20	g=1m linear powerup=0	1=0.3 3=2.0 7=0.5
+21	g=1m isrc=90u isink=-120u powerup=0	1=0.3 7=0.5
+22	g=1m iout=100u ioffset=5u	1=0.003 7=0.5
+23	g=1m iout=100u ioffset=-5u	1=0.003 7=0.5
+24	g=1m linear ioffset=5u	1=0.0 3=0.0 7=0.5
+25	g=1m linear ioffset=5u	1=0.0 3=2.0 7=0.5
+26	g=1m linear ioffset=5u	1=0.3 7=-0.5

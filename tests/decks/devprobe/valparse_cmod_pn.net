@@ -1,0 +1,8 @@
+* probe: PSpice C model named like a part number (1N4148); C = 1u * C(model)
+I1 0 a 1m
+C1 a 0 1N4148 1u
+.model 1N4148 CAP(C=2)
+.tran 0 1m 0 10u
+.meas TRAN va FIND V(a) AT 1m
+.options plotwinsize=0 numdgt=15
+.end

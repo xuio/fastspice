@@ -1,0 +1,12 @@
+* repro: an ideal switch closes from a ramping source into an inductor to ground.
+* At the closing i(L1) = 0, so v(b) jumps to v(a)(tc) and decays with L1/Ron = 200 ns.
+* Analytic: tc = 33.37 us (v(ctl) crosses Vt = 0.3337), MAX v(b) = v(a)(tc) = 33.37 V.
+Va a 0 PWL(0 0 100u 100)
+S1 a b ctl 0 SWM
+L1 b 0 200n
+Vc ctl 0 PWL(0 0 100u 1)
+.model SWM SW(Ron=1 Roff=1Meg Vt=0.3337)
+.tran 0 100u
+.meas tran pk MAX V(b)
+.meas tran tpk WHEN V(b)=10 RISE=1
+.end

@@ -1,0 +1,9 @@
+* RC behind a ramp corner: v(b) has a closed form; LTspice's output smoothing
+* (modified trap) leaves ~1e-3 V error after the corner at 1 ns, fast mode writes trap points
+V1 s 0 PWL(0 0 1n 1 3n 1)
+R1 s b 50
+C1 b 0 2p
+R2 b 0 1k
+.tran 0 30n
+.options plotwinsize=0 numdgt=15
+.end

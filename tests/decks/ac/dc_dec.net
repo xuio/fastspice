@@ -1,0 +1,6 @@
+* .dc dec sweep
+V1 a 0 0
+R1 a 0 1k
+.dc dec V1 1 100 5
+.options plotwinsize=0 numdgt=15
+.end

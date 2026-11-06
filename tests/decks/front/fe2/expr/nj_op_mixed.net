@@ -1,0 +1,7 @@
+* NoJacob ' noJacob': x + 10 x^3 = 1 (fixed point factor 5.4)
+I1 0 x 1m
+R1 x 0 1k
+B1 x 0 I=10m*V(x)**3 noJacob
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,22 @@
+* VDMOS transfer characteristics: Id vs Vgs at Vds = 0.1 and 5.1 (subthreshold, ksubthres)
+VG g 0 0
+VD d 0 0
+VM1 d d1 0
+M1 d1 g 0 MA
+VM2 d d2 0
+M2 d2 g 0 MC
+VM3 d d3 0
+M3 d3 g 0 MG
+VM4 d d4 0
+M4 d4 g 0 MH
+VM5 d d5 0
+M5 d5 g 0 MI
+.model MA VDMOS(Vto=2 Kp=5)
+.model MC VDMOS(Vto=2.5 Kp=8 ksubthres=0.2 Lambda=0.01)
+.model MG VDMOS(Vto=1.2 Kp=20 ksubthres=0.05 mtriode=1.5)
+.model MH VDMOS(Vto=-1 Kp=1 Lambda=0.05)
+.model MI VDMOS(Vto=3 Kp=50 ksubthres=0.5 Rs=0.01 Rd=0.02)
+.dc VG -2 6 0.02 VD 0.1 5.1 5
+.options reltol=1e-9 abstol=1e-15 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

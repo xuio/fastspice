@@ -1,0 +1,6 @@
+* .dc end rule: stop 0.95
+V1 a 0 0
+R1 a 0 1k
+.dc V1 0 0.95 0.1
+.options plotwinsize=0 numdgt=15
+.end

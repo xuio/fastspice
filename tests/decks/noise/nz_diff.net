@@ -1,0 +1,8 @@
+* noise: differential output, current-source input (A/sqrt(Hz) input noise)
+I1 0 in AC 1
+R1 in 0 1k
+R2 in ref 2k
+R3 ref 0 1k
+.noise V(in,ref) I1 dec 1 1 1k
+.meas noise d1 INTEG V(inoise)
+.end

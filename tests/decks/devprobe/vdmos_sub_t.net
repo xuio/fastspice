@@ -1,0 +1,44 @@
+* VDMOS subthres alone at 85 C (t: tnom 27, n: tnom 85)
+VG g 0 0
+VD d 0 5
+* M1 t0.03
+M1 d g 0 M1m
+.model M1m VDMOS(Vto=1 Kp=1 subthres=0.00045)
+* M2 n0.03
+M2 d g 0 M2m
+.model M2m VDMOS(Vto=1 Kp=1 subthres=0.00045 tnom=85)
+* M3 t0.1
+M3 d g 0 M3m
+.model M3m VDMOS(Vto=1 Kp=1 subthres=0.005)
+* M4 n0.1
+M4 d g 0 M4m
+.model M4m VDMOS(Vto=1 Kp=1 subthres=0.005 tnom=85)
+* M5 t0.3
+M5 d g 0 M5m
+.model M5m VDMOS(Vto=1 Kp=1 subthres=0.045)
+* M6 n0.3
+M6 d g 0 M6m
+.model M6m VDMOS(Vto=1 Kp=1 subthres=0.045 tnom=85)
+* M7 t0.6
+M7 d g 0 M7m
+.model M7m VDMOS(Vto=1 Kp=1 subthres=0.18)
+* M8 n0.6
+M8 d g 0 M8m
+.model M8m VDMOS(Vto=1 Kp=1 subthres=0.18 tnom=85)
+* M9 t0.9
+M9 d g 0 M9m
+.model M9m VDMOS(Vto=1 Kp=1 subthres=0.405)
+* M10 n0.9
+M10 d g 0 M10m
+.model M10m VDMOS(Vto=1 Kp=1 subthres=0.405 tnom=85)
+* M11 t1.1
+M11 d g 0 M11m
+.model M11m VDMOS(Vto=1 Kp=1 subthres=0.605)
+* M12 n1.1
+M12 d g 0 M12m
+.model M12m VDMOS(Vto=1 Kp=1 subthres=0.605 tnom=85)
+.temp 85
+.dc VG 0 2 0.05
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

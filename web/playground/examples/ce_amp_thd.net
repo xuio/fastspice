@@ -1,0 +1,26 @@
+* Common-emitter BJT amplifier: harmonic distortion with .four
+* What it is: a single-transistor common-emitter stage (voltage-divider bias, partly bypassed
+*   emitter resistor, gain about 9) driven hard by a 1 kHz sine of 0.4 V peak, so the output
+*   swing approaches the rails and the waveform distorts.
+* What to look at: V(out) (flattened on one side) against V(in); the Log tab shows the
+*   .four table: harmonic amplitudes, phases and the total harmonic distortion (THD).
+Vcc vcc 0 12
+Vin in 0 SIN(0 0.4 1k)
+Cin in b 10u
+R1 vcc b 47k
+R2 b 0 10k
+Rc vcc c 4.7k
+Q1 c b e QN
+Re1 e x 470
+Re2 x 0 560
+Ce x 0 100u
+Cout c out 10u
+RL out 0 47k
+.model QN NPN(Is=1e-14 Bf=180 Vaf=80 Cje=10p Cjc=5p Tf=0.4n Rb=20)
+.tran 0 20m 10m 2u
+.four 1k 9 V(out)
+.meas tran vout_pp PP V(out)
+.meas tran vout_max MAX V(out)
+.meas tran vout_min MIN V(out)
+.meas tran gain PARAM vout_pp/0.8
+.end

@@ -1,0 +1,21 @@
+* Meas boolean probes (make_exprbool.py)
+Vc0 c0 0 0
+Vc1 c1 0 1
+Vc2 c2 0 2
+Vc3 c3 0 3
+Vch ch 0 0.5
+Vc03 c03 0 0.3
+Vc07 c07 0 0.7
+Vcm1 cm1 0 -1
+.meas tran mxoa FIND V(c1)|V(c0)&V(c0) AT 0.5u
+.meas tran mxae FIND V(c1)^V(c0)&V(c0) AT 0.5u
+.meas tran mxor FIND V(c1)|V(c1)^V(c1) AT 0.5u
+.meas tran mxand FIND V(c1)^V(c1)&V(c0) AT 0.5u
+.meas tran mg79 FIND V(c3)^V(c1)&-V(c0)==V(c3) AT 0.5u
+.meas tran maor FIND V(c0)&V(c0)|V(c1) AT 0.5u
+.meas tran mpoa PARAM 1|0&0
+.meas tran mpxa PARAM 1^0&0
+.meas tran mpxo PARAM 1|1^1
+.tran 1u
+.options plotwinsize=0 numdgt=15
+.end

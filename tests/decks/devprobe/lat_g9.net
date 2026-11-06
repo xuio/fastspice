@@ -1,0 +1,34 @@
+* LAT-1 probe: G9 branch holds while BSIM3 lanes are latent. The g6 rescue probe
+* ring1n5-tm_sw2 (an LC ring whose self-switching switch makes Newton 2-cycle at the step floor:
+* G9 holds and releases) plus BSIM3 inverters: a static chain (latent through every hold and
+* every verification iteration) and a chain driven by the ring through a VCVS (no loading).
+V1 in 0 PWL(0 0 7.5e-12 1)
+R1 in a 0.418879
+L1 a c 1e-06
+C1 c 0 5.69932e-14
+Ven en 0 PWL(0 0 3e-08 2)
+By 0 y I=1m*(abs(V(en)-1)<0.0233333)
+Cy y 0 1p
+Ry y 0 1G
+S1 y 0 y 0 SW1
+.model SW1 SW(Ron=1 Roff=1G Vt=0.5 Vh=0)
+.subckt inv in out vdd
+MP out in vdd vdd pch W=0.8u L=0.18u AS=0.4p AD=0.4p PS=1.8u PD=1.8u
+MN out in 0 0 nch W=0.4u L=0.18u AS=0.2p AD=0.2p PS=1.4u PD=1.4u
+.ends
+Vdd vdd 0 1.8
+X1 0 q1 vdd inv
+X2 q1 q2 vdd inv
+X3 q2 q3 vdd inv
+X4 q3 q4 vdd inv
+E1 g 0 c 0 0.9
+X5 g d1 vdd inv
+X6 d1 d2 vdd inv
+X7 d2 d3 vdd inv
+X8 d3 d4 vdd inv
+.model nch nmos level=8 version=3.3 tox=4n vth0=0.42 u0=400 xj=1.5e-7 nch=1.7e17 cgso=3e-10 cgdo=3e-10 cj=1e-3 cjsw=2e-10 mj=0.5 mjsw=0.33 pb=0.8 pbsw=0.8
+.model pch pmos level=8 version=3.3 tox=4n vth0=-0.45 u0=120 xj=1.5e-7 nch=1.7e17 cgso=3e-10 cgdo=3e-10 cj=1.2e-3 cjsw=2.2e-10 mj=0.5 mjsw=0.33 pb=0.8 pbsw=0.8
+.options plotwinsize=0 numdgt=15
+.save V(c) V(y) V(q4) V(d1) V(d4)
+.tran 0 6e-08 0 1e-08
+.end

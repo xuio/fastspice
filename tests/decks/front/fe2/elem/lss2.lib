@@ -1,0 +1,14 @@
+* library with two sections and a definition outside them
+.subckt lout p q
+R1 p q 3k
+.ends lout
+.lib s1
+.subckt lsub p q
+R1 p q 1k
+.ends lsub
+.endl s1
+.lib s2
+.subckt lsub p q
+R1 p q 2k
+.ends lsub
+.endl s2

@@ -1,0 +1,4 @@
+* adevprobe e3 lib (ANSI, CRLF, µ)
+.subckt POSC ct qb q
+A1 ct 0 0 0 0 qb q 0 EXTOSC Icharge=5u duty=.9 Vtcap=.5 Vhcap=.5
+.ends POSC

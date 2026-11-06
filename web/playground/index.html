@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>fastspice playground</title>
+    <!-- PWA -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <meta name="theme-color" content="#1f5fbf" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Theme before first paint (same rule as src/theme.ts): stored choice, else the OS preference.
+      try {
+        var t = localStorage.getItem("fastspice-playground-theme");
+        if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <header class="bar">
+      <button id="ui-editor" type="button" class="icon-btn" aria-pressed="true" aria-label="Show / hide the netlist editor" title="Show / hide the netlist editor"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg></button>
+      <h1>fastspice <span>playground</span></h1>
+      <div class="bar-group bar-files" role="group" aria-label="Deck">
+        <label class="field">
+          <span class="field-label">Example</span>
+          <select id="example" aria-label="Example"></select>
+        </label>
+        <button id="open" type="button" title="Load a netlist into the editor, or view a .raw waveform file without simulating">Open…</button>
+        <input id="open-input" type="file" accept=".net,.cir,.sp,.spi,.txt,.raw" hidden />
+        <input id="files-input" type="file" multiple hidden />
+      </div>
+      <details class="tool-menu bar-more" id="bar-more">
+        <summary class="icon-btn" aria-label="More: add files, theme" title="More: add files, theme">⋯</summary>
+        <div class="tool-menu-list" role="menu">
+          <button id="add-files" type="button" role="menuitem" title="Add .lib / .include / data files next to the deck">Add files…</button>
+          <label class="field menu-field" title="Colour theme (Auto follows the system setting)">
+            <span>Theme</span>
+            <select id="theme" aria-label="Theme">
+              <option value="auto">Auto</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
+        </div>
+      </details>
+      <span class="grow"></span>
+      <span id="status" class="status">Loading engine…</span>
+      <span id="runstats" class="runstats" aria-live="off" hidden></span>
+      <button id="run" type="button" class="primary" title="Run (Ctrl+Enter)">Run</button>
+    </header>
+    <main class="layout">
+      <section class="left">
+        <textarea id="netlist" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Netlist"></textarea>
+        <div id="problems" class="problems" hidden></div>
+        <div id="files" class="files"></div>
+      </section>
+      <section class="right">
+        <div class="plot-head">
+          <span id="plot-title" class="plot-title">No waveform yet</span>
+          <span class="grow"></span>
+          <label class="field" id="complex-wrap" hidden>
+            Show
+            <select id="complex-mode">
+              <option value="db">Magnitude (dB)</option>
+              <option value="phase">Phase (°)</option>
+              <option value="re">Real</option>
+              <option value="im">Imaginary</option>
+            </select>
+          </label>
+          <label class="field" id="plot-select-wrap" hidden>
+            Plot
+            <select id="plot-select"></select>
+          </label>
+        </div>
+        <div class="toolbar" role="toolbar" aria-label="Plot tools">
+          <div class="tool-group" role="group" aria-label="Zoom">
+            <span class="tool-label">Zoom</span>
+            <button type="button" id="tool-reset" class="icon-btn" aria-label="Reset zoom"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg></button>
+            <button type="button" id="tool-undo" class="icon-btn" aria-label="Undo zoom"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M5 3 2 6l3 3"/><path d="M2 6h7.5a4 4 0 0 1 0 8H7"/></svg></button>
+            <button type="button" id="tool-in" class="icon-btn" aria-label="Zoom in"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 4 4M5 7h4M7 5v4"/></svg></button>
+            <button type="button" id="tool-out" class="icon-btn" aria-label="Zoom out"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 4 4M5 7h4"/></svg></button>
+            <button type="button" id="tool-y" title="Autoscale y">Fit Y</button>
+            <button type="button" id="tool-follow" hidden aria-pressed="true">Follow</button>
+          </div>
+          <div class="tool-group" role="group" aria-label="Display">
+            <span class="tool-label">Display</span>
+            <button type="button" id="tool-grid" class="icon-btn" aria-label="Grid"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2" y="2" width="12" height="12" rx="1"/><path d="M6 2v12M10 2v12M2 6h12M2 10h12"/></svg></button>
+            <button type="button" id="tool-log">Log Y</button>
+            <button type="button" id="tool-overview" aria-pressed="false">Overview</button>
+          </div>
+          <div class="tool-group" role="group" aria-label="Measure">
+            <span class="tool-label">Measure</span>
+            <button type="button" id="tool-cursors"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M5 1.5v13M11 1.5v13"/><path d="M1.5 11c2-6 4-7 6.5-3s4.5 3 6.5-3"/></svg><span>Cursors</span></button>
+          </div>
+          <div class="tool-group tool-viewer" id="tool-viewer" role="group" aria-label="Views"></div>
+          <details class="tool-menu" id="tool-export">
+            <summary title="Export the plot (PNG, SVG) or the visible traces (CSV)"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 2v8M5 7l3 3 3-3M2.5 11v2.5h11V11"/></svg><span>Export</span></summary>
+            <div class="tool-menu-list" role="menu">
+              <button type="button" id="tool-png" role="menuitem">PNG image</button>
+              <button type="button" id="tool-svg" role="menuitem">SVG (vector)</button>
+              <button type="button" id="tool-csv" role="menuitem">CSV data</button>
+            </div>
+          </details>
+          <details class="tool-menu tool-more" id="tool-more">
+            <summary class="icon-btn" aria-label="More plot tools" title="More plot tools: hide all, pin reference, save / load view">⋯</summary>
+            <div class="tool-menu-list" role="menu" id="tool-more-list">
+              <button type="button" id="tool-hide" role="menuitem">Hide all</button>
+              <button type="button" id="tool-pin" role="menuitem" aria-pressed="false">Pin ref</button>
+            </div>
+          </details>
+          <span class="grow"></span>
+          <button type="button" id="tool-help" class="icon-btn" aria-label="Keyboard shortcuts">?</button>
+        </div>
+        <div class="plot-area">
+          <div class="trace-pick">
+            <input id="trace-filter" type="search" placeholder="Filter nodes…" aria-label="Filter traces" />
+            <div id="traces" class="traces"></div>
+            <form id="expr-form" class="expr">
+              <input id="expr-input" placeholder="Trace or command: V(a,b), fft V(out), help…" aria-label="Add trace expression or command (type help)" title="A trace expression, or a command: help, plot, fft, emc, rms, avg, min, max, pp, integ, four, clear" />
+            </form>
+            <div id="expr-error" class="expr-error"></div>
+          </div>
+          <div class="plot-col">
+            <div id="plot" class="plot"></div>
+            <div id="readout" class="readout" hidden></div>
+          </div>
+        </div>
+        <nav class="tabs" role="tablist">
+          <button type="button" role="tab" data-tab="meas" class="active">.meas</button>
+          <button type="button" role="tab" data-tab="log">Log</button>
+          <button type="button" role="tab" data-tab="output">Output</button>
+          <button type="button" role="tab" data-tab="emc" hidden title="EMC final measurement (FFT view with the receiver or limits on)">EMC</button>
+          <span class="grow"></span>
+          <span id="downloads" class="downloads"></span>
+          <button type="button" id="ui-panel" class="icon-btn tabs-toggle" aria-expanded="true" aria-label="Collapse / expand the bottom panel" title="Collapse / expand the bottom panel (or click the open tab again)"><svg class="ico chev" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4"/></svg></button>
+        </nav>
+        <div class="panel" id="panel-meas"></div>
+        <pre class="panel" id="panel-log" hidden></pre>
+        <pre class="panel" id="panel-output" hidden></pre>
+        <div class="panel" id="panel-emc" hidden></div>
+      </section>
+    </main>
+    <div id="help" class="overlay" hidden>
+      <div class="overlay-box" role="dialog" aria-label="Keyboard shortcuts">
+        <h2>Keyboard and mouse</h2>
+        <div id="help-body"></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,12 @@
+* adevprobe e2: masked type inside .subckt in the deck
+X1 in qb q P
+.subckt P a qb q
+A1 a 0 0 0 0 qb q 0 ýýýýýý vt=.5 tripdt=5n minon=100n
+.ends P
+V1 in 0 PULSE(0 1 1u 10n 10n 2u 5u)
+RL1 q 0 100k
+RL2 qb 0 100k
+.tran 0 20u
+.options plotwinsize=0
+.save V(in) V(q) V(qb)
+.end

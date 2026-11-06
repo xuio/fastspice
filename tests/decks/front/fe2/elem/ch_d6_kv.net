@@ -1,0 +1,7 @@
+* d6 card with nodes and parameters in a library subcircuit
+V1 a 0 1
+X1 a 0 chg
+.lib ch_d6kv.lib
+.op
+.meas op m0 FIND I(V1)
+.end

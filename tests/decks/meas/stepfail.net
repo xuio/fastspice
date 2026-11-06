@@ -1,0 +1,12 @@
+* stepped measurement FAIL probe: how LTspice tabulates a failed step
+.param R=1k
+V1 in 0 AC 1
+R1 in out {R}
+C1 out 0 100n
+.step param R list 1 1k
+.ac dec 10 1 100k
+.meas AC w1 WHEN mag(V(out))=0.5 FALL=1
+.meas AC f1 FIND mag(V(out)) AT 1Meg
+.meas AC p1 PARAM w1*2
+.options plotwinsize=0
+.end

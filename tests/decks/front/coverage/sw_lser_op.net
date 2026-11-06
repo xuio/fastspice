@@ -1,0 +1,12 @@
+* SW Lser at the operating point and in a DC sweep (inductor = short?)
+V1 s 0 1.5
+R1 s a 100
+S1 a 0 c 0 M
+Vc c 0 1
+R2 s b 100
+S2 b 0 c 0 M2
+.model M SW(Ron=50 Roff=1k Vt=0.5 Lser=1m)
+.model M2 SW(Ron=50 Roff=1k Vt=0.5 Vser=0.6 Ilimit=4m Lser=1m)
+.dc V1 -2 2 0.1
+.options numdgt=15 plotwinsize=0
+.end

@@ -1,0 +1,42 @@
+* adev2 probe ar_async: areset with PRE/CLR, overlapping S and R; against the same flops without it
+Vh h 0 1
+Vc c 0 PULSE(0 1 1u 1n 1n 0.5u 2u)
+Vd d 0 PULSE(0 1 0.2u 1n 1n 3u 6u)
+Vs s 0 PULSE(0 1 1u 1n 1n 0.3u 2u)
+Vr r 0 PULSE(0 1 1.5u 1n 1n 0.2u 2u)
+Vs2 s2 0 PULSE(0 1 1u 1n 1n 0.8u 2u)
+
+A1 h 0 c 0 r qb1 q1 0 DFLOP Td=100n areset
+A2 h 0 c 0 r qb2 q2 0 DFLOP Td=100n
+A3 0 0 c s 0 qb3 q3 0 DFLOP Td=100n areset
+A4 0 0 c s 0 qb4 q4 0 DFLOP Td=100n
+A5 h 0 c 0 r qb5 q5 0 DFLOP areset
+A6 h 0 c 0 r qb6 q6 0 DFLOP
+A7 s2 r 0 0 0 qb7 q7 0 SRFLOP areset
+A8 s2 r 0 0 0 qb8 q8 0 SRFLOP
+A9 s2 r 0 0 0 qb9 q9 0 SRFLOP Td=100n areset
+A10 s2 r 0 0 0 qb10 q10 0 SRFLOP Td=100n
+RL_qb1 qb1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qb2 qb2 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qb3 qb3 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qb4 qb4 0 1Meg
+RL_q4 q4 0 1Meg
+RL_qb5 qb5 0 1Meg
+RL_q5 q5 0 1Meg
+RL_qb6 qb6 0 1Meg
+RL_q6 q6 0 1Meg
+RL_qb7 qb7 0 1Meg
+RL_q7 q7 0 1Meg
+RL_qb8 qb8 0 1Meg
+RL_q8 q8 0 1Meg
+RL_qb9 qb9 0 1Meg
+RL_q9 q9 0 1Meg
+RL_qb10 qb10 0 1Meg
+RL_q10 q10 0 1Meg
+.tran 0 8u 0 10n
+.options plotwinsize=0
+.save V(qb1) V(q1) V(qb2) V(q2) V(qb3) V(q3) V(qb4) V(q4) V(qb5) V(q5) V(qb6) V(q6) V(qb7) V(q7) V(qb8) V(q8) V(qb9) V(q9) V(qb10) V(q10)
+.end

@@ -1,0 +1,20 @@
+* ctrl_linear: linear E/F/G/H sources: exact gains
+V1 in 0 SIN(0 1 1k)
+R1 in 0 1k
+E1 e 0 in 0 2
+Re e 0 1k
+G1 0 g in 0 1m
+Rg g 0 2k
+Vs in s 0
+Rs s 0 500
+F1 0 f Vs 3
+Rf f 0 100
+H1 h 0 Vs 500
+Rh h 0 1k
+.tran 0 2m
+.meas tran epp PP V(e)
+.meas tran gpp PP V(g)
+.meas tran fpp PP V(f)
+.meas tran hpp PP V(h)
+.options plotwinsize=0
+.end

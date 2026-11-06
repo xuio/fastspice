@@ -1,0 +1,30 @@
+{
+ "deck": "clamp_latch.net",
+ "description": "MUST CATCH (ROBUST-FINDINGS C3): +-5 A into 1 nF clamped by n=0.1 diodes; clamped-mode tau ~0.5 ps; trapezoidal ringing must not be accepted",
+ "checks": [
+  {
+   "meas": "qmax",
+   "why": "clamped one (n=0.1) diode drop above 5 V; accepted ringing would exceed it",
+   "max": 5.5
+  },
+  {
+   "meas": "qmin",
+   "why": "clamped one diode drop below 0",
+   "min": -0.5
+  },
+  {
+   "meas": "qavg",
+   "expect": 2.5,
+   "rtol": 0.02,
+   "atol": 0.05,
+   "formula": "symmetric drive: half the time at each rail"
+  },
+  {
+   "meas": "lavg",
+   "expect": 2.5,
+   "rtol": 0.02,
+   "atol": 0.05,
+   "formula": "latch output duty 50 %"
+  }
+ ]
+}

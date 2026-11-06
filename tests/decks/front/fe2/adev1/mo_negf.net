@@ -1,0 +1,6 @@
+* MODULATOR negative frequency: phase runs backwards, step limit uses |f|
+Vfm fm 0 PWL(0 0 1m 1)
+A1 fm 0 0 0 0 o1c o1 0 MODULATOR space=-10k mark=-100k
+.tran 0 2m 0
+.options numdgt=15 plotwinsize=0
+.end

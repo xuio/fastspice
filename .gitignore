@@ -1,0 +1,15 @@
+/target/
+**/*.rs.bk
+*.raw
+!/tests/fixtures/**/*.raw
+__pycache__/
+.venv/
+/out/
+/corpus-private/
+.DS_Store
+/.claude/
+/.infra/
+# Commit stamp a job-queue sync writes into synced work trees
+/.fs-commit
+# dirs
+/scratch*/

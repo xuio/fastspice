@@ -1,0 +1,6 @@
+* B-source sine into R
+B1 a 0 V=sin(2*pi*1k*time)
+R1 a 0 1k
+.tran 0 100m
+.options plotwinsize=0 numdgt=15
+.end

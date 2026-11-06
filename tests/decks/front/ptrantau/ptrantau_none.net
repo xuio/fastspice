@@ -1,0 +1,9 @@
+* ptrantau probe: none
+V1 a 0 PULSE(0 5 0 1u 1u 5u 10u)
+R1 a b 1k
+D1 b c dd
+C1 c 0 1n
+R2 c 0 10k
+.model dd D(Is=1e-14)
+.tran 50u
+.end

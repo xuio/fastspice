@@ -1,0 +1,28 @@
+[package]
+# `rssexec --out <file> -- <cmd> [args...]`: runs <cmd> and writes its true peak RSS
+# ("maxrss_kib <n>") to <file>. A tiny binary with no dependency beyond libc, so that its
+# own address space (which a child inherits at fork and the kernel folds into the child's
+# ru_maxrss at exec on Linux) stays a few MB. Used by xtask gates/e2e and the soak/train infra.
+name = "fs-rssexec"
+description = "Peak-RSS wrapper: run a command, report its uncontaminated ru_maxrss"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rssexec"
+path = "src/main.rs"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+fs-spec.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
+[lints]
+workspace = true

@@ -1,0 +1,51 @@
+{
+"deck": "bsim4_chk_toxe_thin.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Warning: Toxe = 5e-11 is less than 1A. Recommended Toxe >= 5A",
+"Warning: Toxp = 5e-11 is less than 1A. Recommended Toxp >= 5A",
+"Warning: Toxm = 5e-11 is less than 1A. Recommended Toxm >= 5A",
+"Direct Newton iteration for .op point succeeded.",
+"Semiconductor Device Operating Points:",
+"--- BSIM4 MOSFETS ---",
+"Name:      m1",
+"Model:      x",
+"Id:      3.84e-02",
+"Vgs:     9.00e-01",
+"Vds:     9.00e-01",
+"Vbs:     0.00e+00",
+"Vth:     1.22e+00",
+"Vdsat:   4.70e-02",
+"Gm:      1.96e-17",
+"Gds:     8.58e-19",
+"Gmb      5.03e-18",
+"Cbd:     1.03e-15",
+"Cbs:     1.04e-15",
+"Operating Bias Point Solution:",
+"Id(M1)                   0.0383643   device_current",
+"Ig(M1)                   0.0708684   device_current",
+"Ib(M1)                -1.16442e-06   device_current",
+"Is(M1)                   -0.109231   device_current"
+],
+"plot": "Operating Point",
+"flags": "real double nocompression",
+"names": [
+"id(m1)",
+"ig(m1)",
+"ib(m1)",
+"is(m1)"
+],
+"rows": [
+[
+0.03836428977452883,
+0.07086836096917501,
+-1.1644214216216827e-06,
+-0.10923148632228222
+]
+]
+}

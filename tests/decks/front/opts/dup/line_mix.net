@@ -1,0 +1,10 @@
+optdup line_mix
+V1 in 0 SIN(0 1 1Meg)
+D1 in out D
+R1 out 0 1k
+C1 out 0 1n
+.model D D
+.options reltol=1e-3 method=gear reltol=1e-4 method=trap
+.meas tran vmax MAX v(out)
+.tran 5u
+.end

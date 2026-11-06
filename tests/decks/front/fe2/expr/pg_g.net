@@ -1,0 +1,8 @@
+* G POLY(2) with glued groups
+V1 a 0 1
+V2 b 0 2
+G1 0 o POLY(2)(a,0)(b,0) 0 1m 3m 1m
+R1 o 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

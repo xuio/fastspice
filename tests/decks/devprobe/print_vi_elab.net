@@ -1,0 +1,10 @@
+* probe vi_elab: .print V(*) with element series parasitics (V Rser, L Rser, C Rser/Lser) that fastspice expands into internal nodes (#n1, ...)
+V1 a 0 SINE(0 1 1k) Rser=10
+R1 a b 1k
+L1 b c 1m Rser=5
+R2 c 0 1k
+C1 c e 1u Rser=2 Lser=1n
+R3 e 0 100
+.tran 2m
+.print tran V(*)
+.end

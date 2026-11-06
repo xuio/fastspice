@@ -1,0 +1,33 @@
+* F6c: per-op vs output clamping; pow with non-constant integer exponents; x in {-1000 -2 0 1e-30 0.5 2 400 470 1000}
+Vx x 0 {p}
+Vc2 c2 0 2
+Vch ch 0 0.5
+B1 b1 0 V=exp(V(x))/1e10
+B2 b2 0 V=V(x)*1e200/1e10
+B3 b3 0 V=(1/V(x))*V(x)
+B4 b4 0 V=exp(V(x))-exp(V(x))
+B5 b5 0 V=exp(V(x))*exp(V(x))/1e300
+B6 b6 0 V=log(V(x))*1e-20
+B7 b7 0 V=limit(1/V(x),-5,5)
+B8 b8 0 V=-exp(V(x))
+B9 b9 0 V=(1/V(x))*0
+B10 b10 0 V=1/V(x)-1/V(x)
+B11 b11 0 V=(V(x)*1e300)/1e300
+B12 b12 0 V=(V(x)*1e199)*10/1e10
+B13 b13 0 V=if(V(x)>1e300, 1, 2)
+B14 b14 0 V=1/V(x) > 1e250
+B15 b15 0 V=max(1e300*V(x), 3)
+B16 b16 0 V=V(x)**0.5*0+1
+B17 b17 0 V=(-V(x))**V(c2)
+B18 b18 0 V=V(x)**V(c2)
+B19 b19 0 V=(-V(x))**V(ch)
+B20 b20 0 V=V(x)**1.0
+B21 b21 0 V=(-V(x))**2.0
+B22 b22 0 V=(-V(x))**(1+1)
+B23 b23 0 V=(-V(x))**{1+1}
+B24 b24 0 V=sqrt(V(x))/V(x)
+B25 b25 0 V=u(V(x))/V(x)
+.step param p list -1000 -2 0 1e-30 0.5 2 400 470 1000
+.op
+.options plotwinsize=0 numdgt=15
+.end

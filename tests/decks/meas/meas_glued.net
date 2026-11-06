@@ -1,0 +1,34 @@
+* probe: .meas FUNC( without space
+V1 in 0 SINE(0.5 1 1k)
+R1 in out 1k
+C1 out 0 100n
+.tran 0 2m 0 1u
+.meas tran avg_s AVG v(out) from 0 to 1.9m
+.meas tran avg_p AVG(v(out)) from 0 to 1.9m
+.meas tran rms_s RMS v(out) from 0.2m to 1.9m
+.meas tran rms_p RMS(v(out)) from 0.2m to 1.9m
+.meas tran max_s MAX v(out) from 0 to 1.9m
+.meas tran max_p MAX(v(out)) from 0 to 1.9m
+.meas tran min_s MIN v(out) from 0 to 1.9m
+.meas tran min_p MIN(v(out)) from 0 to 1.9m
+.meas tran pp_s PP v(out) from 0 to 1.9m
+.meas tran pp_p PP(v(out)) from 0 to 1.9m
+.meas tran integ_s INTEG i(R1) from 0 to 1.9m
+.meas tran integ_p INTEG(i(R1)) from 0 to 1.9m
+.meas tran avg_np AVG(v(out))
+.meas tran max_np MAX(v(out))
+.meas tran find_s FIND v(out) AT 1m
+.meas tran find_p FIND(v(out)) AT 1m
+.meas tran deriv_p DERIV(v(out)) AT 1m
+.meas tran fw_s FIND v(in) WHEN v(out)=0.8
+.meas tran fw_p FIND(v(in)) WHEN(v(out)=0.8)
+.meas tran wh_p WHEN(v(out)=0.8)
+.meas tran tt_p TRIG(v(out)=0.3) TARG(v(out)=0.8)
+.meas tran avgx_p AVG(v(out))*2 from 0 to 1.9m
+.meas tran avgm_s AVG max(v(out),0.5) from 0 to 1.9m
+.meas tran findm_s FIND max(v(out),0.5) AT 1m
+.meas tran findm2_s FIND v(in)+ max(v(out),0.5) AT 1m
+.meas tran maxm_p MAX(v(out),0.5) from 0 to 1.9m
+.meas tran avgl_p avg(v(out)) from 0 to 1.9m
+.meas tran avgsp_p AVG (v(out)) from 0 to 1.9m
+.end

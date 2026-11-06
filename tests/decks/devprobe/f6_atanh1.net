@@ -1,0 +1,9 @@
+* F6: B source run-time domain rule: atanh(V(p))
+Vn n 0 -1
+Vz z 0 0
+Vp p 0 1
+B1 b 0 V=atanh(V(p))
+R1 b 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

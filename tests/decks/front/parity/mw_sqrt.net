@@ -1,0 +1,7 @@
+* .meas on waveforms: find sqrt(-V(one)) at=0.5u
+Vz z 0 0
+Vo one 0 1
+.tran 0 1u 0 0.1u
+.meas tran mw find sqrt(-V(one)) at=0.5u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,7 @@
+* bistable node without .nodeset (reference for nodeset_bistable.net)
+R1 out 0 1k
+B1 0 out I=2m*tanh(10*V(out))
+C1 out 0 1n
+.tran 0 1u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,40 @@
+{
+"deck": "of1_step_tf_i.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"Direct Newton iteration for .op point succeeded.",
+"tnom = 27",
+"temp = 27",
+"method = modified trap"
+],
+"plot": "Transfer Function",
+"flags": "real double stepped",
+"names": [
+"rl",
+"transfer_function",
+"i1#input_impedance",
+"output_impedance_at_v(out)"
+],
+"rows": [
+[
+1000.0,
+1000.0,
+1000.0,
+1000.0
+],
+[
+2000.0,
+2000.0,
+2000.0,
+2000.0
+],
+[
+4000.0,
+4000.0,
+4000.0,
+4000.0
+]
+]
+}

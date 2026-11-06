@@ -1,0 +1,28 @@
+* JFET small signal: CS stage with RD/RS and gate caps (PB, FC, M), pjf follower with ISR/NR, B, area/m, reverse-biased gate (gmin), forward gate, inverse mode
+Vdd vdd 0 15
+Vin in 0 0 AC 1
+Cin in g1 1u
+Rg g1 0 1Meg
+Rd vdd d1 4.7k
+Rs s1 0 680
+J1 d1 g1 s1 JN
+Vss vss 0 -15
+Rs2 s2 vdd 2.2k
+J2 vss d1 s2 JP 2 m=2
+Vg3 g3 0 -3 AC 1
+Vd3 d3 0 10
+J3 d3 g3 0 JN
+Vg4 g4 0 -3
+Vd4 d4 0 10 AC 1
+J4 d4 g4 0 JN
+Vg5 g5 0 0.55 AC 1
+Vd5 d5 0 1
+J5 d5 g5 0 JN
+Vg6 g6 0 -0.5
+Vd6 d6 0 -0.4 AC 1
+J6 d6 g6 0 JN
+.model JN njf(vto=-2.2 beta=1.2m lambda=0.02 rd=12 rs=8 cgs=4p cgd=1.5p pb=0.9 fc=0.6 m=0.38 is=1e-14 n=1.1 b=0.9)
+.model JP pjf(vto=-1.8 beta=0.8m lambda=0.03 cgs=3p cgd=1.2p is=2e-14 isr=1e-13 nr=2.2)
+.ac dec 3 1 10G
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.end

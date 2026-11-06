@@ -1,0 +1,8 @@
+* B current source IC in .op and .ac
+V1 in 0 1 AC 1
+B1 0 o1 I=2m*V(in) Rpar=1k Cpar=10n IC=0.5
+R1 o1 0 1k
+B2 0 o2 I=1m*V(in) IC=3m
+R2 o2 0 1k
+.op
+.end

@@ -1,0 +1,5 @@
+* NoJacob + Rpar, gain 2
+B1 0 o I=1m+2m*V(o) NoJacob Rpar=1K
+.op
+.options plotwinsize=0 numdgt=15
+.end

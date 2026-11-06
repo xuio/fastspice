@@ -1,0 +1,21 @@
+* four probe: PF rule for I(V) traces
+V1 a 0 SIN(0 1 1k 0 0 45)
+R1 a 0 1k
+V2 b 0 SIN(0 1 1k 0 0 0)
+R2 b b2 1k
+C2 b2 0 0.1u
+V3 c 0 PULSE(0 1 0 1u 1u 0.4m 1m)
+R3 c 0 1k
+V4 d 0 SIN(0.5 1 2k)
+R4 d 0 1k
+V5 e 0 SIN(0 1 1k 0.1m 0 0)
+R5 e 0 1k
+V6 f 0 1
+R6 f 0 1k
+V7 g 0 SIN(0 1 1k 0 0 20)
+R7 g g2 1k
+C7 g2 0 0.3u
+.tran 0 3m 0 5u
+.four 1k 2 I(V1) I(V2) I(V3) I(V4) I(V5) I(V6) I(V7) V(b) V(g)
+.options plotwinsize=0
+.end

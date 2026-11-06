@@ -1,0 +1,41 @@
+* fs-testgen behavioral circuit
+* fs-testgen v1 seed=71 cfg=b57474c0f62c6287 topology=behavioral attempt=0
+.param p1=7.3
+.param p2=4.5
+V1 s1 0 SIN(1.394 8.2 1.8k 192u 1.8k)
+R1 s1 0 270k
+B1 0 b2 I=limit(tanh((V(b3)/(abs(pi)+400m)<V(b2))<=V(b4)),-85,85)/15k
+R2 b2 0 220k
+R3 b2 f10 33k
+C1 f10 0 100n
+B2 b3 0 V=limit(tanh(6.1),-30,30)
+R4 b3 f11 120k
+C2 f11 0 220n
+B3 0 b4 I=limit(I(V1)>pi,-10,10)/39k
+R5 b4 0 15k
+R6 b4 f12 68k
+C3 f12 0 3.3n
+B4 b5 0 V=limit(asin(990m*tanh(2.5)),-40,40)
+R7 b5 f13 5.6k
+C4 f13 0 27n
+B5 b6 0 V=limit(limit(I(V1),p1,atan(V(b4,f10)))+6.15,-85,85)
+R8 b6 f14 22k
+C5 f14 0 560n
+B6 b7 0 V=limit(V(f10)/(abs(V(f11))+700m)|V(b5),-35,35)
+R9 b7 f15 680k
+C6 f15 0 47n
+B7 b8 0 V=limit((abs(limit(-sin(2*pi*time/180u),-100,100))+500m)**limit(V(f14)>=(abs(limit(V(f13,b2),-100,100))+500m)**limit(5,-3,3),-3,3),-20,20)
+R10 b8 f16 8.2k
+C7 f16 0 560n
+B8 0 b9 I=limit(V(b5),-30,30)/15k
+R11 b9 0 1.8k
+R12 b9 f17 220k
+C8 f17 0 22n
+.options method=gear
+.options plotwinsize=0
+.tran 0 2m uic
+.meas tran m1 AVG V(b3) FROM=1m
+.meas tran m2 FIND I(V1) AT=1.86m
+.meas tran m3 INTEG V(f12)
+.meas tran m4 MAX V(f17)
+.end

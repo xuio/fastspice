@@ -1,0 +1,7 @@
+* d6 section-sign card in a library subcircuit
+V1 a 0 1
+X1 a 0 chg
+.lib ch_d6sect.lib
+.op
+.meas op m0 FIND I(V1)
+.end

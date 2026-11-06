@@ -1,0 +1,36 @@
+* Guitar distortion pedal: op-amp gain stage with diodes in the feedback loop
+* What it is: a plucked A string (220 Hz, decaying sine, 100 mV peak) into a non-inverting
+*   op-amp stage (B-source op-amp, +-4.5 V rails like a 9 V pedal). The drive pot Rdrive
+*   sets the small-signal gain 1 + Rdrive/4.7k (2, 12, 107); two silicon diodes across it
+*   limit the output to about +-0.5 V, so more drive means harder clipping, not much more
+*   volume. An RC low-pass (1 k, 47 nF: 3.4 kHz) takes the edge off like a tone control.
+*   The .meas crest factor (peak/RMS) falls from 1.7 toward 1.2 as the wave squares up.
+* What to look at: V(out) for the three drive settings: a clean sine at drive=5k, a rounded
+*   one at 50k and an almost square, still decaying note at 500k (the sustain of a
+*   distortion pedal). Switch View to FFT: the odd harmonics (660, 1100, 1540 Hz ...) rise
+*   by tens of dB as the drive goes up.
+* Try this: replace D2 by two diodes in series (D2 n mid DS and D3 mid out1 DS): the clipping
+*   becomes asymmetric and even harmonics (440, 880 Hz) appear in the FFT.
+.param drive=50k
+.step param drive list 5k 50k 500k
+Vin in 0 SIN(0 100m 220 0 8)
+Rin in p 1Meg
+* op-amp: gain 10^5, output limited to the +-4.5 V rails
+Bop o 0 V=4.5*tanh(1e5*(V(p)-V(n))/4.5)
+Ro o out1 100
+* feedback: drive pot with a small cap for stability, clipping diodes across it
+Rdrive out1 n {drive}
+Cf out1 n 100p
+D1 out1 n DS
+D2 n out1 DS
+Rg n g 4.7k
+Cg g 0 4.7u
+.model DS D(Is=2.5n N=1.75 Rs=0.5 Cjo=2p)
+* tone: RC low-pass
+Rt out1 out 1k
+Ct out 0 47n
+.tran 0 200m 0 20u
+.meas tran vpk MAX V(out) FROM=50m TO=100m
+.meas tran vrms RMS V(out) FROM=50m TO=100m
+.meas tran crest PARAM vpk/vrms
+.end

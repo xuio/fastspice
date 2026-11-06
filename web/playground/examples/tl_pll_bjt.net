@@ -1,0 +1,94 @@
+* tl_pll_bjt: bipolar analog PLL lock transient (Tier-L long analog deck)
+* Purpose: fastspice Tier-L full-length timing deck: continuous analog, no digital
+*   logic. Emitter-coupled multivibrator VCO with a V-I converter, Gilbert-cell phase detector
+*   (VCO on the switching quad, reference on the degenerated lower pair), transistor-level bipolar
+*   op-amp as active PI loop filter; reference offset from the VCO free-running frequency, so the
+*   run covers frequency pull-in, phase lock and the locked steady state.
+* Author: fastspice project. Licence: the fastspice repository licence.
+* Models: generic Gummel-Poon NPN/PNP and diode .model cards written for this deck (no vendor models).
+* Playground copy: .tran shortened from 50 ms to 20 ms (the full run takes about 85 s in a
+*   browser); the .meas windows moved with it. What to look at: V(vout) (loop-filter output, the
+*   VCO control voltage) pulling in and settling, V(c1) (VCO waveform).
+VCC vcc 0 5
+VCC2 vcc2 0 9
+* reference: differential sine around 2.5 V
+VRP refp vr SINE(0 0.2 {fref})
+VRN refn vr SINE(0 -0.2 {fref})
+VRB vr 0 2.5
+.param fref=126k
+*
+* ---- VCO: emitter-coupled multivibrator ----
+RC1 vcc c1 1.5k
+RC2 vcc c2 1.52k
+DC1 vcc c1 dclamp
+DC2 vcc c2 dclamp
+Q1 c1 e4 x1 npn1
+Q2 c2 e3 x2 npn1
+Q3 vcc c1 e3 npn1
+Q4 vcc c2 e4 npn1
+RE3 e3 0 8.2k
+RE4 e4 0 8.2k
+CT x1 x2 1.8n
+Q5 x1 vb s5 npn1
+Q6 x2 vb s6 npn1
+RS5 s5 0 2.2k
+RS6 s6 0 2.2k
+* control divider: vb = vout/4
+RV1 vout vb 30k
+RV2 vb 0 10k
+*
+* ---- Gilbert-cell phase detector ----
+RL1 vcc2 pdp 10k
+RL2 vcc2 pdn 10k
+Q9 pdp e3 m1 npn1
+Q10 pdn e4 m1 npn1
+Q11 pdp e4 m2 npn1
+Q12 pdn e3 m2 npn1
+Q7 m1 refp g7 npn1
+Q8 m2 refn g8 npn1
+RG7 g7 tl 1k
+RG8 g8 tl 1k
+Q13 tl bt st npn1
+RT st 0 1.5k
+RBT1 vcc2 bt 68k
+RBT2 bt 0 10k
+*
+* ---- bipolar op-amp (NPN pair, PNP mirror, PNP CE output stage) ----
+RB vcc2 nbias 82k
+QB nbias nbias 0 npn1
+Q14 a1 inn ta npn1
+Q15 a2 inp ta npn1
+Q16 ta nbias 0 npn1 2
+Q17 a1 a1 vcc2 pnp1
+Q18 a2 a1 vcc2 pnp1
+Q19 vout a2 vcc2 pnp1
+Q20 vout nbias 0 npn1 8
+CM a2 vout 20p
+*
+* ---- PI loop filter around the op-amp (differential in from the phase detector) ----
+R1 pdp inn 47k
+RZ inn fz 2.2k
+CF fz vout 68n
+RLK inn vout 4.7Meg
+R1B pdn inp 47k
+RZB inp fzb 2.2k
+CFB fzb vref 68n
+RLKB inp vref 4.7Meg
+* filter reference (sets the free-running control level)
+RR1 vcc2 vref 12k
+RR2 vref 0 60k
+CR vref 0 1u
+*
+.model npn1 NPN(Is=2f Bf=150 Vaf=80 Br=3 Ikf=50m Rb=50 Re=1 Rc=20 Cje=0.6p Vje=0.75 Mje=0.33
++ Cjc=0.4p Vjc=0.75 Mjc=0.33 Tf=0.3n Tr=20n Cjs=1p Xti=3 Eg=1.11)
+.model pnp1 PNP(Is=1f Bf=60 Vaf=40 Ikf=20m Rb=100 Re=2 Rc=40 Cje=0.6p Cjc=0.6p Vje=0.75 Vjc=0.75
++ Tf=1n Tr=40n)
+.model dclamp D(Is=5f N=1.05 Rs=10 Cjo=1p Tt=5n)
+.save V(c1) V(c2) V(x1) V(pdp) V(pdn) V(vout) V(vb) V(refp)
+.tran 0 20m 0
+.meas tran vout_10m FIND V(vout) AT 10m
+.meas tran vout_end FIND V(vout) AT 20m
+.meas tran vout_avg AVG V(vout) FROM 15m TO 20m
+.meas tran pdd_avg AVG V(pdp)-V(pdn) FROM 15m TO 20m
+.meas tran tper100 TRIG V(c1) VAL=4.6 RISE=2000 TARG V(c1) VAL=4.6 RISE=2100
+.end

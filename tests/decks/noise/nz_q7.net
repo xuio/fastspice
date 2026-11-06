@@ -1,0 +1,10 @@
+* noise: NPN m=2, flicker AF=1.5
+VCC vcc 0 10
+RC vcc c 2k
+VB bb 0 DC 0.68 AC 1
+RBB bb b 1k
+Q1 c b e QN m=2
+RE e 0 10
+.model QN NPN(IS=1e-15 BF=80 RB=100 RC=5 RE=2 KF=1e-14 AF=1.5 VAF=50)
+.noise V(c) VB dec 2 1 10Meg
+.end

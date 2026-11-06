@@ -1,0 +1,23 @@
+* newton_jump_counter: MUST CATCH (Newton basin hop): a two-phase round()-held integer counter, master enabled by a SCHMITT clock q, slave by the inverted end of an 8-stage BUF chain (non-overlapping phases; both high = fault: clear). A step across a clock edge flips the A-device outputs inside Newton, and Newton can converge into another counter value (LTE-consistent, wrong). crossing bracketing catches the slewing crossings: 8 counts by 7.9 ms. With tripdt=1 on the A-devices (no bracketing) the engine counts 1 (LTspice 8): Newton converges in 11 loads there, as in the correct run, so G16 cannot see it (see newton_jump_counter_nofault)
+.param N=1000
+Vs ct 0 SIN(1.2 0.5 1k)
+A1 ct 0 0 0 0 qb q 0 SCHMITT vt=1.2 vh=0.3 vhigh=5 vlow=0 trise=20n tfall=20n
+A2 q 0 0 0 0 0 s1 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+A3 s1 0 0 0 0 0 s2 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+A4 s2 0 0 0 0 0 s3 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+A5 s3 0 0 0 0 0 s4 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+A6 s4 0 0 0 0 0 s5 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+A7 s5 0 0 0 0 0 s6 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+A8 s6 0 0 0 0 0 s7 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+A9 s7 0 0 0 0 clkb s8 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+Cm m 0 50n
+Rm m 0 1G
+Cc cnt 0 50n
+Rc cnt 0 1G
+Bm 0 m I=if(V(q)>4 & V(clkb)<1, 20*(min(round(V(cnt))+1,N)-V(m)), 0.1*(round(V(m))-V(m)))
+Bc 0 cnt I=if(V(clkb)>4, 20*(if(V(q)>4,0,V(m))-V(cnt)), 0.1*(round(V(cnt))-V(cnt)))
+.ic V(cnt)=0 V(m)=0
+.tran 0 8m 0 uic
+.meas tran cfin FIND V(cnt) AT=7.9m
+.meas tran cmax MAX V(cnt)
+.end

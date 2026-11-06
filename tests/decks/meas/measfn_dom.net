@@ -1,0 +1,45 @@
+* probe: .meas function domain edges (param form and waveform form)
+va a 0 2
+vb b 0 -2
+vh h 0 0.5
+vn n 0 -3
+r1 a 0 1k
+r2 b 0 1k
+r3 h 0 1k
+r4 n 0 1k
+.tran 1u 10u
+.options plotwinsize=0
+.meas tran p01 param asin(2)
+.meas tran p02 param asin(-2)
+.meas tran p03 param acos(2)
+.meas tran p04 param acos(-2)
+.meas tran p05 param acosh(0.5)
+.meas tran p06 param acosh(-3)
+.meas tran p07 param acosh(1)
+.meas tran p08 param atanh(2)
+.meas tran p09 param atanh(-2)
+.meas tran p10 param atanh(1)
+.meas tran p11 param log(-1)
+.meas tran p12 param ln(0)
+.meas tran p13 param sqrt(-4)
+.meas tran p14 param log10(-1)
+.meas tran p15 param asin(1)
+.meas tran p16 param acos(-1)
+.meas tran p17 param arcsin(2)
+.meas tran p18 param arccos(-2)
+.meas tran w01 find asin(v(a)) at 5u
+.meas tran w02 find asin(v(b)) at 5u
+.meas tran w03 find acos(v(a)) at 5u
+.meas tran w04 find acos(v(b)) at 5u
+.meas tran w05 find acosh(v(h)) at 5u
+.meas tran w06 find acosh(v(n)) at 5u
+.meas tran w07 find atanh(v(a)) at 5u
+.meas tran w08 find atanh(v(b)) at 5u
+.meas tran w09 find log(v(b)) at 5u
+.meas tran w10 find sqrt(v(n)) at 5u
+.meas tran w11 find log10(v(n)) at 5u
+.meas tran w12 avg asin(v(a))
+.meas tran w13 avg acosh(v(h))
+.meas tran w14 max sqrt(v(n))
+.meas tran q01 param w01*2
+.end

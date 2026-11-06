@@ -1,0 +1,7 @@
+* resistor model / tc: rm_tc_list2sp
+V1 a 0 1
+R1 a 0 1k tc = 0.01 1e-4
+.temp 50
+.op
+.meas op m0 FIND I(V1)
+.end

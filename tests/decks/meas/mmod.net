@@ -1,0 +1,30 @@
+* probe: LTspice .meas mod() and square()
+v1 1 0 1
+r1 1 0 1k
+.tran 1u 10u
+.options plotwinsize=0
+.meas tran m01 param mod(7,3)
+.meas tran m02 param mod(-7,3)
+.meas tran m03 param mod(7,-3)
+.meas tran m04 param mod(-7,-3)
+.meas tran m05 param mod(7.5,2)
+.meas tran m06 param mod(-7.5,2)
+.meas tran m07 param mod(7,0)
+.meas tran m08 param mod(0,3)
+.meas tran m09 param mod(1e20,3)
+.meas tran m10 param mod(7,2.5)
+.meas tran m11 param mod(-0.5,1)
+.meas tran m12 param mod(1,3)*3
+.meas tran m13 param mod(0.3,0.1)
+.meas tran m14 param mod(-1e-30,1)
+.meas tran s01 param square(-3)
+.meas tran s02 param square(2.5)
+.meas tran s03 param square(0)
+.meas tran s04 param square(1e200)
+.meas tran s05 param square(-1e-200)
+.meas tran s06 param square(2)+mod(9,4)
+.meas tran w01 find square(v(1))*mod(7,3) at 5u
+.meas tran w02 find mod(v(1)*7,3) at 5u
+.meas tran w03 avg mod(time*1e6,20)
+.meas tran w04 max square(v(1)*time*1e5)
+.end

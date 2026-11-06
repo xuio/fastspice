@@ -1,0 +1,17 @@
+* G7 (ROBUST-FINDINGS C1 class): a floating island {boot, ph} behind a large C/h (100n at the
+* sub-ps steps around the 1 ps PULSE edges), tied in by 10 Meg and 1 G only. Weakly nonlinear
+* monotonic elements from both island nodes to ground change the matrix bits from one
+* iteration to the next, so the roundoff of Cb's large history current moves the island by more
+* than vntol + reltol*|v|: without G7 the run dies at the falling edge (rescue budget).
+V1 drv 0 PULSE(0 5 1u 1p 1p 2u 4u)
+R1 drv x 10
+C1 x 0 10p
+Cb boot ph 100n
+Rph ph 0 10meg
+Rbt boot x 1g
+B1 ph 0 I=1u*V(ph)+1m*V(ph)*V(ph)*V(ph)
+B2 boot 0 I=1u*(V(boot)-5)+1m*(V(boot)-5)*(V(boot)-5)*(V(boot)-5)
+.ic V(boot)=5 V(ph)=0
+.tran 0 3.5u uic
+.options plotwinsize=0 numdgt=15
+.end

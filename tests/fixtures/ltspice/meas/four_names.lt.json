@@ -1,0 +1,118 @@
+{
+  "deck": "meas/four_names.net",
+  "deck_fnv64": "54221e9699251807",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "errors": [],
+    "meas": {},
+    "meas_errors": [],
+    "method": "modified trap",
+    "op": [
+      ".OP point found by inspection."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "nocompression"
+    ],
+    "npoints": 1,
+    "nvars": 8,
+    "offset": 0.0,
+    "plotname": "Operating Point",
+    "vars": [
+      [
+        "V(s)",
+        "voltage"
+      ],
+      [
+        "V(b)",
+        "voltage"
+      ],
+      [
+        "V(q)",
+        "voltage"
+      ],
+      [
+        "I(D1)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ],
+      [
+        "Ix(1:IN)",
+        "subckt_current"
+      ],
+      [
+        "Ix(1:OUT)",
+        "subckt_current"
+      ]
+    ]
+  },
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 1518,
+    "nvars": 9,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(s)",
+        "voltage"
+      ],
+      [
+        "V(b)",
+        "voltage"
+      ],
+      [
+        "V(q)",
+        "voltage"
+      ],
+      [
+        "I(D1)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ],
+      [
+        "Ix(1:IN)",
+        "subckt_current"
+      ],
+      [
+        "Ix(1:OUT)",
+        "subckt_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.034
+}

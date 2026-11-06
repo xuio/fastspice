@@ -1,0 +1,6 @@
+* SIN with Td=20m
+V1 a 0 SIN(0 1 1k 20m)
+R1 a 0 1k
+.tran 0 100m
+.options plotwinsize=0 numdgt=15
+.end

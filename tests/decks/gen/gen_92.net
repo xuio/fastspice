@@ -1,0 +1,28 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=92 cfg=b57474c0f62c6287 topology=graph attempt=1
+V1 0 n1 SIN(1.035 1.5 18k 15u 0 90)
+L1 n2 0 3.3
+L2 0 n3 2.7
+R1 n4 n1 33k
+L3 n5 n2 18
+L4 n5 n6 1
+L5 n5 n7 3.9
+R2 n7 n8 1.2k
+R3 n1 n3 390k
+D1 0 n1 DM1
+R4 n7 n1 15k
+C1 n5 0 5.6n
+R5 n4 n2 2.2k
+R6 n6 n2 330k
+C2 n8 0 22n
+K1 L1 L2 920m
+.model DM1 D(Is=120f N=1.2 Rs=1.5 Cjo=8.2p)
+.options method=gear
+.options plotwinsize=0
+.tran 8u 8m
+.meas tran m1 INTEG V(n5)
+.meas tran m2 MAX V(n7)
+.meas tran m3 MIN V(n2)
+.meas tran m4 RMS V(n6) FROM=4m
+.meas tran m5 MAX V(n1)
+.end

@@ -1,0 +1,8 @@
+* noise: VDMOS in saturation: channel thermal, flicker, RD/RS/RG thermal
+VDD vdd 0 10
+RD vdd d 1k
+VG g 0 DC 3 AC 1
+M1 d g 0 VD
+.model VD VDMOS(VTO=2 KP=0.5 LAMBDA=0.01 RD=0.1 RS=0.05 RG=3 KF=1e-20 AF=1.1)
+.noise V(d) VG dec 2 1 10Meg
+.end

@@ -1,0 +1,288 @@
+{
+  "deck": "gen/gen_37.net",
+  "deck_fnv64": "734352fd99198f30",
+  "error": "Heightened Def Con from 0.00705963 ++++++++++++++++++++++++++++++++++++++++++++++++++Fatal Error: Analysis:  Time step too small; time = 0.00705963, timestep = 1.26097e-18: trouble with node \"b5\"",
+  "exit_code": 255,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 1,
+    "elapsed_s": null,
+    "errors": [
+      "Heightened Def Con from 0.00705963 ++++++++++++++++++++++++++++++++++++++++++++++++++Fatal Error: Analysis:  Time step too small; time = 0.00705963, timestep = 1.26097e-18: trouble with node \"b5\""
+    ],
+    "meas": {},
+    "meas_errors": [],
+    "method": "modified trap",
+    "op": [
+      ".OP point found by inspection."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "nocompression"
+    ],
+    "npoints": 1,
+    "nvars": 29,
+    "offset": 0.0,
+    "plotname": "Operating Point",
+    "vars": [
+      [
+        "V(s1)",
+        "voltage"
+      ],
+      [
+        "V(b2)",
+        "voltage"
+      ],
+      [
+        "V(f7)",
+        "voltage"
+      ],
+      [
+        "V(b3)",
+        "voltage"
+      ],
+      [
+        "V(f8)",
+        "voltage"
+      ],
+      [
+        "V(b4)",
+        "voltage"
+      ],
+      [
+        "V(f9)",
+        "voltage"
+      ],
+      [
+        "V(b5)",
+        "voltage"
+      ],
+      [
+        "V(f10)",
+        "voltage"
+      ],
+      [
+        "V(b6)",
+        "voltage"
+      ],
+      [
+        "V(f11)",
+        "voltage"
+      ],
+      [
+        "I(B1)",
+        "device_current"
+      ],
+      [
+        "I(B2)",
+        "device_current"
+      ],
+      [
+        "I(B3)",
+        "device_current"
+      ],
+      [
+        "I(B4)",
+        "device_current"
+      ],
+      [
+        "I(B5)",
+        "device_current"
+      ],
+      [
+        "I(C1)",
+        "device_current"
+      ],
+      [
+        "I(C2)",
+        "device_current"
+      ],
+      [
+        "I(C3)",
+        "device_current"
+      ],
+      [
+        "I(C4)",
+        "device_current"
+      ],
+      [
+        "I(C5)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(R2)",
+        "device_current"
+      ],
+      [
+        "I(R3)",
+        "device_current"
+      ],
+      [
+        "I(R4)",
+        "device_current"
+      ],
+      [
+        "I(R5)",
+        "device_current"
+      ],
+      [
+        "I(R6)",
+        "device_current"
+      ],
+      [
+        "I(R7)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ]
+    ]
+  },
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 472,
+    "nvars": 30,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(s1)",
+        "voltage"
+      ],
+      [
+        "V(b2)",
+        "voltage"
+      ],
+      [
+        "V(f7)",
+        "voltage"
+      ],
+      [
+        "V(b3)",
+        "voltage"
+      ],
+      [
+        "V(f8)",
+        "voltage"
+      ],
+      [
+        "V(b4)",
+        "voltage"
+      ],
+      [
+        "V(f9)",
+        "voltage"
+      ],
+      [
+        "V(b5)",
+        "voltage"
+      ],
+      [
+        "V(f10)",
+        "voltage"
+      ],
+      [
+        "V(b6)",
+        "voltage"
+      ],
+      [
+        "V(f11)",
+        "voltage"
+      ],
+      [
+        "I(B1)",
+        "device_current"
+      ],
+      [
+        "I(B2)",
+        "device_current"
+      ],
+      [
+        "I(B3)",
+        "device_current"
+      ],
+      [
+        "I(B4)",
+        "device_current"
+      ],
+      [
+        "I(B5)",
+        "device_current"
+      ],
+      [
+        "I(C1)",
+        "device_current"
+      ],
+      [
+        "I(C2)",
+        "device_current"
+      ],
+      [
+        "I(C3)",
+        "device_current"
+      ],
+      [
+        "I(C4)",
+        "device_current"
+      ],
+      [
+        "I(C5)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(R2)",
+        "device_current"
+      ],
+      [
+        "I(R3)",
+        "device_current"
+      ],
+      [
+        "I(R4)",
+        "device_current"
+      ],
+      [
+        "I(R5)",
+        "device_current"
+      ],
+      [
+        "I(R6)",
+        "device_current"
+      ],
+      [
+        "I(R7)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.044
+}

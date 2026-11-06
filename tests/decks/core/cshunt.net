@@ -1,0 +1,11 @@
+* .options cshunt: does LTspice add C from every node to ground? (R-only network)
+V1 a 0 PULSE(0 1 10u 1n 1n 1m 2m)
+R1 a b 1k
+R2 b 0 1k
+E1 d 0 b 0 1
+R4 d e 1k
+R5 e 0 1meg
+.options cshunt=10n
+.tran 0 200u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,11 @@
+* Flux= inductor in the operating point: Rser default? (k2c)
+V1 a 0 1
+R1 a b 1
+L1 b 0 Flux=1u*tanh(x/2)
+R2 a c 1
+L2 c 0 Flux=1u*tanh(x/2) Rser=0
+R3 a d 1
+L3 d 0 Flux=1u*tanh(x/2) Rser=0.5
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,7 @@
+* .step oct values in full precision: V(s) = s in a stepped .op raw
+.step oct param s 1 10 2
+V1 s 0 {s}
+R1 s 0 1
+.op
+.options plotwinsize=0 numdgt=15
+.end

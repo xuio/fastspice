@@ -1,0 +1,6 @@
+* inline $ after a space, words
+V1 a 0 1
+R1 a 0 1k $ this is a comment
+.op
+.meas op x FIND I(V1)
+.end

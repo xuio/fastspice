@@ -1,0 +1,37 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=22 cfg=b57474c0f62c6287 topology=graph attempt=0
+V1 0 n1 PWL(60u -6.24 122u -14.04)
+D1 0 n2 DM1
+R1 n3 0 470
+R2 n4 0 27
+L1 n5 n2 270m
+D2 n2 n6 DM2
+E1 n2 n7 n2 n8 1.6
+R3 n8 n3 4.7k
+R4 n9 n4 5.6k
+R5 n1 n10 120
+R6 n10 n11 1k
+R7 n12 n8 2.2k
+R8 n8 n10 2.7k
+D3 n5 n6 DM3
+E2 n9 0 n1 n7 200m
+S1 n9 n3 n9 n12 SM4
+E3 n3 n10 n10 n2 1.4
+L2 n10 n1 47m
+C1 n4 0 5.6u
+C2 0 n9 180n
+R9 n1 n10 1.5k
+R10 n7 n10 82
+R11 n11 n6 100
+.model DM1 D(Is=5.6f N=1 Rs=68m Cjo=470p Tt=100n)
+.model DM2 D(Is=1.8p N=1.8 Rs=560m Cjo=680p)
+.model DM3 D(Is=3.9p N=1.8 Rs=18m Tt=3.3n)
+.model SM4 SW(Ron=4.7 Roff=120meg Vt=400m Vh=24m)
+.options method=trap
+.options plotwinsize=0
+.tran 5m
+.meas tran m1 FIND I(V1) AT=3.15m
+.meas tran m2 MAX I(V1)
+.meas tran m3 INTEG V(n11)
+.meas tran m4 RMS V(n9) FROM=2.5m
+.end

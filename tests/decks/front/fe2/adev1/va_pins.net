@@ -1,0 +1,22 @@
+* VARISTOR pins: com offset, n1 or n2 tied to com, n3..n6 connected
+Vk k 0 1
+Vc c 0 2.5
+Vx x 0 3
+Vs s 0 4.25
+Vm1 s a1 0
+A1 k 0 k k k k a1 k VARISTOR
+Vm2 s a2 0
+A2 c k k k k k a2 k VARISTOR
+Vm3 s a3 0
+A3 c 0 x 0 0 0 a3 0 VARISTOR
+Vm4 s a4 0
+A4 c 0 0 x 0 0 a4 0 VARISTOR
+Vm5 s a5 0
+A5 c 0 0 0 x 0 a5 0 VARISTOR
+Vm7 s a7 0
+A7 c 0 0 0 0 0 a7 0 VARISTOR rclamp=1K
+Vm8 c a8 0
+A8 c 0 0 0 0 0 a8 0 VARISTOR
+.op
+.options numdgt=15 plotwinsize=0
+.end

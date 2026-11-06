@@ -1,0 +1,23 @@
+* ltadev open-item probe o30: t=0+ start of the delay line (SCHMITT with Td, XOR with slewing / 3 inputs / com offset)
+Vh h 0 5
+Vz z 0 0
+Vc c 0 1
+Vc6 c6 0 6
+A1 h 0 0 0 0 qn1 q1 0 SCHMITT Vhigh=5 Vt=2.5 Vh=0.5 Td=10n
+A2 h z z 0 0 qn2 q2 0 XOR Vhigh=5 Ref=2.5 Td=10n Trise=2n
+A3 h z z 0 0 qn3 q3 0 XOR Vhigh=5 Ref=2.5 Td=10n Rout=10 Cout=10p
+A4 c6 c c c c qn4 q4 c XOR Vhigh=5 Ref=2.5 Td=10n
+A5 h 0 0 0 0 qn5 q5 0 SCHMITT Vhigh=5 Vt=2.5 Vh=0.5 Td=10n Trise=2n
+RL_q1 q1 0 1Meg
+RL_qn1 qn1 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qn2 qn2 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qn3 qn3 0 1Meg
+RL_q4 q4 0 1Meg
+RL_qn4 qn4 0 1Meg
+RL_q5 q5 0 1Meg
+RL_qn5 qn5 0 1Meg
+.tran 0 100n 0 0.1n
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,19 @@
+* startup ramps top-level sources only; sources inside subcircuits keep their DC value
+V1 a 0 3
+R1 a 0 1k
+X1 o SUB1
+R2 o 0 1k
+X2 p SUB2
+R3 p 0 1k
+.subckt SUB1 out
+Vi n 0 2
+Ri n out 1k
+.ends
+.subckt SUB2 out
+Ii 0 out 1m
+X3 q SUB1
+Rq q out 1k
+.ends
+.tran 1u 60u startup
+.options plotwinsize=0 numdgt=15
+.end

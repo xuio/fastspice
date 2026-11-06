@@ -1,0 +1,11 @@
+* binning probe (BSIM3 level 8 set, info); synthetic card
+VG g 0 0.8
+VD d 0 1
+m1 d g 0 0 n3 W=1u L=0.5u
+m2 d g 0 0 n3 W=1u L=5u
+.model n3.1 nmos level=8 tox=4e-9 vth0=0.45 u0=0.04 lint=0 wint=0 lmin=0.1u lmax=1u wmin=0.1u wmax=100u
+.model n3.2 nmos level=8 tox=4e-9 vth0=0.3 u0=0.04 lint=0 wint=0 lmin=1u lmax=20u wmin=0.1u wmax=100u
+.save Id(m1) Id(m2)
+.dc VD 1 1 1
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,12 @@
+* G13 (a) without the non-root verification (`fs_g13n=0`: count only): the tangent root of
+* g13/tangent_op. The current leaving n is -(v-1)^2 + v/1G: two roots 3.2e-5 V either side of 1 V;
+* from v = 0 Newton halves the distance every iteration (linear convergence, ratio 0.5) and converges
+* within the node tolerance long before the roots separate: accepted and counted as a singular limit.
+.options fs_g13n=0
+B1 n 0 I=-(V(n)-1)*(V(n)-1)
+R1 n 0 1G
+* a source elsewhere: without one the OP is "found by inspection" (all zero, as LTspice)
+V1 m 0 1
+R2 m 0 1k
+.tran 0 1n
+.end

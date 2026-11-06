@@ -1,0 +1,10 @@
+* synthetic: source stepping first (noopiter gminsteps=0) with LTspice's
+* levels (fs_srclt=1) on an easy diode load, so every level converges and the level count shows
+* the schedule; crates/fs-core/tests/op.rs adds `.options itl6=N`
+.options noopiter gminsteps=0 fs_srclt=1
+.model D1 D(Is=1e-14)
+V1 a 0 5
+R1 a b 1k
+D1 b 0 D1
+.tran 1u 2u
+.end

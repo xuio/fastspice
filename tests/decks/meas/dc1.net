@@ -1,0 +1,26 @@
+* dc sweep + stepped probe
+.param RL=1k
+V1 in 0 0
+R1 in out {RL}
+D1 out 0 DX
+R2 out ref 2k
+V2 ref 0 1.5
+.model DX D(Is=1e-14 N=1.5)
+.step param RL list 500 1k 2k
+.dc V1 -2 5 0.05
+.meas DC vo FIND V(out) AT 2.5
+.meas DC trip WHEN V(out)=V(ref)*0.6 RISE=1
+.meas DC trip2 WHEN V(out)=0.8 CROSS=LAST
+.meas DC fi FIND I(D1) WHEN V(in)=3
+.meas DC mx MAX I(R1) FROM 0 TO 4
+.meas DC av AVG V(out)
+.meas DC first WHEN V(in)=-2
+.meas DC firstr WHEN V(in)=-2 RISE=1
+.meas DC firstf WHEN V(in)=-2 FALL=1
+.meas DC firstv FIND V(out) WHEN V(in)=-2
+.meas DC lastp WHEN V(in)=5
+.meas DC zero FIND V(out) WHEN V(in)=0
+.meas DC gate PARAM if(trip>-1,if(vo<1,1,0),0)
+.meas DC rel PARAM trip/RL*1k
+.options plotwinsize=0
+.end

@@ -1,0 +1,29 @@
+* BSIM4 probe (transient: inverter chain with fanout and a 5-stage ring oscillator); synthetic cards
+VDD vdd 0 1
+VIN in 0 PULSE(0 1 50p 20p 20p 400p 1n)
+mn0 c1 in 0 0 a W=0.4u L=45n AS=4e-14 AD=4e-14 PS=1u PD=1u
+mp0 c1 in vdd vdd p W=0.8u L=45n AS=8e-14 AD=8e-14 PS=1.8u PD=1.8u
+mn1 c2 c1 0 0 a W=0.4u L=45n AS=4e-14 AD=4e-14 PS=1u PD=1u
+mp1 c2 c1 vdd vdd p W=0.8u L=45n AS=8e-14 AD=8e-14 PS=1.8u PD=1.8u
+mn2 c3 c2 0 0 a W=0.4u L=45n AS=4e-14 AD=4e-14 PS=1u PD=1u
+mp2 c3 c2 vdd vdd p W=0.8u L=45n AS=8e-14 AD=8e-14 PS=1.8u PD=1.8u
+mn3 c4 c3 0 0 a W=0.4u L=45n AS=4e-14 AD=4e-14 PS=1u PD=1u
+mp3 c4 c3 vdd vdd p W=0.8u L=45n AS=8e-14 AD=8e-14 PS=1.8u PD=1.8u
+C4 c4 0 2f
+mrn0 r1 r0 0 0 a W=0.4u L=45n
+mrp0 r1 r0 vdd vdd p W=0.8u L=45n
+mrn1 r2 r1 0 0 a W=0.4u L=45n
+mrp1 r2 r1 vdd vdd p W=0.8u L=45n
+mrn2 r3 r2 0 0 a W=0.4u L=45n
+mrp2 r3 r2 vdd vdd p W=0.8u L=45n
+mrn3 r4 r3 0 0 a W=0.4u L=45n
+mrp3 r4 r3 vdd vdd p W=0.8u L=45n
+mrn4 r0 r4 0 0 a W=0.4u L=45n
+mrp4 r0 r4 vdd vdd p W=0.8u L=45n
+.ic V(r0)=0 V(r1)=1
+.model a nmos level=54 version=4.6.1 binunit=1 paramchk=1 mobmod=0 capmod=2 igcmod=1 igbmod=1 geomod=1 diomod=1 rdsmod=0 rbodymod=1 rgatemod=1 permod=1 acnqsmod=0 trnqsmod=0 tnom=27 toxe=1.4e-9 toxp=1.1e-9 toxm=1.4e-9 epsrox=3.9 wint=6e-9 lint=4e-9 toxref=1.4e-9 xl=-15e-9 vth0=0.43 k1=0.42 k2=0.01 k3=0 k3b=0 w0=2.4e-6 dvt0=1.1 dvt1=1.9 dvt2=-0.01 dsub=0.12 minv=0.04 dvtp0=1.2e-10 dvtp1=0.12 xj=1.5e-8 ngate=1e23 ndep=3e18 nsd=2e20 cdsc=1e-4 voff=-0.12 nfactor=2.1 eta0=0.006 etab=-0.002 vfb=-0.55 u0=0.05 ua=6.5e-10 ub=1.1e-18 uc=-2e-11 vsat=160000 a0=1.1 ags=0.02 a1=0 a2=1 keta=0.035 pclm=0.025 pdiblc1=0.0012 pdiblc2=0.0011 pdiblcb=-0.004 drout=0.55 pvag=1e-20 delta=0.012 pscbe1=8e8 pscbe2=1.1e-7 fprout=0.18 pdits=0.07 pditsd=0.21 pditsl=2.1e6 rsh=6 rdsw=150 rsw=75 rdw=85 prwg=0.05 prwb=0.01 wr=1 alpha0=0.07 alpha1=0.004 beta0=28 agidl=2.2e-4 bgidl=2e9 cgidl=2.5e-4 egidl=0.75 aigbacc=0.011 bigbacc=0.0027 cigbacc=0.0021 nigbacc=1 aigbinv=0.013 bigbinv=0.0042 cigbinv=0.0039 eigbinv=1.1 nigbinv=3 aigc=0.019 bigc=0.0026 cigc=0.0021 aigsd=0.021 bigsd=0.0024 cigsd=0.0019 nigc=1 poxedge=1 pigcd=1 ntox=1 xrcrg1=11 xrcrg2=4.5 cgso=1.2e-10 cgdo=1.0e-10 cgbo=2.4e-11 cgdl=2.5e-10 cgsl=2.7e-10 ckappas=0.03 ckappad=0.035 acde=1 moin=14 noff=0.9 voffcv=0.015 kt1=-0.12 kt2=0.02 ute=-1.4 ua1=4e-9 ub1=7e-18 uc1=-5e-11 at=32000 jss=1e-4 jsws=1.1e-11 jswgs=1e-10 njs=1.02 ijthsfwd=0.01 ijthsrev=0.001 bvs=9 xjbvs=1 jsd=1.2e-4 jswd=1e-11 jswgd=1.1e-10 njd=1 ijthdfwd=0.012 ijthdrev=0.0011 bvd=9.5 xjbvd=1 pbs=0.95 cjs=5.2e-4 mjs=0.48 pbsws=0.9 cjsws=4.8e-10 mjsws=0.32 pbswgs=0.92 cjswgs=3.1e-10 mjswgs=0.31 pbd=0.97 cjd=5.1e-4 mjd=0.5 pbswd=0.91 cjswd=5e-10 mjswd=0.33 pbswgd=0.93 cjswgd=4.9e-10 mjswgd=0.34 tpb=0.005 tcj=0.001 tpbsw=0.004 tcjsw=0.0009 tpbswg=0.005 tcjswg=0.001 xtis=3 xtid=3 rshg=0.5 gbmin=1e-10 rbpb=6 rbpd=14 rbps=16 rbdb=13 rbsb=17 ngcon=1
+.model p pmos level=54 version=4.6.1 binunit=1 paramchk=1 mobmod=0 capmod=2 igcmod=1 igbmod=1 geomod=1 diomod=1 rdsmod=0 rbodymod=1 rgatemod=1 permod=1 tnom=27 toxe=1.45e-9 toxp=1.12e-9 toxm=1.45e-9 dtox=3e-10 epsrox=3.9 wint=5e-9 lint=3.5e-9 toxref=1.45e-9 xl=-15e-9 vth0=-0.45 k1=0.41 k2=-0.01 w0=2.4e-6 dvt0=1 dvt1=2 dvt2=-0.02 dsub=0.1 minv=0.05 dvtp0=1e-11 dvtp1=0.05 xj=1.5e-8 ngate=1e23 ndep=2.5e18 nsd=2e20 voff=-0.13 nfactor=2.0 eta0=0.0055 etab=0 vfb=0.55 u0=0.018 ua=2e-9 ub=5e-19 uc=0 vsat=72000 a0=1 ags=1e-20 a1=0 a2=1 keta=-0.047 pclm=0.12 pdiblc1=0.001 pdiblc2=0.0012 pdiblcb=3e-3 drout=0.56 pvag=1e-20 delta=0.01 pscbe1=8.1e8 pscbe2=9.5e-8 fprout=0.2 pdits=0.1 pditsd=0.23 pditsl=2.3e6 rsh=5 rdsw=160 rsw=80 rdw=80 wr=1 alpha0=0.074 alpha1=0.005 beta0=30 agidl=2e-4 bgidl=2.1e9 cgidl=2e-4 egidl=0.8 aigbacc=0.012 bigbacc=0.0028 cigbacc=0.002 nigbacc=1 aigbinv=0.014 bigbinv=0.004 cigbinv=0.004 eigbinv=1.1 nigbinv=3 aigc=0.011 bigc=0.0012 cigc=0.0008 aigsd=0.011 bigsd=0.0012 cigsd=0.0008 nigc=1 poxedge=1 pigcd=1 ntox=1 xrcrg1=12 xrcrg2=5 cgso=1.1e-10 cgdo=1.1e-10 cgbo=2.5e-11 cgdl=2.6e-10 cgsl=2.6e-10 ckappas=0.03 ckappad=0.03 acde=1 moin=15 noff=0.9 voffcv=0.02 kt1=-0.11 kt2=0.022 ute=-1.5 ua1=4.3e-9 ub1=7.6e-18 uc1=-5.6e-11 at=33000 jss=1e-4 jsws=1e-11 jswgs=1e-10 njs=1 ijthsfwd=0.01 ijthsrev=0.001 bvs=10 xjbvs=1 jsd=1e-4 jswd=1e-11 jswgd=1e-10 njd=1 ijthdfwd=0.01 ijthdrev=0.001 bvd=10 xjbvd=1 pbs=1 cjs=5e-4 mjs=0.5 pbsws=1 cjsws=5e-10 mjsws=0.33 pbswgs=1 cjswgs=3e-10 mjswgs=0.33 pbd=1 cjd=5e-4 mjd=0.5 pbswd=1 cjswd=5e-10 mjswd=0.33 pbswgd=1 cjswgd=5e-10 mjswgd=0.33 tpb=0.005 tcj=0.001 tpbsw=0.005 tcjsw=0.001 tpbswg=0.005 tcjswg=0.001 xtis=3 xtid=3 rshg=0.4 gbmin=1e-10 rbpb=5 rbpd=15 rbps=15 rbdb=15 rbsb=15 ngcon=1
+.save V(in) V(c1) V(c2) V(c3) V(c4) V(r0) V(r2) I(VDD) Ig(mn0) Ib(mn0)
+.tran 0 3n 0 2p
+.options plotwinsize=0 numdgt=15
+.end

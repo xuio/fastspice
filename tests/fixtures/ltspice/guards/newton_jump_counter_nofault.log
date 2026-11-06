@@ -1,0 +1,17 @@
+LTspice 17.2.4 for MacOS
+Circuit: * newton_jump_counter_nofault: newton_jump_counter without the fault clear (master enabled by q alone, slave copies m): 8 counts by 7.9 ms (LTspice 8, also with tripdt=1). With tripdt=1 on the A-devices the engine counts 24: Newton needs 15-17 loads across each clock edge and G16 notices it (crates/fs-cli/tests/e2e_njump.rs)
+Start Time: Sat Oct 10 20:02:26 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+WARNING: Less than two connections to node qb.  This node is used by a1.
+WARNING: Less than two connections to node s8.  This node is used by a9.
+Per .tran options, skipping operating point for transient analysis.
+
+cfin: v(cnt)=8 at 0.0079
+cmax: MAX(v(cnt))=8.00006 FROM 0 TO 0.008
+
+Total elapsed time: 0.010 seconds.
+

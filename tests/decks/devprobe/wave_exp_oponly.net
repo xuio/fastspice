@@ -1,0 +1,8 @@
+* EXP in an .op-only deck
+V1 a 0 EXP(0 1 -100u)
+V2 b 0 EXP(0 1 -100u 50u)
+V3 c 0 EXP(0 1 -100u 50u -50u)
+V4 d 0 EXP(1 2)
+.op
+.options plotwinsize=0 numdgt=15
+.end

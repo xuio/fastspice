@@ -1,0 +1,20 @@
+* A charged cable (CCDE, 2 kV) is switched onto a floating board island
+* (jack, audio0, vhp) whose only ground path is the chassis inductor LCH; the island carries a 20 uF
+* capacitor with Rser. The switch opens at ~2.0017 us. LTspice 17.2.4 finishes in ~1.4k points (its
+* capacitor with Rser behaves as one branch, |g| <= 1/Rser); an R + internal node + C expansion puts
+* 2C/h into the island's KCL rows, and their roundoff makes LCH's LTE crawl to femtosecond steps.
+CCDE q 0 1n IC=2000
+SCDE q src ctl 0 SW
+RCDE src jack 100
+VCTL ctl 0 PULSE(0 5 1u 1n 1n 1u 10u)
+LCH chassis 0 20n
+CT jack chassis 0.5p
+RMUTE jack audio0 100
+RSEAM audio0 chassis 1Meg
+CSEAM audio0 chassis 4.7n
+CHPP vhp audio0 20u Rser=5m
+RHPP vhp audio0 1Meg
+.model SW SW(Ron=0.2 Roff=1Gig Vt=2 Vh=0.1)
+.tran 2n 2.1u 0 2n uic
+.options plotwinsize=0
+.end

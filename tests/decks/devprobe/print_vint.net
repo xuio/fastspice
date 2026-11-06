@@ -1,0 +1,17 @@
+* probe vint: .print V(*) with device-internal nodes (series resistances)
+V1 a 0 SINE(0 1 1k)
+R1 a b 1k
+D1 b 0 DR
+Q1 qc b 0 NR
+Rqc qc a 1k
+M1 dd b 0 0 MR
+Rdd dd a 1k
+J1 jd b 0 JR
+Rjd jd a 1k
+.model DR D(Rs=10)
+.model NR NPN(Rb=10 Rc=5 Re=2)
+.model MR NMOS(Rd=10 Rs=5)
+.model JR NJF(Rd=10 Rs=5)
+.tran 2m
+.print tran V(*)
+.end

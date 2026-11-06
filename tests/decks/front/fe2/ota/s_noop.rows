@@ -1,0 +1,66 @@
+1	g=1m iout=100u	1=0.03 7=0.5
+2	g=1m iout=100u vt=0.5	1=0.03 7=0.5
+3	g=1m iout=100u ierr=1m	1=0.03 7=0.5
+4	g=1m iout=100u eaclk=A99	1=0.03 7=0.5
+5	g=1m iout=100u ibuck=1u	1=0.03 7=0.5
+6	g=1m iout=100u ibuck=I(Rx)	1=0.03 7=0.5
+7	g=1m iout=100u ibuck=I7(A99)	1=0.03 7=0.5
+8	g=1m iout=100u en=10n enk=10 in=1p ink=10 incm=1p incmk=10	1=0.03 7=0.5
+9	g=1m iout=100u en=table(freq,10,150n,1k,25n) enk=1	1=0.03 7=0.5
+10	g=1m iout=100u en=4.1n*(1+freq/28k)**1.8	1=0.03 7=0.5
+11	g=1m iout=100u in=((V(x)>1.1 ? 1 : 0) ? .7p : .42p)	1=0.03 7=0.5
+12	g=1m iout=100u	1=0.03 3=0.4 7=0.5
+13	g=1m iout=100u vt=0.5	1=0.03 3=0.4 7=0.5
+14	g=1m iout=100u ierr=1m	1=0.03 3=0.4 7=0.5
+15	g=1m iout=100u eaclk=A99	1=0.03 3=0.4 7=0.5
+16	g=1m iout=100u ibuck=1u	1=0.03 3=0.4 7=0.5
+17	g=1m iout=100u ibuck=I(Rx)	1=0.03 3=0.4 7=0.5
+18	g=1m iout=100u ibuck=I7(A99)	1=0.03 3=0.4 7=0.5
+19	g=1m iout=100u en=10n enk=10 in=1p ink=10 incm=1p incmk=10	1=0.03 3=0.4 7=0.5
+20	g=1m iout=100u en=table(freq,10,150n,1k,25n) enk=1	1=0.03 3=0.4 7=0.5
+21	g=1m iout=100u en=4.1n*(1+freq/28k)**1.8	1=0.03 3=0.4 7=0.5
+22	g=1m iout=100u in=((V(x)>1.1 ? 1 : 0) ? .7p : .42p)	1=0.03 3=0.4 7=0.5
+23	g=1m linear rout=10k	1=0.03 7=0.5
+24	g=1m linear rout=10k vt=0.5	1=0.03 7=0.5
+25	g=1m linear rout=10k ierr=1m	1=0.03 7=0.5
+26	g=1m linear rout=10k eaclk=A99	1=0.03 7=0.5
+27	g=1m linear rout=10k ibuck=1u	1=0.03 7=0.5
+28	g=1m linear rout=10k ibuck=I(Rx)	1=0.03 7=0.5
+29	g=1m linear rout=10k ibuck=I7(A99)	1=0.03 7=0.5
+30	g=1m linear rout=10k en=10n enk=10 in=1p ink=10 incm=1p incmk=10	1=0.03 7=0.5
+31	g=1m linear rout=10k en=table(freq,10,150n,1k,25n) enk=1	1=0.03 7=0.5
+32	g=1m linear rout=10k en=4.1n*(1+freq/28k)**1.8	1=0.03 7=0.5
+33	g=1m linear rout=10k in=((V(x)>1.1 ? 1 : 0) ? .7p : .42p)	1=0.03 7=0.5
+34	g=1m linear rout=10k	1=0.03 3=0.4 7=0.5
+35	g=1m linear rout=10k vt=0.5	1=0.03 3=0.4 7=0.5
+36	g=1m linear rout=10k ierr=1m	1=0.03 3=0.4 7=0.5
+37	g=1m linear rout=10k eaclk=A99	1=0.03 3=0.4 7=0.5
+38	g=1m linear rout=10k ibuck=1u	1=0.03 3=0.4 7=0.5
+39	g=1m linear rout=10k ibuck=I(Rx)	1=0.03 3=0.4 7=0.5
+40	g=1m linear rout=10k ibuck=I7(A99)	1=0.03 3=0.4 7=0.5
+41	g=1m linear rout=10k en=10n enk=10 in=1p ink=10 incm=1p incmk=10	1=0.03 3=0.4 7=0.5
+42	g=1m linear rout=10k en=table(freq,10,150n,1k,25n) enk=1	1=0.03 3=0.4 7=0.5
+43	g=1m linear rout=10k en=4.1n*(1+freq/28k)**1.8	1=0.03 3=0.4 7=0.5
+44	g=1m linear rout=10k in=((V(x)>1.1 ? 1 : 0) ? .7p : .42p)	1=0.03 3=0.4 7=0.5
+45	g=1m isrc=90u isink=-120u asym	1=0.03 7=0.5
+46	g=1m isrc=90u isink=-120u asym vt=0.5	1=0.03 7=0.5
+47	g=1m isrc=90u isink=-120u asym ierr=1m	1=0.03 7=0.5
+48	g=1m isrc=90u isink=-120u asym eaclk=A99	1=0.03 7=0.5
+49	g=1m isrc=90u isink=-120u asym ibuck=1u	1=0.03 7=0.5
+50	g=1m isrc=90u isink=-120u asym ibuck=I(Rx)	1=0.03 7=0.5
+51	g=1m isrc=90u isink=-120u asym ibuck=I7(A99)	1=0.03 7=0.5
+52	g=1m isrc=90u isink=-120u asym en=10n enk=10 in=1p ink=10 incm=1p incmk=10	1=0.03 7=0.5
+53	g=1m isrc=90u isink=-120u asym en=table(freq,10,150n,1k,25n) enk=1	1=0.03 7=0.5
+54	g=1m isrc=90u isink=-120u asym en=4.1n*(1+freq/28k)**1.8	1=0.03 7=0.5
+55	g=1m isrc=90u isink=-120u asym in=((V(x)>1.1 ? 1 : 0) ? .7p : .42p)	1=0.03 7=0.5
+56	g=1m isrc=90u isink=-120u asym	1=0.03 3=0.4 7=0.5
+57	g=1m isrc=90u isink=-120u asym vt=0.5	1=0.03 3=0.4 7=0.5
+58	g=1m isrc=90u isink=-120u asym ierr=1m	1=0.03 3=0.4 7=0.5
+59	g=1m isrc=90u isink=-120u asym eaclk=A99	1=0.03 3=0.4 7=0.5
+60	g=1m isrc=90u isink=-120u asym ibuck=1u	1=0.03 3=0.4 7=0.5
+61	g=1m isrc=90u isink=-120u asym ibuck=I(Rx)	1=0.03 3=0.4 7=0.5
+62	g=1m isrc=90u isink=-120u asym ibuck=I7(A99)	1=0.03 3=0.4 7=0.5
+63	g=1m isrc=90u isink=-120u asym en=10n enk=10 in=1p ink=10 incm=1p incmk=10	1=0.03 3=0.4 7=0.5
+64	g=1m isrc=90u isink=-120u asym en=table(freq,10,150n,1k,25n) enk=1	1=0.03 3=0.4 7=0.5
+65	g=1m isrc=90u isink=-120u asym en=4.1n*(1+freq/28k)**1.8	1=0.03 3=0.4 7=0.5
+66	g=1m isrc=90u isink=-120u asym in=((V(x)>1.1 ? 1 : 0) ? .7p : .42p)	1=0.03 3=0.4 7=0.5

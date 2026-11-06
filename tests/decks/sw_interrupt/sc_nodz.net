@@ -1,0 +1,29 @@
+* floating cluster struck through a switch, interrupted inductor current
+LCH ch 0 5n
+RSEAM au ch 1Meg
+CSEAM au ch 4.7n
+CC1 qc1 0 150p IC=15000
+SC1 qc1 sc1 c1 0 ESW
+RGC1 sc1 ch 330
+CL1 ql1 0 150p IC=0
+SL1 ql1 sl1 c1 0 ESW
+RGL1 sl1 jl 330
+CR1 qr1 0 150p IC=0
+SR1 qr1 sr1 c1 0 ESW
+RGR1 sr1 jr 330
+
+VINACT inact 0 5
+SNCL jl ncl inact 0 NCC
+RNCL ncl au 100
+SNCR jr ncr inact 0 NCC
+RNCR ncr au 100
+RTL jl hl 100Meg
+RTPL hl au 100k
+CHPL hl au 100p
+VC1 c1 0 PULSE(0 5 1u 0.5n 0.5n 200n 20u)
+.model ESW SW(Ron=0.5 Roff=1Gig Vt=2 Vh=0.1)
+.model NCC SW(Ron=100 Roff=100Meg Vt=2.5 Vh=0.1)
+.model DZ D(Is=1e-12 Rs=0.2 N=1 BV=24 IBV=1m Cjo=50p)
+.tran 0.5n 1.5u 0 0.5n uic
+.options plotwinsize=0 numdgt=15
+.end

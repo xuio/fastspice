@@ -1,0 +1,8 @@
+* G VALUE={ddt(V(a))}
+B2 a 0 V=sin(2*pi*1k*time)
+R2 a 0 1k
+G1 0 y VALUE={1e-3*ddt(V(a))}
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

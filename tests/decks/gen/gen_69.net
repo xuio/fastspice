@@ -1,0 +1,21 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=69 cfg=b57474c0f62c6287 topology=graph attempt=0
+V1 0 n1 1.5
+S1 0 n2 n3 0 SM1
+R1 n2 n3 560
+B1 n4 n2 V=limit(sgn(3),-60,60)
+E1 n2 n5 n2 n3 -1.7
+R2 n3 0 33k
+D1 n1 n5 DM2
+R3 0 n4 56k
+V2 n5 n1 PWL(0 1.914 7.2m 198m 7.3m -660m 15m 484m 19.1m -1.606 19.36m 1.496)
+.model SM1 SW(Ron=3.9 Roff=120meg Vt=2 Vh=0)
+.model DM2 D(Is=1.2p N=1.7 Cjo=120p Tt=82n)
+.options method=trap
+.options plotwinsize=0
+.tran 80m
+.meas tran m1 RMS V(n1) FROM=40m
+.meas tran m2 FIND V(n3) AT=48m
+.meas tran m3 AVG V(n5) FROM=40m
+.meas tran m4 RMS V(n2) FROM=40m
+.end

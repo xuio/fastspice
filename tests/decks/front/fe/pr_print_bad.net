@@ -1,0 +1,7 @@
+* .print with garbage
+V1 a 0 SINE(0 1 1k)
+R1 a 0 1k
+.tran 2m
+.print tran ((( $$ V(nonode)
+.meas tran vmax MAX V(a)
+.end

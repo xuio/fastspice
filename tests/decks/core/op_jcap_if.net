@@ -1,0 +1,15 @@
+* OP: a constant 1e200 A while V(e) < 1 (the zero start vector) into a node clamped by an N=0.1
+* diode (the same circuit as op_jcap with the singularity replaced by a constant arm)
+I1 vp ref 2u
+V1 vp 0 5
+R1 ref 0 50k
+E1 e 0 ref 0 1e5
+VS vp g 0
+G1 g x value={if(V(e)<1,1e200,1m/(V(e)**0.9))}
+D1 x vp DCL
+C1 x 0 2p
+R2 x 0 50e6
+.model DCL D(is=2e-15 rs=0.1 n=0.1)
+.op
+.options numdgt=15
+.end

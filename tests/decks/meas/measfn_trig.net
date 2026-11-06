@@ -1,0 +1,28 @@
+* probe 2: .meas inverse trig in range (radians or degrees?)
+va a 0 0.5
+r1 a 0 1k
+.tran 1u 10u
+.options plotwinsize=0
+.meas tran t01 param asin(0.5)
+.meas tran t02 param acos(0.5)
+.meas tran t03 param atan(1)
+.meas tran t04 param sin(0.5)
+.meas tran t05 param cos(0.5)
+.meas tran t06 param asin(0.999999)
+.meas tran t07 param acos(-0.999999)
+.meas tran t08 param asin(-1)
+.meas tran t09 param acos(1)
+.meas tran t10 param atan2(1,1)
+.meas tran t11 param acosh(2)
+.meas tran t12 param asinh(1)
+.meas tran t13 param arctan(1)
+.meas tran t14 param asin(1)*2
+.meas tran t15 param asin(1.0000000001)
+.meas tran t16 param acos(1.0000000001)
+.meas tran t17 param acosh(1.0000000001)
+.meas tran w01 find asin(v(a)) at 5u
+.meas tran w02 find acos(v(a)) at 5u
+.meas tran w03 find asin(v(a)*2) at 5u
+.meas tran w04 find acos(-v(a)*2) at 5u
+.meas tran w05 find atan(v(a)*2) at 5u
+.end

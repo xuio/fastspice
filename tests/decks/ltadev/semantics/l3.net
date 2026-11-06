@@ -1,0 +1,25 @@
+* SRFLOP S&R both high from Q=1; Rout shunt reference; PHASEDET b leading; COUNTER odd cycles
+Vs s 0 PWL(0 0 1u 0 1.0001u 5 1.2u 5 1.2001u 0 2u 0 2.0001u 5 2.4u 5 2.4001u 0)
+Vr r 0 PWL(0 0 2u 0 2.0001u 5 2.2u 5 2.2001u 0)
+A1 s r 0 0 0 qn1 q1 0 SRFLOP Vhigh=5 Ref=2.5
+Vt t 0 PWL(0 0 3u 0 3.0001u 5)
+A2 t 0 0 0 0 qn2 q2 0 BUF Vhigh=3 Vlow=1 Ref=2.5 Trise=300n Rout=1
+A3 t 0 0 0 0 qn3 q3 0 BUF Vhigh=3 Vlow=1 Ref=2.5 Rout=10
+R3 q3 0 100
+Vpa pa 0 PULSE(0 5 0.55u 1n 1n 0.1u 0.2u)
+Vpb pb 0 PULSE(0 5 0.5u 1n 1n 0.1u 0.2u)
+A4 pa pb 0 0 0 qn4 q4 0 PHASEDET Vhigh=5 Ref=2.5
+Vck ck 0 PULSE(0 5 0.5u 1n 1n 0.1u 0.2u)
+A5 ck 0 0 0 0 qn5 q5 0 COUNTER Vhigh=5 Ref=2.5 cycles=3
+RL1 q1 0 1Meg
+RL2 qn1 0 1Meg
+RL3 q2 0 1Meg
+RL4 qn2 0 1Meg
+RL5 qn3 0 1Meg
+RL6 q4 0 1Meg
+RL7 qn4 0 1Meg
+RL8 q5 0 1Meg
+RL9 qn5 0 1Meg
+.tran 0 4u 0 1n
+.options plotwinsize=0 numdgt=15
+.end

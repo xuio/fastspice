@@ -1,0 +1,141 @@
+{
+  "deck": "probes/expr/op_si.net",
+  "deck_fnv64": "618adf766d10a13b",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "errors": [],
+    "meas": {
+      "r1": 1.41,
+      "r2": 5.52119,
+      "r3": 7.04975
+    },
+    "meas_errors": [],
+    "method": "modified trap",
+    "op": [
+      "Direct Newton iteration for .op point succeeded."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": [
+      "WARNING: Less than two connections to node b.  This node is used by v2.",
+      "WARNING: Less than two connections to node c.  This node is used by v3."
+    ]
+  },
+  "op_raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "nocompression"
+    ],
+    "npoints": 1,
+    "nvars": 10,
+    "offset": 0.0,
+    "plotname": "Operating Point",
+    "vars": [
+      [
+        "V(a)",
+        "voltage"
+      ],
+      [
+        "V(b)",
+        "voltage"
+      ],
+      [
+        "V(c)",
+        "voltage"
+      ],
+      [
+        "V(o)",
+        "voltage"
+      ],
+      [
+        "I(B1)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(R2)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ],
+      [
+        "I(V2)",
+        "device_current"
+      ],
+      [
+        "I(V3)",
+        "device_current"
+      ]
+    ]
+  },
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 1042,
+    "nvars": 11,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(a)",
+        "voltage"
+      ],
+      [
+        "V(b)",
+        "voltage"
+      ],
+      [
+        "V(c)",
+        "voltage"
+      ],
+      [
+        "V(o)",
+        "voltage"
+      ],
+      [
+        "I(B1)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(R2)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ],
+      [
+        "I(V2)",
+        "device_current"
+      ],
+      [
+        "I(V3)",
+        "device_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.035
+}

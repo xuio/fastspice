@@ -1,0 +1,13 @@
+* q5 k_mut_op
+V1 s 0 PULSE(0 1 1u 1u 1u 5u 10u)
+R1 s a 100
+S1 a 0 s 0 M
+.model M SW(Ron=10 Roff=1k Vt=-0.5 Vser=0.3)
+L1 a1 0 1m
+L2 b1 0 1m
+K1 L1 L2 0.9
+R2 a1 s 1k
+R3 b1 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,6 @@
+* reference: the PWL alone
+V2 a 0 PWL(0 0 0.3m 1 0.6m 0)
+R2 a 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

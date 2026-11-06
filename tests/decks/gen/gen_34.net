@@ -1,0 +1,25 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=34 cfg=b57474c0f62c6287 topology=graph attempt=0
+.param p1=5.3e0
+.param p2=3.6e-1
+.param p3=7e0
+V1 n1 0 SIN(0 1e1 1e6 3.24e-7 0 4.5e1)
+V2 n1 n2 EXP(0 1e1 4.5e-6 2.7e-6 1.62e-5)
+R1 n3 0 8.2e2
+R2 n2 n4 4.7e4
+D1 n5 0 DM1
+C1 n5 n3 3.3e-8
+D2 n2 n5 DM2
+R3 n4 n5 3.3e4
+C2 n4 0 1.8e-8
+.model DM1 D(Is=3.3e-12 N=1e0 Rs=8.2e-1 Cjo=1.5e-12 BV=8.2e2 IBV=1.8e-4)
+.model DM2 D(Is=4.7e-12 N=1.1e0 Rs=8.2e-1)
+.options method=trap
+.options plotwinsize=0
+.tran 3e-8 3e-5
+.meas tran m1 FIND V(n2) AT=2.31e-5
+.meas tran m2 PP I(V1) FROM=1.5e-5
+.meas tran m3 INTEG V(n2)
+.meas tran m4 AVG V(n3) FROM=1.5e-5
+.meas tran m5 AVG I(V1) FROM=1.5e-5
+.end

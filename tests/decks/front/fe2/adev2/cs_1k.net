@@ -1,0 +1,42 @@
+* adev2 probe cs_1k: BUF slewing stage with Cout, 1 kΩ loads
+Vi i 0 PULSE(0 1 1u 1n 1n 3u 6u)
+A1 i 0 0 0 0 qb1 q1 0 BUF Vhigh=5 Ref=0.5 Trise=20n
+R1 q1 0 1k
+A2 i 0 0 0 0 qb2 q2 0 BUF Vhigh=5 Ref=0.5 Trise=20n Cout=10p
+R2 q2 0 1k
+A3 i 0 0 0 0 qb3 q3 0 BUF Vhigh=5 Ref=0.5 Trise=20n Cout=1n
+R3 q3 0 1k
+A4 i 0 0 0 0 qb4 q4 0 BUF Vhigh=5 Ref=0.5 Trise=20n Cout=100n
+R4 q4 0 1k
+A5 i 0 0 0 0 qb5 q5 0 BUF Vhigh=5 Ref=0.5 Trise=20n Cout=1u
+R5 q5 0 1k
+A6 i 0 0 0 0 qb6 q6 0 BUF Vhigh=5 Ref=0.5 Trise=20n Tfall=50n Cout=100n
+R6 q6 0 1k
+A7 i 0 0 0 0 qb7 q7 0 BUF Vhigh=5 Ref=0.5 Trise=20n Cout=100n Rout=100
+R7 q7 0 1k
+A8 i 0 0 0 0 qb8 q8 0 BUF Vhigh=5 Ref=0.5 Trise=1u Cout=100n
+R8 q8 0 1k
+A9 i 0 0 0 0 qb9 q9 0 BUF Vhigh=5 Ref=0.5 Trise=20n Cout=100n Vlow=1
+R9 q9 0 1k
+RL_qb1 qb1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qb2 qb2 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qb3 qb3 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qb4 qb4 0 1Meg
+RL_q4 q4 0 1Meg
+RL_qb5 qb5 0 1Meg
+RL_q5 q5 0 1Meg
+RL_qb6 qb6 0 1Meg
+RL_q6 q6 0 1Meg
+RL_qb7 qb7 0 1Meg
+RL_q7 q7 0 1Meg
+RL_qb8 qb8 0 1Meg
+RL_q8 q8 0 1Meg
+RL_qb9 qb9 0 1Meg
+RL_q9 q9 0 1Meg
+.tran 0 12u 0 5n
+.options plotwinsize=0
+.save V(qb1) V(q1) V(qb2) V(q2) V(qb3) V(q3) V(qb4) V(q4) V(qb5) V(q5) V(qb6) V(q6) V(qb7) V(q7) V(qb8) V(q8) V(qb9) V(q9)
+.end

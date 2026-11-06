@@ -1,0 +1,25 @@
+* LTspice CSW (W): thresholds with positive, zero and negative hysteresis, defaults, control polarity
+I1 0 x PWL(0 0 1m 1m 2m 0)
+Vs x 0 0
+Va a 0 1
+W1 a o1 Vs CWP
+R1 o1 0 1
+W2 a o2 Vs CWZ
+R2 o2 0 1
+W3 a o3 Vs CWN
+R3 o3 0 1
+W4 a o4 Vs CWD
+R4 o4 0 1
+I2 0 y PWL(0 -1m 1m 1m 2m -1m)
+Vt y 0 0
+W5 a o5 Vt CWD
+R5 o5 0 1
+W6 a o6 Vt CWP
+R6 o6 0 1
+.model CWP CSW(Ron=1 Roff=1meg It=0.5m Ih=0.2m)
+.model CWZ CSW(Ron=2 Roff=10k It=0.4m)
+.model CWN CSW(Ron=1 Roff=1meg It=0.5m Ih=-0.2m)
+.model CWD CSW
+.tran 1u 2m 0 1u
+.options plotwinsize=0 numdgt=15
+.end

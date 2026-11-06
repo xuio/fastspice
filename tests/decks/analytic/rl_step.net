@@ -1,0 +1,11 @@
+* rl_step: RL step response, i(L) = V/R (1 - exp(-t R/L)), tau = 100 us
+V1 in 0 PULSE(0 1 1e-06 1p 1p 1 2)
+R1 in a 100
+L1 a 0 10m
+.tran 0 1m
+.meas tran il1 FIND I(L1) AT=0.000100999
+.meas tran il5 FIND I(L1) AT=0.000500995
+.meas tran va1 FIND V(a) AT=0.000100999
+.meas tran t63 WHEN I(L1)=0.00632114238 RISE=1
+.options plotwinsize=0
+.end

@@ -1,0 +1,57 @@
+{
+"deck": "valparse_area_pn.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded.",
+"Semiconductor Device Operating Points:",
+"--- Diodes ---",
+"Name:      d1          d2",
+"Model:    dmod        dmod",
+"Id:      7.78e-13    8.84e-13",
+"Vd:      6.00e-01    6.00e-01",
+"Req:     1.27e+11    8.35e+10",
+"CAP:     0.00e+00    0.00e+00",
+"Operating Bias Point Solution:",
+"V(a)                           0.6   voltage",
+"V(b)                             0   voltage",
+"V(c)                             0   voltage",
+"I(D1)                  7.78074e-13   device_current",
+"I(D2)                  8.83778e-13   device_current",
+"I(V1)                 -1.66185e-12   device_current",
+"I(V2)                  7.78074e-13   device_current",
+"I(V3)                  8.83778e-13   device_current",
+".meas op i2 find i(v2)",
+"Error: FIND can not be evaluated over an interval.",
+".meas op i3 find i(v3)",
+"Error: FIND can not be evaluated over an interval."
+],
+"plot": "Operating Point",
+"flags": "real double",
+"names": [
+"v(a)",
+"v(b)",
+"v(c)",
+"i(d1)",
+"i(d2)",
+"i(v1)",
+"i(v2)",
+"i(v3)"
+],
+"rows": [
+[
+0.6000000000000001,
+0.0,
+0.0,
+7.78073708221048e-13,
+8.837782614210628e-13,
+-1.661851969642109e-12,
+7.78073708221048e-13,
+8.837782614210628e-13
+]
+]
+}

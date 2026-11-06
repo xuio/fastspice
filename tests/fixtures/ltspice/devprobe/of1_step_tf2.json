@@ -1,0 +1,58 @@
+{
+"deck": "of1_step_tf2.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"Direct Newton iteration for .op point succeeded.",
+"tnom = 27",
+"temp = 27",
+"method = modified trap"
+],
+"plot": "Transfer Function",
+"flags": "real double nocompression stepped",
+"names": [
+"rl",
+"transfer_function",
+"v1#input_impedance",
+"output_impedance_at_v(out)"
+],
+"rows": [
+[
+1000.0,
+0.5,
+2000.0,
+500.0
+],
+[
+10000.0,
+0.9090909090909091,
+10999.999999999998,
+909.090909090909
+],
+[
+1000.0,
+0.3333333333333333,
+2999.9999999999995,
+666.6666666666666
+],
+[
+10000.0,
+0.8333333333333333,
+11999.999999999995,
+1666.6666666666665
+],
+[
+1000.0,
+0.25,
+4000.0,
+750.0
+],
+[
+10000.0,
+0.7692307692307692,
+12999.999999999993,
+2307.6923076923076
+]
+]
+}

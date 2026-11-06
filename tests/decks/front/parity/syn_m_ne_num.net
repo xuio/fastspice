@@ -1,0 +1,7 @@
+* syntax in .meas: 2!=3
+V1 a 0 1
+R1 a 0 1k
+.tran 0 1u 0 0.1u
+.meas tran mq param 2!=3
+.options plotwinsize=0 numdgt=15
+.end

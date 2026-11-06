@@ -1,0 +1,11 @@
+{
+  "name": "fastspice playground",
+  "short_name": "fastspice",
+  "description": "Run LTspice-style SPICE netlists in the browser (fastspice compiled to WebAssembly).",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1f5fbf",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

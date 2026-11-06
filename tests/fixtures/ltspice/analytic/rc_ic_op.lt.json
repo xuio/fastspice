@@ -1,0 +1,83 @@
+{
+  "deck": "analytic/rc_ic_op.net",
+  "deck_fnv64": "7cd0e512b7ed9ca9",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "errors": [],
+    "meas": {
+      "qint": 1.90044e-7,
+      "thalf": 0.000693154,
+      "v1": 0.735764,
+      "v2": 0.270672
+    },
+    "meas_errors": [],
+    "method": "modified trap",
+    "op": [
+      "Direct Newton iteration for .op point succeeded."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "nocompression"
+    ],
+    "npoints": 1,
+    "nvars": 3,
+    "offset": 0.0,
+    "plotname": "Operating Point",
+    "vars": [
+      [
+        "V(out)",
+        "voltage"
+      ],
+      [
+        "I(C1)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ]
+    ]
+  },
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 1042,
+    "nvars": 4,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(out)",
+        "voltage"
+      ],
+      [
+        "I(C1)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.034
+}

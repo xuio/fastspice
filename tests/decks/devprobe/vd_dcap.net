@@ -1,0 +1,18 @@
+* VDMOS body diode conductance cap: forward and breakdown beyond gd = 1/gmin,
+* nchan and pchan, gate tied to source
+VD d 0 0
+VM1 d d1 0
+M1 d1 0 0 NA
+VM2 d d2 0
+M2 d2 0 0 NB
+VM3 d d3 0
+M3 d3 0 0 PA
+VM4 d d4 0
+M4 d4 0 0 NC
+.model NA VDMOS(Vto=2 Kp=5 Is=1e-12 BV=20 IBV=10u)
+.model NB VDMOS(Vto=2 Kp=5 Is=1e-15 N=0.1)
+.model PA VDMOS(pchan Vto=-2 Kp=5 Is=1e-12 BV=20 IBV=10u)
+.model NC VDMOS(Vto=2 Kp=5 Is=1e-12 Rb=0.05 BV=20 IBV=10u NBV=2)
+.dc VD -25 25 0.02
+.options plotwinsize=0 numdgt=15
+.end

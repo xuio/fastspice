@@ -1,0 +1,12 @@
+* probe k04
+V1 clk 0 PULSE(0 1 0.5u 1n 1n 0.5u 1u)
+V2 r 0 PULSE(1 0 3.2u 1n 1n 100u 200u)
+A1 clk r 0 0 0 o6 o7 0 COUNTER cycles=4
+Ro3 o3 0 100k
+Ro4 o4 0 100k
+Ro5 o5 0 100k
+Ro6 o6 0 100k
+Ro7 o7 0 100k
+.tran 0 20u 0 10n
+.options plotwinsize=0 numdgt=15
+.end

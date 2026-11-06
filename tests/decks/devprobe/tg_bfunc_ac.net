@@ -1,0 +1,17 @@
+* ddt/idt/delay/absdelay/sdt of a B source in .ac
+V1 in 0 0.5 AC 1
+R0 in a 1k
+Ra a 0 1k
+B1 b 0 V=1m*ddt(V(a))
+B2 c 0 V=idt(V(a))
+B3 d 0 V=delay(V(a),1u)
+B4 e 0 V=absdelay(V(a),1u)
+B5 g 0 V=sdt(V(a))
+Rb b 0 1k
+Rc c 0 1k
+Rd d 0 1k
+Re e 0 1k
+Rg g 0 1k
+.ac dec 2 10 1meg
+.options plotwinsize=0 numdgt=15
+.end

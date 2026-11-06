@@ -1,0 +1,17 @@
+* OTA probe s_gmin: output conductance without Rout is gmin
+V1_1 n1_1 0 0.3
+V1_7 n1_7 0 0.5
+A1 n1_1 0 0 0 0 0 n1_7 0 OTA g=1m linear
+V2_1 n2_1 0 0.3
+V2_7 n2_7 0 1000.0
+A2 n2_1 0 0 0 0 0 n2_7 0 OTA g=1m linear
+V3_1 n3_1 0 0.3
+V3_7 n3_7 0 1000.0
+A3 n3_1 0 0 0 0 0 n3_7 0 OTA g=1m linear vhigh=1e308
+V4_1 n4_1 0 0.3
+V4_7 n4_7 0 0.5
+A4 n4_1 0 0 0 0 0 n4_7 0 OTA g=1m linear rout=1k
+.options gmin=1e-10
+.op
+.options numdgt=15
+.end

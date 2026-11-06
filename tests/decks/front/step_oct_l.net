@@ -1,0 +1,7 @@
+* .step lin descending in a stepped .op raw: is the raw sorted?
+.step param s 1 0 -0.25
+V1 s 0 {s}
+R1 s 0 1
+.op
+.options plotwinsize=0 numdgt=15
+.end

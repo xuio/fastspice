@@ -1,0 +1,7 @@
+* I source load with a negative value and reversed nodes
+V1 a 0 0
+I1 0 a -1m load
+I2 a 0 -1m load
+R2 a 0 1G
+.dc V1 -1 2 2m
+.end

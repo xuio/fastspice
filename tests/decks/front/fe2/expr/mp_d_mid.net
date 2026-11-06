@@ -1,0 +1,8 @@
+* .model with an unmatched ')' in the middle
+V1 a 0 2
+R1 a k 1k
+D1 k 0 DX
+.model DX D Ron=10) Vfwd=0.5
+.op
+.options plotwinsize=0 numdgt=15
+.end

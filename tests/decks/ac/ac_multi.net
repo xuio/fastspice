@@ -1,0 +1,7 @@
+* deck with .tran and .ac: which analysis runs?
+V1 a 0 SINE(0 1 1k) AC 1
+R1 a b 1k
+C1 b 0 1u
+.tran 2m
+.ac list 1 100
+.end

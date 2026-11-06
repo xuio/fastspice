@@ -1,0 +1,8 @@
+* startup: DC sources ramp over 20us, PULSE untouched
+V1 a 0 3
+V2 b 0 PULSE(0 1 10u 1u 1u 5u 20u)
+I1 0 c 2m
+R1 c 0 1k
+.tran 1u 60u startup
+.options plotwinsize=0 numdgt=15
+.end

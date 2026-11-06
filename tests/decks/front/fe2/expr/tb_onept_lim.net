@@ -1,0 +1,8 @@
+* A one-point table() in a limit() argument is the constant y1 (LTspice solves the OP)
+V1 s 0 PULSE(0 1 1u 1u 1u 5u 10u)
+R1 s 0 1k
+B1 q 0 V=limit(table(time,-4,-1.1)+2,-55,55)
+R2 q 0 1k
+.tran 0 20u 0 0.1u
+.options plotwinsize=0
+.end

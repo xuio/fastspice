@@ -1,0 +1,17 @@
+* g5_switch (G5 device event): A-device (inverted output, Tfall 125n, tripdt 17.5n) drives a smooth-switch divider, which drives a smooth output switch into R||C
+V1 vp 0 15
+V2 vn 0 -15
+V8 v8 0 8
+Vin in 0 PULSE(0 3 20u 10n 10n 10u 20u)
+S1 g vp 0 c TN
+S2 vn g c 0 BN
+R1 vd 0 301
+C1 vd 0 36p
+.model TN SW(Ron=0.001 Roff=1G Vt=-.4 Vh=-.1)
+.model BN SW(Ron=0.001 Roff=1G Vt=.6 Vh=-.1)
+.model SO SW(Ron=90 Roff=1G Vt=0 Vh=-5)
+A1 in 0 0 0 0 c 0 0 BUF Trise=35n Tfall=125n tripdt=17.5n
+S3 v8 vd g 0 SO
+Cg g 0 7f
+.tran 40u
+.end

@@ -1,0 +1,8 @@
+* .dc current source sweep
+I1 0 a 0
+R1 a 0 1k
+D1 a 0 DX
+.model DX D(Is=1e-14)
+.dc I1 0 1m 0.1m
+.options plotwinsize=0 numdgt=15
+.end

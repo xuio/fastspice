@@ -1,0 +1,8 @@
+* probe id op: KCL i(r1) vs i(d1)
+V1 vs 0 3
+R1 vs x 1
+D1 x 0 di
+.model di D(Ron=0.1 Roff=1e6 Vfwd=0.6 epsilon=0.5)
+.options numdgt=15
+.op
+.end

@@ -1,0 +1,6 @@
+* ddt(time): no curvature
+B1 y 0 V=ddt(time)
+R1 y 0 1k
+.tran 0 1m 0 1m
+.options plotwinsize=0 numdgt=15
+.end

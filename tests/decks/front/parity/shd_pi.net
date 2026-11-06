@@ -1,0 +1,9 @@
+* .param pi=5: B source and .meas
+.param pi=5
+B1 b 0 V=pi
+R1 b 0 1k
+.tran 0 1u 0 0.1u
+.meas tran mb find V(b) at=0.5u
+.meas tran mp param pi
+.options plotwinsize=0 numdgt=15
+.end

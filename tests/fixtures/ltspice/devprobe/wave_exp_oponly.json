@@ -1,0 +1,49 @@
+{
+"deck": "wave_exp_oponly.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"WARNING: Less than two connections to node a.  This node is used by v1.",
+"WARNING: Less than two connections to node b.  This node is used by v2.",
+"WARNING: Less than two connections to node c.  This node is used by v3.",
+"WARNING: Less than two connections to node d.  This node is used by v4.",
+"Direct Newton iteration for .op point succeeded.",
+"Operating Bias Point Solution:",
+"V(a)                             0   voltage",
+"V(b)                     -0.135335   voltage",
+"V(c)                     -0.135335   voltage",
+"V(d)                             1   voltage",
+"I(V1)                            0   device_current",
+"I(V2)                            0   device_current",
+"I(V3)                            0   device_current",
+"I(V4)                            0   device_current"
+],
+"plot": "Operating Point",
+"flags": "real double nocompression",
+"names": [
+"v(a)",
+"v(b)",
+"v(c)",
+"v(d)",
+"i(v1)",
+"i(v2)",
+"i(v3)",
+"i(v4)"
+],
+"rows": [
+[
+0.0,
+-0.1353352832366127,
+-0.1353352832366127,
+1.0,
+0.0,
+0.0,
+0.0,
+0.0
+]
+]
+}

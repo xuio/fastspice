@@ -1,0 +1,6 @@
+* .dc downward sweep with a negative step
+V1 a 0 0
+R1 a 0 1k
+.dc V1 2 0 -0.5
+.options plotwinsize=0 numdgt=15
+.end

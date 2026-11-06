@@ -1,0 +1,1807 @@
+//! `.meas` evaluation on in-memory data: a port `Env` +
+//! `Evaluator` (semantics verified against LTspice 17.2.4; see the module docs of [`super`]).
+//!
+//! Operation order is explicit and fixed: interpolation as numpy's `interp`
+//! (`slope*(x - x0) + y0`, the last sample `<= x` as the left end), end-segment extrapolation as
+//! meas.py `_interp`, crossings `x0 + (-a/(b - a))*(x1 - x0)`, Simpson per segment
+//! `(dx/6)*((y0 + 4*ym) + y1)`, and every sum a left fold in point order (meas.py's `np.sum` is
+//! pairwise; the difference is rounding-level and documented in MEAS notes).
+
+use std::collections::HashMap;
+
+use super::expr::{Node, parse};
+use super::parse::{Cond, Edge, MeasOp, MeasSpec};
+use super::value::*;
+use crate::plot::{AnalysisKind, C64, Column, Plot};
+use crate::si::si_value;
+
+/// A measurement value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Num {
+    R(f64),
+    C(C64),
+}
+
+impl Num {
+    pub fn re(self) -> f64 {
+        match self {
+            Num::R(x) => x,
+            Num::C(z) => z.re,
+        }
+    }
+    pub fn to_c(self) -> C64 {
+        match self {
+            Num::R(x) => C64::real(x),
+            Num::C(z) => z,
+        }
+    }
+    fn to_v(self) -> V {
+        match self {
+            Num::R(x) => V::R(x),
+            Num::C(z) => V::C(z),
+        }
+    }
+}
+
+/// Why a measurement FAILs (LTspice prints `Measurement "x" FAIL'ed`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum FailReason {
+    NoCrossing,
+    CountNotReached,
+    OutOfRange,
+    /// FIND/DERIV without AT or WHEN: LTspice prints "Error: FIND can not be evaluated over an
+    /// interval." instead of a FAIL line; dependents FAIL.
+    Interval,
+    /// A referenced measurement failed.
+    Dependent(String),
+    /// A spelling LTspice's .meas does not accept (`&& || !=`): FAIL'ed (probes syn_m_*).
+    Syntax(String),
+    /// A probed vector that is not in the data (e.g. `V(clk)` of a node inside a subcircuit):
+    /// LTspice FAILs the measurement (public probe tests/decks/meas/novec.net,
+    /// LTspice 17.2.4). The job layer also names the vector on stderr.
+    NoVector(String),
+}
+
+/// A parse error as LTspice reports it.
+fn parse_stop(e: String) -> Stop {
+    match e.strip_prefix(super::expr::LT_FAIL) {
+        Some(m) => Stop::Fail(FailReason::Syntax(m.to_string())),
+        None => Stop::Error(e),
+    }
+}
+
+/// A measurement that does not produce a value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stop {
+    Fail(FailReason),
+    /// The form cannot be evaluated (unsupported, unknown name or vector, syntax).
+    Error(String),
+}
+
+fn err<T>(m: impl Into<String>) -> Result<T, Stop> {
+    Err(Stop::Error(m.into()))
+}
+fn fail<T>(r: FailReason) -> Result<T, Stop> {
+    Err(Stop::Fail(r))
+}
+fn verr(r: Result<V, String>) -> Result<V, Stop> {
+    r.map_err(Stop::Error)
+}
+
+/// Result of one measurement, with the abscissae LTspice prints next to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeasResult {
+    /// Lower-case name.
+    pub name: String,
+    pub value: Result<Num, Stop>,
+    /// FIND/DERIV point (AT or WHEN crossing).
+    pub at: Option<f64>,
+    /// Range start (FROM, TRIG) and end (TO, TARG).
+    pub from: Option<f64>,
+    pub to: Option<f64>,
+    /// The abscissae the value is decided at (never printed; the Def Con notice,
+    /// G6): the MAX/MIN extremum sample, both PP extremum samples, the WHEN crossing or AT
+    /// point of WHEN/FIND/DERIV, the TRIG/TARG crossings. Empty for AVG/RMS/INTEG/PARAM.
+    pub decided: Vec<f64>,
+}
+
+/// A `.param` definition visible to `.meas` expressions.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ParamDef {
+    /// LTspice expression text (evaluated lazily, may reference other parameters).
+    Text(String),
+    Value(f64),
+}
+
+/// Names visible to `.meas` besides the measurements: parameters (incl. the swept values of
+/// the current `.step` point and `temp`), `.func` definitions and probe aliases.
+#[derive(Clone, Debug, Default)]
+pub struct MeasEnv {
+    pub params: Vec<(String, ParamDef)>,
+    /// name, argument names, body text
+    pub funcs: Vec<(String, Vec<String>, String)>,
+    /// LTspice probe text (lower case, e.g. `i(r1)`) -> column name.
+    pub probe_map: Vec<(String, String)>,
+}
+
+/// The plots available to `.meas`, by analysis.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Plots<'a> {
+    pub tran: Option<&'a Plot>,
+    pub ac: Option<&'a Plot>,
+    pub dc: Option<&'a Plot>,
+    pub op: Option<&'a Plot>,
+    pub noise: Option<&'a Plot>,
+    pub tf: Option<&'a Plot>,
+}
+
+impl<'a> Plots<'a> {
+    pub fn get(&self, k: AnalysisKind) -> Option<&'a Plot> {
+        match k {
+            AnalysisKind::Tran => self.tran,
+            AnalysisKind::Ac => self.ac,
+            AnalysisKind::Dc => self.dc,
+            AnalysisKind::Op => self.op,
+            AnalysisKind::Noise => self.noise,
+            AnalysisKind::Tf => self.tf,
+        }
+    }
+    pub fn set(&mut self, p: &'a Plot) {
+        match p.kind {
+            AnalysisKind::Tran => self.tran = Some(p),
+            AnalysisKind::Ac => self.ac = Some(p),
+            AnalysisKind::Dc => self.dc = Some(p),
+            AnalysisKind::Op => self.op = Some(p),
+            AnalysisKind::Noise => self.noise = Some(p),
+            AnalysisKind::Tf => self.tf = Some(p),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Ctx<'p> {
+    /// No waveform: probes are errors, `time` is not a name.
+    Scalar,
+    Plot(&'p Plot),
+    /// Segment midpoints: every probe is linearly interpolated at `mids`.
+    Mid(&'p Plot, &'p [f64]),
+}
+
+impl<'p> Ctx<'p> {
+    fn x(&self) -> Option<&'p [f64]> {
+        match *self {
+            Ctx::Scalar => None,
+            Ctx::Plot(p) => Some(p.x()),
+            Ctx::Mid(_, m) => Some(m),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum State {
+    Pending,
+    Busy,
+    Done(Num),
+    Failed(FailReason),
+    Error(String),
+}
+
+/// Evaluate measurements in deck order (PARAM forward references resolve on demand).
+pub fn evaluate(specs: &[MeasSpec], plots: Plots<'_>, env: &MeasEnv) -> Vec<MeasResult> {
+    // a .dc sweep that runs downwards (`.dc V1 5 1 -1`) is measured on its points in ascending
+    // order; crossings, PARAM's last point and the default FROM/TO keep the sweep order (W5,
+    // LTspice 17.2.4 gives the same AVG/MAX/FIND/DERIV on `.dc V1 5 1 -1` as on
+    // `.dc V1 1 5 1`, and INTEG from 5 to 1 = -INTEG from 1 to 5; probe tests/decks/meas/dc_desc)
+    let rev = plots.dc.filter(|p| p.descending()).map(Plot::reversed);
+    let mut asc = plots;
+    if let Some(r) = &rev {
+        asc.dc = Some(r);
+    }
+    let mut ev = Evaluator::new(specs, asc, env);
+    ev.orig = plots;
+    for i in 0..specs.len() {
+        let _ = ev.lookup_index(i);
+    }
+    ev.results()
+}
+
+/// Evaluate an expression with parameters and `.func`s only (no measurements, no waveforms),
+/// as LTspice does for `{...}` groups in `.meas` cards ([`super::braces`]).
+pub fn eval_param_expr(text: &str, env: &MeasEnv) -> Result<f64, String> {
+    let mut ev = Evaluator::new(&[], Plots::default(), env);
+    ev.deg = false;
+    ev.params_first = true;
+    match ev.scalar(text) {
+        Ok(v) => Ok(v.re_at(0)),
+        Err(Stop::Error(e)) => Err(e),
+        Err(Stop::Fail(r)) => Err(format!("{r:?}")),
+    }
+}
+
+struct Evaluator<'a> {
+    specs: &'a [MeasSpec],
+    index: HashMap<String, usize>,
+    state: Vec<State>,
+    extra: Vec<(Option<f64>, Option<f64>, Option<f64>)>,
+    /// [`MeasResult::decided`] per measurement.
+    decided: Vec<Vec<f64>>,
+    /// The decision abscissae of the measurement being evaluated.
+    cur_decided: Vec<f64>,
+    /// The plots with every axis ascending (a downward .dc sweep reversed).
+    plots: Plots<'a>,
+    /// The plots in sweep order.
+    orig: Plots<'a>,
+    param_src: HashMap<String, &'a ParamDef>,
+    param_val: HashMap<String, V>,
+    param_busy: Vec<String>,
+    funcs: HashMap<String, (&'a [String], &'a str)>,
+    probe_map: HashMap<&'a str, &'a str>,
+    /// `.func` argument bindings, innermost last (dynamic scoping as in meas.py).
+    scopes: Vec<HashMap<String, V>>,
+    /// Trigonometric functions in degrees (`.meas` context); false while a `.param`
+    /// text or a `{...}` group is evaluated (radians, LTspice's parameter evaluator).
+    deg: bool,
+    /// The measurement being evaluated is an `.meas AC` one (atan2 FAILs there).
+    ac: bool,
+    /// A `{...}` substitution ([`eval_param_expr`]): `.param` precedence, a deck parameter wins
+    /// over the built-in constants (LTspice 17.2.4: `{k}` with `.param k=1` echoes ` 1`, probes
+    /// tests/decks/meas/measdgt_*; the `.meas` expressions themselves keep the constants first).
+    params_first: bool,
+}
+
+impl<'a> Evaluator<'a> {
+    fn new(specs: &'a [MeasSpec], plots: Plots<'a>, env: &'a MeasEnv) -> Self {
+        let mut index = HashMap::new();
+        for (i, s) in specs.iter().enumerate() {
+            // a later duplicate replaces an earlier one (meas.py dict semantics)
+            index.insert(s.key(), i);
+        }
+        let mut param_src = HashMap::new();
+        for (k, v) in &env.params {
+            param_src.insert(k.to_lowercase(), v);
+        }
+        let mut funcs = HashMap::new();
+        for (k, a, b) in &env.funcs {
+            funcs.insert(k.to_lowercase(), (a.as_slice(), b.as_str()));
+        }
+        let probe_map = env
+            .probe_map
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        Evaluator {
+            specs,
+            index,
+            state: vec![State::Pending; specs.len()],
+            extra: vec![(None, None, None); specs.len()],
+            decided: vec![Vec::new(); specs.len()],
+            cur_decided: Vec::new(),
+            plots,
+            orig: plots,
+            param_src,
+            param_val: HashMap::new(),
+            param_busy: Vec::new(),
+            funcs,
+            probe_map,
+            scopes: Vec::new(),
+            deg: true,
+            ac: false,
+            params_first: false,
+        }
+    }
+
+    fn results(&self) -> Vec<MeasResult> {
+        self.specs
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                // a duplicate name reports the definition that won
+                let j = self.index[&s.key()];
+                let value = match &self.state[j] {
+                    State::Done(v) => Ok(*v),
+                    State::Failed(r) => Err(Stop::Fail(r.clone())),
+                    State::Error(e) => Err(Stop::Error(e.clone())),
+                    State::Pending | State::Busy => Err(Stop::Error("not evaluated".into())),
+                };
+                let k = if i == j { i } else { j };
+                let (at, from, to) = self.extra[k];
+                MeasResult {
+                    name: s.key(),
+                    value,
+                    at,
+                    from,
+                    to,
+                    decided: self.decided[k].clone(),
+                }
+            })
+            .collect()
+    }
+
+    fn lookup_index(&mut self, i: usize) -> Result<Num, Stop> {
+        match &self.state[i] {
+            State::Done(v) => return Ok(*v),
+            State::Failed(_) => return fail(FailReason::Dependent(self.specs[i].key())),
+            State::Error(e) => return err(e.clone()),
+            State::Busy => return err(format!("circular measurement {}", self.specs[i].key())),
+            State::Pending => {}
+        }
+        self.state[i] = State::Busy;
+        let mut extra = (None, None, None);
+        let saved_scopes = std::mem::take(&mut self.scopes);
+        let saved_decided = std::mem::take(&mut self.cur_decided);
+        let specs = self.specs;
+        let saved_ac = std::mem::replace(&mut self.ac, specs[i].analysis == AnalysisKind::Ac);
+        let r = self.measure(&specs[i], &mut extra);
+        self.ac = saved_ac;
+        self.scopes = saved_scopes;
+        self.extra[i] = extra;
+        self.decided[i] = std::mem::replace(&mut self.cur_decided, saved_decided);
+        match r {
+            Ok(v) => {
+                self.state[i] = State::Done(v);
+                Ok(v)
+            }
+            Err(Stop::Fail(reason)) => {
+                self.state[i] = State::Failed(reason.clone());
+                Err(Stop::Fail(reason))
+            }
+            Err(Stop::Error(e)) => {
+                self.state[i] = State::Error(e.clone());
+                Err(Stop::Error(e))
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ names
+
+    fn param(&mut self, key: &str) -> Option<Result<V, Stop>> {
+        for s in self.scopes.iter().rev() {
+            if let Some(v) = s.get(key) {
+                return Some(Ok(v.clone()));
+            }
+        }
+        if let Some(v) = self.param_val.get(key) {
+            return Some(Ok(v.clone()));
+        }
+        let def = *self.param_src.get(key)?;
+        if self.param_busy.iter().any(|b| b == key) {
+            return Some(err(format!("recursive parameter {key}")));
+        }
+        self.param_busy.push(key.to_string());
+        let r = match def {
+            ParamDef::Value(x) => Ok(V::R(*x)),
+            ParamDef::Text(src) => {
+                let mut s = src.trim();
+                if s.starts_with('{') && s.ends_with('}') && s.len() >= 2 {
+                    s = &s[1..s.len() - 1];
+                }
+                if s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2 {
+                    s = &s[1..s.len() - 1];
+                }
+                match si_value(s) {
+                    Some(v) => Ok(V::R(v)),
+                    None => match parse(s) {
+                        Ok(n) => {
+                            // a `.param` value: LTspice's parameter evaluator (radians)
+                            let deg = std::mem::replace(&mut self.deg, false);
+                            let r = self.eval(&n, Ctx::Scalar);
+                            self.deg = deg;
+                            r
+                        }
+                        Err(e) => Err(parse_stop(e)),
+                    },
+                }
+            }
+        };
+        self.param_busy.pop();
+        if let Ok(v) = &r {
+            self.param_val.insert(key.to_string(), v.clone());
+        }
+        Some(r)
+    }
+
+    fn name(&mut self, name: &str, ctx: Ctx<'_>) -> Result<V, Stop> {
+        let low = name.to_lowercase();
+        if let Some(&i) = self.index.get(&low) {
+            return self.lookup_index(i).map(Num::to_v);
+        }
+        if self.params_first {
+            if let Some(r) = self.param(&low) {
+                return r;
+            }
+        }
+        // LTspice's built-in constants and the axis win over `.param`s of the same name, `temp`
+        // does not (probes front/parity/shd_*; k and q are CODATA 2000, probe front/numbers)
+        match low.as_str() {
+            "pi" => return Ok(V::R(std::f64::consts::PI)),
+            "e" => return Ok(V::R(std::f64::consts::E)),
+            "k" => return Ok(V::R(1.3806503e-23)),
+            "q" => return Ok(V::R(1.60217646e-19)),
+            _ => {}
+        }
+        if matches!(low.as_str(), "time" | "frequency" | "freq") {
+            if let Some(x) = ctx.x() {
+                return Ok(V::RA(x.to_vec()));
+            }
+        }
+        if let Some(r) = self.param(&low) {
+            return r;
+        }
+        match low.as_str() {
+            "temp" | "temper" => Ok(V::R(27.0)),
+            _ => err(format!("unknown name {name}")),
+        }
+    }
+
+    fn vector(&self, key: &str, ctx: Ctx<'_>) -> Result<V, Stop> {
+        let (plot, mids) = match ctx {
+            Ctx::Scalar => return err(format!("probe {key} outside a waveform context")),
+            Ctx::Plot(p) => (p, None),
+            Ctx::Mid(p, m) => (p, Some(m)),
+        };
+        let key = key.to_lowercase();
+        if key == "v(0)" || key == "v(gnd)" {
+            return Ok(V::RA(vec![0.0; ctx.x().map_or(0, <[f64]>::len)]));
+        }
+        let mapped = self.probe_map.get(key.as_str()).map(|s| s.to_lowercase());
+        // the key as written (LTspice's `v(u1:n007)` names the column), then the
+        // spellings fastspice accepted before: flattened `v(xu1.n007)`, `v(xu1:n007)`
+        let lt = lt_probe(&key);
+        let hier = hier_probe(&key);
+        let found = mapped
+            .iter()
+            .chain([&key, &lt, &hier])
+            .find_map(|c| plot.column(c));
+        let Some(col) = found else {
+            if plot.kind == AnalysisKind::Noise {
+                // LTspice FAILs a missing noise vector (`V(inoise)` of a current-source input,
+                // whose column is `inoise`: probe tests/decks/noise/nz_diff)
+                return fail(FailReason::NoCrossing);
+            }
+            // LTspice FAILs a measurement on a missing vector
+            return fail(FailReason::NoVector(key));
+        };
+        Ok(match (col, mids) {
+            (Column::Real(v), None) => V::RA(v.clone()),
+            (Column::Complex(v), None) => V::CA(v.clone()),
+            (Column::Real(v), Some(m)) => {
+                V::RA(m.iter().map(|&t| np_interp(t, plot.x(), v)).collect())
+            }
+            (Column::Complex(v), Some(m)) => {
+                let re: Vec<f64> = v.iter().map(|z| z.re).collect();
+                let im: Vec<f64> = v.iter().map(|z| z.im).collect();
+                V::CA(
+                    m.iter()
+                        .map(|&t| {
+                            C64::new(np_interp(t, plot.x(), &re), np_interp(t, plot.x(), &im))
+                        })
+                        .collect(),
+                )
+            }
+        })
+    }
+
+    fn probe(&mut self, text: &str, ctx: Ctx<'_>) -> Result<V, Stop> {
+        if matches!(ctx, Ctx::Scalar) {
+            return err(format!("probe {text} outside a waveform context"));
+        }
+        let open = text
+            .find('(')
+            .ok_or_else(|| Stop::Error(format!("bad probe {text}")))?;
+        let f = text[..open].to_lowercase();
+        let inner = &text[open + 1..text.len() - 1];
+        if f == "ix" {
+            // a subcircuit port current column `Ix(u1:OUT)` (probe of1_ix_tran)
+            return self.vector(&format!("ix({inner})"), ctx);
+        }
+        if super::expr::is_terminal_probe(&f) {
+            // a device terminal current column `Id(x1:M1)`, `Ic(Q1)`
+            return self.vector(&format!("{f}({inner})"), ctx);
+        }
+        if f != "v" && f != "i" {
+            // the tokenizer reads im(...) etc. as probes; LTspice has functions of that name
+            if is_func(&f) {
+                let n = parse(inner).map_err(parse_stop)?;
+                let a = self.eval(&n, ctx)?;
+                return call_builtin(&f, vec![a], self.deg);
+            }
+            return err(format!("unsupported probe {text}"));
+        }
+        if f == "v" {
+            if let Some((a, b)) = inner.split_once(',') {
+                let va = self.vector(&format!("v({a})"), ctx)?;
+                let vb = self.vector(&format!("v({b})"), ctx)?;
+                return verr(bin(&va, &vb, |x, y| x - y, C64::sub));
+            }
+        }
+        self.vector(&format!("{f}({inner})"), ctx)
+    }
+
+    // ------------------------------------------------------------ expressions
+
+    fn eval(&mut self, n: &Node, ctx: Ctx<'_>) -> Result<V, Stop> {
+        match n {
+            Node::Num(x) => Ok(V::R(*x)),
+            Node::Probe(t) => self.probe(t, ctx),
+            Node::Name(t) => self.name(t, ctx),
+            Node::Un(op, a) => {
+                let a = self.eval(a, ctx)?;
+                Ok(match op {
+                    '-' => map(&a, |x| -x, C64::neg),
+                    '+' => a,
+                    _ => map_re(&a, |x| truth(x <= 0.5)),
+                })
+            }
+            Node::Tern(c, a, b) => {
+                let c = self.eval(c, ctx)?;
+                let a = self.eval(a, ctx)?;
+                let b = self.eval(b, ctx)?;
+                verr(select(&c, &a, &b))
+            }
+            Node::Bin(op, a, b) => {
+                let a = self.eval(a, ctx)?;
+                let b = self.eval(b, ctx)?;
+                verr(binop(op, &a, &b))
+            }
+            Node::Call(name, args) => {
+                let low = name.to_lowercase();
+                if low == "if" {
+                    if args.len() != 3 {
+                        return err("if() needs 3 arguments");
+                    }
+                    let c = self.eval(&args[0], ctx)?;
+                    let a = self.eval(&args[1], ctx)?;
+                    let b = self.eval(&args[2], ctx)?;
+                    return verr(select(&c, &a, &b));
+                }
+                let mut vals = Vec::with_capacity(args.len());
+                for a in args {
+                    vals.push(self.eval(a, ctx)?);
+                }
+                if let Some(&(pnames, body)) = self.funcs.get(&low) {
+                    let mut scope = HashMap::new();
+                    for (p, v) in pnames.iter().zip(vals) {
+                        scope.insert(p.to_lowercase(), v);
+                    }
+                    let node = parse(body).map_err(parse_stop)?;
+                    self.scopes.push(scope);
+                    let r = self.eval(&node, ctx);
+                    self.scopes.pop();
+                    return r;
+                }
+                if low == "atan2" && self.ac && self.deg {
+                    // LTspice FAILs atan2() in an `.meas AC`, also of real parts
+                    // (`atan2(im(V(x)),re(V(x)))`) and of AC results (probe meas/actrig a1, a2)
+                    return Err(Stop::Fail(FailReason::Syntax("atan2() in .meas AC".into())));
+                }
+                call_builtin(&low, vals, self.deg)
+            }
+        }
+    }
+
+    fn scalar(&mut self, text: &str) -> Result<V, Stop> {
+        let n = parse(text).map_err(parse_stop)?;
+        let v = self.eval(&n, Ctx::Scalar)?;
+        if !v.is_scalar() {
+            return err(format!("{text} is not a scalar"));
+        }
+        Ok(v)
+    }
+
+    fn scalar_re(&mut self, text: &str) -> Result<f64, Stop> {
+        Ok(self.scalar(text)?.re_at(0))
+    }
+
+    fn wave(&mut self, text: &str, ctx: Ctx<'_>) -> Result<V, Stop> {
+        let n = parse(text).map_err(parse_stop)?;
+        self.eval(&n, ctx)
+    }
+
+    // ------------------------------------------------------------ measurements
+
+    fn count(&mut self, c: &Cond) -> Result<Count, Stop> {
+        match c.count.as_deref() {
+            None | Some("") => Ok(Count::N(1)),
+            Some(t) if t.eq_ignore_ascii_case("last") => Ok(Count::Last),
+            Some(t) => {
+                let v = self.scalar_re(t)?;
+                if !v.is_finite() {
+                    return err(format!("bad count {t}"));
+                }
+                // Python int(round(x)): ties to even
+                Ok(Count::N(v.round_ties_even() as i64))
+            }
+        }
+    }
+
+    fn crossing(&mut self, x: &[f64], c: &Cond, ctx: Ctx<'_>) -> Result<f64, Stop> {
+        if let Some(at) = &c.at {
+            return self.scalar_re(at);
+        }
+        let (Some(l), Some(r)) = (&c.lhs, &c.rhs) else {
+            return err("incomplete WHEN/TRIG/TARG condition");
+        };
+        let a = self.wave(l, ctx)?;
+        let b = self.wave(r, ctx)?;
+        let d = verr(bin(&a, &b, |x, y| x - y, C64::sub))?;
+        let td = match &c.td {
+            Some(t) if !t.is_empty() => self.scalar_re(t)?,
+            _ => f64::NEG_INFINITY,
+        };
+        let xs = crossings(x, &d, c.edge, td);
+        let n = self.count(c)?;
+        if xs.is_empty() {
+            return fail(FailReason::NoCrossing);
+        }
+        match n {
+            Count::Last => Ok(*xs.last().expect("non-empty")),
+            Count::N(n) if n < 1 || n as usize > xs.len() => fail(FailReason::CountNotReached),
+            Count::N(n) => Ok(xs[n as usize - 1]),
+        }
+    }
+
+    fn measure(
+        &mut self,
+        s: &MeasSpec,
+        extra: &mut (Option<f64>, Option<f64>, Option<f64>),
+    ) -> Result<Num, Stop> {
+        let expr = s.expr.as_deref().unwrap_or("");
+        if s.op == MeasOp::Param {
+            if let Some(plot) = self.orig.get(s.analysis) {
+                if has_probe(expr) {
+                    // probes in a PARAM evaluate at the last point of the analysis
+                    let v = self.wave(expr, Ctx::Plot(plot))?;
+                    return Ok(match v {
+                        V::R(x) => Num::R(x),
+                        V::C(z) => Num::C(z),
+                        V::RA(a) => {
+                            let x = plot.x();
+                            Num::R(if a.len() == x.len() && a.len() > 1 {
+                                // the last sample, through the interpolation rule (non-finite
+                                // data gives NaN as in LTspice); np_interp wants an ascending
+                                // axis, so a downward .dc sweep is read reversed (its last point
+                                // in sweep order is the lowest x; LTspice fixture meas/dc_desc pv)
+                                if plot.descending() {
+                                    let xr: Vec<f64> = x.iter().rev().copied().collect();
+                                    let ar: Vec<f64> = a.iter().rev().copied().collect();
+                                    np_interp(xr[0], &xr, &ar)
+                                } else {
+                                    np_interp(x[x.len() - 1], x, &a)
+                                }
+                            } else {
+                                *a.last().ok_or_else(|| Stop::Error("empty data".into()))?
+                            })
+                        }
+                        V::CA(a) => {
+                            Num::C(*a.last().ok_or_else(|| Stop::Error("empty data".into()))?)
+                        }
+                    });
+                }
+            }
+            return Ok(to_num(self.scalar(expr)?));
+        }
+        let Some(plot) = self.plots.get(s.analysis) else {
+            return err(format!("no {} data", s.analysis.keyword()));
+        };
+        let ctx = Ctx::Plot(plot);
+        let x = plot.x();
+        if x.is_empty() {
+            return err("empty data");
+        }
+        let (xmin, xmax) = (x[0], x[x.len() - 1]);
+        // sweep order: crossings are counted along it and the default window runs from its
+        // first to its last point
+        let oplot = self.orig.get(s.analysis).unwrap_or(plot);
+        let (ox, octx) = (oplot.x(), Ctx::Plot(oplot));
+        let (x_first, x_last) = (ox[0], ox[ox.len() - 1]);
+        let ac = s.analysis == AnalysisKind::Ac;
+        let in_range = |v: f64| -> Result<f64, Stop> {
+            if ac {
+                return Ok(v); // LTspice extrapolates the end segments of an .ac sweep
+            }
+            let lo_tol = 1e-12 * py_max(1.0, xmin.abs());
+            if v < xmin - lo_tol || v > xmax * (1.0 + 1e-12) + 1e-300 {
+                return fail(FailReason::OutOfRange);
+            }
+            Ok(py_min(py_max(v, xmin), xmax))
+        };
+
+        if matches!(s.op, MeasOp::Find | MeasOp::Deriv | MeasOp::When) {
+            let at = if let Some(a) = &s.at {
+                let v = self.scalar_re(a)?;
+                in_range(v)?
+            } else if let Some(w) = &s.when {
+                if s.analysis == AnalysisKind::Noise {
+                    // LTspice 17.2.4 FAILs WHEN on noise data even where the density
+                    // crosses (probe tests/decks/noise/nz_rc)
+                    return fail(FailReason::NoCrossing);
+                }
+                self.crossing(ox, w, octx)?
+            } else {
+                return fail(FailReason::Interval);
+            };
+            extra.0 = Some(at);
+            self.cur_decided.push(at);
+            if s.op == MeasOp::When {
+                return Ok(Num::R(at));
+            }
+            let y = self.wave(expr, ctx)?;
+            if s.op == MeasOp::Find {
+                return Ok(interp_end(x, &y, at));
+            }
+            if ac {
+                return err("DERIV in .ac: LTspice's difference scheme is not reproduced");
+            }
+            return Ok(derivative(x, &y, at));
+        }
+
+        let (mut lo, mut hi);
+        let mut from_to = None;
+        if s.op == MeasOp::TrigTarg && s.trig.is_none() && s.targ.is_none() {
+            // no operation: the length of the interval (LTspice 17.2.4, probes m1/m2)
+            let t1 = match &s.from {
+                Some(f) => in_range(self.scalar_re(f)?)?,
+                None => x_first,
+            };
+            let t2 = match &s.to {
+                Some(t) => in_range(self.scalar_re(t)?)?,
+                None => x_last,
+            };
+            extra.1 = Some(t1);
+            extra.2 = Some(t2);
+            return Ok(Num::R(t2 - t1));
+        } else if s.op == MeasOp::TrigTarg || s.trig.is_some() || s.targ.is_some() {
+            let t1 = match &s.trig {
+                Some(c) => {
+                    let t = self.crossing(ox, c, octx)?;
+                    self.cur_decided.push(t);
+                    t
+                }
+                None => x_first,
+            };
+            extra.1 = Some(t1);
+            let t2 = match &s.targ {
+                Some(c) => {
+                    let t = self.crossing(ox, c, octx)?;
+                    self.cur_decided.push(t);
+                    t
+                }
+                None => x_last,
+            };
+            extra.2 = Some(t2);
+            if s.op == MeasOp::TrigTarg {
+                return Ok(Num::R(t2 - t1));
+            }
+            lo = t1;
+            hi = t2;
+        } else {
+            lo = match &s.from {
+                Some(f) => {
+                    let v = self.scalar_re(f)?;
+                    in_range(v)?
+                }
+                None => x_first,
+            };
+            hi = match &s.to {
+                Some(t) => {
+                    let v = self.scalar_re(t)?;
+                    in_range(v)?
+                }
+                None => x_last,
+            };
+            from_to = Some((lo, hi));
+        }
+        if hi < lo {
+            std::mem::swap(&mut lo, &mut hi);
+        }
+        // LTspice prints FROM/TO as given and integrates from FROM to TO: INTEG FROM 3m TO 1m
+        // is negative, AVG/RMS divide by |TO - FROM| (.tran and .dc, probes tests/decks/meas/
+        // dc_desc, dc_rev, tr_rev); TRIG/TARG windows are ordered
+        let (e1, e2) = from_to.unwrap_or((lo, hi));
+        extra.1 = Some(e1);
+        extra.2 = Some(e2);
+        let backwards = e2 < e1;
+        if ac {
+            // LTspice 17.2.4 prints FROM/TO as given but runs MAX/MIN/PP/AVG/RMS/INTEG over
+            // their overlap with the sweep, AVG/RMS dividing by the overlap (probe acq:
+            // INTEG FROM 500 TO 4k = FROM 1k TO 4k on a 1k..10k sweep, AVG likewise /3000, MIN
+            // FROM 4k TO 30k = FROM 4k TO 10k); FIND/WHEN still extrapolate (above)
+            lo = py_min(py_max(lo, xmin), xmax);
+            hi = py_min(py_max(hi, xmin), xmax);
+        }
+        let y = self.wave(expr, ctx)?;
+        let (xs, ys) = segment(x, &y, lo, hi);
+        let span = hi - lo;
+        let complex = ys.is_complex();
+        let npts = xs.len();
+        match s.op {
+            MeasOp::Max | MeasOp::Min => {
+                let key: Vec<f64> = (0..npts)
+                    .map(|i| {
+                        if complex {
+                            ys.c_at(i).abs()
+                        } else {
+                            ys.re_at(i)
+                        }
+                    })
+                    .collect();
+                let max = s.op == MeasOp::Max;
+                let pick = if max {
+                    lt_argmax(&key)
+                } else {
+                    lt_argmin(&key)
+                };
+                let i = match pick {
+                    Some(i) => i,
+                    None if complex => {
+                        if max {
+                            np_argmax(&key)
+                        } else {
+                            np_argmin(&key)
+                        }
+                    }
+                    None => {
+                        // no sample above -inf (MAX) / below inf (MIN): every one NaN
+                        if let Some(&x0) = xs.first() {
+                            self.cur_decided.push(x0);
+                        }
+                        let v = if max {
+                            f64::NEG_INFINITY
+                        } else {
+                            f64::INFINITY
+                        };
+                        return Ok(Num::R(v));
+                    }
+                };
+                self.cur_decided.push(xs[i]);
+                return Ok(if complex {
+                    Num::C(ys.c_at(i))
+                } else {
+                    Num::R(ys.re_at(i))
+                });
+            }
+            MeasOp::Pp => {
+                if ac {
+                    let key: Vec<f64> = (0..npts).map(|i| ys.c_at(i).abs()).collect();
+                    let (a, b) = (ys.c_at(np_argmax(&key)), ys.c_at(np_argmin(&key)));
+                    return a.div_py(b).map(Num::C).ok_or_else(|| {
+                        Stop::Error("ZeroDivisionError: complex division by zero".into())
+                    });
+                }
+                let r: Vec<f64> = (0..npts).map(|i| ys.re_at(i)).collect();
+                self.cur_decided.push(xs[lt_argmax(&r).unwrap_or(0)]);
+                self.cur_decided.push(xs[lt_argmin(&r).unwrap_or(0)]);
+                // all NaN: -inf - inf = -inf, as LTspice prints (probe measfn_nan a03)
+                let hi = lt_argmax(&r).map_or(f64::NEG_INFINITY, |i| r[i]);
+                let lo = lt_argmin(&r).map_or(f64::INFINITY, |i| r[i]);
+                return Ok(Num::R(hi - lo));
+            }
+            _ => {}
+        }
+        // INTEG/AVG/RMS: Simpson's rule per segment; the midpoint value is the expression on
+        // linearly interpolated operands (.ac: plain trapezoid on the evaluated points)
+        let ym: V = if ac && complex {
+            V::CA(
+                (0..npts - 1)
+                    .map(|i| ys.c_at(i).add(ys.c_at(i + 1)).div(C64::real(2.0)))
+                    .collect(),
+            )
+        } else if ac {
+            V::RA(
+                (0..npts - 1)
+                    .map(|i| (ys.re_at(i) + ys.re_at(i + 1)) / 2.0)
+                    .collect(),
+            )
+        } else {
+            let mids: Vec<f64> = (0..npts - 1).map(|i| (xs[i] + xs[i + 1]) / 2.0).collect();
+            let v = self.wave(expr, Ctx::Mid(plot, &mids))?;
+            match v {
+                V::R(r) => V::RA(vec![r; mids.len()]),
+                V::C(z) => V::CA(vec![z; mids.len()]),
+                a => a,
+            }
+        };
+        let noise = s.analysis == AnalysisKind::Noise;
+        let seg = |i: usize| (xs[i + 1] - xs[i]) / 6.0;
+        // the width the segments cover (their telescoped sum) and the reference value of the
+        // relative accumulation below (0 for a non-finite first sample: inf - inf would be NaN)
+        let width = if npts > 0 { xs[npts - 1] - xs[0] } else { 0.0 };
+        let rel0 = |c: f64| if c.is_finite() { c } else { 0.0 };
+        if ac && !noise && matches!(s.op, MeasOp::Integ | MeasOp::Avg | MeasOp::Rms) {
+            // LTspice 17.2.4 in .ac (every value is complex there, also re()/ph()/db()): the
+            // exact integral of |z| (RMS: |z|^2) along the linear interpolation of the
+            // expression's values in f, a real result independent of the phase (fixtures
+            // tests/decks/meas/ac2..ac4: AVG/RMS/INTEG of V(out) on .lin and
+            // .dec, of V(out)*V(out), of re() through a sign change and of ph() reproduced to
+            // 6 digits; Simpson with |(z0+z1)/2| is 1e-5..5e-4 off, the signed real part
+            // 0.42 vs 0.62). For |z|^2, a quadratic, Simpson with the midpoint is exact.
+            let (mut s1, mut s2) = (0.0, 0.0);
+            for i in 0..npts - 1 {
+                let (a0, a1, m) = (abs_at(&ys, i), abs_at(&ys, i + 1), abs_at(&ym, i));
+                s1 += (xs[i + 1] - xs[i]) * abs_lin_mean(ys.c_at(i), ys.c_at(i + 1));
+                s2 += seg(i) * (a0 * a0 + 4.0 * (m * m) + a1 * a1);
+            }
+            let a0 = abs_at(&ys, 0);
+            return Ok(Num::R(match (s.op, span > 0.0) {
+                (MeasOp::Integ, _) => s1,
+                (MeasOp::Avg, true) => s1 / span,
+                (MeasOp::Rms, true) => (s2 / span).sqrt(),
+                _ => a0,
+            }));
+        }
+        if noise && matches!(s.op, MeasOp::Integ | MeasOp::Avg | MeasOp::Rms) {
+            let mut sq = 0.0;
+            for i in 0..npts - 1 {
+                let (a0, a1, m) = (abs_at(&ys, i), abs_at(&ys, i + 1), abs_at(&ym, i));
+                sq += seg(i) * (a0 * a0 + 4.0 * (m * m) + a1 * a1);
+            }
+            return Ok(Num::R(if s.op == MeasOp::Integ {
+                sq.sqrt()
+            } else if span > 0.0 {
+                (sq / span).sqrt()
+            } else {
+                abs_at(&ys, 0)
+            }));
+        }
+        match s.op {
+            MeasOp::Integ => {
+                if complex || ym.is_complex() {
+                    let z0 = ys.c_at(0);
+                    let c = if z0.re.is_finite() && z0.im.is_finite() {
+                        z0
+                    } else {
+                        C64::default()
+                    };
+                    let d = |z: C64| z.add(c.neg());
+                    let mut acc = C64::default();
+                    for i in 0..npts - 1 {
+                        let t = d(ys.c_at(i))
+                            .add(C64::real(4.0).mul(d(ym.c_at(i))))
+                            .add(d(ys.c_at(i + 1)));
+                        acc = acc.add(C64::real(seg(i)).mul(t));
+                    }
+                    let acc = c.mul(C64::real(width)).add(acc);
+                    Ok(Num::C(if backwards { acc.neg() } else { acc }))
+                } else {
+                    let c = rel0(ys.re_at(0));
+                    let mut acc = 0.0;
+                    for i in 0..npts - 1 {
+                        let (d0, dm, d1) = (ys.re_at(i) - c, ym.re_at(i) - c, ys.re_at(i + 1) - c);
+                        acc += seg(i) * (d0 + 4.0 * dm + d1);
+                    }
+                    let acc = c * width + acc;
+                    Ok(Num::R(if backwards { -acc } else { acc }))
+                }
+            }
+            MeasOp::Avg | MeasOp::Rms => {
+                if complex && (0..npts).any(|i| ys.c_at(i).im != 0.0) {
+                    return err(format!("{} of a complex operand", s.op.log_name()));
+                }
+                // Simpson on the deviations d = y - c from the first sample c, so a
+                // constant gives exactly c (AVG) / |c| (RMS) instead of ~75 ulp of summation
+                // noise: AVG = c W/span + S(d)/span, RMS^2 = c^2 W/span + (2c S(d) + S(d^2))/span
+                // (W = covered width; Simpson is linear in the samples, so this is the same
+                // quadrature, only rounded differently)
+                let r0 = ys.re_at(0);
+                let c = rel0(r0);
+                let (mut s1, mut s2) = (0.0, 0.0);
+                for i in 0..npts - 1 {
+                    let (d0, d1, dm) = (ys.re_at(i) - c, ys.re_at(i + 1) - c, ym.re_at(i) - c);
+                    s1 += seg(i) * (d0 + 4.0 * dm + d1);
+                    if s.op == MeasOp::Rms {
+                        s2 += seg(i) * (d0 * d0 + 4.0 * (dm * dm) + d1 * d1);
+                    }
+                }
+                Ok(Num::R(match (s.op, span > 0.0) {
+                    (MeasOp::Avg, true) => c * (width / span) + s1 / span,
+                    (MeasOp::Avg, false) => r0,
+                    (_, true) => (c * c * (width / span) + (2.0 * c * s1 + s2) / span).sqrt(),
+                    (_, false) => r0.abs(),
+                }))
+            }
+            _ => err("unknown operation"),
+        }
+    }
+}
+
+enum Count {
+    N(i64),
+    Last,
+}
+
+fn to_num(v: V) -> Num {
+    match v {
+        V::R(x) => Num::R(x),
+        V::C(z) => Num::C(z),
+        // not reached: callers check scalars
+        V::RA(a) => Num::R(a.first().copied().unwrap_or(f64::NAN)),
+        V::CA(a) => Num::C(a.first().copied().unwrap_or_default()),
+    }
+}
+
+/// The mean of |z0 + t·(z1 - z0)| over t in [0, 1], in closed form: with b = z1 - z0,
+/// |z0 + t·b|² = |b|²·((t + p)² + k), p = Re(z0·b̄)/|b|², k = (Im(z0·b̄)/|b|²)², and
+/// ∫ sqrt(u² + k) du = (u·sqrt(u² + k) + k·asinh(u/√k))/2 (k = 0: u·|u|/2, a real segment
+/// through zero).
+fn abs_lin_mean(z0: C64, z1: C64) -> f64 {
+    let (br, bi) = (z1.re - z0.re, z1.im - z0.im);
+    let a2 = br * br + bi * bi;
+    if a2 == 0.0 {
+        return z0.abs();
+    }
+    let p = (z0.re * br + z0.im * bi) / a2;
+    let q = (z0.im * br - z0.re * bi) / a2;
+    let k = q * q;
+    let f = |u: f64| {
+        let r = (u * u + k).sqrt();
+        u * r
+            + if k > 0.0 {
+                k * fs_libm::asinh(u / k.sqrt())
+            } else {
+                0.0
+            }
+    };
+    0.5 * a2.sqrt() * (f(1.0 + p) - f(p))
+}
+
+fn abs_at(v: &V, i: usize) -> f64 {
+    if v.is_complex() {
+        v.c_at(i).abs()
+    } else {
+        v.re_at(i).abs()
+    }
+}
+
+/// Python `max(a, b)` / `min(a, b)` (first argument kept unless the second compares greater/less).
+fn py_max(a: f64, b: f64) -> f64 {
+    if b > a { b } else { a }
+}
+fn py_min(a: f64, b: f64) -> f64 {
+    if b < a { b } else { a }
+}
+
+/// meas.py's `re.search(r"\b[vi]\s*\(", expr, re.I)`.
+fn has_probe(s: &str) -> bool {
+    let cs: Vec<char> = s.chars().collect();
+    // the axis as a bare name: LTspice's `.meas tran m param time` is the last time point, also
+    // when a `.param time` exists (probe front/parity/shd_time: 1e-6, not the .param's 5)
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut k = 0;
+    while k < cs.len() {
+        if word(cs[k]) {
+            let st = k;
+            while k < cs.len() && word(cs[k]) {
+                k += 1;
+            }
+            let w: String = cs[st..k].iter().collect::<String>().to_lowercase();
+            let mut j = k;
+            while j < cs.len() && cs[j].is_whitespace() {
+                j += 1;
+            }
+            let call = j < cs.len() && cs[j] == '(';
+            if !call && matches!(w.as_str(), "time" | "frequency" | "freq") {
+                return true;
+            }
+            // any probe function the tokenizer reads as a probe (`Id(M1)`, `Ix(u1:a)`)
+            if call && super::expr::PROBES.contains(&w.as_str()) {
+                return true;
+            }
+        } else {
+            k += 1;
+        }
+    }
+    for (k, &c) in cs.iter().enumerate() {
+        if !matches!(c, 'v' | 'V' | 'i' | 'I') {
+            continue;
+        }
+        if k > 0 && (cs[k - 1].is_alphanumeric() || cs[k - 1] == '_') {
+            continue;
+        }
+        let mut j = k + 1;
+        while j < cs.len() && cs[j].is_whitespace() {
+            j += 1;
+        }
+        if j < cs.len() && cs[j] == '(' {
+            return true;
+        }
+    }
+    false
+}
+
+/// A node probe in LTspice's column spelling: every `.`/`:`-separated path segment
+/// without a leading `x`, `:`-joined, the last segment kept (`v(xu1.n007)` and `v(xu1:n007)`
+/// -> `v(u1:n007)`, `v(xu1.x2.mid)` -> `v(u1:2:mid)`); other keys unchanged. A fallback for
+/// spellings LTspice itself does not resolve; the key as written is looked up first.
+pub fn lt_probe(key: &str) -> String {
+    let Some(inner) = key.strip_prefix("v(").and_then(|s| s.strip_suffix(')')) else {
+        return key.to_string();
+    };
+    if !inner.contains(['.', ':']) {
+        return key.to_string();
+    }
+    let conv = |node: &str| -> String {
+        let parts: Vec<&str> = node.split(['.', ':']).collect();
+        let (leaf, path) = parts.split_last().expect("non-empty");
+        let mut out: Vec<&str> = path
+            .iter()
+            .map(|p| p.strip_prefix(['x', 'X']).unwrap_or(p))
+            .collect();
+        out.push(leaf);
+        out.join(":")
+    };
+    let args: Vec<String> = inner.split(',').map(|a| conv(a.trim())).collect();
+    format!("v({})", args.join(","))
+}
+
+/// LTspice `x:y` node paths -> flattened `xx.y` names.
+fn hier_probe(key: &str) -> String {
+    let Some(inner) = key.strip_prefix("v(").and_then(|s| s.strip_suffix(')')) else {
+        return key.to_string();
+    };
+    if !inner.contains(':') {
+        return key.to_string();
+    }
+    let conv = |node: &str| -> String {
+        let parts: Vec<&str> = node.split(':').collect();
+        let (leaf, path) = parts.split_last().expect("non-empty");
+        let mut out: Vec<String> = path
+            .iter()
+            .map(|p| {
+                if p.to_lowercase().starts_with('x') {
+                    p.to_string()
+                } else {
+                    format!("x{p}")
+                }
+            })
+            .collect();
+        out.push(leaf.to_string());
+        out.join(".")
+    };
+    let args: Vec<String> = inner.split(',').map(|a| conv(a.trim())).collect();
+    format!("v({})", args.join(","))
+}
+
+/// numpy `interp(t, xp, fp)` for one point: the last sample `<= t` is the left end; exact hits
+/// and the last sample return the sample value; `slope*(t - x0) + y0`, with numpy's NaN retry.
+pub fn np_interp(t: f64, xp: &[f64], fp: &[f64]) -> f64 {
+    let n = xp.len();
+    if n == 0 {
+        return f64::NAN;
+    }
+    if t.is_nan() {
+        return t;
+    }
+    if t < xp[0] {
+        return fp[0];
+    }
+    if t > xp[n - 1] {
+        return fp[n - 1];
+    }
+    // last j with xp[j] <= t
+    let j = xp.partition_point(|&v| v <= t) - 1;
+    // non-finite samples (float32 overflow to inf): LTspice interpolates as
+    // y0 + (y1 - y0)*frac even on a sample, so inf data gives NaN (probe f32meas: FIND of a
+    // 1e200 node prints nan); numpy would return the inf
+    let seg = if j == n - 1 { j.saturating_sub(1) } else { j };
+    if n > 1 && !(fp[seg].is_finite() && fp[seg + 1].is_finite()) {
+        let frac = (t - xp[seg]) / (xp[seg + 1] - xp[seg]);
+        return fp[seg] + (fp[seg + 1] - fp[seg]) * frac;
+    }
+    if j == n - 1 || xp[j] == t {
+        return fp[j];
+    }
+    let slope = (fp[j + 1] - fp[j]) / (xp[j + 1] - xp[j]);
+    let mut r = slope * (t - xp[j]) + fp[j];
+    if r.is_nan() {
+        r = slope * (t - xp[j + 1]) + fp[j + 1];
+        if r.is_nan() && fp[j] == fp[j + 1] {
+            r = fp[j];
+        }
+    }
+    r
+}
+
+/// meas.py `_interp`: scalars pass through; outside the axis the end segment is extrapolated
+/// (only `.ac` gets there); inside, numpy `interp` per component.
+fn interp_end(x: &[f64], y: &V, at: f64) -> Num {
+    match y {
+        V::R(r) => return Num::R(*r),
+        V::C(z) => return Num::C(*z),
+        _ => {}
+    }
+    let n = x.len();
+    if n > 1 && (at < x[0] || at > x[n - 1]) {
+        let i = if at < x[0] { 0 } else { n - 2 };
+        if y.is_complex() {
+            let (a, b) = (y.c_at(i), y.c_at(i + 1));
+            let f = at - x[i];
+            let dx = x[i + 1] - x[i];
+            // y[i] + (y[i+1] - y[i]) * (at - x[i]) / (x[i+1] - x[i]) in numpy complex arithmetic
+            let d = b.sub(a).mul(C64::real(f)).div(C64::real(dx));
+            return Num::C(a.add(d));
+        }
+        let (a, b) = (y.re_at(i), y.re_at(i + 1));
+        return Num::R(a + (b - a) * (at - x[i]) / (x[i + 1] - x[i]));
+    }
+    match y {
+        V::CA(v) => {
+            let re: Vec<f64> = v.iter().map(|z| z.re).collect();
+            let im: Vec<f64> = v.iter().map(|z| z.im).collect();
+            Num::C(C64::new(np_interp(at, x, &re), np_interp(at, x, &im)))
+        }
+        V::RA(v) => Num::R(np_interp(at, x, v)),
+        _ => unreachable!(),
+    }
+}
+
+/// meas.py `_crossings`: linear interpolation of the sign changes of `d` (real part); a run
+/// that starts exactly on the value counts as a crossing in the direction it leaves; crossings
+/// before `td` are dropped.
+fn crossings(x: &[f64], d: &V, edge: Edge, td: f64) -> Vec<f64> {
+    let Some(n) = d.len() else {
+        return Vec::new();
+    };
+    let dv: Vec<f64> = (0..n).map(|i| d.re_at(i)).collect();
+    let mut xs = Vec::new();
+    for i in 0..n.saturating_sub(1) {
+        let (a, b) = (dv[i], dv[i + 1]);
+        let rise = a < 0.0 && b >= 0.0;
+        let fall = a > 0.0 && b <= 0.0;
+        let sel = match edge {
+            Edge::Rise => rise,
+            Edge::Fall => fall,
+            Edge::Cross => rise || fall,
+        };
+        if sel {
+            let frac = -a / (b - a);
+            xs.push(x[i] + frac * (x[i + 1] - x[i]));
+        }
+    }
+    if n > 1 && dv[0] == 0.0 {
+        let first = match dv.iter().find(|&&v| v != 0.0) {
+            Some(&v) if v > 0.0 => Edge::Rise,
+            Some(_) => Edge::Fall,
+            None => Edge::Rise,
+        };
+        if edge == Edge::Cross || edge == first {
+            xs.insert(0, x[0]);
+        }
+    }
+    xs.retain(|&v| v >= td);
+    xs
+}
+
+/// Points on [lo, hi] including linearly interpolated end points (meas.py `_segment`).
+fn segment(x: &[f64], y: &V, lo: f64, hi: f64) -> (Vec<f64>, V) {
+    let n = x.len();
+    let sel: Vec<usize> = (0..n).filter(|&i| x[i] > lo && x[i] < hi).collect();
+    let mut xs = Vec::with_capacity(sel.len() + 2);
+    xs.push(lo);
+    xs.extend(sel.iter().map(|&i| x[i]));
+    xs.push(hi);
+    let full = match y {
+        V::R(r) => V::RA(vec![*r; n]),
+        V::C(z) => V::CA(vec![*z; n]),
+        a => a.clone(),
+    };
+    let ys = if full.is_complex() {
+        let mut v = Vec::with_capacity(xs.len());
+        v.push(interp_end(x, &full, lo).to_c());
+        v.extend(sel.iter().map(|&i| full.c_at(i)));
+        v.push(interp_end(x, &full, hi).to_c());
+        V::CA(v)
+    } else {
+        let mut v = Vec::with_capacity(xs.len());
+        v.push(interp_end(x, &full, lo).re());
+        v.extend(sel.iter().map(|&i| full.re_at(i)));
+        v.push(interp_end(x, &full, hi).re());
+        V::RA(v)
+    };
+    (xs, ys)
+}
+
+/// DERIV: slope of the segment holding the point (the last sample `<= at` starts it).
+fn derivative(x: &[f64], y: &V, at: f64) -> Num {
+    if y.is_scalar() || x.len() < 2 {
+        return Num::R(0.0);
+    }
+    let n = x.len();
+    let i = (x.partition_point(|&v| v <= at) as i64 - 1).clamp(0, n as i64 - 2) as usize;
+    let dx = x[i + 1] - x[i];
+    if y.is_complex() {
+        Num::C(y.c_at(i + 1).sub(y.c_at(i)).div(C64::real(dx)))
+    } else {
+        Num::R((y.re_at(i + 1) - y.re_at(i)) / dx)
+    }
+}
+
+/// numpy `argmax`: first maximum; a NaN wins at its first occurrence.
+fn np_argmax(k: &[f64]) -> usize {
+    let mut best = 0;
+    for (i, &v) in k.iter().enumerate() {
+        if v.is_nan() {
+            return i;
+        }
+        if v > k[best] {
+            best = i;
+        }
+    }
+    best
+}
+fn np_argmin(k: &[f64]) -> usize {
+    let mut best = 0;
+    for (i, &v) in k.iter().enumerate() {
+        if v.is_nan() {
+            return i;
+        }
+        if v < k[best] {
+            best = i;
+        }
+    }
+    best
+}
+/// LTspice 17.2.4's MAX/MIN/PP over real samples (probe tests/decks/meas/measfn_nan): a
+/// NaN sample never wins (the scan starts at -inf / inf and keeps the first strictly larger /
+/// smaller sample), so an all-NaN wave gives MAX -inf, MIN inf, PP -inf; `None` when no sample
+/// beats the start.
+fn lt_argmax(k: &[f64]) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    let mut bv = f64::NEG_INFINITY;
+    for (i, &v) in k.iter().enumerate() {
+        if v > bv {
+            bv = v;
+            best = Some(i);
+        }
+    }
+    best
+}
+fn lt_argmin(k: &[f64]) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    let mut bv = f64::INFINITY;
+    for (i, &v) in k.iter().enumerate() {
+        if v < bv {
+            bv = v;
+            best = Some(i);
+        }
+    }
+    best
+}
+
+// ---------------------------------------------------------------- operators and functions
+
+fn binop(op: &str, a: &V, b: &V) -> Result<V, String> {
+    let t = |c: bool| truth(c);
+    match op {
+        "+" => bin(a, b, |x, y| x + y, C64::add),
+        "-" => bin(a, b, |x, y| x - y, C64::sub),
+        "*" => bin(a, b, |x, y| x * y, C64::mul),
+        "/" => {
+            if a.is_scalar() && b.is_scalar() && !a.is_complex() && !b.is_complex() {
+                // Python scalar division with meas.py's zero rule
+                let (x, y) = (a.re_at(0), b.re_at(0));
+                Ok(V::R(if y != 0.0 {
+                    x / y
+                } else if x != 0.0 || x.is_nan() {
+                    f64::INFINITY.copysign(x)
+                } else {
+                    f64::NAN
+                }))
+            } else {
+                // on waveforms LTspice divides by zero as +-1e308 and 0/0 = 0 (probes
+                // front/parity/var_tran d1-d3, mw_ndiv, mw_zz5)
+                bin(a, b, vdiv, C64::div)
+            }
+        }
+        "**" => bin(a, b, fs_libm::pow, C64::pow),
+        "&" | "&&" => bin_re(a, b, |x, y| t(x > 0.5 && y > 0.5)),
+        "|" | "||" => bin_re(a, b, |x, y| t(x > 0.5 || y > 0.5)),
+        "^" => bin_re(a, b, |x, y| t((x > 0.5) != (y > 0.5))),
+        "==" | "=" => bin_re(a, b, |x, y| t(x == y)),
+        "!=" | "<>" => bin_re(a, b, |x, y| t(x != y)),
+        "<" => bin_re(a, b, |x, y| t(x < y)),
+        ">" => bin_re(a, b, |x, y| t(x > y)),
+        "<=" => bin_re(a, b, |x, y| t(x <= y)),
+        ">=" => bin_re(a, b, |x, y| t(x >= y)),
+        _ => Err(format!("operator {op}")),
+    }
+}
+
+fn vdiv(x: f64, y: f64) -> f64 {
+    if y != 0.0 {
+        x / y
+    } else if x > 0.0 {
+        crate::meas::value::WAVE_BIG
+    } else if x < 0.0 {
+        -crate::meas::value::WAVE_BIG
+    } else if x == 0.0 {
+        0.0
+    } else {
+        x
+    }
+}
+
+fn is_func(f: &str) -> bool {
+    matches!(
+        f,
+        "abs"
+            | "mag"
+            | "ph"
+            | "phase"
+            | "re"
+            | "real"
+            | "im"
+            | "imag"
+            | "db"
+            | "sqrt"
+            | "exp"
+            | "ln"
+            | "log"
+            | "log10"
+            | "sin"
+            | "cos"
+            | "tan"
+            | "asin"
+            | "acos"
+            | "atan"
+            | "arcsin"
+            | "arccos"
+            | "arctan"
+            | "sinh"
+            | "cosh"
+            | "tanh"
+            | "asinh"
+            | "acosh"
+            | "atanh"
+            | "atan2"
+            | "hypot"
+            | "floor"
+            | "ceil"
+            | "int"
+            | "round"
+            | "sgn"
+            | "u"
+            | "stp"
+            | "uramp"
+            | "buf"
+            | "inv"
+            | "min"
+            | "max"
+            | "pow"
+            | "pwr"
+            | "pwrs"
+            | "limit"
+            | "table"
+    )
+}
+
+const LN_10: f64 = std::f64::consts::LN_10;
+const DEG: f64 = 180.0 / std::f64::consts::PI;
+const RAD: f64 = std::f64::consts::PI / 180.0;
+
+/// meas.py `_log`: complex principal log; real arrays numpy log (0 -> -inf, < 0 -> NaN); real
+/// scalars `math.log(x) if x > 0 else nan`.
+fn log_v(a: &V) -> V {
+    match a {
+        // ln(0) = -inf like LTspice 17.2.4 (probe measfn_dom p12; meas.py gave NaN)
+        V::R(x) => V::R(if *x >= 0.0 {
+            fs_libm::log(*x)
+        } else {
+            f64::NAN
+        }),
+        V::RA(v) => V::RA(
+            v.iter()
+                .map(|&x| {
+                    if x.is_finite() {
+                        wave_sat(fs_libm::log(x))
+                    } else {
+                        fs_libm::log(x)
+                    }
+                })
+                .collect(),
+        ),
+        V::C(z) => V::C(z.ln()),
+        V::CA(v) => V::CA(v.iter().map(|z| z.ln()).collect()),
+    }
+}
+
+fn div_scalar(a: V, d: f64) -> V {
+    map(&a, |x| x / d, |z| z.div(C64::real(d)))
+}
+
+/// `deg`: the `.meas` angle unit (degrees) applies; false for `.param` text and `{...}`.
+fn call_builtin(name: &str, a: Vec<V>, deg: bool) -> Result<V, Stop> {
+    let need = |k: usize| -> Result<(), Stop> {
+        if a.len() != k {
+            err(format!("{name}() expects {k} arguments, got {}", a.len()))
+        } else {
+            Ok(())
+        }
+    };
+    let real_only = |v: &V| -> Result<(), Stop> {
+        if v.is_complex() {
+            err(format!("{name}() of a complex operand is not supported"))
+        } else {
+            Ok(())
+        }
+    };
+    let unary_real = |f: fn(f64) -> f64| -> Result<V, Stop> {
+        need(1)?;
+        real_only(&a[0])?;
+        Ok(map(&a[0], f, |z| z))
+    };
+    match name {
+        "abs" | "mag" => {
+            need(1)?;
+            Ok(map_to_re(&a[0], f64::abs, C64::abs))
+        }
+        "ph" | "phase" => {
+            need(1)?;
+            Ok(map_to_re(
+                &a[0],
+                |x| truth(x < 0.0) * 180.0,
+                |z| z.arg() * DEG,
+            ))
+        }
+        "re" | "real" => {
+            need(1)?;
+            Ok(map_to_re(&a[0], |x| x, |z| z.re))
+        }
+        "im" | "imag" => {
+            need(1)?;
+            Ok(map_to_re(&a[0], |_| 0.0, |z| z.im))
+        }
+        "db" => {
+            need(1)?;
+            let x = &a[0];
+            let neg = !x.is_complex() && (0..x.len().unwrap_or(1)).any(|i| x.re_at(i) < 0.0);
+            let arg = if neg {
+                match x {
+                    V::R(r) => V::C(C64::real(*r)),
+                    _ => V::CA(x.c_vec(x.len().unwrap_or(1))),
+                }
+            } else {
+                x.clone()
+            };
+            let l = div_scalar(log_v(&arg), LN_10);
+            verr(bin(&V::R(20.0), &l, |p, q| p * q, C64::mul))
+        }
+        "sqrt" => {
+            // LTspice .meas: sqrt of a negative value is NaN (probe tr6misc: sqrt(-4)=nan);
+            // meas.py returns 0 there.
+            need(1)?;
+            Ok(map(&a[0], f64::sqrt, C64::sqrt))
+        }
+        "exp" => {
+            need(1)?;
+            Ok(map(&a[0], fs_libm::exp, C64::exp))
+        }
+        "ln" | "log" => {
+            need(1)?;
+            Ok(log_v(&a[0]))
+        }
+        "log10" => {
+            need(1)?;
+            Ok(div_scalar(log_v(&a[0]), LN_10))
+        }
+        // In `.meas` expressions LTspice 17.2.4 measures angles in DEGREES (probe
+        // meas/mtrig: sin(30)=0.5, atan2(1,1)=45, asin(0.5)=30), while `.param` values, `{...}`
+        // groups and behavioral sources use radians (mtrig t12 pa=atan2(1,1)=0.785398, t19).
+        "sin" if deg => unary_real(|x| fs_libm::sin(x * RAD)),
+        "cos" if deg => unary_real(|x| fs_libm::cos(x * RAD)),
+        "tan" if deg => unary_real(|x| fs_libm::tan(x * RAD)),
+        "asin" | "arcsin" if deg => unary_real(|x| fs_libm::asin(x) * DEG),
+        "acos" | "arccos" if deg => unary_real(|x| fs_libm::acos(x) * DEG),
+        "atan" | "arctan" if deg => unary_real(|x| fs_libm::atan(x) * DEG),
+        "atan2" if deg => {
+            need(2)?;
+            verr(bin_re(&a[0], &a[1], |y, x| fs_libm::atan2(y, x) * DEG))
+        }
+        "sin" => unary_real(fs_libm::sin),
+        "cos" => unary_real(fs_libm::cos),
+        "tan" => unary_real(fs_libm::tan),
+        "asin" | "arcsin" => unary_real(fs_libm::asin),
+        "acos" | "arccos" => unary_real(fs_libm::acos),
+        "atan" | "arctan" => unary_real(fs_libm::atan),
+        "sinh" => unary_real(fs_libm::sinh),
+        "cosh" => unary_real(fs_libm::cosh),
+        "tanh" => unary_real(fs_libm::tanh),
+        "asinh" => unary_real(fs_libm::asinh),
+        // 0 below 1 (LTspice 17.2.4: acosh(0.5) = acosh(-3) = 0), as in `.param`
+        "acosh" => unary_real(fs_spec::exprop::acosh),
+        // LTspice's law (linear branch for |x| > x_c), as in `.param` and B sources
+        "atanh" => unary_real(fs_spec::exprop::atanh),
+        "atan2" => {
+            need(2)?;
+            verr(bin_re(&a[0], &a[1], fs_libm::atan2))
+        }
+        "hypot" => {
+            need(2)?;
+            verr(bin_re(&a[0], &a[1], fs_libm::hypot))
+        }
+        "floor" => {
+            need(1)?;
+            Ok(map_re(&a[0], f64::floor))
+        }
+        "ceil" => {
+            need(1)?;
+            Ok(map_re(&a[0], f64::ceil))
+        }
+        "int" => {
+            need(1)?;
+            Ok(map_re(&a[0], f64::trunc))
+        }
+        "round" => {
+            need(1)?;
+            Ok(map_re(&a[0], |x| np_sign(x) * (x.abs() + 0.5).floor()))
+        }
+        "sgn" => {
+            need(1)?;
+            Ok(map_re(&a[0], np_sign))
+        }
+        // LTspice: stp(x) is u(x) (fixture front/consts: stp(0)=0)
+        "u" | "stp" => {
+            need(1)?;
+            Ok(map_re(&a[0], |x| truth(x > 0.0)))
+        }
+        "uramp" => {
+            need(1)?;
+            Ok(map_re(&a[0], |x| np_max(x, 0.0)))
+        }
+        "buf" => {
+            need(1)?;
+            Ok(map_re(&a[0], |x| truth(x > 0.5)))
+        }
+        "inv" => {
+            need(1)?;
+            Ok(map_re(&a[0], |x| truth(x <= 0.5)))
+        }
+        "min" | "max" => {
+            need(2)?;
+            if a[0].is_complex() || a[1].is_complex() {
+                if name == "min" {
+                    verr(select_by(&a[0], &a[1], |x, y| x.abs() <= y.abs()))
+                } else {
+                    verr(select_by(&a[0], &a[1], |x, y| x.abs() >= y.abs()))
+                }
+            } else if name == "min" {
+                verr(bin_re(&a[0], &a[1], np_min))
+            } else {
+                verr(bin_re(&a[0], &a[1], np_max))
+            }
+        }
+        "pow" => {
+            need(2)?;
+            verr(bin(&a[0], &a[1], fs_libm::pow, C64::pow))
+        }
+        "pwr" => {
+            need(2)?;
+            let m = map_to_re(&a[0], f64::abs, C64::abs);
+            verr(bin(&m, &a[1], fs_libm::pow, C64::pow))
+        }
+        "pwrs" => {
+            need(2)?;
+            let m = map_to_re(&a[0], f64::abs, C64::abs);
+            let p = verr(bin(&m, &a[1], fs_libm::pow, C64::pow))?;
+            let s = map_re(&a[0], np_sign);
+            verr(bin(&s, &p, |x, y| x * y, C64::mul))
+        }
+        "limit" => {
+            need(3)?;
+            let r = [&a[0], &a[1], &a[2]];
+            verr(nary_re(&r, |v| {
+                let (lo, hi) = (np_min(v[1], v[2]), np_max(v[1], v[2]));
+                np_min(np_max(v[0], lo), hi)
+            }))
+        }
+        "table" => {
+            if a.len() < 3 || a.len() % 2 == 0 {
+                return err("table() needs x followed by x,y pairs");
+            }
+            if a[1..].iter().any(|p| !p.is_scalar()) {
+                return err("table() points must be constants");
+            }
+            let mut pts: Vec<(f64, f64)> = a[1..]
+                .chunks(2)
+                .map(|c| (c[0].re_at(0), c[1].re_at(0)))
+                .collect();
+            // numpy argsort(kind="stable")
+            pts.sort_by(|p, q| p.0.partial_cmp(&q.0).unwrap_or(std::cmp::Ordering::Equal));
+            let xs: Vec<f64> = pts.iter().map(|p| p.0).collect();
+            let ys: Vec<f64> = pts.iter().map(|p| p.1).collect();
+            Ok(map_re(&a[0], |x| np_interp(x, &xs, &ys)))
+        }
+        // LTspice 17.2.4 probe tests/decks/meas/mmod.net: the floored remainder in the
+        // fused form x - y·floor(x/y) with one rounding (mod(1e20,3) = 4096, which only the
+        // fused product gives; mod(-7,3) = 2, mod(7,-3) = -2, mod(7.5,2) = 1.5), and x for y = 0
+        // (mod(7,0) = 7)
+        "mod" => {
+            need(2)?;
+            real_only(&a[0])?;
+            real_only(&a[1])?;
+            verr(bin_re(&a[0], &a[1], meas_mod))
+        }
+        // (same probe): x·x (square(1e200) = inf, square(-1e-200) = 0)
+        "square" => unary_real(|x| x * x),
+        // LTspice 17.2.4 .meas knows these but fastspice does not evaluate them: loud
+        _ if LT_MEAS_FUNCS_UNSUPPORTED.contains(&name) => {
+            err(format!("unsupported function {name}()"))
+        }
+        // any other name is unknown to LTspice's .meas too: `Measurement "x" FAIL'ed`
+        // (probes tests/decks/meas/mfunc.net: cbrt, fabs, erf, sinc, ddt, ... and
+        // tests/decks/meas/mfail.net: par(), foo())
+        _ => fail(FailReason::Syntax(format!("unknown function {name}()"))),
+    }
+}
+
+/// `.meas` mod(x, y) as LTspice 17.2.4 evaluates it: `fma(-y, floor(x/y), x)`, and
+/// `x` for `y == 0` (`fs_libm::fma`: the one central, correctly rounded fma).
+fn meas_mod(x: f64, y: f64) -> f64 {
+    if y == 0.0 {
+        x
+    } else {
+        fs_libm::fma(-y, (x / y).floor(), x)
+    }
+}
+
+/// Function names LTspice 17.2.4's `.meas` evaluates that fastspice does not (probe
+/// tests/decks/meas/mfunc.net: they print values in LTspice). rand/random/white are LTspice's
+/// own deterministic noise generator (probes tests/decks/meas/mrand.net, mrandb.net:
+/// rand(n) is a 32-bit value / 2^32 per integer n, 0.5 for n <= 0; random and white
+/// interpolate it with a smoothstep), whose values fastspice cannot reproduce exactly: loud.
+const LT_MEAS_FUNCS_UNSUPPORTED: [&str; 3] = ["rand", "random", "white"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interp_rules() {
+        let x = [0.0, 1.0, 1.0, 2.0];
+        let y = [0.0, 10.0, 20.0, 40.0];
+        assert_eq!(np_interp(0.5, &x, &y), 5.0);
+        assert_eq!(np_interp(1.0, &x, &y), 20.0); // last duplicate wins
+        assert_eq!(np_interp(1.5, &x, &y), 30.0);
+        assert_eq!(np_interp(-1.0, &x, &y), 0.0);
+        assert_eq!(np_interp(3.0, &x, &y), 40.0);
+    }
+
+    #[test]
+    fn crossing_rules() {
+        let x = [0.0, 1.0, 2.0, 3.0, 4.0];
+        let d = V::RA(vec![0.0, 1.0, -1.0, 1.0, 1.0]);
+        // start on the value counts as a rise (leaves upward)
+        assert_eq!(
+            crossings(&x, &d, Edge::Rise, f64::NEG_INFINITY),
+            vec![0.0, 2.5]
+        );
+        assert_eq!(crossings(&x, &d, Edge::Fall, f64::NEG_INFINITY), vec![1.5]);
+        assert_eq!(
+            crossings(&x, &d, Edge::Cross, f64::NEG_INFINITY),
+            vec![0.0, 1.5, 2.5]
+        );
+        assert_eq!(crossings(&x, &d, Edge::Cross, 1.0), vec![1.5, 2.5]);
+        assert!(crossings(&x, &V::R(1.0), Edge::Cross, 0.0).is_empty());
+    }
+
+    #[test]
+    fn probe_detection() {
+        assert!(has_probe("V(out)*2"));
+        assert!(has_probe("abs(i (l1))"));
+        assert!(!has_probe("dev(3)"));
+        assert!(!has_probe("if(a,1,0)"));
+        assert!(has_probe("time"));
+        assert!(has_probe("2*Freq+1"));
+        assert!(!has_probe("mytime+time_x+1e-6"));
+        assert!(has_probe("2*Id(x1:M1)"));
+        assert!(has_probe("Ic (q1)+1"));
+        assert!(!has_probe("myid(3)"));
+        assert_eq!(hier_probe("v(q8:11)"), "v(xq8.11)");
+        assert_eq!(hier_probe("v(x1:a,b)"), "v(x1.a,b)");
+        assert_eq!(lt_probe("v(xu1.n007)"), "v(u1:n007)");
+        assert_eq!(lt_probe("v(xu1:n007)"), "v(u1:n007)");
+        assert_eq!(lt_probe("v(u1:n007)"), "v(u1:n007)");
+        assert_eq!(lt_probe("v(xu1.x2.mid,out)"), "v(u1:2:mid,out)");
+        assert_eq!(lt_probe("v(out)"), "v(out)");
+        assert_eq!(lt_probe("i(xu1.r1)"), "i(xu1.r1)");
+    }
+}

@@ -1,0 +1,10 @@
+* ctx exp1k: exp(1000) in .param and .meas
+.param p=exp(1000)
+V1 one 0 1
+R1 one 0 1k
+.tran 0 1u 0 0.1u
+.meas tran mp param p
+.meas tran mc param exp(1000)
+.meas tran mf find exp(1000) at=0.5u
+.options plotwinsize=0 numdgt=15
+.end

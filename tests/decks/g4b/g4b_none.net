@@ -1,0 +1,8 @@
+* g4b probe: control deck, the LC tank of g4b_free without the behavioral flip
+V1 in 0 SIN(0 1 1Meg)
+R1 in a 10
+L1 a c 10u
+C1 c 0 2.533n
+.options plotwinsize=0
+.tran 0 20u 0 1u
+.end

@@ -1,0 +1,5 @@
+* d6 card with five nodes and key=value parameters (corpus form)
+.subckt chg p q
+R1 p q 1k
+Ö1 p q 0 p 0 Gm1=1m Ibias=1m
+.ends chg

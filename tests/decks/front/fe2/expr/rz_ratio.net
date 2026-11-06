@@ -1,0 +1,9 @@
+* R= that is 0 at the all-zero first iterate (V/I ratio of a B current), 20k at the OP
+B2 0 d I=uplim(10u,10*time,1u)
+R10 d 0 10k
+V1 a 0 1
+R2 a x 1k
+R18 x 0 R=2*(V(d)/I(B2))
+.op
+.options plotwinsize=0 numdgt=15
+.end

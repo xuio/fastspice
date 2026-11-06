@@ -1,0 +1,107 @@
+* BSIM3 C-V probe (capmod 0 (xpart 0/0.5/1) and capmod 1 (m2)): AC at w = 1e6 rad/s, imag(I)/w = C; stepped gate bias; synthetic cards
+.param vg=0
+Vg1 g1 0 {vg} ac 1
+Vd1 d1 0 0.1
+Vb1 b1 0 -0.5
+m1 d1 g1 0 b1 c0 W=10u L=2u
+Vg2 g2 0 {vg}
+Vd2 d2 0 0.1 ac 1
+Vb2 b2 0 -0.5
+m2 d2 g2 0 b2 c0 W=10u L=2u
+Vg3 g3 0 {vg}
+Vd3 d3 0 0.1
+Vb3 b3 0 -0.5 ac 1
+m3 d3 g3 0 b3 c0 W=10u L=2u
+Vg4 g4 0 {vg} ac 1
+Vd4 d4 0 2
+Vb4 b4 0 -0.5
+m4 d4 g4 0 b4 c0 W=10u L=2u
+Vg5 g5 0 {vg}
+Vd5 d5 0 2 ac 1
+Vb5 b5 0 -0.5
+m5 d5 g5 0 b5 c0 W=10u L=2u
+Vg6 g6 0 {vg}
+Vd6 d6 0 2
+Vb6 b6 0 -0.5 ac 1
+m6 d6 g6 0 b6 c0 W=10u L=2u
+Vg7 g7 0 {vg} ac 1
+Vd7 d7 0 0.1
+Vb7 b7 0 -0.5
+m7 d7 g7 0 b7 c0h W=10u L=2u
+Vg8 g8 0 {vg}
+Vd8 d8 0 0.1 ac 1
+Vb8 b8 0 -0.5
+m8 d8 g8 0 b8 c0h W=10u L=2u
+Vg9 g9 0 {vg}
+Vd9 d9 0 0.1
+Vb9 b9 0 -0.5 ac 1
+m9 d9 g9 0 b9 c0h W=10u L=2u
+Vg10 g10 0 {vg} ac 1
+Vd10 d10 0 2
+Vb10 b10 0 -0.5
+m10 d10 g10 0 b10 c0h W=10u L=2u
+Vg11 g11 0 {vg}
+Vd11 d11 0 2 ac 1
+Vb11 b11 0 -0.5
+m11 d11 g11 0 b11 c0h W=10u L=2u
+Vg12 g12 0 {vg}
+Vd12 d12 0 2
+Vb12 b12 0 -0.5 ac 1
+m12 d12 g12 0 b12 c0h W=10u L=2u
+Vg13 g13 0 {vg} ac 1
+Vd13 d13 0 0.1
+Vb13 b13 0 -0.5
+m13 d13 g13 0 b13 c0f W=10u L=2u
+Vg14 g14 0 {vg}
+Vd14 d14 0 0.1 ac 1
+Vb14 b14 0 -0.5
+m14 d14 g14 0 b14 c0f W=10u L=2u
+Vg15 g15 0 {vg}
+Vd15 d15 0 0.1
+Vb15 b15 0 -0.5 ac 1
+m15 d15 g15 0 b15 c0f W=10u L=2u
+Vg16 g16 0 {vg} ac 1
+Vd16 d16 0 2
+Vb16 b16 0 -0.5
+m16 d16 g16 0 b16 c0f W=10u L=2u
+Vg17 g17 0 {vg}
+Vd17 d17 0 2 ac 1
+Vb17 b17 0 -0.5
+m17 d17 g17 0 b17 c0f W=10u L=2u
+Vg18 g18 0 {vg}
+Vd18 d18 0 2
+Vb18 b18 0 -0.5 ac 1
+m18 d18 g18 0 b18 c0f W=10u L=2u
+Vg19 g19 0 {vg} ac 1
+Vd19 d19 0 0.1
+Vb19 b19 0 -0.5
+m19 d19 g19 0 b19 m2 W=5u L=0.25u
+Vg20 g20 0 {vg}
+Vd20 d20 0 0.1 ac 1
+Vb20 b20 0 -0.5
+m20 d20 g20 0 b20 m2 W=5u L=0.25u
+Vg21 g21 0 {vg}
+Vd21 d21 0 0.1
+Vb21 b21 0 -0.5 ac 1
+m21 d21 g21 0 b21 m2 W=5u L=0.25u
+Vg22 g22 0 {vg} ac 1
+Vd22 d22 0 2
+Vb22 b22 0 -0.5
+m22 d22 g22 0 b22 m2 W=5u L=0.25u
+Vg23 g23 0 {vg}
+Vd23 d23 0 2 ac 1
+Vb23 b23 0 -0.5
+m23 d23 g23 0 b23 m2 W=5u L=0.25u
+Vg24 g24 0 {vg}
+Vd24 d24 0 2
+Vb24 b24 0 -0.5 ac 1
+m24 d24 g24 0 b24 m2 W=5u L=0.25u
+.model c0 nmos level=8 capmod=0 tox=2.5e-8 vth0=0.7 u0=500 vfbcv=-0.8
+.model c0h nmos level=8 capmod=0 xpart=0.5 tox=2.5e-8 vth0=0.7 u0=500
+.model c0f nmos level=8 capmod=0 xpart=1 tox=2.5e-8 vth0=0.7 u0=500
+.model m2 nmos level=8 mobmod=2 capmod=1 xpart=0 tox=1.2e-8 vth0=0.45 u0=420 ua=-1e-9 ub=1e-18 uc=2e-11 rdsw=150 vsat=9e4 a1=-0.05 a2=0.9 pclm=1.1 nfactor=1.2 voff=-0.1 cgdl=2e-10 cgsl=1.5e-10 ckappa=0.7 vfbcv=-0.9 noff=1.2 voffcv=-0.05 dlc=0.03u dwc=0.02u
+.save Id(m1) Ig(m1) Ib(m1) Id(m2) Ig(m2) Ib(m2) Id(m3) Ig(m3) Ib(m3) Id(m4) Ig(m4) Ib(m4) Id(m5) Ig(m5) Ib(m5) Id(m6) Ig(m6) Ib(m6) Id(m7) Ig(m7) Ib(m7) Id(m8) Ig(m8) Ib(m8) Id(m9) Ig(m9) Ib(m9) Id(m10) Ig(m10) Ib(m10) Id(m11) Ig(m11) Ib(m11) Id(m12) Ig(m12) Ib(m12) Id(m13) Ig(m13) Ib(m13) Id(m14) Ig(m14) Ib(m14) Id(m15) Ig(m15) Ib(m15) Id(m16) Ig(m16) Ib(m16) Id(m17) Ig(m17) Ib(m17) Id(m18) Ig(m18) Ib(m18) Id(m19) Ig(m19) Ib(m19) Id(m20) Ig(m20) Ib(m20) Id(m21) Ig(m21) Ib(m21) Id(m22) Ig(m22) Ib(m22) Id(m23) Ig(m23) Ib(m23) Id(m24) Ig(m24) Ib(m24)
+.step param vg -1.5 4 0.05
+.ac list 159154.94309189535
+.options plotwinsize=0 numdgt=15
+.end

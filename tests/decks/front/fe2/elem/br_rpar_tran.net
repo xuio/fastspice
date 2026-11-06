@@ -1,0 +1,7 @@
+* B Rpar before I=, transient
+V1 a 0 PWL(0 0 1m 1)
+B1 a 0 Rpar=1k I=1m*time/1m
+.tran 1m
+.meas tran x FIND I(V1) AT=0.5m
+.meas tran y FIND I(B1) AT=0.5m
+.end

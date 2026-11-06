@@ -1,0 +1,11 @@
+* level 1 noiseless flag, Lser=0
+Vc c 0 0
+V1 a1 0 1
+S1 a1 0 c 0 M1
+.model M1 SW(Ron=10 Roff=1k Vt=0.5 noiseless)
+V2 a2 0 1
+S2 a2 0 c 0 M2
+.model M2 SW(Ron=10 Roff=1k Vt=0.5 Vh=-0.2 Lser=0)
+.dc Vc 0 1 0.1
+.options numdgt=15 plotwinsize=0
+.end

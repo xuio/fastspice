@@ -1,0 +1,202 @@
+* OTA probe s_clamp: output clamps Vhigh/Vlow (defaults 2/0), Rclamp, epsilon, com offset
+V1_1 n1_1 0 0.3
+V1_7 n1_7 0 -4.0
+A1 n1_1 0 0 0 0 0 n1_7 0 OTA g=1m linear
+V2_1 n2_1 0 0.3
+V2_7 n2_7 0 -1.0
+A2 n2_1 0 0 0 0 0 n2_7 0 OTA g=1m linear
+V3_1 n3_1 0 0.3
+V3_7 n3_7 0 -0.1
+A3 n3_1 0 0 0 0 0 n3_7 0 OTA g=1m linear
+V4_1 n4_1 0 0.3
+V4_7 n4_7 0 -0.01
+A4 n4_1 0 0 0 0 0 n4_7 0 OTA g=1m linear
+V5_1 n5_1 0 0.3
+V5_7 n5_7 0 -1e-06
+A5 n5_1 0 0 0 0 0 n5_7 0 OTA g=1m linear
+V6_1 n6_1 0 0.3
+V6_7 n6_7 0 -1e-09
+A6 n6_1 0 0 0 0 0 n6_7 0 OTA g=1m linear
+V7_1 n7_1 0 0.3
+V7_7 n7_7 0 -1e-12
+A7 n7_1 0 0 0 0 0 n7_7 0 OTA g=1m linear
+V8_1 n8_1 0 0.3
+V8_7 n8_7 0 0.0
+A8 n8_1 0 0 0 0 0 n8_7 0 OTA g=1m linear
+V9_1 n9_1 0 0.3
+V9_7 n9_7 0 0.5
+A9 n9_1 0 0 0 0 0 n9_7 0 OTA g=1m linear
+V10_1 n10_1 0 0.3
+V10_7 n10_7 0 1.0
+A10 n10_1 0 0 0 0 0 n10_7 0 OTA g=1m linear
+V11_1 n11_1 0 0.3
+V11_7 n11_7 0 1.99
+A11 n11_1 0 0 0 0 0 n11_7 0 OTA g=1m linear
+V12_1 n12_1 0 0.3
+V12_7 n12_7 0 1.999999999999
+A12 n12_1 0 0 0 0 0 n12_7 0 OTA g=1m linear
+V13_1 n13_1 0 0.3
+V13_7 n13_7 0 2.0
+A13 n13_1 0 0 0 0 0 n13_7 0 OTA g=1m linear
+V14_1 n14_1 0 0.3
+V14_7 n14_7 0 2.000000000001
+A14 n14_1 0 0 0 0 0 n14_7 0 OTA g=1m linear
+V15_1 n15_1 0 0.3
+V15_7 n15_7 0 2.000000001
+A15 n15_1 0 0 0 0 0 n15_7 0 OTA g=1m linear
+V16_1 n16_1 0 0.3
+V16_7 n16_7 0 2.000001
+A16 n16_1 0 0 0 0 0 n16_7 0 OTA g=1m linear
+V17_1 n17_1 0 0.3
+V17_7 n17_7 0 2.01
+A17 n17_1 0 0 0 0 0 n17_7 0 OTA g=1m linear
+V18_1 n18_1 0 0.3
+V18_7 n18_7 0 2.1
+A18 n18_1 0 0 0 0 0 n18_7 0 OTA g=1m linear
+V19_1 n19_1 0 0.3
+V19_7 n19_7 0 4.0
+A19 n19_1 0 0 0 0 0 n19_7 0 OTA g=1m linear
+V20_1 n20_1 0 0.3
+V20_7 n20_7 0 -4.0
+A20 n20_1 0 0 0 0 0 n20_7 0 OTA g=1m
+V21_1 n21_1 0 0.3
+V21_7 n21_7 0 -4.0
+A21 n21_1 0 0 0 0 0 n21_7 0 OTA g=1m iout=100u vhigh=2 vlow=-1
+V22_1 n22_1 0 0.3
+V22_7 n22_7 0 -4000.0
+A22 n22_1 0 0 0 0 0 n22_7 0 OTA g=1m linear vhigh=1e308 vlow=-1e308
+V23_1 n23_1 0 0.3
+V23_7 n23_7 0 0.5
+A23 n23_1 0 0 0 0 0 n23_7 0 OTA g=1m
+V24_1 n24_1 0 0.3
+V24_7 n24_7 0 0.5
+A24 n24_1 0 0 0 0 0 n24_7 0 OTA g=1m iout=100u vhigh=2 vlow=-1
+V25_1 n25_1 0 0.3
+V25_7 n25_7 0 500.0
+A25 n25_1 0 0 0 0 0 n25_7 0 OTA g=1m linear vhigh=1e308 vlow=-1e308
+V26_1 n26_1 0 0.3
+V26_7 n26_7 0 4.0
+A26 n26_1 0 0 0 0 0 n26_7 0 OTA g=1m
+V27_1 n27_1 0 0.3
+V27_7 n27_7 0 4.0
+A27 n27_1 0 0 0 0 0 n27_7 0 OTA g=1m iout=100u vhigh=2 vlow=-1
+V28_1 n28_1 0 0.3
+V28_7 n28_7 0 4000.0
+A28 n28_1 0 0 0 0 0 n28_7 0 OTA g=1m linear vhigh=1e308 vlow=-1e308
+V29_1 n29_1 0 0.3
+V29_7 n29_7 0 1.4
+A29 n29_1 0 0 0 0 0 n29_7 0 OTA g=1m linear vhigh=1.5
+V30_1 n30_1 0 0.3
+V30_7 n30_7 0 1.6
+A30 n30_1 0 0 0 0 0 n30_7 0 OTA g=1m linear vhigh=1.5
+V31_1 n31_1 0 0.3
+V31_7 n31_7 0 -0.2
+A31 n31_1 0 0 0 0 0 n31_7 0 OTA g=1m linear vhigh=1.5
+V32_1 n32_1 0 0.3
+V32_7 n32_7 0 2.5
+A32 n32_1 0 0 0 0 0 n32_7 0 OTA g=1m linear vlow=-0.5
+V33_1 n33_1 0 0.3
+V33_7 n33_7 0 -0.6
+A33 n33_1 0 0 0 0 0 n33_7 0 OTA g=1m linear vlow=-0.5
+V34_1 n34_1 0 0.3
+V34_7 n34_7 0 1.9
+A34 n34_1 0 0 0 0 0 n34_7 0 OTA g=1m linear vhigh=2 vlow=2
+V35_1 n35_1 0 0.3
+V35_7 n35_7 0 2.1
+A35 n35_1 0 0 0 0 0 n35_7 0 OTA g=1m linear vhigh=2 vlow=2
+VC36 c36 0 1.0
+V36_1 n36_1 0 1.3
+V36_7 n36_7 0 0.9
+A36 n36_1 c36 c36 c36 c36 c36 n36_7 c36 OTA g=1m linear
+VC37 c37 0 1.0
+V37_1 n37_1 0 1.3
+V37_7 n37_7 0 2.9
+A37 n37_1 c37 c37 c37 c37 c37 n37_7 c37 OTA g=1m linear
+VC38 c38 0 1.0
+V38_1 n38_1 0 1.3
+V38_7 n38_7 0 3.1
+A38 n38_1 c38 c38 c38 c38 c38 n38_7 c38 OTA g=1m linear
+V39_1 n39_1 0 0.3
+V39_7 n39_7 0 -4.0
+A39 n39_1 0 0 0 0 0 n39_7 0 OTA g=1m linear rout=1k
+V40_1 n40_1 0 0.3
+V40_7 n40_7 0 3.0
+A40 n40_1 0 0 0 0 0 n40_7 0 OTA g=1m linear rout=1k
+V41_1 n41_1 0 0.3
+V41_7 n41_7 0 -1.0
+A41 n41_1 0 0 0 0 0 n41_7 0 OTA g=1m linear rclamp=10
+V42_1 n42_1 0 0.3
+V42_7 n42_7 0 3.0
+A42 n42_1 0 0 0 0 0 n42_7 0 OTA g=1m linear rclamp=10
+V43_1 n43_1 0 0.3
+V43_7 n43_7 0 2.5
+A43 n43_1 0 0 0 0 0 n43_7 0 OTA g=1m linear rclamp=0
+V44_1 n44_1 0 0.3
+V44_7 n44_7 0 2.5
+A44 n44_1 0 0 0 0 0 n44_7 0 OTA g=1m linear rclamp=1e-3
+V45_1 n45_1 0 0.3
+V45_7 n45_7 0 2.000001
+A45 n45_1 0 0 0 0 0 n45_7 0 OTA g=1m linear rclamp=1e-9
+V46_1 n46_1 0 0.3
+V46_7 n46_7 0 2.5
+A46 n46_1 0 0 0 0 0 n46_7 0 OTA g=1m linear epsilon=0
+V47_1 n47_1 0 0.3
+V47_7 n47_7 0 -0.2
+A47 n47_1 0 0 0 0 0 n47_7 0 OTA g=1m linear epsilon=0.1
+V48_1 n48_1 0 0.3
+V48_7 n48_7 0 -0.1
+A48 n48_1 0 0 0 0 0 n48_7 0 OTA g=1m linear epsilon=0.1
+V49_1 n49_1 0 0.3
+V49_7 n49_7 0 -0.05
+A49 n49_1 0 0 0 0 0 n49_7 0 OTA g=1m linear epsilon=0.1
+V50_1 n50_1 0 0.3
+V50_7 n50_7 0 0.0
+A50 n50_1 0 0 0 0 0 n50_7 0 OTA g=1m linear epsilon=0.1
+V51_1 n51_1 0 0.3
+V51_7 n51_7 0 0.05
+A51 n51_1 0 0 0 0 0 n51_7 0 OTA g=1m linear epsilon=0.1
+V52_1 n52_1 0 0.3
+V52_7 n52_7 0 1.95
+A52 n52_1 0 0 0 0 0 n52_7 0 OTA g=1m linear epsilon=0.1
+V53_1 n53_1 0 0.3
+V53_7 n53_7 0 2.0
+A53 n53_1 0 0 0 0 0 n53_7 0 OTA g=1m linear epsilon=0.1
+V54_1 n54_1 0 0.3
+V54_7 n54_7 0 2.05
+A54 n54_1 0 0 0 0 0 n54_7 0 OTA g=1m linear epsilon=0.1
+V55_1 n55_1 0 0.3
+V55_7 n55_7 0 2.1
+A55 n55_1 0 0 0 0 0 n55_7 0 OTA g=1m linear epsilon=0.1
+V56_1 n56_1 0 0.3
+V56_7 n56_7 0 2.2
+A56 n56_1 0 0 0 0 0 n56_7 0 OTA g=1m linear epsilon=0.1
+V57_1 n57_1 0 0.3
+V57_7 n57_7 0 -0.5
+A57 n57_1 0 0 0 0 0 n57_7 0 OTA g=1m linear rclamp=10 epsilon=0.2
+V58_1 n58_1 0 0.3
+V58_7 n58_7 0 -0.1
+A58 n58_1 0 0 0 0 0 n58_7 0 OTA g=1m linear rclamp=10 epsilon=0.2
+V59_1 n59_1 0 0.3
+V59_7 n59_7 0 2.1
+A59 n59_1 0 0 0 0 0 n59_7 0 OTA g=1m linear rclamp=10 epsilon=0.2
+V60_1 n60_1 0 0.3
+V60_7 n60_7 0 2.5
+A60 n60_1 0 0 0 0 0 n60_7 0 OTA g=1m linear rclamp=10 epsilon=0.2
+V61_1 n61_1 0 0.3
+V61_7 n61_7 0 0.5
+A61 n61_1 0 0 0 0 0 n61_7 0 OTA g=1m linear epsilon=3 vhigh=1 vlow=-1
+V62_1 n62_1 0 0.3
+V62_7 n62_7 0 1.5
+A62 n62_1 0 0 0 0 0 n62_7 0 OTA g=1m linear epsilon=3 vhigh=1 vlow=-1
+V63_1 n63_1 0 0.3
+V63_7 n63_7 0 4.5
+A63 n63_1 0 0 0 0 0 n63_7 0 OTA g=1m linear epsilon=3 vhigh=1 vlow=-1
+V64_1 n64_1 0 0.3
+V64_7 n64_7 0 -2.5
+A64 n64_1 0 0 0 0 0 n64_7 0 OTA g=1m linear epsilon=3 vhigh=1 vlow=-1
+V65_1 n65_1 0 0.3
+V65_7 n65_7 0 -5.0
+A65 n65_1 0 0 0 0 0 n65_7 0 OTA g=1m linear epsilon=3 vhigh=1 vlow=-1
+.op
+.options numdgt=15
+.end

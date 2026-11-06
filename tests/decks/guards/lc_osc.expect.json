@@ -1,0 +1,20 @@
+{
+ "deck": "lc_osc.net",
+ "description": "must not degrade: LC oscillator, 100 cycles, only the 1 mOhm Rser loss",
+ "checks": [
+  {
+   "meas": "per",
+   "expect": 6.28318530718e-05,
+   "rtol": 0.001,
+   "atol": 1e-09,
+   "formula": "2 pi sqrt(LC)"
+  },
+  {
+   "meas": "vmax",
+   "expect": 0.969376917213,
+   "rtol": 0.01,
+   "atol": 1e-09,
+   "formula": "exp(-Rser t/2L) at cycle 99"
+  }
+ ]
+}

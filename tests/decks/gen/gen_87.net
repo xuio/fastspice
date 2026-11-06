@@ -1,0 +1,37 @@
+* fs-testgen behavioral circuit
+* fs-testgen v1 seed=87 cfg=b57474c0f62c6287 topology=behavioral attempt=0
+V1 s1 0 PULSE(-39 39 1.89u 1.89u 2.7u 9.45u 27u)
+R1 s1 0 220
+B1 b2 0 V=limit(V(b8),-15,15)
+R2 b2 f10 220
+C1 f10 0 18n
+B2 b3 0 V=limit(tan(limit(sinh(limit(buf(V(b7,f10)),-20,20)),-1.5,1.5))-(pi|V(f10,b7)),-70,70)
+R3 b3 f11 68k
+C2 f11 0 56n
+B3 0 b4 I=limit(sinh(limit(table(47.8m,-2,-2.8),-20,20)),-90,90)/4.7k
+R4 b4 0 1.2k
+R5 b4 f12 680
+C3 f12 0 3.3n
+B4 b5 0 V=limit(atan(2*V(b6)),-45,45)
+R6 b5 f13 390
+C4 f13 0 220p
+B5 b6 0 V=limit(V(b4),-45,45)
+R7 b6 f14 120
+C5 f14 0 150p
+B6 b7 0 V=limit(buf(uramp(acos(990m*tanh(V(f13))))),-15,15)
+R8 b7 f15 330
+C6 f15 0 5.6n
+B7 b8 0 V=limit((I(V1)<V(b7,b6))<=(5.9^V(b6)),-85,85)
+R9 b8 f16 330
+C7 f16 0 5.6n
+B8 b9 0 V=limit((abs(limit(94.6,-100,100))+700m)**limit(pwr(abs(limit(V(f12),-100,100))+100m,limit(6.41m>3|V(b6,b7),-3,3)),-3,3),-40,40)
+R10 b9 f17 33k
+C8 f17 0 180p
+.ic V(f11)=300m V(f13)=3.5
+.options method=trap
+.options plotwinsize=0
+.tran 0 50u
+.meas tran m1 INTEG V(b7)
+.meas tran m2 RMS V(b4) FROM=25u
+.meas tran m3 MAX V(f12)
+.end

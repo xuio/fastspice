@@ -1,0 +1,7 @@
+* ctx exp1k: exp(1000) as a B-source constant (.tran)
+B1 b 0 V=exp(1000)
+R1 b 0 1k
+.tran 0 1u 0 0.1u
+.meas tran mb find V(b) at=0.5u
+.options plotwinsize=0 numdgt=15
+.end

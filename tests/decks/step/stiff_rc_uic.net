@@ -1,0 +1,9 @@
+* stiff RC pair, long run with Tmax and uic
+V1 a 0 PWL(0 0 1 1)
+R1 a b 1
+C1 b 0 1
+R2 b c 1m
+C2 c 0 1n
+.tran 10 14400 0 10 uic
+.options plotwinsize=0 numdgt=15
+.end

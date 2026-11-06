@@ -1,0 +1,712 @@
+//! Laplace sources: `E/G ... Laplace=H(s)` and `E/G ... LAPLACE {in} = {H(s)}`.
+//! Evidence: probes `lap_tran`, `lap_dflt`, `lap_op`, `lap_dcin`, `lap_int`, `lap_int0`,
+//! `lap_uic`.
+//!
+//! The front end expands H(s) = N(s)/D(s) exactly (ascending coefficients, proper). The kind
+//! realizes it as a **controller-canonical state space in normalized time** `p = s*tau`,
+//! `tau = (|a_n|/|a_0|)^(1/n)`:
+//! - internal unknowns `w_0..w_{n-1}` (`<inst>#w<k>`, voltage-like, all of the input's order
+//!   of magnitude), each with a linear capacitance `tau` to ground (the core integrates them
+//!   with its method and order and runs LTE on them like any capacitor);
+//! - rows: `tau*w_k' - w_{k+1} = 0` (k < n-1), `tau*w_{n-1}' + sum_k alpha_k*w_k - u = 0`;
+//! - output `y = sum_k beta'_k*w_k + d*u` (`d` = direct feedthrough), stamped as the E branch
+//!   equation `v(p) - v(n) - y = 0` or as the G current `y` from p through the source to n;
+//! - `alpha_k = (a_k/a_n)*tau^(n-k)`, `beta_k = (b_k/a_n)*tau^(n-k)`, `d = beta_n`,
+//!   `beta'_k = beta_k - d*alpha_k`.
+//!
+//! DC (OP and the transient's OP): `y = H(0)*u`. `a_0 = 0` (a pole at s = 0) is declined like
+//! LTspice's "The Laplacian is singular at DC." A linear input (sums/differences/constant
+//! multiples of node voltages and branch currents) makes every stamp CONST; any other input
+//! expression is evaluated per iteration (fs-expr T0, shared by both tiers) and stamped
+//! linearized (ITER).
+
+use fs_expr::{Canon, EvalOut, T0};
+use fs_ir::{ExprNode, ExprPool, InstId, InstKind, Leaf, Op, UnknownId, UnknownKind, Value};
+
+use crate::api::{
+    CellId, Class, Decisions, Decline, DeviceKind, EvalError, Group, Init, IterCx, IterStatus,
+    PhaseCx, PlanCx, States, Tier,
+};
+
+/// The normalized realization of one H(s).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Realization {
+    /// Normalization time constant (1 for n = 0).
+    pub tau: f64,
+    /// `alpha_0..alpha_{n-1}` (the monic denominator in p, leading 1 implied).
+    pub alpha: Vec<f64>,
+    /// `beta'_0..beta'_{n-1}`.
+    pub beta: Vec<f64>,
+    /// Direct feedthrough.
+    pub d: f64,
+}
+
+/// Build the realization of `num/den` (ascending powers of s, `num.len() <= den.len()`).
+pub fn realize(num: &[f64], den: &[f64]) -> Result<Realization, &'static str> {
+    if den.is_empty() || num.len() > den.len() {
+        return Err("improper transfer function");
+    }
+    if !num.iter().chain(den).all(|v| v.is_finite()) {
+        return Err("non-finite coefficient");
+    }
+    let n = den.len() - 1;
+    let an = den[n];
+    if an == 0.0 {
+        return Err("zero leading denominator coefficient");
+    }
+    if den[0] == 0.0 {
+        return Err("singular at DC");
+    }
+    if n == 0 {
+        let d = num.first().copied().unwrap_or(0.0) / an;
+        return Ok(Realization {
+            tau: 1.0,
+            alpha: vec![],
+            beta: vec![],
+            d,
+        });
+    }
+    let tau = fs_libm::pow(an.abs() / den[0].abs(), 1.0 / n as f64);
+    // tp[j] = tau^j
+    let mut tp = vec![1.0; n + 1];
+    for j in 1..=n {
+        tp[j] = tp[j - 1] * tau;
+    }
+    let alpha: Vec<f64> = (0..n).map(|k| den[k] / an * tp[n - k]).collect();
+    let b = |k: usize| num.get(k).copied().unwrap_or(0.0) / an * tp[n - k];
+    let d = b(n);
+    let beta: Vec<f64> = (0..n).map(|k| b(k) - d * alpha[k]).collect();
+    let ok = tau.is_finite()
+        && tau > 0.0
+        && alpha.iter().chain(&beta).all(|v| v.is_finite())
+        && d.is_finite();
+    if !ok {
+        return Err("coefficients out of range after normalization");
+    }
+    Ok(Realization {
+        tau,
+        alpha,
+        beta,
+        d,
+    })
+}
+
+/// `expr` as `sum c_j * x[u_j]` if it is linear in node voltages/branch currents (no
+/// constant term), merged per unknown in first-appearance order.
+pub fn linear_form(pool: &ExprPool, id: u32) -> Option<Vec<(UnknownId, f64)>> {
+    linear_form_with(pool, id, false)
+}
+
+/// [`linear_form`]; `zero_const`: a constant `0.0` term (the ground of `V(a,0)`) is allowed and
+/// contributes nothing (the frequency-domain lanes).
+fn linear_form_with(pool: &ExprPool, id: u32, zero_const: bool) -> Option<Vec<(UnknownId, f64)>> {
+    fn go(pool: &ExprPool, id: u32, k: f64, z: bool, out: &mut Vec<(UnknownId, f64)>) -> bool {
+        match pool.get(id) {
+            ExprNode::Const(c) if z && *c == 0.0 => true,
+            ExprNode::Leaf(Leaf::V(u) | Leaf::Branch(u)) => {
+                match out.iter_mut().find(|(v, _)| v == u) {
+                    Some((_, c)) => *c += k,
+                    None => out.push((*u, k)),
+                }
+                true
+            }
+            ExprNode::Op(Op::Neg, a) if a.len() == 1 => go(pool, a[0], -k, z, out),
+            ExprNode::Op(Op::Add, a) if a.len() == 2 => {
+                go(pool, a[0], k, z, out) && go(pool, a[1], k, z, out)
+            }
+            ExprNode::Op(Op::Sub, a) if a.len() == 2 => {
+                go(pool, a[0], k, z, out) && go(pool, a[1], -k, z, out)
+            }
+            ExprNode::Op(Op::Mul, a) if a.len() == 2 => match (pool.get(a[0]), pool.get(a[1])) {
+                (ExprNode::Const(c), _) if c.is_finite() => go(pool, a[1], k * c, z, out),
+                (_, ExprNode::Const(c)) if c.is_finite() => go(pool, a[0], k * c, z, out),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+    let mut out = Vec::new();
+    go(pool, id, 1.0, zero_const, &mut out).then_some(out)
+}
+
+pub struct Laplace;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Output {
+    /// E: branch unknown.
+    V(UnknownId),
+    /// G: current from p through the source to n.
+    I(UnknownId, UnknownId),
+}
+
+#[derive(Clone, Copy)]
+enum Par {
+    Time,
+    Temp,
+    Zero,
+}
+
+/// A non-linear input expression, evaluated per iteration.
+struct Generic {
+    canon: Canon,
+    t0: T0,
+    var_unk: Vec<UnknownId>,
+    par: Vec<Par>,
+    /// ITER cells: input row (w_{n-1}, or the output row for n = 0 handled by `out_*`) per
+    /// var, its RHS; then the output feedthrough cells per var (one or two rows) and RHS.
+    cells: Vec<CellId>,
+    stamp: Vec<f64>,
+    inbuf: Vec<f64>,
+    last_in: Vec<f64>,
+    have_last: bool,
+    err: bool,
+    /// Last linearization: value, tangents (for `current` and `consistency`).
+    f0: f64,
+    d0: Vec<f64>,
+}
+
+struct Lane {
+    inst: InstId,
+    out: Output,
+    r: Realization,
+    /// State unknowns w_0..w_{n-1}.
+    w: Vec<UnknownId>,
+    /// Linear input (CONST) or generic (ITER).
+    lin: Option<Vec<(UnknownId, f64)>>,
+    inp: Option<Generic>,
+    /// CONST cells and their values (fixed at S1).
+    ccells: Vec<CellId>,
+    cvals: Vec<f64>,
+    /// H(s) singular at DC (a pole at s = 0) in a deck without `.tran`: no
+    /// state space; 0 at DC, `H(jw)` from the coefficients in AC (LTspice: "Trouble
+    /// evaluating Laplacian at DC", the AC result is exact; probe `tests/decks/ac/ac_lap0`).
+    direct: Option<Direct>,
+}
+
+/// The frequency-domain form of a lane (see [`Lane::direct`]).
+struct Direct {
+    num: Vec<f64>,
+    den: Vec<f64>,
+    /// CONST cells (0 in DC) and the factor of `H(jw)` written into them in AC.
+    cells: Vec<(CellId, f64)>,
+}
+
+/// `p(jw)` for ascending real coefficients (Horner, complex).
+fn poly_jw(c: &[f64], w: f64) -> (f64, f64) {
+    let (mut re, mut im) = (0.0, 0.0);
+    for &a in c.iter().rev() {
+        // (re + j im) * (j w) + a
+        let (r2, i2) = (-(im * w), re * w);
+        re = r2 + a;
+        im = i2;
+    }
+    (re, im)
+}
+
+struct LapGroup {
+    lanes: Vec<Lane>,
+    temp: f64,
+    /// The explicit `time` is held at the OP time 0 (pseudo-transient OP;
+    /// `Group::hold_sources`).
+    time_held: bool,
+    eo: EvalOut,
+}
+
+impl Lane {
+    /// Stamp the generic input at `x` (T0 spec evaluation, both tiers).
+    fn eval_generic(&mut self, x: &[f64], t: f64, temp: f64, eo: &mut EvalOut, skip: bool) {
+        let d = self.r.d;
+        let has_states = !self.w.is_empty();
+        let out = self.out;
+        let Some(g) = self.inp.as_mut() else { return };
+        g.inbuf.clear();
+        for &u in &g.var_unk {
+            g.inbuf.push(x[u as usize]);
+        }
+        for p in &g.par {
+            g.inbuf.push(match p {
+                Par::Time => t,
+                Par::Temp => temp,
+                Par::Zero => 0.0,
+            });
+        }
+        let same = skip
+            && g.have_last
+            && g.last_in.len() == g.inbuf.len()
+            && g.last_in
+                .iter()
+                .zip(&g.inbuf)
+                .all(|(a, b)| a.to_bits() == b.to_bits());
+        if same {
+            return;
+        }
+        g.last_in.clone_from(&g.inbuf);
+        g.have_last = true;
+        let nv = g.canon.n_vars();
+        let (vars, pars) = g.inbuf.split_at(nv);
+        g.t0.eval(&g.canon, vars, pars, eo);
+        let f = fs_expr::prim::clamp_output(eo.values[0]);
+        let clamped = f != eo.values[0];
+        g.err = eo.flags[0] || eo.values[0].is_nan();
+        g.f0 = f;
+        g.d0.clear();
+        let mut r0 = f;
+        for (j, &xj) in vars.iter().enumerate() {
+            let dj = if clamped { 0.0 } else { eo.tans[j] };
+            g.err |= dj.is_nan();
+            g.d0.push(dj);
+            r0 -= dj * xj;
+        }
+        g.stamp.clear();
+        if has_states {
+            for &dj in &g.d0 {
+                g.stamp.push(-dj);
+            }
+            g.stamp.push(r0);
+        }
+        if d != 0.0 {
+            match out {
+                Output::V(_) => {
+                    for &dj in &g.d0 {
+                        g.stamp.push(-(d * dj));
+                    }
+                    g.stamp.push(d * r0);
+                }
+                Output::I(..) => {
+                    for &dj in &g.d0 {
+                        g.stamp.push(d * dj);
+                    }
+                    for &dj in &g.d0 {
+                        g.stamp.push(-(d * dj));
+                    }
+                    g.stamp.push(-(d * r0));
+                    g.stamp.push(d * r0);
+                }
+            }
+        }
+        if g.stamp.iter().any(|v| !v.is_finite()) {
+            g.err = true;
+        }
+    }
+
+    /// Input value at `x` (linear form, or the generic input's last linearization).
+    fn input(&self, x: &[f64]) -> f64 {
+        match (&self.lin, &self.inp) {
+            (Some(l), _) => {
+                let mut u = 0.0;
+                for &(k, c) in l {
+                    u += c * x[k as usize];
+                }
+                u
+            }
+            (None, Some(g)) => {
+                let mut u = g.f0;
+                for (j, &k) in g.var_unk.iter().enumerate() {
+                    u += g.d0[j] * (x[k as usize] - g.last_in[j]);
+                }
+                u
+            }
+            _ => 0.0,
+        }
+    }
+}
+
+impl Group for LapGroup {
+    fn hold_sources(&mut self, phase: Option<crate::api::Phase>) {
+        self.time_held = phase.is_some();
+    }
+    /// Small signal: the state space with its core-owned
+    /// capacitances is exact in AC (`G + jwC` gives `H(jw)`); lanes singular at DC add
+    /// `H(jw)` directly per frequency.
+    fn ac_support(&self) -> crate::api::AcSupport {
+        if self.lanes.iter().any(|l| l.direct.is_some()) {
+            crate::api::AcSupport::Frequency
+        } else {
+            crate::api::AcSupport::Static
+        }
+    }
+    fn ac_freq(&mut self, _cx: &crate::api::AcCx, omega: f64, out: &mut crate::api::AcFreq) {
+        let k = crate::api::class_index(Class::Const);
+        for l in &self.lanes {
+            let Some(d) = &l.direct else { continue };
+            let (nr, ni) = poly_jw(&d.num, omega);
+            let (dr, di) = poly_jw(&d.den, omega);
+            // (nr + j ni) / (dr + j di)
+            let den = dr * dr + di * di;
+            let (hr, hi) = ((nr * dr + ni * di) / den, (ni * dr - nr * di) / den);
+            for &(c, f) in &d.cells {
+                out.re[k][c as usize] = f * hr;
+                out.im[k][c as usize] = f * hi;
+            }
+        }
+    }
+    fn begin_phase(&mut self, cx: &PhaseCx) {
+        self.temp = cx.run.temp;
+        for l in &mut self.lanes {
+            if let Some(g) = l.inp.as_mut() {
+                g.have_last = false;
+            }
+        }
+    }
+
+    fn eval_const(&self, out: &mut [f64]) {
+        for l in &self.lanes {
+            for (&c, &v) in l.ccells.iter().zip(&l.cvals) {
+                out[c as usize] = v;
+            }
+        }
+    }
+
+    fn eval_iter(
+        &mut self,
+        tier: Tier,
+        cx: &IterCx,
+        x: &[f64],
+        _st: &mut States,
+        out: &mut [f64],
+        _dec: &mut Decisions,
+    ) -> Result<IterStatus, EvalError> {
+        let skip = tier == Tier::Fast && cx.mode.init == Init::Float;
+        let temp = self.temp;
+        for l in &mut self.lanes {
+            if l.inp.is_none() {
+                continue;
+            }
+            l.eval_generic(
+                x,
+                crate::api::held_time(self.time_held, cx.step.t),
+                temp,
+                &mut self.eo,
+                skip,
+            );
+            let g = l.inp.as_ref().expect("generic lane");
+            if g.err {
+                return Err(EvalError {
+                    inst: l.inst,
+                    what: "Laplace input expression is NaN or its stamp is not finite",
+                });
+            }
+            for (&c, &v) in g.cells.iter().zip(&g.stamp) {
+                out[c as usize] = v;
+            }
+        }
+        Ok(IterStatus::default())
+    }
+
+    fn consistency(&mut self, cx: &IterCx, x: &[f64], _st: &mut States) -> Option<bool> {
+        let temp = self.temp;
+        for l in &mut self.lanes {
+            let Some(g) = l.inp.as_mut() else { continue };
+            if !g.have_last {
+                return Some(false);
+            }
+            let mut buf = Vec::with_capacity(g.inbuf.len());
+            for &u in &g.var_unk {
+                buf.push(x[u as usize]);
+            }
+            for p in &g.par {
+                buf.push(match p {
+                    Par::Time => crate::api::held_time(self.time_held, cx.step.t),
+                    Par::Temp => temp,
+                    Par::Zero => 0.0,
+                });
+            }
+            let nv = g.canon.n_vars();
+            let (vars, pars) = buf.split_at(nv);
+            g.t0.eval(&g.canon, vars, pars, &mut self.eo);
+            let f1 = fs_expr::prim::clamp_output(self.eo.values[0]);
+            let mut lin = g.f0;
+            for (j, &xj) in vars.iter().enumerate() {
+                lin += g.d0[j] * (xj - g.last_in[j]);
+            }
+            let tol = cx.step.run.reltol * fs_spec::fmax(f1.abs(), g.f0.abs()) + cx.step.run.vntol;
+            if self.eo.flags[0] || !((f1 - lin).abs() <= tol) {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
+    /// G outputs only (E outputs are branch unknowns): the current from p through the source
+    /// to n, `y = beta·w + d·u` at x.
+    fn current_probes(&self, sink: &mut dyn FnMut(InstId, &'static str)) {
+        for l in &self.lanes {
+            if matches!(l.out, Output::I(..)) {
+                sink(l.inst, "I");
+            }
+        }
+    }
+
+    fn currents(&self, x: &[f64], _st: &States, out: &mut [f64]) {
+        let mut k = 0;
+        for l in &self.lanes {
+            if !matches!(l.out, Output::I(..)) {
+                continue;
+            }
+            let mut y = 0.0;
+            for (j, &w) in l.w.iter().enumerate() {
+                y += l.r.beta[j] * x[w as usize];
+            }
+            if l.r.d != 0.0 {
+                y += l.r.d * l.input(x);
+            }
+            out[k] = y;
+            k += 1;
+        }
+    }
+}
+
+fn decline(i: InstId, key: &str, msg: impl Into<String>) -> Decline {
+    Decline::new(key, Some(i), msg)
+}
+
+impl DeviceKind for Laplace {
+    fn key(&self) -> &'static str {
+        "lt:elem:laplace"
+    }
+    fn handles(&self, ir: &fs_ir::Circuit, inst: InstId) -> bool {
+        ir.instances[inst as usize].kind == InstKind::Laplace
+    }
+    fn plan(
+        &self,
+        insts: &[InstId],
+        cx: &mut dyn PlanCx,
+    ) -> Result<Option<Box<dyn Group>>, Decline> {
+        let temp = cx.run().temp;
+        let mut lanes = Vec::new();
+        for &i in insts {
+            let inst = cx.circuit().instances[i as usize].clone();
+            crate::params::check_known(&inst, i, &["output"], "lt:elem:laplace")?;
+            if inst.m != 1.0 {
+                return Err(decline(i, "lt:elem:laplace:m", "m on a Laplace source"));
+            }
+            let Some(lp) = inst.laplace.clone() else {
+                return Err(decline(
+                    i,
+                    "lt:elem:laplace:missing",
+                    "no transfer function",
+                ));
+            };
+            let has_tran = cx
+                .circuit()
+                .analyses
+                .iter()
+                .any(|a| matches!(a, fs_ir::Analysis::Tran { .. }));
+            let lin0 = linear_form_with(&cx.circuit().exprs, lp.input, true);
+            let (r, singular) = match realize(&lp.num, &lp.den) {
+                Ok(r) => (r, false),
+                // a pole at s = 0 without a transient: frequency-domain lane (see `Direct`)
+                Err("singular at DC") if !has_tran && lin0.is_some() => (
+                    Realization {
+                        tau: 1.0,
+                        alpha: vec![],
+                        beta: vec![],
+                        d: 0.0,
+                    },
+                    true,
+                ),
+                Err(why) => {
+                    let key = if why == "singular at DC" {
+                        "lt:laplace:singular-dc"
+                    } else {
+                        "lt:laplace:value"
+                    };
+                    return Err(decline(
+                        i,
+                        key,
+                        format!("{}: Laplace H(s) {why}", inst.name),
+                    ));
+                }
+            };
+            let (p, n) = (inst.terminals[0], inst.terminals[1]);
+            let out = match crate::params::get(&inst.params, "output") {
+                Some(Value::Str(s)) if s == "v" => Output::V(inst.branch.ok_or_else(|| {
+                    decline(
+                        i,
+                        "lt:elem:laplace:branch",
+                        "voltage output without a branch",
+                    )
+                })?),
+                Some(Value::Str(s)) if s == "i" => Output::I(p, n),
+                _ => return Err(decline(i, "lt:elem:laplace:output", "unknown output kind")),
+            };
+            let ns = r.alpha.len();
+            let w: Vec<UnknownId> = (0..ns)
+                .map(|k| cx.internal(i, &format!("w{k}"), UnknownKind::Internal))
+                .collect();
+            let lin = linear_form(&cx.circuit().exprs, lp.input);
+            let mut ccells = Vec::new();
+            let mut cvals = Vec::new();
+            let mut push = |cx: &mut dyn PlanCx, row, col, v: f64| {
+                ccells.push(cx.matrix(i, row, col, Class::Const));
+                cvals.push(v);
+            };
+            // output incidence (E)
+            if let Output::V(b) = out {
+                push(cx, p, b, 1.0);
+                push(cx, n, b, -1.0);
+                push(cx, b, p, 1.0);
+                push(cx, b, n, -1.0);
+            }
+            // state rows
+            for k in 0..ns {
+                cx.capacitance(i, w[k], fs_ir::GROUND, r.tau, true);
+                if k + 1 < ns {
+                    push(cx, w[k], w[k + 1], -1.0);
+                } else {
+                    for (j, &a) in r.alpha.iter().enumerate() {
+                        push(cx, w[k], w[j], a);
+                    }
+                    if let Some(lf) = &lin {
+                        for &(u, c) in lf {
+                            push(cx, w[k], u, -c);
+                        }
+                    }
+                }
+            }
+            // output from the states
+            for (k, &bk) in r.beta.iter().enumerate() {
+                match out {
+                    Output::V(b) => push(cx, b, w[k], -bk),
+                    Output::I(p, n) => {
+                        push(cx, p, w[k], bk);
+                        push(cx, n, w[k], -bk);
+                    }
+                }
+            }
+            // direct feedthrough of a linear input
+            if r.d != 0.0 {
+                if let Some(lf) = &lin {
+                    for &(u, c) in lf {
+                        match out {
+                            Output::V(b) => push(cx, b, u, -(r.d * c)),
+                            Output::I(p, n) => {
+                                push(cx, p, u, r.d * c);
+                                push(cx, n, u, -(r.d * c));
+                            }
+                        }
+                    }
+                }
+            }
+            let mut direct = None;
+            if singular {
+                let lf = lin0.clone().expect("linear input");
+                let mut cells = Vec::new();
+                for &(u, c) in &lf {
+                    match out {
+                        Output::V(b) => {
+                            ccells.push(cx.matrix(i, b, u, Class::Const));
+                            cvals.push(0.0);
+                            cells.push((*ccells.last().expect("cell"), -c));
+                        }
+                        Output::I(p, n) => {
+                            ccells.push(cx.matrix(i, p, u, Class::Const));
+                            cvals.push(0.0);
+                            cells.push((*ccells.last().expect("cell"), c));
+                            ccells.push(cx.matrix(i, n, u, Class::Const));
+                            cvals.push(0.0);
+                            cells.push((*ccells.last().expect("cell"), -c));
+                        }
+                    }
+                }
+                direct = Some(Direct {
+                    num: lp.num.clone(),
+                    den: lp.den.clone(),
+                    cells,
+                });
+            }
+            let inp = if lin.is_some() {
+                None
+            } else {
+                let canon = Canon::new(&cx.circuit().exprs, &[lp.input])
+                    .map_err(|u| Decline::new(u.key, Some(i), u.message))?;
+                let mut var_unk = Vec::new();
+                for v in &canon.vars {
+                    var_unk.push(match v {
+                        Leaf::V(u) | Leaf::Branch(u) => *u,
+                        _ => {
+                            return Err(decline(
+                                i,
+                                "lt:elem:laplace:leaf",
+                                "unsupported leaf in a Laplace input",
+                            ));
+                        }
+                    });
+                }
+                let par = canon
+                    .pars
+                    .iter()
+                    .map(|l| match l {
+                        Leaf::Time => Par::Time,
+                        Leaf::Temp => Par::Temp,
+                        _ => Par::Zero,
+                    })
+                    .collect();
+                let mut cells = Vec::new();
+                if ns > 0 {
+                    let row = w[ns - 1];
+                    for &u in &var_unk {
+                        cells.push(cx.matrix(i, row, u, Class::Iter));
+                    }
+                    cells.push(cx.rhs(i, row, Class::Iter));
+                }
+                if r.d != 0.0 {
+                    match out {
+                        Output::V(b) => {
+                            for &u in &var_unk {
+                                cells.push(cx.matrix(i, b, u, Class::Iter));
+                            }
+                            cells.push(cx.rhs(i, b, Class::Iter));
+                        }
+                        Output::I(p, n) => {
+                            for &u in &var_unk {
+                                cells.push(cx.matrix(i, p, u, Class::Iter));
+                            }
+                            for &u in &var_unk {
+                                cells.push(cx.matrix(i, n, u, Class::Iter));
+                            }
+                            cells.push(cx.rhs(i, p, Class::Iter));
+                            cells.push(cx.rhs(i, n, Class::Iter));
+                        }
+                    }
+                }
+                let t0 = T0::new(&canon);
+                let nv = var_unk.len();
+                Some(Generic {
+                    canon,
+                    t0,
+                    var_unk,
+                    par,
+                    stamp: Vec::with_capacity(cells.len()),
+                    cells,
+                    inbuf: Vec::new(),
+                    last_in: Vec::new(),
+                    have_last: false,
+                    err: false,
+                    f0: 0.0,
+                    d0: Vec::with_capacity(nv),
+                })
+            };
+            lanes.push(Lane {
+                inst: i,
+                out,
+                r,
+                w,
+                lin,
+                inp,
+                ccells,
+                cvals,
+                direct,
+            });
+        }
+        Ok(Some(Box::new(LapGroup {
+            lanes,
+            temp,
+            time_held: false,
+            eo: EvalOut::default(),
+        })))
+    }
+}
+
+#[cfg(test)]
+mod tests;

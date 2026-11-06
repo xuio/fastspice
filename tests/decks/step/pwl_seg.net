@@ -1,0 +1,6 @@
+* PWL with segments 10u 2u 18u 1u 4u 5u
+V1 a 0 PWL(0 0 10u 1 12u 0 30u 1 31u 0 35u 0 40u 1)
+R1 a 0 1k
+.tran 0 20m
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,14 @@
+* pr_unres
+V1 a 0 SINE(0 1 1k)
+R1 a b 1k
+R2 b 0 1k
+.tran 2m
+X1 a mid sb
+.subckt sb p q
+R1 p m 1k
+R2 m q 1k
+.ends
+Rm mid 0 1k
+.print tran V(nonode) V(a)
+.meas tran vmax MAX V(a)
+.end

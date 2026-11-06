@@ -1,0 +1,12 @@
+* X1 overrides the subcircuit-local .param vk (no notice); X2 passes zz, which the
+* subcircuit neither declares nor defines (lt:elem:X:unknown-param stays)
+X1 o sub vk=20
+X2 p sub zz=1
+.subckt sub out
+.param vk=10
+R1 out 0 {vk*100}
+I1 0 out 1m
+.ends
+.op
+.options plotwinsize=0 numdgt=15
+.end

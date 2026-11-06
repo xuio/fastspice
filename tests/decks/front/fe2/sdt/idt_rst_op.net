@@ -1,0 +1,7 @@
+* reset true at the OP
+V2 r 0 PULSE(1 0 0.3m 1n 1n 1)
+B1 y 0 V=idt(1e3, 0.2, V(r))
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

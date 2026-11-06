@@ -1,0 +1,7 @@
+* probe: saturated B current vs Rpar
+Ven en 0 PWL(0 0 1u 0 1.1u 1)
+B1 0 n I=1e200*V(en) Rpar=1k
+B2 0 n I=1e200*V(en)
+.options plotwinsize=0 numdgt=15
+.tran 2u
+.end

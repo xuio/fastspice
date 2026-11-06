@@ -1,0 +1,25 @@
+* Tempco sign-change warning order (LTspice 17.2.4 log)
+V1 a 0 1
+RI1 a x 1k tc=-0.2
+R1 a b Ra 1k
+R2 a c Rb 1k
+R3 a d Ra 1k
+RI2 a y 1k tc=-0.2
+R5 a e Rb 1k
+RPOS a f 1k tc=-0.01
+RNT a g -1k tc=-0.2
+RNEG a h -1k
+R6 b 0 10k
+R7 c 0 10k
+R8 d 0 10k
+R9 e 0 10k
+R10 x 0 10k
+R11 y 0 10k
+R12 f 0 10k
+R13 g 0 10k
+R14 h 0 10k
+.model Rb r(TC1=-0.2)
+.model Ra r(TC1=-0.2)
+.temp 37
+.op
+.end

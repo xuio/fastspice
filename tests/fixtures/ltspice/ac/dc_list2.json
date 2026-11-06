@@ -1,0 +1,8 @@
+{
+"deck": "dc_list2.net",
+"returncode": 255,
+"log": [
+"Fatal Error: Syntax error in .DC command.",
+"Expected sweep starting value of source \"list\""
+]
+}

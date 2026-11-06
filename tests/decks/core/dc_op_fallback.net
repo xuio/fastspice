@@ -1,0 +1,11 @@
+* dc points whose continuation Newton fails fall back to a full .op search
+* (LTspice 17.2.4 logs "Direct Newton iteration failed" for such points)
+V1 in 0 0
+R1 in x 1Meg
+S1 x 0 x 0 SWM
+.model SWM VSWITCH(Ron=10m Roff=1e12 Von=10m Voff=0)
+.dc V1 0 0.3 0.1
+.meas dc a find V(x) at=0.1
+.meas dc b find V(x) at=0.2
+.meas dc c find V(x) at=0.3
+.end

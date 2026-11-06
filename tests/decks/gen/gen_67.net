@@ -1,0 +1,43 @@
+* fs-testgen behavioral circuit
+* fs-testgen v1 seed=67 cfg=b57474c0f62c6287 topology=behavioral attempt=0
+.param p1=2.8e1
+V1 s1 0 PULSE(0 1.5e1 3e-4 1.2e-4 2.4e-5 6.24e-4)
+R1 s1 0 1e1
+V2 s2 0 PULSE(0 3.3e1 1.131e-3 3.51e-4 3.9e-4 1.326e-3 3.9e-3)
+R2 s2 0 2.7e1
+B1 0 b3 I=limit((abs(limit(pwr(abs(limit(5e0,-1e2,1e2))+9e-1,limit(table(4e0,-3e0,-3.6e0,0,2.4e0),-3e0,3e0)),-1e2,1e2))+4e-1)**limit(log(abs(V(s2,b5))+2e-1),-3e0,3e0),-5.5e1,5.5e1)/2.2e1
+R3 b3 0 1.5e0
+R4 b3 f11 6.8e0
+C1 f11 0 3.3e-4
+B2 0 b4 I=limit(pwr(abs(limit(V(f11),-1e2,1e2))+5e-1,limit(V(s2)-V(b5,b10)+V(f11),-3e0,3e0))*sgn(V(s2)),-9.5e1,9.5e1)/1.2e1
+R5 b4 0 8.2e1
+R6 b4 f12 6.8e2
+C2 f12 0 6.8e-4
+B3 b5 0 V=limit(!(V(b9)&(V(b3,b8)^V(s2,b3)))>(!uramp(V(f12,b7))),-9.5e1,9.5e1)
+R7 b5 f13 2.7e0
+C3 f13 0 1.2e-5
+B4 b6 0 V=limit(inv(sin(2e0*pi*time/2.7e-3)&(!sin(2e0*pi*time/2.7e-3))),-8.5e1,8.5e1)
+R8 b6 f14 6.8e2
+C4 f14 0 6.8e-4
+B5 b7 0 V=limit(uramp(V(b6,s2)),-2e1,2e1)
+R9 b7 f15 1.2e0
+C5 f15 0 5.6e-3
+B6 0 b8 I=limit(pow(abs(limit(V(b3,f12)/(abs(p1)+6e-1),-1e2,1e2))+1e-1,limit(2.46e1,-3e0,3e0)),-3.5e1,3.5e1)/1.5e1
+R10 b8 0 5.6e2
+R11 b8 f16 1.5e1
+C6 f16 0 3.3e-3
+B7 0 b9 I=limit(9.12e1-V(f11,b10)>=sinh(limit(2.93e3,-2e1,2e1)),-5e1,5e1)/1.5e1
+R12 b9 0 5.6e0
+R13 b9 f17 5.6e1
+C7 f17 0 1.2e-4
+B8 b10 0 V=limit(sqrt(abs(V(f17))+1e-1)+I(V2),-8e1,8e1)
+R14 b10 f18 8.2e2
+C8 f18 0 2.2e-3
+.options plotwinsize=0
+.tran 0 3e-2 9e-3
+.meas tran m1 INTEG V(f14)
+.meas tran m2 INTEG V(b4)
+.meas tran m3 MIN I(V1)
+.meas tran m4 RMS V(s1) FROM=9e-3
+.meas tran m5 INTEG I(V1)
+.end

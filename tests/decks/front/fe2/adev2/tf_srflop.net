@@ -1,0 +1,10 @@
+* adev2 probe tf_srflop: SRFLOP tripdt=1n: S crossings (10.05u, 30.05u), R (20.05u, 40.05u)
+Vs s 0 PWL(0 0 10.0006u 0 10.1006u 1 30.0006u 1 30.1006u 0)
+Vr r 0 PWL(0 0 20.0006u 0 20.1006u 1 40.0006u 1 40.1006u 0)
+A1 s r 0 0 0 qb1 q1 0 SRFLOP tripdt=1n
+RL_qb1 qb1 0 1Meg
+RL_q1 q1 0 1Meg
+.tran 0 60u 0 100n
+.options plotwinsize=0
+.save V(qb1) V(q1)
+.end

@@ -1,0 +1,185 @@
+{
+  "deck": "guards/charge_pump.net",
+  "deck_fnv64": "63f8f40dadb89dc5",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": 0.17,
+    "errors": [],
+    "meas": {
+      "vavg": 9.88172,
+      "vmax": 9.88405
+    },
+    "meas_errors": [],
+    "method": "modified trap",
+    "op": [
+      "Direct Newton iteration for .op point succeeded."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "nocompression"
+    ],
+    "npoints": 1,
+    "nvars": 16,
+    "offset": 0.0,
+    "plotname": "Operating Point",
+    "vars": [
+      [
+        "V(vin)",
+        "voltage"
+      ],
+      [
+        "V(p1)",
+        "voltage"
+      ],
+      [
+        "V(p2)",
+        "voltage"
+      ],
+      [
+        "V(top)",
+        "voltage"
+      ],
+      [
+        "V(bot)",
+        "voltage"
+      ],
+      [
+        "V(out)",
+        "voltage"
+      ],
+      [
+        "I(Cf)",
+        "device_current"
+      ],
+      [
+        "I(Co)",
+        "device_current"
+      ],
+      [
+        "I(Rl)",
+        "device_current"
+      ],
+      [
+        "I(S1)",
+        "device_current"
+      ],
+      [
+        "I(S2)",
+        "device_current"
+      ],
+      [
+        "I(S3)",
+        "device_current"
+      ],
+      [
+        "I(S4)",
+        "device_current"
+      ],
+      [
+        "I(Vin)",
+        "device_current"
+      ],
+      [
+        "I(Vc1)",
+        "device_current"
+      ],
+      [
+        "I(Vc2)",
+        "device_current"
+      ]
+    ]
+  },
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 120155,
+    "nvars": 17,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(vin)",
+        "voltage"
+      ],
+      [
+        "V(p1)",
+        "voltage"
+      ],
+      [
+        "V(p2)",
+        "voltage"
+      ],
+      [
+        "V(top)",
+        "voltage"
+      ],
+      [
+        "V(bot)",
+        "voltage"
+      ],
+      [
+        "V(out)",
+        "voltage"
+      ],
+      [
+        "I(Cf)",
+        "device_current"
+      ],
+      [
+        "I(Co)",
+        "device_current"
+      ],
+      [
+        "I(Rl)",
+        "device_current"
+      ],
+      [
+        "I(S1)",
+        "device_current"
+      ],
+      [
+        "I(S2)",
+        "device_current"
+      ],
+      [
+        "I(S3)",
+        "device_current"
+      ],
+      [
+        "I(S4)",
+        "device_current"
+      ],
+      [
+        "I(Vin)",
+        "device_current"
+      ],
+      [
+        "I(Vc1)",
+        "device_current"
+      ],
+      [
+        "I(Vc2)",
+        "device_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.205
+}

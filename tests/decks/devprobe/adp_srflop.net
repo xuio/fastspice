@@ -1,0 +1,8 @@
+* adp_srflop: SRFLOP both outputs loaded
+Vs s 0 PULSE(0 1 100n 5n 5n 100n 600n)
+Vr r 0 PULSE(0 1 400n 5n 5n 100n 600n)
+A1 s r 0 0 0 qb q 0 SRFLOP Rout=100
+R1 qb 0 1k
+R2 q 0 2k
+.tran 1u
+.end

@@ -1,0 +1,54 @@
+{
+"deck": "of3_b4_sv.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded.",
+"Semiconductor Device Operating Points:",
+"                        --- BSIM4 MOSFETS ---",
+"Name:      m1",
+"Model:     n4",
+"Id:      2.23e-03",
+"Vgs:     1.48e+00",
+"Vds:     7.48e-01",
+"Vbs:    -5.22e-01",
+"Vth:     2.73e-01",
+"Vdsat:   9.20e-01",
+"Gm:      2.23e-03",
+"Gds:     1.20e-03",
+"Gmb      2.38e-04",
+"Cbd:     7.63e-15",
+"Cbs:     8.71e-15",
+"Operating Bias Point Solution:",
+"Id(M1)                  0.00223006   device_current",
+"Ig(M1)                           0   device_current",
+"Ib(M1)                -1.79225e-12   device_current",
+"Is(M1)                 -0.00223006   device_current"
+],
+"plot": "Operating Point",
+"flags": "real double nocompression",
+"names": [
+"id(m1)",
+"ig(m1)",
+"ib(m1)",
+"is(m1)"
+],
+"rows": [
+[
+0.0022300551438063708,
+0.0,
+-1.792245407612796e-12,
+-0.002230055142014125
+]
+],
+"names_raw": [
+"Id(M1)",
+"Ig(M1)",
+"Ib(M1)",
+"Is(M1)"
+]
+}

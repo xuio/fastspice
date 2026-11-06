@@ -1,0 +1,33 @@
+[package]
+name = "fs-py"
+description = "Python binding of fastspice (PyO3 + maturin, abi3)"
+version = "1.0.3"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+# No Rust tests here: the crate never links libpython (extension-module), so test binaries
+# could not run. The job logic it wraps is tested in fs-cli; the binding in tests/*.py (pytest).
+test = false
+doctest = false
+
+[dependencies]
+fs-cli = { path = "../fs-cli" }
+fs-front.workspace = true
+fs-out.workspace = true
+fs-spec.workspace = true
+# extension-module: never link libpython (the interpreter provides the symbols), so `cargo
+# build/clippy/test --workspace` work without a Python library and the wheel is portable.
+# generate-import-lib: Windows (MSVC cross builds, cargo-xwin) links abi3 `python3.dll` through an
+# import library pyo3 generates; no effect on other targets.
+pyo3 = { version = "0.29", default-features = false, features = ["macros", "abi3-py39", "extension-module", "generate-import-lib"] }
+
+[build-dependencies]
+pyo3-build-config = "0.29"
+
+[lints]
+workspace = true

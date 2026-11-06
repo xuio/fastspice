@@ -1,0 +1,26 @@
+{
+"deck": "tf_lap.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded."
+],
+"plot": "Transfer Function",
+"flags": "real",
+"names": [
+"transfer_function",
+"v1#input_impedance",
+"output_impedance_at_v(c)"
+],
+"rows": [
+[
+3.0,
+1.0000000200408773e+20,
+0.0
+]
+]
+}

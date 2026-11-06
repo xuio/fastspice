@@ -1,0 +1,9 @@
+* syntax in a B source: V(a)<0.5?2:3+10
+.param p1=0.7
+V1 a 0 0.7
+B1 o 0 V=V(a)<0.5?2:3+10
+R1 o 0 1k
+.tran 0 1u 0 0.1u
+.meas tran mo find V(o) at=0.5u
+.options plotwinsize=0 numdgt=15
+.end

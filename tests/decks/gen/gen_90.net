@@ -1,0 +1,39 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=90 cfg=b57474c0f62c6287 topology=graph attempt=0
+.param p1=4.1e0
+.param p2=9.9e1
+.param p3=1.7e1
+V1 0 n1 PULSE(-1.8e0 1.8e0 2.706e-2 6.56e-3 6.56e-3 9.84e-3 8.2e-2)
+D1 n1 n2 DM1
+V2 n2 n3 SIN(1.185e0 1.5e0 8.2e2)
+R1 n1 n4 1.8e1
+E1 n2 n5 n7 n4 6e-1
+R2 n6 n3 3.3e2
+D2 n5 n7 DM2
+R3 n7 n8 2.7e1
+R4 n5 n9 1.5e2
+D3 n10 n2 DM3
+S1 n8 n7 n9 n7 SM4
+C1 n8 n7 1.5e-4
+C2 n2 n6 2.7e-6
+F1 n5 n8 V1 1e0
+S2 n4 n1 n4 n3 SM5
+C3 n7 n2 8.2e-4
+L1 n4 n7 1.8e-1
+E2 n7 n5 n3 n4 -7e-1
+L2 n8 n4 4.7e-2
+R5 n10 n4 1e1
+K1 L1 L2 6e-1
+.model DM1 D(Is=3.3e-11 N=1.2e0)
+.model DM2 D(Is=4.7e-12 N=1.1e0 Cjo=1.5e-10)
+.model DM3 D(Is=1.5e-15 N=1.2e0 Rs=2.7e-2)
+.model SM4 SW(Ron=6.8e-1 Roff=3.9e7 Vt=2.6e0 Vh=3.12e-1)
+.model SM5 SW(Ron=4.7e-2 Roff=4.7e7 Vt=6e-1 Vh=9e-2)
+.options method=gear
+.options plotwinsize=0
+.tran 5e-5 5e-2
+.meas tran m1 MAX V(n3)
+.meas tran m2 AVG V(n7) FROM=2.5e-2
+.meas tran m3 AVG V(n4) FROM=2.5e-2
+.meas tran m4 MAX V(n9)
+.end

@@ -1,0 +1,7 @@
+* R with .model RM RES(T_ABS=-273.15)
+V1 a 0 1
+R1 a 0 RM 2k
+.model RM RES(T_ABS=-273.15)
+.op
+.meas op x FIND I(V1)
+.end

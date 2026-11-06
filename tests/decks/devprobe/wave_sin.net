@@ -1,0 +1,12 @@
+* F3: SIN defaults and Ncycles
+V1 s1 0 SIN(0 1)
+V2 s2 0 SIN(0.5 1 2k)
+V3 s3 0 SIN(0.5 1 2k 100u)
+V4 s4 0 SIN(0.5 1 2k 100u 1k)
+V5 s5 0 SIN(0.5 1 2k 100u 1k 30)
+V6 s6 0 SIN(0.5 1 2k 100u 1k 30 3)
+V7 s7 0 SIN(0.5 1 2k 100u -1k 30)
+V8 s8 0 SINE(0 2 3k 0 0 0 2)
+.tran 5u 1m
+.options plotwinsize=0 numdgt=15
+.end

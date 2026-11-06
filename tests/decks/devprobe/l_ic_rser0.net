@@ -1,0 +1,26 @@
+* The inductor ic= hold in the transient OP with Rser=0: LTspice holds
+* i = ic + (1e-5 + 1e-12/L)*v_L; an explicit Rpar replaces the 1e-12/L; any Rser > 0 drops the 1e-5
+L1 a 0 1m Rser=0 ic=1m
+R1 a 0 1k
+L2 b 0 1m Rser=1e-30 ic=1m
+R2 b 0 1k
+L3 c 0 1m Rser=0 Rpar=1Meg ic=1m
+R3 c 0 1k
+L4 d 0 1m Rser=1 Rpar=1Meg ic=1m
+R4 d 0 1k
+L5 e 0 1m ic=1m
+R5 e 0 1k
+L6 f 0 1 Rser=0 ic=1m
+R6 f 0 1k
+L7 g 0 1m Rser=0 ic=1m m=2
+R7 g 0 1k
+L8 h 0 1m Rser=0 ic=-2m
+R8 h 0 100
+L9 k 0 1m Rser=0 ic=1m
+R9 k 0 1k
+L10 n 0 1m Rser=0
+R10 n 0 1k
+K1 L9 L10 0.5
+.tran 0.1u 1u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,7 @@
+# Every x86-64 build targets x86-64-v3 (AVX2, FMA, BMI1/2), so fs_libm::fma is one
+# hardware instruction; fs-libm refuses x86-64 builds without FMA. Applies to native and cross
+# builds for any x86-64 target (RUSTFLAGS, if set, replaces this; then pass the flag yourself).
+# The fastspice CLI checks the CPU at startup and the Python package at import (fs-cli cpu.rs,
+# fs-py _cpu.py), so an older CPU gets a message instead of an illegal instruction.
+[target.'cfg(target_arch = "x86_64")']
+rustflags = ["-C", "target-cpu=x86-64-v3"]

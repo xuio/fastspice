@@ -1,0 +1,45 @@
+* Isrc/Isink current-source stage: pin I-V in both states (spec 6.4)
+Vhi hi 0 1
+Vlo lo 0 0
+Vs sw 0 0
+A1 hi 0 0 0 0 0 o1 0 BUF Isrc=10u Isink=20u Rout=1k Vlow=-1 Vhigh=2 Ref=.5
+Vm1 o1 sw 0
+A2 lo 0 0 0 0 0 o2 0 BUF Isrc=10u Isink=20u Rout=1k Vlow=-1 Vhigh=2 Ref=.5
+Vm2 o2 sw 0
+A3 hi 0 0 0 0 0 o3 0 BUF Vlow=0 Vhigh=2 Isrc=10u Isink=70m Rlow=10 Rhigh=10Meg Ref=.5
+Vm3 o3 sw 0
+A4 lo 0 0 0 0 0 o4 0 BUF Vlow=0 Vhigh=2 Isrc=10u Isink=70m Rlow=10 Rhigh=10Meg Ref=.5
+Vm4 o4 sw 0
+A5 lo 0 0 0 0 0 o5 0 BUF Isrc=10u Isink=20u Rhigh=1k Vlow=-1 Vhigh=2 Ref=.5
+Vm5 o5 sw 0
+A6 hi 0 0 0 0 0 o6 0 BUF Isrc=10u Isink=20u Rout=1k Vlow=-1 Ref=.5
+Vm6 o6 sw 0
+A7 lo 0 0 0 0 0 o7 0 BUF Isink=10u Rhigh=1k Vlow=-1 Ref=.5
+Vm7 o7 sw 0
+A8 hi 0 0 0 0 0 o8 0 BUF Isrc=10u Ref=.5
+Vm8 o8 sw 0
+A9 lo 0 0 0 0 0 o9 0 BUF Isrc=10u Ref=.5
+Vm9 o9 sw 0
+A10 lo 0 0 0 0 0 o10 0 BUF Isink=-10u Vlow=0.2 Ref=.5
+Vm10 o10 sw 0
+A11 hi 0 0 0 0 0 o11 0 BUF Isrc=10u Vhigh=0 Ref=.5
+Vm11 o11 sw 0
+A12 hi 0 0 0 0 0 o12 0 BUF Isrc=10u Isink=20u Rlow=1k Ref=.5
+Vm12 o12 sw 0
+A13 lo 0 0 0 0 0 o13 0 BUF Isrc=10u Isink=0 Rhigh=1k Rlow=2k Vhigh=2 Ref=.5
+Vm13 o13 sw 0
+A14 lo 0 0 0 0 0 o14 0 BUF Isrc=10u Rout=1k Vlow=-1 Ref=.5
+Vm14 o14 sw 0
+A15 hi 0 0 0 0 0 o15 0 BUF Isrc=1m Isink=0 Vhigh=1.2 Vlow=-.1 Ref=.5
+Vm15 o15 sw 0
+A16 hi 0 0 0 0 0 o16 0 SCHMITT Vt=.5 Vh=.1 Isink=0 isrc=80.75u Rout=1T Vhigh=5
+Vm16 o16 sw 0
+A17 lo lo 0 0 0 0 o17 0 AND Vhigh=10 Vlow=-10 Isrc=20u Isink=0 Rout=1G
+Vm17 o17 sw 0
+A18 0 0 0 0 0 0 o18 0 SRFLOP Isrc=0 Rout=1T Isink=-230u ic=0 Ref=.5
+Vm18 o18 sw 0
+A19 0 0 0 0 0 0 o19 0 DFLOP Vhigh=1.2 Isrc=1m Isink=0 Vlow=-.1 Rout=10k ic=1 Ref=.5
+Vm19 o19 sw 0
+.options numdgt=15
+.dc Vs -12 12 0.05
+.end

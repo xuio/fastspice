@@ -1,0 +1,21 @@
+* which columns does LTspice's modified trap smooth? node/current kinds (fastspice fs-out)
+V1 in 0 PULSE(0 1 0.1m 1u 1u 0.3m 1m)
+R1 in out 1k
+C1 out 0 100n
+R2 in mid 1k
+R3 mid 0 1k
+L1 out lx 10m
+R4 lx 0 100
+B1 bo 0 V=V(out)*2
+R5 bo 0 1k
+I1 0 ic SINE(0 1m 2k)
+R6 ic 0 1k
+C2 ic 0 10n
+G1 0 gn out 0 1m
+R7 gn 0 1k
+E1 eo 0 out 0 3
+R8 eo 0 1k
+C3 eo 0 1n
+.tran 0 1.5m 0 2u
+.options plotwinsize=0 numdgt=15
+.end

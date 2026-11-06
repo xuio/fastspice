@@ -1,0 +1,64 @@
+* Ix when an element inside a subcircuit reaches the global node 0 directly: its current
+* is not part of any port current, also not of a port tied to 0 (X1, X3..X6), so the port
+* currents of such an instance do not sum to 0. X7..X9 are X1, X3, X4 with that global 0 written
+* as an extra port FSGND tied to 0 (the same circuit): their port currents sum to 0.
+V1 in 0 1
+X1 in 0 s1
+X2 in g2 s1
+RG2 g2 0 1k
+X3 in 0 s2
+X4 in 0 s3
+X5 in 0 s4
+X6 in 0 s5
+X7 in 0 0 t1
+X8 in 0 0 t2
+X9 in 0 0 t3
+.subckt s1 A G
+R1 A m 1k
+R2 m 0 1k
+R3 m G 1k
+.ends
+.subckt s2 A G
+R1 A m 100
+D1 m 0 dd
+R3 m G 1k
+.model dd D is=1e-14
+.ends
+.subckt s3 A G
+R1 A m 1k
+S1 m 0 A G swm
+R3 m G 1k
+.model swm sw vt=0.5 ron=100 roff=1g
+.ends
+.subckt s4 A G
+R1 A m 1k
+X9 m G inner
+.ends
+.subckt inner p q
+R2 p 0 1k
+R3 p q 1k
+.ends
+.subckt s5 A G
+A1 A 0 0 0 0 0 Q 0 BUF Vhigh=1 Rout=1k
+R4 Q G 1k
+.ends
+.subckt t1 A G FSGND
+R1 A m 1k
+R2 m FSGND 1k
+R3 m G 1k
+.ends
+.subckt t2 A G FSGND
+R1 A m 100
+D1 m FSGND dd
+R3 m G 1k
+.model dd D is=1e-14
+.ends
+.subckt t3 A G FSGND
+R1 A m 1k
+S1 m FSGND A G swm
+R3 m G 1k
+.model swm sw vt=0.5 ron=100 roff=1g
+.ends
+.op
+.options plotwinsize=0 numdgt=15
+.end

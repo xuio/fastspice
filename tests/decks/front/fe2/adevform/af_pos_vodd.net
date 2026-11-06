@@ -1,0 +1,6 @@
+* af_pos_vodd: a number after VARISTOR table(..) continues it: odd count, LTspice-fatal
+Va a 0 SINE(0 3 1Meg)
+Rs a o 1k
+A1 a 0 0 0 0 0 o 0 VARISTOR table(-2 -1 0 0 2 1) 0.37
+.tran 0 2u
+.end

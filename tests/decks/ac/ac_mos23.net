@@ -1,0 +1,33 @@
+* MOS level 2/3 small signal: CS stages with RD/RS, overlap and junction caps, intrinsic charges (TOX), cutoff (drain-source gmin), forward body bias (bulk column), reverse mode, pmos, m
+Vdd vdd 0 5
+Vin in 0 1.5 AC 1
+Rd3 vdd d3 10k
+M3 d3 in 0 0 N3 L=2u W=20u
+Rd2 vdd d2 10k
+M2 d2 in 0 0 N2 L=3u W=30u m=2
+Vg4 g4 0 0
+Vd4 d4 0 3 AC 1
+M4 d4 g4 0 0 N3 L=2u W=20u
+Vg5 g5 0 1.6
+Vd5 d5 0 2
+Vb5 b5 0 0.4 AC 1
+M5 d5 g5 0 b5 N3 L=2u W=20u
+Vg6 g6 0 1.6 AC 1
+Vd6 d6 0 2
+Vb6 b6 0 0.4
+M6 d6 g6 0 b6 N2 L=3u W=30u
+Vg7 g7 0 1.2
+Vd7 d7 0 -0.5 AC 1
+M7 d7 g7 0 0 N3 L=2u W=20u
+Vg8 g8 0 -2 AC 1
+Vd8 d8 0 -3
+M8 d8 g8 0 0 P3 L=2u W=40u
+Vg9 g9 0 0
+Vd9 d9 0 3 AC 1
+M9 d9 g9 0 0 N2 L=3u W=30u
+.model N3 nmos(level=3 vto=0.8 kp=60u gamma=0.4 phi=0.65 theta=0.05 eta=0.02 vmax=1.5e5 kappa=0.3 tox=25n cgso=0.3n cgdo=0.3n cgbo=0.1n cj=2e-4 mj=0.45 pb=0.75 cjsw=1n rd=20 rs=10)
+.model N2 nmos(level=2 vto=0.7 kp=50u gamma=0.5 phi=0.6 lambda=0.03 ucrit=1e4 uexp=0.1 tox=30n cgso=0.2n cgdo=0.2n cj=1.5e-4 pb=0.8)
+.model P3 pmos(level=3 vto=-0.9 kp=25u gamma=0.4 tox=30n cgso=0.3n cgdo=0.3n rd=15)
+.ac dec 3 1 10G
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.end

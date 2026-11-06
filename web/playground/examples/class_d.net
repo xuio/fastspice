@@ -1,0 +1,25 @@
+* Class-D audio amplifier: PWM from a 1 kHz sine, rebuilt by an LC filter
+* What it is: a 250 kHz triangle and the 1 kHz audio sine go into a comparator that drives
+*   a half bridge (two switches between +-20 V). The switch node V(sw) is a rectangle wave
+*   whose duty cycle follows the audio; a 22 uH / 1 uF low-pass (34 kHz) into 8 ohm removes
+*   the carrier and leaves an amplified sine (gain 20 V / 1 V peak triangle = 20).
+* What to look at: V(out), a clean 14 V sine, against V(in) (0.7 V); zoom into V(sw) to
+*   see the pulse widths change. The FFT view of V(out) shows the 1 kHz line and the small
+*   250 kHz carrier spur left by the filter; the FFT of V(sw) shows the full carrier.
+* Try this: lower the carrier to 50 kHz (PULSE ... 10u 10u 0 20u): the spur grows and the
+*   output gets visibly ripplier.
+Vin in 0 SIN(0 0.7 1k)
+Vtri tri 0 PULSE(-1 1 0 2u 2u 0 4u)
+Vp vp 0 20
+Vn vn 0 -20
+* comparator + half bridge: high side on while in > tri, low side otherwise
+S1 vp sw in tri SWM
+S2 sw vn tri in SWM
+.model SWM SW(Ron=50m Roff=10Meg Vt=0 Vh=0)
+L1 sw out 22u Rser=20m
+C1 out 0 1u
+Rload out 0 8
+.tran 0 3m 0 20n
+.meas tran vpk MAX V(out) FROM=1m
+.meas tran vmn MIN V(out) FROM=1m
+.end

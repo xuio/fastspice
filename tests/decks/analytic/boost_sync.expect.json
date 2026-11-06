@@ -1,0 +1,20 @@
+{
+ "deck": "boost_sync.net",
+ "description": "synchronous boost, D = 0.400: Vout = Vin/((1-D) + (RL+Ron)/((1-D) R))",
+ "checks": [
+  {
+   "meas": "vavg",
+   "expect": 8.32062127306,
+   "rtol": 0.003,
+   "atol": 1e-09,
+   "formula": "averaged sync-boost with conduction losses"
+  },
+  {
+   "meas": "iavg",
+   "expect": 0.693385106088,
+   "rtol": 0.003,
+   "atol": 1e-09,
+   "formula": "Iout/(1-D)"
+  }
+ ]
+}

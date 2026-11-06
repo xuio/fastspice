@@ -1,0 +1,7 @@
+* direct Newton iteration limit: p=40 itl1=100
+V1 vs 0 10
+R1 vs x 1
+B1 x 0 I=V(x)**40
+.options gminsteps=0 itl1=100
+.op
+.end

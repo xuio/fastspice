@@ -1,0 +1,14 @@
+* probe op_div: B1 V=V(a)/V(b)
+V1 a 0 SIN(0.3 1.2 1k)
+V2 b 0 SIN(1.5 0.7 700)
+V3 c 0 SIN(0 0.8 1.3k)
+R1 a 0 1k
+.param p1=1.5
+B1 o 0 V=V(a)/V(b)
+R2 o 0 1k
+.meas tran r1 AVG V(o)
+.meas tran r2 FIND V(o) AT=0.37m
+.meas tran r3 MAX V(o)
+.options plotwinsize=0
+.tran 0 2m
+.end

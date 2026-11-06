@@ -1,0 +1,36 @@
+{
+"deck": "lf_mr1.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded.",
+"Operating Bias Point Solution:",
+"V(a)                             1   voltage",
+"V(b)                           0.2   voltage",
+"I(L1)                          0.8   device_current",
+"I(R1)                          0.8   device_current",
+"I(V1)                         -0.8   device_current"
+],
+"plot": "Operating Point",
+"flags": "real double nocompression",
+"names": [
+"v(a)",
+"v(b)",
+"i(l1)",
+"i(r1)",
+"i(v1)"
+],
+"rows": [
+[
+1.0,
+0.2,
+0.8,
+0.8,
+-0.8
+]
+]
+}

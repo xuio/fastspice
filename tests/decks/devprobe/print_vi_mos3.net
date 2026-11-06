@@ -1,0 +1,9 @@
+* probe vi_mos3: .print V(*) internal nodes: MOS level 3 with Rd/Rs
+V1 a 0 SINE(0 1 1k)
+R1 a b 1k
+M3 d3 b 0 0 M3M
+Rd3 d3 a 1k
+.model M3M NMOS(Level=3 Rd=10 Rs=5)
+.tran 2m
+.print tran V(*)
+.end

@@ -1,0 +1,13 @@
+* X with one node less than ports
+V1 a 0 1
+R3 a c 1k
+R4 c 0 3k
+X1 a two
+.subckt two p q
+R1 p n 1k
+R2 n q 1k
+.ends two
+.op
+.meas op m0 FIND I(V1)
+.meas op m1 FIND V(c)
+.end

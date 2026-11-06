@@ -1,0 +1,11 @@
+* Rclamp in a transient: Isrc stage with Cout and Rclamp, Tau stage with Rclamp (spec 6.4)
+V1 in 0 PULSE(0 1 1u 1n 1n 19u 40u)
+A1 in 0 0 0 0 0 o1 0 BUF Isrc=1m Rout=10k Vhigh=1 Rclamp=200 Cout=1n Ref=.5
+RL1 o1 0 100k
+A2 in 0 0 0 0 0 o2 0 BUF Vhigh=.2 Rclamp=1K Tau=1u Ref=.5
+RL2 o2 0 1k
+A3 in 0 0 0 0 0 o3 0 SCHMITT Vt=.5 Vh=.1 Isink=1m Rlow=10k Vlow=-.5 Rclamp=50 Cout=2n
+RL3 o3 0 100k
+.options numdgt=15
+.tran 0 80u 0 10n
+.end

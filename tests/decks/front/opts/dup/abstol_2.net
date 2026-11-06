@@ -1,0 +1,10 @@
+optdup abstol_2
+V1 in 0 SIN(0 1 1Meg)
+D1 in out D
+R1 out 0 1k
+C1 out 0 1n
+.model D D
+.options abstol=1e-15
+.meas tran vmax MAX v(out)
+.tran 5u
+.end

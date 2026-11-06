@@ -1,0 +1,6 @@
+* implicit ddt: y = 1 - 1e-4*ddt(V(y))
+B1 y 0 V=1-1e-4*ddt(V(y))
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

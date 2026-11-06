@@ -1,0 +1,6 @@
+* .dc with start = stop
+V1 a 0 0
+R1 a 0 1k
+.dc V1 1 1 0.1
+.options plotwinsize=0 numdgt=15
+.end

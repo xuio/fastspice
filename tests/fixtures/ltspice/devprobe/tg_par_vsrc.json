@@ -1,0 +1,13 @@
+{
+"deck": "tg_par_vsrc.net",
+"returncode": 255,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Fatal Error: Voltage source V2 and voltage source V1 are paralleled making an over-defined circuit matrix.",
+"You will need to correct the circuit or add some series resistance."
+]
+}

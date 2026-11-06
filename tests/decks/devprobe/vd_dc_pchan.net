@@ -1,0 +1,25 @@
+* VDMOS pchan mirror; oneway flag; metadata parameters (vds ron qg mfg) must not change results.
+* pchan gates at -4 V, nchan gates at +4 V; one sweep over Vds in both polarities (body diode
+* forward and breakdown, channel normal and inverse).
+VGP gp 0 -4
+VGN gn 0 4
+VD d 0 0
+VM1 d d1 0
+M1 d1 gp 0 PA
+VM2 d d2 0
+M2 d2 gp 0 PB
+VM3 d d3 0
+M3 d3 gp 0 PC
+VM4 d d4 0
+M4 d4 gn 0 NA
+VM5 d d5 0
+M5 d5 gn 0 NB
+.model PA VDMOS(pchan Vto=-2 Kp=5 Lambda=0.01 Is=1e-12 Rb=0.1 BV=2.5 Rd=0.1 Rs=0.05)
+.model PB VDMOS(pchan Vto=-2 Kp=5 Lambda=0.01 Is=1e-12 Rb=0.1 BV=2.5 Rd=0.1 Rs=0.05 oneway)
+.model PC VDMOS(Vto=-2 Kp=5 Lambda=0.01 Is=1e-12 Rb=0.1 BV=2.5 Rd=0.1 Rs=0.05 pchan mfg=Acme Vds=-30 Ron=50m Qg=10n)
+.model NA VDMOS(Vto=2 Kp=5 Lambda=0.01 Is=1e-12 Rb=0.1 BV=2.5 Rd=0.1 Rs=0.05)
+.model NB VDMOS(Vto=2 Kp=5 Lambda=0.01 Is=1e-12 Rb=0.1 BV=2.5 Rd=0.1 Rs=0.05 oneway mfg=Acme Vds=30 Ron=50m Qg=10n)
+.dc VD -3 3 0.05
+.options reltol=1e-9 abstol=1e-15 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

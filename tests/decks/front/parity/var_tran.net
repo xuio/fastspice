@@ -1,0 +1,25 @@
+* variable divisors, .tran, numdgt=15
+Vz z 0 0
+Vn n 0 -1
+B1 b1 0 V=1/V(z)
+B2 b2 0 V=V(n)/V(z)
+B3 b3 0 V=V(z)/V(z)
+R1 b1 0 1k
+R2 b2 0 1k
+R3 b3 0 1k
+.tran 0 1u 0 0.1u
+.meas tran m1 find V(b1) at=0.5u
+.meas tran m2 find V(b2) at=0.5u
+.meas tran m3 find V(b3) at=0.5u
+.meas tran d1 find 1/V(z) at=0.5u
+.meas tran d2 find V(n)/V(z) at=0.5u
+.meas tran d3 find V(z)/V(z) at=0.5u
+.meas tran e1 param 1/V(z)
+.meas tran mz find V(z) at=0.5u
+.meas tran q1 param 1/mz
+.meas tran q2 param -1/mz
+.meas tran q3 param mz/mz
+.meas tran x1 max V(b1)
+.meas tran x2 avg V(b2)
+.options plotwinsize=0 numdgt=15
+.end

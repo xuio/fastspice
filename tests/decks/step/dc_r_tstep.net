@@ -1,0 +1,6 @@
+* DC into R with tstep
+V1 a 0 1
+R1 a 0 1k
+.tran 1m 1
+.options plotwinsize=0 numdgt=15
+.end

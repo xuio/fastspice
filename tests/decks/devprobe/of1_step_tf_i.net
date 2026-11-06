@@ -1,0 +1,8 @@
+* .step oct + .tf with a current-source input, no plotwinsize: flags and types
+.param RL=1k
+I1 0 out 1m
+R2 out 0 {RL}
+.step oct param RL 1k 4k 1
+.tf V(out) I1
+.options numdgt=15
+.end

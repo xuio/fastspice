@@ -1,0 +1,7 @@
+* ic= on a Flux= inductor (k2c)
+V1 a 0 0
+R1 a b 1
+L1 b 0 Flux=1u*tanh(x/2) ic=1
+.tran 0 3u 0 2n
+.options plotwinsize=0 numdgt=15
+.end

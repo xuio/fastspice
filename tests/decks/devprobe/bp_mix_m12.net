@@ -1,0 +1,9 @@
+* stateful-call mixture probe m12
+V1 in 0 0.5 AC 1
+R0 in a 1k
+Ra a 0 1k
+B2 c 0 V=1m*ddt(V(a))*u(V(a))
+Rc c 0 1k
+.ac dec 1 1k 100k
+.options plotwinsize=0 numdgt=15
+.end

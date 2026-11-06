@@ -1,0 +1,8 @@
+* .net: two-port network parameters of an RC divider (LTspice runs it; declined: lt:dot:net)
+V1 in 0 AC 1 Rser=50
+R1 in out 100
+C1 out 0 1n
+Rload out 0 50
+.ac dec 5 1meg 100meg
+.net I(Rload) V1
+.end

@@ -1,0 +1,34 @@
+{
+ "deck": "rect_ideal.net",
+ "description": "behavioral ideal half- and full-wave rectifiers (B sources)",
+ "checks": [
+  {
+   "meas": "hwavg",
+   "expect": 3.18309886184,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "Vp/pi"
+  },
+  {
+   "meas": "fwavg",
+   "expect": 6.36619772368,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "2Vp/pi"
+  },
+  {
+   "meas": "hwrms",
+   "expect": 5.0,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "Vp/2"
+  },
+  {
+   "meas": "fwrms",
+   "expect": 7.07106781187,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "Vp/sqrt2"
+  }
+ ]
+}

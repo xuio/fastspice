@@ -1,0 +1,10 @@
+* ctx mulbig: 1e200*1e10 in .param and .meas
+.param p=1e200*1e10
+V1 one 0 1
+R1 one 0 1k
+.tran 0 1u 0 0.1u
+.meas tran mp param p
+.meas tran mc param 1e200*1e10
+.meas tran mf find 1e200*1e10 at=0.5u
+.options plotwinsize=0 numdgt=15
+.end

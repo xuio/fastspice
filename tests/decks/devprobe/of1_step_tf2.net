@@ -1,0 +1,10 @@
+* nested .step + .tf: which step column(s) does the raw get
+.param RA=1k RL=1k
+V1 in 0 1
+R1 in out {RA}
+R2 out 0 {RL}
+.step param RL list 1k 10k
+.step param RA list 1k 2k 3k
+.tf V(out) V1
+.options plotwinsize=0 numdgt=15
+.end

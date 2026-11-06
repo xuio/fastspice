@@ -1,0 +1,13 @@
+* VDMOS Is=0 away from Tnom (body diode, breakdown), gate tied to source
+VD d 0 0
+VM1 d d1 0
+M1 d1 0 0 MB
+VM2 d d2 0
+M2 d2 0 0 MC
+.model MB VDMOS(Vto=2 Kp=5 Is=0 Xti=3 Eg=1.11)
+.model MC VDMOS(Vto=2 Kp=5 Is=0 BV=20 IBV=1m)
+.temp 85
+.dc VD -2 25 0.05
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

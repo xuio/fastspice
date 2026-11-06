@@ -1,0 +1,10 @@
+* g6 rescue probe: LC ring T=6e-09 trigger=none t1=6e-08
+* G6META T=6e-09 t1=6e-08 kind=none
+V1 in 0 PWL(0 0 3e-11 1)
+R1 in a 0.10472
+L1 a c 1e-06
+C1 c 0 9.11891e-13
+.options plotwinsize=0
+.save V(c)
+.tran 0 2.4e-07 0 1e-08
+.end

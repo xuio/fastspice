@@ -1,0 +1,16 @@
+* Ilimit in a transient: voltage ramp straight across on/off switches (no dynamics)
+V1 a 0 PWL(0 -2 1m 2 2m -2)
+V2 b 0 PWL(0 -2 1m 2 2m -2)
+V3 d 0 PWL(0 -2 1m 2 2m -2)
+Vc1 c1 0 1
+Vc2 c2 0 0
+S1 a 0 c1 0 M1
+S2 b 0 c2 0 M2
+S3 d 0 c1 0 M3
+.model M1 SW(Ron=1 Roff=1k Vt=0.5 Ilimit=50m)
+.model M2 SW(Ron=1 Roff=10 Vt=0.5 Ilimit=50m)
+.model M3 SW(Ron=1 Roff=1k Vt=0.5 Vh=-0.2 Ilimit=50m Vser=0.3)
+.tran 0 2m 0 2u
+.save V(a) I(S1) I(S2) I(S3) I(V1) I(V2) I(V3)
+.options numdgt=15 plotwinsize=0
+.end

@@ -1,0 +1,6 @@
+* sdt(1)
+B1 y 0 V=sdt(1)
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

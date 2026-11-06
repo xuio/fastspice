@@ -1,0 +1,6 @@
+* SAMPLEHOLD with neither CLK nor S/H (LTspice: fatal)
+Vin in 0 1
+A1 in 0 0 0 0 0 o 0 SAMPLEHOLD
+R1 o 0 1k
+.op
+.end

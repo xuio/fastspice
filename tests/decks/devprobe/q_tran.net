@@ -1,0 +1,21 @@
+* BJT transients: saturated switch (storage time: TF, TR, CJE, CJC, RB), common-emitter amplifier with pnp load (XTF/ITF/VTF), substrate CJS, excess phase PTF
+Vcc vcc 0 5
+Vin in 0 PULSE(0 5 1u 20n 20n 3u 8u)
+Rb1 in b1 4.7k
+Q1 c1 b1 0 QS
+Rc1 vcc c1 1k
+Vs sin 0 SIN(0.72 10m 200k)
+Q2 c2 sin 0 sub QA
+Q3 c2 bp vcc QP
+Vbp bp 0 4.3
+Rsub sub 0 1k
+Q4 c4 b4 0 QX
+Rb4 in b4 10k
+Rc4 vcc c4 2k
+.model QS npn(is=1e-15 bf=80 br=3 tf=0.4n tr=40n cje=2p cjc=1.5p vje=0.75 vjc=0.65 mje=0.35 mjc=0.4 rb=50 rc=5 re=1 vaf=60 ikf=50m)
+.model QA npn(is=1e-16 bf=150 vaf=40 tf=0.3n xtf=2 vtf=3 itf=20m cje=1p cjc=0.6p cjs=0.8p iss=1e-17 rb=100)
+.model QP pnp(is=1e-16 bf=60 vaf=30 tf=0.6n cje=0.8p cjc=0.8p)
+.model QX npn(is=1e-15 bf=100 tf=1n ptf=30 cje=1p cjc=0.5p tr=20n)
+.tran 0 16u 0 2n
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,17 @@
+LTspice 17.2.4 for MacOS
+Circuit: * rlc_step: series RLC step, zeta = 0.3162, f0 = 5032.9 Hz
+Start Time: Thu Oct  8 15:17:05 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+.OP point found by inspection.
+
+vpk: v(b)=1.35065 at 0.00010572
+vmax: MAX(v(b))=1.35074 FROM 0 TO 0.002
+t1: v(b)=1 AT 6.41256e-05
+vend: v(b)=1 at 0.002
+
+Total elapsed time: 0.002 seconds.
+

@@ -1,0 +1,8 @@
+* $ in a .model
+V1 a 0 0.6
+D1 a 0 dd
+.model dd D(Is=1e-14 $ N=2
++ Rs=0)
+.op
+.meas op x FIND I(V1)
+.end

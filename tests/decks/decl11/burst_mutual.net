@@ -1,0 +1,15 @@
+* burst b21_mutual
+A1 in 0 0 0 0 0 s 0 SCHMITT Vt=.5 Vh=.1 Trise=10n burst=A2
+A2 0 in2 0 0 0 0 oo 0 OTA g=1m Iout=100u Ref=.5 Vhigh=2 Rout=10k Cout=10p EAclk=A1
+A3 in 0 0 0 0 0 st 0 SCHMITT Vt=.5 Vh=.1 Trise=10n
+A4 0 in2 0 0 0 0 oot 0 OTA g=1m Iout=100u Ref=.5 Vhigh=2 Rout=10k Cout=10p
+R1 oo 0 10k
+R2 oot 0 10k
+R3 s 0 1k
+R4 st 0 1k
+V1 in 0 PULSE(0 1 2u 10n 10n 3u 10u)
+V2 in2 0 SIN(0.5 0.3 37k)
+V3 in3 0 PULSE(0 1 0 10n 10n 1u 4u)
+.options numdgt=15
+.tran 0 100u 0 10n
+.end

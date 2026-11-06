@@ -1,0 +1,201 @@
+/* Waveform viewer styles. Colours come from the playground's custom properties
+   (light defaults here; dark mode overrides the same variables). */
+.fsv-avgbox {
+  position: absolute; top: 8px; right: 12px; z-index: 5;
+  background: var(--bg, #fff); color: var(--fg, #1d1f23);
+  border: 1px solid var(--line, #d9dce1); border-radius: 6px; padding: 6px 28px 6px 10px;
+  box-shadow: 0 2px 8px var(--shadow, rgba(0, 0, 0, 0.12));
+}
+.fsv-avgbox pre { margin: 0; font: 12px ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.fsv-avgbox button { position: absolute; top: 2px; right: 2px; border: 0; background: none; padding: 0 6px; }
+.uplot { position: relative; }
+
+/* Alternative views (Bode, Nyquist, Re/Im, FFT, panes) replace #plot inside .plot-col. */
+.fsv-views { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; padding: 6px 8px 0 0; }
+.fsv-views[hidden] { display: none; }
+/* one render of a view (the previous one stays until a new one with data replaces it) */
+.fsv-viewbox { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.fsv-viewbox[hidden] { display: none; }
+/* a non-waveform plot pane (FFT, EMC, Bode ...): the view fills the pane under its bar */
+.fsv-pane-view { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+/* command window results and help (main.ts #expr-error) */
+.expr-error.expr-info { color: var(--fg); white-space: pre-wrap; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11px; max-height: 14em; overflow: auto; }
+.fsv-cmdres td.fsv-cmdx { width: 1.5em; }
+.fsv-cmdres caption { text-align: left; font-weight: 600; padding: 4px 0 2px; }
+/* a run is going and the panel still shows the previous result */
+.fsv-updating .uplot { opacity: 0.55; transition: opacity 0.2s; }
+.fsv-badge { font-size: 11px; padding: 1px 6px; border-radius: 8px; color: var(--muted, #646a73); border: 1px solid var(--line, #d9dce1); }
+.fsv-badge[hidden] { display: none; }
+.fsv-badge-warn { color: #8a5a00; border-color: #d9a400; background: rgba(217, 164, 0, 0.12); font-weight: 600; }
+.fsv-incomplete { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: help; }
+.fsv-chart { flex: 1; min-height: 0; overflow: hidden; }
+/* Spectrogram bands, colour scale, spectrum at cursor, shaded window */
+.fsv-stft-bands { flex: 1 1 200px; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
+.fsv-stft-band { flex: 1 1 0; min-height: 60px; display: flex; }
+/* the last band also holds the time axis (uPlot axis size 50): same plot height as the others */
+.fsv-stft-band:last-child { flex-basis: 50px; min-height: 110px; }
+.fsv-stft-band:focus-visible { outline: 2px solid var(--accent, #1f5fbf); outline-offset: -2px; }
+.fsv-stft-chart { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.fsv-stft-scale { flex: none; width: 64px; display: flex; flex-direction: column; align-items: flex-start; font-size: 10px; padding: 2px 0 2px 4px; color: var(--muted, #646a73); }
+.fsv-stft-scale canvas { flex: 1; width: 12px; min-height: 10px; }
+.fsv-stft-label { position: absolute; left: 4px; top: 2px; font-size: 11px; font-weight: 600; background: var(--bg, #fff); opacity: 0.85; padding: 0 4px; border-radius: 3px; pointer-events: none; }
+.fsv-stft-spec { flex: 0 1 40%; min-height: 130px; display: flex; flex-direction: column; border-top: 1px solid var(--line, #d9dce1); }
+.fsv-stft-spec[hidden] { display: none; }
+/* edge ringing pane (edgeview.ts) and its edge markers on the waveform panes */
+.fsv-edge { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.fsv-edge-notes { flex: none; font-size: var(--fs-xs, 11px); color: var(--muted, #646a73); padding: 1px 8px; cursor: help; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fsv-edge-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.fsv-edge-line { font-weight: 600; padding: 2px 4px; }
+.fsv-edge-sum, .fsv-edge-table { padding: 0 4px; font-size: 12px; }
+.fsv-edge-time { flex: 0 0 130px; display: flex; flex-direction: column; }
+.fsv-edge-charts { flex: 0 0 300px; display: flex; gap: 6px; min-height: 0; }
+.fsv-edge-chart { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+.fsv-edge-table tbody tr { cursor: pointer; }
+.fsv-edge-table tbody tr:hover { background: var(--grid, rgba(0, 0, 0, 0.06)); }
+.fsv-edge-table tr.fsv-edge-cur { background: rgba(214, 39, 40, 0.14); }
+.fsv-edge-mark { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed rgba(31, 95, 191, 0.5); pointer-events: none; }
+.fsv-edge-mark-cur { border-left: 2px solid #d62728; }
+.fsv-stft-span { position: absolute; top: 0; bottom: 0; background: var(--accent, #1f5fbf); opacity: 0.12; pointer-events: none; }
+.fsv-stft-num { width: 5em; font-size: 12px; }
+.fsv-stft-num[aria-invalid="true"] { outline: 1px solid #b42318; }
+.fsv-view-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 2px 0 4px 8px; font-size: var(--fs-sm, 12px); color: var(--muted, #646a73); }
+.fsv-view-head select, .fsv-view-head input:not([type="checkbox"]) { font-size: var(--fs-sm, 12px); }
+.fsv-note { font-style: italic; }
+/* the pane stack scrolls when the panes' readable minimum heights do not fit
+   (no squeezed spectrograms); each pane is a card with one slim header line. */
+.fsv-panes { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; }
+.fsv-pane { flex: 1 1 0; min-height: var(--pane-min, 180px); display: flex; flex-direction: column; border: 1px solid var(--line, #d9dce1); border-radius: var(--radius, 6px); background: var(--bg, #fff); overflow: hidden; }
+.fsv-pane.fsv-drop { outline: 2px dashed var(--accent, #1f5fbf); }
+.fsv-pane-bar { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-1, 4px); height: 32px; padding: 0 var(--space-1, 4px); font-size: var(--fs-sm, 12px); background: var(--bg2, #f5f6f8); border-bottom: 1px solid var(--line, #d9dce1); min-width: 0; }
+.fsv-pane-collapsed { flex: none !important; min-height: 0; }
+.fsv-pane-collapsed > :not(.fsv-pane-bar) { display: none !important; }
+.fsv-pane-collapsed > .fsv-pane-bar { border-bottom: 0; }
+.fsv-pane-fold .ico { transition: transform 0.15s; }
+.fsv-pane-collapsed .fsv-pane-fold .ico { transform: rotate(-90deg); }
+/* maximize: only that pane (and no splitters) */
+.fsv-panes.fsv-maxed > :not(.fsv-pane-max) { display: none !important; }
+.fsv-panes.fsv-maxed > .fsv-pane-max { flex: 1 1 0 !important; }
+.fsv-pane-type { flex: none; max-width: 15em; height: 24px; padding: 0 4px; font-size: var(--fs-sm, 12px); font-weight: 600; border-color: transparent; background: transparent; }
+.fsv-pane-type:hover, .fsv-pane-type:focus-visible { border-color: var(--line, #d9dce1); background: var(--bg, #fff); }
+.fsv-pane-chips { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--space-1, 4px); overflow-x: auto; scrollbar-width: none; }
+.fsv-pane-chips::-webkit-scrollbar { display: none; }
+.fsv-pane-add { flex: 0 1 8em; min-width: 5em; height: 22px; font-size: var(--fs-sm, 12px); padding: 0 6px; border: 1px dashed var(--line, #d9dce1); border-radius: 11px; background: transparent; color: var(--fg, #1d1f23); }
+.fsv-pane-add:focus { flex-basis: 14em; border-style: solid; border-color: var(--accent, #1f5fbf); outline: none; background: var(--bg, #fff); }
+.fsv-pane-tools { flex: none; display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.fsv-ibtn { width: 24px; height: 24px; padding: 0; border-color: transparent; background: transparent; color: var(--muted, #646a73); }
+.fsv-ibtn:hover { background: var(--hover, rgba(31, 95, 191, 0.08)); color: var(--fg, #1d1f23); }
+.fsv-ibtn.on, .fsv-ibtn[aria-pressed="true"] { color: var(--accent, #1f5fbf); background: var(--hover, rgba(31, 95, 191, 0.08)); }
+.fsv-ibtn:focus-visible { outline: 2px solid var(--accent, #1f5fbf); outline-offset: -1px; }
+.fsv-chip button { padding: 0 4px; font-size: var(--fs-sm, 12px); line-height: 1; }
+.fsv-chip { flex: none; display: inline-flex; align-items: center; gap: 1px; height: 22px; border: 1px solid var(--line, #d9dce1); border-radius: 11px; padding: 0 2px 0 8px; background: var(--bg, #fff); cursor: grab; font-family: var(--mono, monospace); font-size: var(--fs-sm, 12px); white-space: nowrap; }
+.fsv-chip button { border: 0; background: none; color: var(--muted, #646a73); }
+.fsv-chip button:hover { color: var(--fg, #1d1f23); }
+/* the settings drawer under the header: the view's option row(s), closed by default */
+.fsv-pane-drawer { flex: none; display: flex; flex-direction: column; gap: 2px; padding: var(--space-1, 4px) var(--space-2, 8px); border-bottom: 1px solid var(--line, #d9dce1); background: color-mix(in srgb, var(--bg2, #f5f6f8) 55%, var(--bg, #fff)); max-height: 40%; overflow: auto; }
+.fsv-pane-drawer[hidden] { display: none; }
+.fsv-pane-drawer > .fsv-view-head { padding: 2px 0; }
+.fsv-panes-head { padding: 0 0 var(--space-1, 4px) 0; }
+.fsv-panes-head button { height: 24px; padding: 0 var(--space-2, 8px); font-size: var(--fs-sm, 12px); }
+.fsv-empty { padding: 24px; color: var(--muted, #646a73); }
+
+/* Panel strip below the plot area (run picker, measurements). */
+.fsv-strip { display: flex; flex-direction: column; }
+.fsv-strip > :not([hidden]) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+  padding: 4px 12px; border-top: 1px solid var(--line, #d9dce1); font-size: 12px;
+}
+.fsv-strip-title { color: var(--muted, #646a73); font-weight: 600; }
+.fsv-strip button { padding: 1px 8px; font-size: 12px; }
+.fsv-run-summary { font-variant-numeric: tabular-nums; }
+.fsv-run-range { width: 8em; font-size: 12px; }
+.fsv-run-range[aria-invalid="true"] { outline: 1px solid var(--err, #b42318); }
+/* run tabs above the plot: "All" + one tab per run, a Runs menu for custom
+   selections (All / None / Invert, run list, per-run checkboxes). One line; scrolls sideways. */
+.fsv-runs { flex: none; display: flex; align-items: flex-end; gap: var(--space-2, 8px); padding: 0 var(--space-2, 8px) 0 var(--space-1, 4px); border-bottom: 1px solid var(--line, #d9dce1); min-width: 0; }
+.fsv-runs[hidden] { display: none; }
+.fsv-runtabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.fsv-runtab { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 var(--space-3, 12px); border: 0; border-bottom: 2px solid transparent; border-radius: var(--radius-sm, 4px) var(--radius-sm, 4px) 0 0; background: none; color: var(--muted, #646a73); font-size: var(--fs-sm, 12px); font-family: var(--mono, monospace); }
+.fsv-runtab[data-run="all"] { font-family: inherit; font-weight: 600; }
+.fsv-runtab:hover { background: var(--hover, rgba(31, 95, 191, 0.08)); color: var(--fg, #1d1f23); }
+.fsv-runtab.active { color: var(--fg, #1d1f23); border-bottom-color: var(--accent, #1f5fbf); background: var(--bg2, #f5f6f8); }
+.fsv-runtab:focus-visible { outline: 2px solid var(--accent, #1f5fbf); outline-offset: -2px; }
+.fsv-runtab-label { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fsv-runtab-count { font-size: var(--fs-xs, 11px); font-weight: 500; padding: 0 6px; border-radius: 8px; background: var(--bg3, #eceef2); color: var(--muted, #646a73); font-variant-numeric: tabular-nums; }
+.fsv-runtab.partial .fsv-runtab-count { background: color-mix(in srgb, var(--warn, #9a6700) 18%, transparent); color: var(--warn, #9a6700); }
+.fsv-runtab-select { margin: 0 0 3px var(--space-1, 4px); font-size: var(--fs-sm, 12px); max-width: 24ch; }
+.fsv-run-details { position: relative; flex: none; margin-left: auto; padding-bottom: 3px; }
+.fsv-run-menu { list-style: none; cursor: pointer; font-size: var(--fs-sm, 12px); color: var(--muted, #646a73); padding: 2px var(--space-2, 8px); border: 1px solid var(--line, #d9dce1); border-radius: var(--radius-sm, 4px); user-select: none; white-space: nowrap; }
+.fsv-run-menu::-webkit-details-marker { display: none; }
+.fsv-run-menu::after { content: " \25BE"; }
+.fsv-run-details[open] > .fsv-run-menu { color: var(--accent, #1f5fbf); border-color: var(--accent, #1f5fbf); }
+.fsv-run-list {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 30;
+  display: flex; flex-direction: column; gap: var(--space-2, 8px);
+  width: max-content; min-width: 260px; max-width: 640px; max-height: min(50vh, 22em); overflow: auto;
+  padding: var(--space-2, 8px) var(--space-3, 12px); background: var(--bg, #fff); border: 1px solid var(--line, #d9dce1);
+  border-radius: var(--radius, 6px); box-shadow: 0 6px 20px var(--shadow, rgba(0, 0, 0, 0.15)); font-size: var(--fs-sm, 12px);
+}
+.fsv-run-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1, 4px) var(--space-2, 8px); }
+.fsv-run-ctl .fsv-run-summary { flex-basis: 100%; color: var(--muted, #646a73); }
+.fsv-run-ctl button { padding: 1px 8px; font-size: var(--fs-sm, 12px); }
+.fsv-run-checks { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.fsv-run { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; font-family: var(--mono, monospace); }
+
+.fsv-mwrap { flex-basis: 100%; max-height: 180px; overflow: auto; }
+.fsv-mtable { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.fsv-mtable th, .fsv-mtable td { padding: 1px 12px 1px 0; text-align: right; white-space: nowrap; }
+.fsv-mtable th[scope="row"], .fsv-mtable thead th:first-child { text-align: left; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-weight: 400; }
+.fsv-mtable thead th { color: var(--muted, #646a73); font-weight: 400; }
+
+/* Screen-reader only (cursor table, live announcements). */
+.fsv-sr { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.uplot:focus-visible { outline: 2px solid var(--accent, #1f5fbf); outline-offset: -2px; }
+.fsv-xy-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.fsv-xy-chips .fsv-chip { cursor: pointer; background: none; color: inherit; padding: 0 8px; }
+
+/* EMI receiver final-measurement table (fftview) */
+/* the chart comes first and keeps >= 280 px while the panel allows it; the
+   table box shrinks first (flex-shrink 100) and scrolls, capped at a third of the panel;
+   explanations sit in a collapsed <details> in the control row; status/verdict are one line each. */
+.fsv-chart.fsv-chart-main { flex: 1 1 280px; min-height: min(280px, 45%); }
+.fsv-about { font-size: 12px; }
+.fsv-about > summary { cursor: pointer; }
+.fsv-about[open] { flex-basis: 100%; max-height: 8em; overflow: auto; }
+.fsv-status, .fsv-final-verdict-slot { flex: none; padding-left: 8px; font-size: var(--fs-xs, 11px); color: var(--muted, #646a73); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fsv-status > div, .fsv-final-verdict { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fsv-final-verdict-slot:empty, .fsv-status:empty { display: none; }
+.fsv-final-table caption { text-align: left; color: var(--muted, #646a73); padding: 2px 0; white-space: normal; }
+.fsv-final-table thead th { position: sticky; top: 0; background: var(--bg, #fff); z-index: 1; }
+.fsv-final-verdict { margin: 2px 0; }
+.fsv-pass { color: var(--ok, #1d7a3a); font-weight: 600; }
+.fsv-fail { color: var(--err, #b42318); font-weight: 600; }
+.fsv-peak-tip { position: absolute; z-index: 5; pointer-events: none; white-space: nowrap; font-size: 12px; padding: 2px 6px; background: var(--bg, #fff); color: var(--fg, #1d1f23); border: 1px solid var(--line, #d9dce1); border-radius: 4px; }
+
+/* many-series legends (receiver: line x detector x step) scroll instead of squeezing the plot */
+.fsv-chart .u-legend { max-height: 4.8em; overflow-y: auto; }
+
+/* Analyze view (analyzeview.ts) */
+.fsv-ana-head input { font: inherit; }
+.fsv-ana-status { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 0 0 4px 8px; font-size: 12px; min-height: 18px; }
+.fsv-ana-body { flex: 1; min-height: 0; overflow: auto; padding: 0 0 8px 8px; font-size: 12px; }
+.fsv-ana-sec { margin: 0 0 10px; }
+.fsv-ana-sec h4 { margin: 6px 0 2px; font-size: 12px; }
+.fsv-ana-table { margin: 2px 0 6px; }
+.fsv-ana-table caption { text-align: left; color: var(--muted, #646a73); padding: 2px 0; }
+.fsv-ana-note { color: var(--muted, #646a73); }
+.fsv-ana-error { color: #b42318; }
+.fsv-ana-fig { margin: 4px 0 10px; }
+.fsv-ana-spec { width: min(100%, 720px); height: 220px; image-rendering: pixelated; display: block; border: 1px solid var(--line, #d9dce1); }
+.fsv-ana-fig figcaption { color: var(--muted, #646a73); font-size: 11px; }
+.fsv-badge-ok { color: #1a6b2e; border-color: #3a9a52; background: rgba(58, 154, 82, 0.1); }
+button.fsv-settled { cursor: pointer; font: inherit; font-size: 11px; }
+/* Spectrogram v2 */
+.fsv-stft-fields { display: contents; }
+.fsv-stft-legend { display: flex; gap: 12px; flex-wrap: wrap; }
+.fsv-stft-mask { cursor: help; }
+.fsv-stft-specrow { flex: 1; min-height: 0; display: flex; gap: 8px; }
+.fsv-stft-specrow > :first-child { flex: 1; min-width: 0; }
+.fsv-stft-peaks { flex: 0 0 auto; max-width: 46%; overflow: auto; font-size: 11px; }
+.fsv-stft-peaktable td, .fsv-stft-peaktable th { padding: 0 6px; white-space: nowrap; text-align: right; }
+/* a pane legend stays compact (one scrolling line block), the chart keeps the height */
+.fsv-pane .fsv-chart .u-legend { max-height: 2.6em; font-size: var(--fs-xs, 11px); }

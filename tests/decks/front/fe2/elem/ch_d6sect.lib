@@ -1,0 +1,5 @@
+* d6 card with a section-sign instance name
+.subckt chg p q
+R1 p q 1k
+֧A3 p q 0 p 0 Gm1=1m Ibias=1m
+.ends chg

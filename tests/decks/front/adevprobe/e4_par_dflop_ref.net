@@ -1,0 +1,9 @@
+* adevprobe e4: does DFLOP accept ref
+A1 in 0 0 0 0 qb q 0 DFLOP vt=.5 ref=.5
+V1 in 0 PULSE(0 1 1u 10n 10n 2u 5u)
+RL1 q 0 100k
+RL2 qb 0 100k
+.tran 0 20u
+.options plotwinsize=0
+.save V(in) V(q) V(qb)
+.end

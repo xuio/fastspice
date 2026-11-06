@@ -1,0 +1,10 @@
+* S (c,0)
+V1 a 0 1
+V2 b 0 0.5
+Vc c 0 1
+R1 a o 1k
+S1 o 0 (c,0) sw
+.model sw SW(Ron=10 Roff=1Meg Vt=0.5)
+.op
+.meas op x FIND V(o)
+.end

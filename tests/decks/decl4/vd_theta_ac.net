@@ -1,0 +1,19 @@
+* VDMOS theta AC: small signal at a saturated (A, D) and a triode (B) bias, pchan C
+VG g 0 4 AC 1
+VDD vdd 0 12
+EGN gn 0 g 0 -1
+RA vdd da 10
+MA da g 0 TA
+RB vdd db 100
+MB db g 0 TB
+RC vn dc 10
+VN vn 0 -12
+MC dc gn 0 TC
+RD vdd dd 2
+MD dd g 0 TD
+.model TA VDMOS(Vto=2 Kp=5 theta=0.2 Cgs=1n Cgdmax=2n Cgdmin=50p Cjo=500p)
+.model TB VDMOS(Vto=2 Kp=5 theta=0.2 ksubthres=0.1 lambda=0.05 mtriode=1.5)
+.model TC VDMOS(pchan Vto=-2 Kp=3 theta=0.3 lambda=0.02 Cgs=1n)
+.model TD VDMOS(Vto=2.5 Kp=8 theta=0.08 Rd=0.05 Rs=0.02 Rg=1 ksubthres=0.05 Cgs=2n Cgdmax=1n Cgdmin=20p)
+.ac dec 10 1k 100meg
+.end

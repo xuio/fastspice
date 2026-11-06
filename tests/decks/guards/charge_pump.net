@@ -1,0 +1,17 @@
+* charge_pump: must not degrade: switched-capacitor doubler (4 switches, complementary clocks)
+Vin vin 0 5
+Vc1 p1 0 PULSE(0 5 0 10n 10n 4.9u 10u)
+Vc2 p2 0 PULSE(0 5 5u 10n 10n 4.9u 10u)
+S1 vin top p1 0 SWX
+S2 bot 0 p1 0 SWX
+S3 vin bot p2 0 SWX
+S4 top out p2 0 SWX
+Cf top bot 1u
+Co out 0 10u
+Rl out 0 1k
+.model SWX SW(Ron=1 Roff=100meg Vt=2.5 Vh=0)
+.tran 0 10m
+.meas tran vavg AVG V(out) FROM=9m
+.meas tran vmax MAX V(out)
+.options plotwinsize=0
+.end

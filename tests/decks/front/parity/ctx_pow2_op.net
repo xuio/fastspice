@@ -1,0 +1,6 @@
+* ctx pow2: (-2)**2 as a B-source constant (.op)
+B1 b 0 V=(-2)**2
+R1 b 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,8 @@
+* level=3
+V1 a 0 0
+Vc1 c1 0 1
+S1 a 0 c1 0 M1
+.model M1 SW(level=3 Ron=10 Roff=100 Vt=0.5 Vh=0)
+.dc V1 -2 2 0.1
+.options numdgt=15 plotwinsize=0
+.end

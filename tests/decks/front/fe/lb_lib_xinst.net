@@ -1,0 +1,7 @@
+* .lib file with a top-level X instance
+V1 a 0 1
+R1 a 0 1k
+.lib lbx2.lib
+.op
+.meas op x FIND I(V1)
+.end

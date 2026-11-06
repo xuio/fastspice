@@ -1,0 +1,21 @@
+* emitter-coupled (Schmitt) comparator with positive feedback (fastspice probe, written
+* from scratch): a slow input ramp crosses the upper threshold, the loop snaps regeneratively
+Vcc vcc 0 5
+V1 in 0 PWL(0 0 4m 5)
+Rin in b1 1k
+Q1 c1 b1 e qn
+Rc1 vcc c1 10k
+Rb1 c1 b2 10k
+Rb2 b2 0 22k
+Q2 out b2 e qn
+Rc2 vcc out 2.2k
+Re e 0 1k
+C1 c1 0 100p
+C2 out 0 100p
+C3 b2 0 100p
+.model qn npn(bf=100 is=1e-15 cje=0 cjc=0 tf=1n)
+* the step across the snap converges only in more than itl4 Newton loads while its LTE
+* estimate lies in the 0.5-0.9 h band: G5 Newton-loads event (.options fs_g5itl)
+.options plotwinsize=0
+.tran 0 4m 0 100u
+.end

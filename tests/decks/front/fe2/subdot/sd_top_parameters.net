@@ -1,0 +1,10 @@
+* sd_top_parameters: subcircuit dot-card probe (LTspice 17.2.4 fixture tests/fixtures/ltspice/front/fe2/subdot/)
+V1 n 0 1
+X1 n a
+.parameters R1V=2k
+.subckt a 1
+R1 1 0 {R1V}
+.ends a
+.tran 1u
+.meas tran i1 AVG I(V1)
+.end

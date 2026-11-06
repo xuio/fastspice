@@ -1,0 +1,17 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=20 cfg=b57474c0f62c6287 topology=graph attempt=0
+V1 0 n1 PULSE(-1.8 1.8 37.6u 14.1u 18.8u 220.9u 470u)
+R1 n1 n2 8.2k
+D1 n3 n1 DM1
+C1 0 n2 15u
+L1 0 n2 220m
+R2 n1 n2 10
+R3 n3 0 560
+.model DM1 D(Is=56p N=1.5 Rs=82m)
+.options plotwinsize=0
+.tran 3m
+.meas tran m1 MAX V(n3)
+.meas tran m2 PP V(n3) FROM=1.5m
+.meas tran m3 RMS V(n2) FROM=1.5m
+.meas tran m4 PP V(n2) FROM=1.5m
+.end

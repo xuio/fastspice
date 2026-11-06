@@ -1,0 +1,25 @@
+{
+ "deck": "relax_osc.net",
+ "description": "must not degrade: relaxation oscillator with LTspice SW hysteresis (Vt=5, Vh=2), uic",
+ "checks": [
+  {
+   "meas": "per",
+   "expect": 9.44497715247e-05,
+   "rtol": 0.02,
+   "atol": 1e-09,
+   "formula": "RC ln((Vcc-Vlo)/(Vcc-Vhi)) + (R||Ron)C ln(...) (LTspice hysteresis: on at Vt+Vh, off at Vt-Vh)"
+  },
+  {
+   "meas": "vmax",
+   "why": "Vt+Vh plus the overshoot of one step",
+   "min": 6.95,
+   "max": 7.2
+  },
+  {
+   "meas": "vmin",
+   "why": "Vt-Vh minus the undershoot of one step of the (R||Ron)C = 9 us discharge",
+   "min": 2.9,
+   "max": 3.05
+  }
+ ]
+}

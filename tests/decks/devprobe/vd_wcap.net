@@ -1,0 +1,27 @@
+* VDMOS Cgs vs W/L: every device held off (Vgs <= -10 V) while its gate ramps at
+* 1 V/ns (-40 -> -10 V over 10n..40n); I(VGk) during the ramp is its gate capacitance (A per nF).
+* LTspice: a given W (metres) multiplies Cgs; L, Cgdmax/Cgdmin do not scale; no W: as written.
+VD d 0 5
+VG1 g1 0 PWL(0 -40 10n -40 40n -10)
+VG2 g2 0 PWL(0 -40 10n -40 40n -10)
+VG3 g3 0 PWL(0 -40 10n -40 40n -10)
+VG4 g4 0 PWL(0 -40 10n -40 40n -10)
+VG5 g5 0 PWL(0 -40 10n -40 40n -10)
+VG6 g6 0 PWL(0 -40 10n -40 40n -10)
+VG7 g7 0 PWL(0 -40 10n -40 40n -10)
+M1 d g1 0 MN
+M2 d g2 0 MW
+M3 d g3 0 MW1M
+M4 d g4 0 MW1
+M5 d g5 0 ML
+M6 d g6 0 MCGD
+M7 d g7 0 MW m=2
+.model MN VDMOS(Vto=0.1 Kp=1m Is=0 Cgs=200p)
+.model MW VDMOS(Vto=0.1 Kp=1m Is=0 Cgs=200p W=90u L=59u)
+.model MW1M VDMOS(Vto=0.1 Kp=1m Is=0 Cgs=200p W=1m)
+.model MW1 VDMOS(Vto=0.1 Kp=1m Is=0 Cgs=200p W=1)
+.model ML VDMOS(Vto=0.1 Kp=1m Is=0 Cgs=200p L=50u)
+.model MCGD VDMOS(Vto=0.1 Kp=1m Is=0 Cgdmax=500p Cgdmin=50p W=90u)
+.tran 0 50n 0 50p
+.options plotwinsize=0 numdgt=15
+.end

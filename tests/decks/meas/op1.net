@@ -1,0 +1,14 @@
+* operating point probe
+.param ITEST=2m
+I1 0 d {ITEST}
+R1 d 0 1k
+R2 d e 3k
+R3 e 0 1k
+.op
+.meas op vd FIND V(d)
+.meas op ve FIND V(d,e)
+.meas op rds PARAM V(d)/ITEST
+.meas op ie FIND I(R3)
+.meas op dbl PARAM vd*2
+.options plotwinsize=0
+.end

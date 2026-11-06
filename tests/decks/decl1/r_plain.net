@@ -1,0 +1,7 @@
+* reference for r_tol
+V1 a 0 SIN(0 1 1k)
+R1 a b 1k
+R2 b 0 2k
+C1 b 0 100n
+.tran 2m
+.end

@@ -1,0 +1,444 @@
+//! Stability metrics against closed-form loops. Grids are log sweeps; crossings are
+//! interpolated linearly in log10 f, so the stated tolerances are the interpolation error
+//! bound at that density (measured errors are well inside them).
+
+#![allow(clippy::disallowed_methods)] // closed forms in std f64 (test only)
+
+use super::*;
+use std::f64::consts::PI;
+
+type C = [f64; 2];
+
+fn mul(a: C, b: C) -> C {
+    [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
+}
+
+/// Log sweep from 10^a to 10^b Hz with `per_dec` points per decade.
+fn sweep(a: f64, b: f64, per_dec: usize) -> Vec<f64> {
+    let n = ((b - a) * per_dec as f64).round() as usize;
+    (0..=n)
+        .map(|i| 10f64.powf(a + (b - a) * i as f64 / n as f64))
+        .collect()
+}
+
+fn run_of(f: &[f64], t: impl Fn(f64) -> C) -> AcRun {
+    AcRun {
+        step: 1,
+        label: None,
+        f: f.to_vec(),
+        num: f.iter().map(|&x| t(x)).collect(),
+        den: None,
+    }
+}
+
+fn set(runs: Vec<AcRun>) -> AcSet {
+    AcSet {
+        source: "t.raw".into(),
+        runs,
+    }
+}
+
+fn opts() -> StabilityOptions {
+    StabilityOptions {
+        signal: "V(t)".into(),
+        ..StabilityOptions::default()
+    }
+}
+
+fn close(a: f64, b: f64, tol: f64, what: &str) {
+    assert!((a - b).abs() <= tol, "{what}: {a} vs {b} (tol {tol})");
+}
+
+fn rel(a: f64, b: f64, tol: f64, what: &str) {
+    assert!(
+        ((a - b) / b).abs() <= tol,
+        "{what}: {a} vs {b} (rel tol {tol})"
+    );
+}
+
+const P: f64 = 2.0 * PI * 1e3; // 1 kHz pole
+
+/// T = K / (s (1 + s/p)) with K = p sqrt 2: crossover exactly 1 kHz, PM 45 deg; the closed
+/// loop is a second-order low-pass with Q = sqrt(K/p) = 2^(1/4).
+fn two_pole(f: f64) -> C {
+    let w = 2.0 * PI * f;
+    let k = P * 2f64.sqrt();
+    // K / (jw - w^2/p)
+    cdiv([k, 0.0], [-w * w / P, w])
+}
+
+/// T = K / (1 + s/p)^3.
+fn three_pole(k: f64) -> impl Fn(f64) -> C {
+    move |f| {
+        let s = [1.0, 2.0 * PI * f / P];
+        cdiv([k, 0.0], mul(mul(s, s), s))
+    }
+}
+
+#[test]
+fn wrap_and_unwrap_are_explicit() {
+    assert_eq!(wrap180(180.0), 180.0);
+    assert_eq!(wrap180(-180.0), 180.0);
+    assert_eq!(wrap180(540.0), 180.0);
+    assert_eq!(wrap180(-190.0), 170.0);
+    assert_eq!(wrap180(-370.0), -10.0);
+    let (u, worst) = unwrap_deg(&[170.0, -170.0, -10.0, 170.0]);
+    assert_eq!(u, vec![170.0, 190.0, 350.0, 530.0]);
+    assert_eq!(worst, Some((3, 180.0)));
+    // a falling phase through -180 keeps falling
+    let (u, _) = unwrap_deg(&[-100.0, -170.0, 170.0, 100.0, 10.0, -80.0, -170.0, 160.0]);
+    assert_eq!(
+        u,
+        vec![
+            -100.0, -170.0, -190.0, -260.0, -350.0, -440.0, -530.0, -560.0
+        ]
+    );
+    assert_eq!(phase_deg([-1.0, 0.0]), 180.0);
+    assert_eq!(phase_deg([-1.0, -0.0]), 180.0);
+}
+
+#[test]
+fn two_pole_loop_pm45_and_closed_loop_q() {
+    let f = sweep(0.0, 6.0, 200);
+    let rep = analyze(&set(vec![run_of(&f, two_pole)]), &opts());
+    let r = &rep.runs[0];
+    assert!(r.error.is_none(), "{r:?}");
+    let l = r.loop_.as_ref().unwrap();
+    assert_eq!(l.gain_crossings.len(), 1);
+    rel(l.crossover_freq().unwrap(), 1e3, 1e-4, "fc");
+    close(l.phase_margin().unwrap(), 45.0, 0.01, "PM");
+    // the phase tends to -180 but never reaches it: no gain margin, loudly
+    assert!(l.gain_margin().is_none());
+    assert!(
+        r.notices.iter().any(|n| n.contains("never reaches -180")),
+        "{:?}",
+        r.notices
+    );
+    let q = 2f64.powf(0.25);
+    rel(l.q_from_pm.unwrap(), q, 1e-4, "q_from_pm");
+    // closed loop: wn = sqrt(K p), zeta = 1 / (2 Q)
+    let wn = (P * P * 2f64.sqrt()).sqrt();
+    let z = 1.0 / (2.0 * q);
+    let a = 1.0 - 2.0 * z * z;
+    let fbw = wn * (a + (a * a + 1.0).sqrt()).sqrt() / (2.0 * PI);
+    let mp = q / (1.0 - 1.0 / (4.0 * q * q)).sqrt();
+    let fpk = wn * a.sqrt() / (2.0 * PI);
+    let c = r.response.as_ref().unwrap();
+    close(c.ref_db, 0.0, 1e-4, "closed-loop ref");
+    rel(c.bw_freq.unwrap(), fbw, 1e-4, "closed-loop -3 dB");
+    close(c.peak_db, 20.0 * mp.log10(), 1e-3, "peaking dB");
+    rel(c.peak_freq, fpk, 0.012, "peak freq (one grid step)");
+    rel(c.q_from_peaking.unwrap(), q, 1e-3, "q_from_peaking");
+    assert!(r.pass);
+}
+
+#[test]
+fn three_pole_loop_gain_margin() {
+    let f = sweep(0.0, 6.0, 200);
+    let rep = analyze(&set(vec![run_of(&f, three_pole(4.0))]), &opts());
+    let l = rep.runs[0].loop_.as_ref().unwrap();
+    let x = (4f64.powf(2.0 / 3.0) - 1.0).sqrt();
+    rel(l.crossover_freq().unwrap(), 1e3 * x, 1e-4, "fc");
+    close(
+        l.phase_margin().unwrap(),
+        180.0 - 3.0 * x.atan().to_degrees(),
+        0.01,
+        "PM",
+    );
+    rel(
+        l.phase_crossover_freq().unwrap(),
+        1e3 * 3f64.sqrt(),
+        1e-4,
+        "f180",
+    );
+    close(l.gain_margin().unwrap(), 20.0 * 2f64.log10(), 0.01, "GM");
+    assert_eq!(l.phase_crossings.len(), 1);
+    assert_eq!(l.phase_crossings[0].phase, -180.0);
+    assert!(rep.runs[0].pass);
+    // thresholds
+    let o = StabilityOptions {
+        min_gm: 6.5,
+        ..opts()
+    };
+    let rep2 = analyze(&set(vec![run_of(&f, three_pole(4.0))]), &o);
+    assert!(!rep2.runs[0].pass);
+    // K = 10: unstable, PM < 0, GM < 0
+    let rep3 = analyze(&set(vec![run_of(&f, three_pole(10.0))]), &opts());
+    let l3 = rep3.runs[0].loop_.as_ref().unwrap();
+    assert!(l3.phase_margin().unwrap() < 0.0 && l3.gain_margin().unwrap() < 0.0);
+    assert!(!rep3.runs[0].pass);
+}
+
+#[test]
+fn ratio_and_negate_match_the_direct_trace() {
+    let f = sweep(0.0, 6.0, 100);
+    let t = three_pole(4.0);
+    let b = |x: f64| cdiv([3.0, 0.0], [1.0, x / 5e3]);
+    let direct = analyze(&set(vec![run_of(&f, &t)]), &opts());
+    let mut r = run_of(&f, |x| mul(t(x), b(x)));
+    r.den = Some(f.iter().map(|&x| b(x)).collect());
+    let o = StabilityOptions {
+        denom: Some("V(b)".into()),
+        ..opts()
+    };
+    let ratio = analyze(&set(vec![r]), &o);
+    let (a, c) = (
+        direct.runs[0].loop_.as_ref().unwrap(),
+        ratio.runs[0].loop_.as_ref().unwrap(),
+    );
+    rel(
+        c.crossover_freq().unwrap(),
+        a.crossover_freq().unwrap(),
+        1e-12,
+        "fc ratio",
+    );
+    close(
+        c.phase_margin().unwrap(),
+        a.phase_margin().unwrap(),
+        1e-9,
+        "PM ratio",
+    );
+    close(
+        c.gain_margin().unwrap(),
+        a.gain_margin().unwrap(),
+        1e-9,
+        "GM ratio",
+    );
+    assert_eq!(o.trace_name(), "V(t)/V(b)");
+    // the negated loop (T(0) = -4) is flagged as positive feedback
+    let neg = analyze(
+        &set(vec![run_of(&f, |x| {
+            let z = t(x);
+            [-z[0], -z[1]]
+        })]),
+        &opts(),
+    );
+    assert!(
+        neg.runs[0].notices.iter().any(|n| n.contains("--negate")),
+        "{:?}",
+        neg.runs[0].notices
+    );
+    // and --negate on it restores the margins
+    let o2 = StabilityOptions {
+        negate: true,
+        ..opts()
+    };
+    let back = analyze(
+        &set(vec![run_of(&f, |x| {
+            let z = t(x);
+            [-z[0], -z[1]]
+        })]),
+        &o2,
+    );
+    close(
+        back.runs[0].loop_.as_ref().unwrap().phase_margin().unwrap(),
+        a.phase_margin().unwrap(),
+        1e-9,
+        "PM negate",
+    );
+    assert!(back.runs[0].notices.iter().all(|n| !n.contains("--negate")));
+}
+
+#[test]
+fn delay_loop_unwraps_through_many_turns() {
+    // T = (w0 / s) e^{-s tau}: |T| = 1 at 1 kHz, phase = -90 - 360 f tau deg (unwrapped)
+    let tau = 1e-4;
+    let f = sweep(1.0, 5.0, 200);
+    let t = |x: f64| {
+        let w = 2.0 * PI * x;
+        let g = P / w;
+        let a = -PI / 2.0 - w * tau;
+        [g * a.cos(), g * a.sin()]
+    };
+    let rep = analyze(&set(vec![run_of(&f, t)]), &opts());
+    let r = &rep.runs[0];
+    assert!(
+        r.notices.iter().all(|n| !n.contains("coarse")),
+        "{:?}",
+        r.notices
+    );
+    let l = r.loop_.as_ref().unwrap();
+    rel(l.crossover_freq().unwrap(), 1e3, 1e-4, "fc");
+    close(l.phase_margin().unwrap(), 90.0 - 36.0, 0.01, "PM");
+    // phase crossings at f tau = 0.25 + k: 2.5k, 12.5k, ..., 92.5k (10 of them)
+    assert_eq!(l.phase_crossings.len(), 10);
+    for (k, c) in l.phase_crossings.iter().enumerate() {
+        rel(c.freq, (0.25 + k as f64) / tau, 1e-4, "f180+k");
+        assert_eq!(c.phase, -180.0 - 360.0 * k as f64);
+    }
+    rel(
+        l.phase_crossover_freq().unwrap(),
+        2.5e3,
+        1e-4,
+        "headline f180",
+    );
+    close(l.gain_margin().unwrap(), -20.0 * 0.4f64.log10(), 0.01, "GM");
+    // the same loop sampled at 5 points / decade to 1 MHz: phase steps > 90 deg -> notice
+    let coarse = sweep(1.0, 6.0, 5);
+    let rc = analyze(&set(vec![run_of(&coarse, t)]), &opts());
+    assert!(
+        rc.runs[0].notices.iter().any(|n| n.contains("too coarse")),
+        "{:?}",
+        rc.runs[0].notices
+    );
+}
+
+#[test]
+fn response_input_q_and_bandwidth() {
+    // H = 1 / (1 + s/(Q w0) + (s/w0)^2), w0 = 1 kHz
+    for (q, expect_q) in [(2.0, true), (0.5, false)] {
+        let f = sweep(0.0, 6.0, 200);
+        let h = |x: f64| {
+            let u = x / 1e3;
+            cdiv([1.0, 0.0], [1.0 - u * u, u / q])
+        };
+        let o = StabilityOptions {
+            input: InputKind::Response,
+            ..opts()
+        };
+        let rep = analyze(&set(vec![run_of(&f, h)]), &o);
+        let r = &rep.runs[0];
+        assert!(r.loop_.is_none() && r.pass);
+        let x = r.response.as_ref().unwrap();
+        let z = 1.0 / (2.0 * q);
+        let a = 1.0 - 2.0 * z * z;
+        rel(
+            x.bw_freq.unwrap(),
+            1e3 * (a + (a * a + 1.0).sqrt()).sqrt(),
+            1e-4,
+            "bw",
+        );
+        if expect_q {
+            rel(x.q_from_peaking.unwrap(), q, 1e-3, "Q");
+        } else {
+            assert!(x.q_from_peaking.is_none());
+            assert_eq!(x.peak_db, 0.0);
+            assert!(r.notices.iter().any(|n| n.contains("no peaking")));
+        }
+        assert!(!rep.json().contains("\"loop\""));
+    }
+}
+
+#[test]
+fn failure_paths_are_loud() {
+    let f = sweep(0.0, 6.0, 20);
+    let t = three_pole(4.0);
+    // a NaN point
+    let mut r = run_of(&f, &t);
+    r.num[7] = [f64::NAN, 0.0];
+    let rep = analyze(&set(vec![r]), &opts());
+    assert!(rep.runs[0].error.as_ref().unwrap().contains("not finite"));
+    assert!(!rep.all_pass());
+    // a zero point
+    let mut r = run_of(&f, &t);
+    r.num[3] = [0.0, 0.0];
+    assert!(
+        analyze(&set(vec![r]), &opts()).runs[0]
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("is 0")
+    );
+    // a zero denominator
+    let mut r = run_of(&f, &t);
+    let mut d = vec![[1.0, 0.0]; f.len()];
+    d[5] = [0.0, 0.0];
+    r.den = Some(d);
+    let o = StabilityOptions {
+        denom: Some("V(b)".into()),
+        ..opts()
+    };
+    assert!(
+        analyze(&set(vec![r]), &o).runs[0]
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("denominator")
+    );
+    // f = 0 (a linear sweep from DC)
+    let mut r = run_of(&f, &t);
+    r.f[0] = 0.0;
+    assert!(
+        analyze(&set(vec![r]), &opts()).runs[0]
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("> 0")
+    );
+    // window with one point
+    let o = StabilityOptions {
+        from: Some(1.5e3),
+        to: Some(1.6e3),
+        ..opts()
+    };
+    assert!(
+        analyze(&set(vec![run_of(&f, &t)]), &o).runs[0]
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("need at least 2")
+    );
+    // |T| < 1 everywhere: no crossover, PM null, not passing, notice
+    let rep = analyze(&set(vec![run_of(&f, three_pole(0.5))]), &opts());
+    let r = &rep.runs[0];
+    assert!(r.error.is_none() && !r.pass);
+    assert!(r.loop_.as_ref().unwrap().phase_margin().is_none());
+    assert!(r.notices.iter().any(|n| n.contains("never crosses 0 dB")));
+    assert!(rep.json().contains("\"phase_margin\":null"));
+    assert!(rep.meas_lines().contains("phase_margin(V(t)): not found"));
+    // option validation
+    for bad in [
+        StabilityOptions::default(),
+        StabilityOptions {
+            bw_drop_db: 0.0,
+            ..opts()
+        },
+        StabilityOptions {
+            from: Some(0.0),
+            ..opts()
+        },
+        StabilityOptions {
+            from: Some(2.0),
+            to: Some(1.0),
+            ..opts()
+        },
+    ] {
+        assert!(bad.validate().is_err(), "{bad:?}");
+    }
+    assert!(opts().validate().is_ok());
+}
+
+#[test]
+fn stepped_json_and_summary() {
+    let f = sweep(0.0, 6.0, 100);
+    let mut a = run_of(&f, three_pole(2.0));
+    let mut b = run_of(&f, three_pole(4.0));
+    a.label = Some("k=2".into());
+    b.step = 2;
+    b.label = Some("k=4".into());
+    let rep = analyze(&set(vec![a, b]), &opts());
+    let j: serde_json::Value = serde_json::from_str(&rep.json()).unwrap();
+    assert_eq!(j["format"], crate::FORMAT);
+    assert_eq!(j["kind"], "stability");
+    assert_eq!(j["options"]["trace"], "V(t)");
+    assert_eq!(j["runs"].as_array().unwrap().len(), 2);
+    assert_eq!(j["summary"]["worst_gain_margin_step"], 2);
+    assert_eq!(j["summary"]["worst_phase_margin_step"], 2);
+    let gm4 = j["runs"][1]["loop"]["gain_margin"].as_f64().unwrap();
+    assert_eq!(j["summary"]["worst_gain_margin"].as_f64().unwrap(), gm4);
+    assert_eq!(j["summary"]["all_pass"], true);
+    let m = rep.meas_lines();
+    assert!(m.contains(".step k=2\ncrossover_freq(V(t))="), "{m}");
+    assert!(m.contains(".step k=4\n"), "{m}");
+    // deterministic text
+    assert_eq!(rep.json(), analyze(&set(rep_runs(&f)), &opts()).json());
+}
+
+fn rep_runs(f: &[f64]) -> Vec<AcRun> {
+    let mut a = run_of(f, three_pole(2.0));
+    let mut b = run_of(f, three_pole(4.0));
+    a.label = Some("k=2".into());
+    b.step = 2;
+    b.label = Some("k=4".into());
+    vec![a, b]
+}

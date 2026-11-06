@@ -1,0 +1,31 @@
+* Wien-bridge oscillator: start-up and diode amplitude control
+* What it is: an op-amp (an ideal-ish B-source: gain 10^4, output limited to +-12 V) with
+*   the Wien network (10 k, 15.9 nF: f = 1/(2*pi*R*C) = 1 kHz) as positive feedback. The
+*   negative feedback gain is 1 + 25k/10k = 3.5 for small signals, more than the 3 needed,
+*   so a 1 mV kick grows; as the amplitude rises the diodes across Rf2 conduct and pull the
+*   gain back toward 3, where the amplitude settles.
+* What to look at: V(out) growing from nothing to a steady sine of about 4 V amplitude
+*   within about 5 ms. In the FFT view (Range: visible, zoom to the last 20 ms) the 1 kHz
+*   line stands well above the harmonics the diodes add.
+* Try this: remove the diodes (comment out D1 and D2 with *): the amplitude grows until the
+*   op-amp clips at +-12 V and the sine turns into a flattened wave.
+Bop out 0 V=12*tanh(1e4*(V(p)-V(n))/12)
+* Wien network: series RC from the output, parallel RC to ground
+R1 out a 10k
+C1 a p 15.9n
+R2 p 0 10k
+C2 p 0 15.9n
+* gain setting: 1 + (Rf1 + Rf2) / Rg, Rf2 bypassed by the diodes at large amplitude
+Rg n 0 10k
+Rf1 out f 15k
+Rf2 f n 10k
+D1 f n DL
+D2 n f DL
+.model DL D(Is=1e-14 N=1)
+.ic V(p)=1m
+.tran 0 40m 0 5u
+.meas tran vpk MAX V(out) FROM=30m
+.meas tran t1 WHEN V(out)=0 RISE=30
+.meas tran t2 WHEN V(out)=0 RISE=35
+.meas tran freq PARAM 5/(t2-t1)
+.end

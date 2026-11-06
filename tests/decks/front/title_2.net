@@ -1,0 +1,7 @@
+* tt2 two titles
+V1 a 0 sin(0 1 1k)
+R1 a 0 1k
+.title First
+.title Second  Title  with spaces ; tail
+.tran 1m
+.end

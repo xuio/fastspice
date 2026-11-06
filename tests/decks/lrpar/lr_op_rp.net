@@ -1,0 +1,6 @@
+* explicit Rpar wins over the default (1k || 1k = 500 Ohm: I(V1) = -2 mA)
+V1 n 0 1
+L1 n 0 1u Rser=1k Rpar=1k
+.tran 0.1n 2n 0 0.1n
+.options plotwinsize=0 numdgt=15
+.end

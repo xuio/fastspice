@@ -1,0 +1,7 @@
+* ddt of a step (1 us edge)
+V2 a 0 PULSE(0 1 0.3m 1u 1u 1)
+B1 y 0 V=1e-6*ddt(V(a))
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

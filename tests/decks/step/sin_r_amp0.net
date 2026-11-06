@@ -1,0 +1,6 @@
+* SIN with zero amplitude
+V1 a 0 SIN(1 0 1k)
+R1 a 0 1k
+.tran 0 100m
+.options plotwinsize=0 numdgt=15
+.end

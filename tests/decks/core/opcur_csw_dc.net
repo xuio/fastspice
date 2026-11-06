@@ -1,0 +1,10 @@
+* probe csw dc: KCL i(r1) vs i(w1)+i(r2)
+V1 vs 0 2
+R1 vs x 1
+R2 x c 1
+Vs c 0 0
+W1 x 0 Vs csm
+.model csm CSW(Ron=0.1 Roff=1e4 It=1 Ih=-0.8)
+.options numdgt=15
+.dc V1 0 4 0.1
+.end

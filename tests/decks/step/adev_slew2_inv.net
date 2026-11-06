@@ -1,0 +1,9 @@
+* step-control probe inv2:rout=10,pins=both,tstop=13u
+Vi i 0 PULSE(0 1 1u 1u 1u 9u 20u)
+A1 i 0 0 0 0 qn q 0 BUF Vhigh=5  Ref=0.5 Trise=20n  Rout=10
+R1 q 0 1k
+R2 qn 0 1k
+.tran 0 13u 0 10n
+.options plotwinsize=0 numdgt=15
+.save V(i) V(q) V(qn)
+.end

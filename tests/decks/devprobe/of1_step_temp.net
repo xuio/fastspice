@@ -1,0 +1,8 @@
+* .step temp + .tf: step column name
+V1 in 0 1
+R1 in out 1k tc=0.01
+R2 out 0 1k
+.step temp list 0 50
+.tf V(out) V1
+.options plotwinsize=0 numdgt=15
+.end

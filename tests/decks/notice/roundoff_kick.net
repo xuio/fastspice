@@ -1,0 +1,9 @@
+* round-off jump notice counter-probe (synthetic): an ideal inductive kick
+* (1 mA through 1 H interrupted by Roff = 1 MOhm in 0.1 fs) jumps V(c) to -1e3 V within a 1e-16 s
+* step but stays there (decay L/Roff = 1 us): circuit behaviour, not a spike, so the notice is quiet.
+L1 c 0 1 IC=1m
+S1 c 0 ctl 0 SW1
+VC ctl 0 PULSE(1 0 100n 0.1f 1n 10u 20u)
+.model SW1 SW(Ron=0.01 Roff=1e6 Vt=0.5)
+.tran 0 1u 0 1n uic
+.end

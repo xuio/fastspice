@@ -1,0 +1,6 @@
+* sp_v_rpar
+V1 a 0 1 Rpar=1k
+R1 a 0 1k
+.tran 0 1m 0 1u
+.meas tran va FIND V(a) AT=0.5m
+.end

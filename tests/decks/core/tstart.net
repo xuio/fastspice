@@ -1,0 +1,7 @@
+* tstart > 0: is there a row exactly at tstart, and does tstart change the stepping?
+V1 in 0 SIN(0 1 1k)
+R1 in out 1k
+C1 out 0 1u
+.tran 0 3m 1.05m
+.options plotwinsize=0 numdgt=15
+.end

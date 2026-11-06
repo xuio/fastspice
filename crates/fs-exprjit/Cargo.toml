@@ -1,0 +1,25 @@
+[package]
+name = "fs-exprjit"
+description = "T2 tier for expression programs: Cranelift straight-line code per shape, bitwise equal to the fs-expr VM"
+version.workspace = true
+edition.workspace = true
+# Cranelift 0.132 needs Rust 1.93 (as fs-jit; the workspace MSRV).
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs-expr.workspace = true
+fs-ir.workspace = true
+fs-spec.workspace = true
+cranelift-codegen = "0.132"
+cranelift-frontend = "0.132"
+cranelift-module = "0.132"
+cranelift-native = "0.132"
+
+# no executable memory on WebAssembly: compiles return Unsupported there (lib.rs, D34)
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+cranelift-jit = "0.132"
+
+[lints]
+workspace = true

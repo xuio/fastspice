@@ -1,0 +1,7 @@
+{
+"deck": "tg_func_dup.net",
+"returncode": 255,
+"log": [
+"Fatal Error: Duplicate definitions for f"
+]
+}

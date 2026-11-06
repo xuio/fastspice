@@ -1,0 +1,35 @@
+* First-order sigma-delta modulator with a 4-bit ripple counter
+* What it is: a continuous-time integrator (transconductor into 1 nF), a clocked comparator
+*   (LTspice DFLOP A-device, 1 MHz clock) and a 1-bit DAC feedback; a 2nd-order RC
+*   reconstruction filter recovers the 1 kHz input sine. A ripple counter of four DFLOPs
+*   divides the clock by 16. Logic levels 0 / 1 V, threshold 0.5 V.
+* What to look at: V(q) (the bit stream: density follows the input), V(integ) (bounded
+*   around 0.5 V), V(rec) against V(vin), and the counter outputs V(c1) .. V(c4).
+Vin vin 0 SIN(0.5 0.35 1k)
+Vclk clk 0 PULSE(0 1 0 5n 5n 495n 1u)
+* integrator: dV/dt = (vin - q) / 10 us
+Gint 0 integ vin q 100u
+Cint integ 0 1n
+Rleak integ 0 100Meg
+* start the integrator at the comparator threshold
+.ic V(integ)=0.5
+* clocked comparator = D flip-flop sampling the integrator; Q is the 1-bit DAC
+A1 integ 0 clk 0 0 qn q 0 DFLOP Td=5n Trise=5n
+* reconstruction filter, 2 x RC at about 8 kHz
+R1 q r1 2k
+Cr1 r1 0 10n
+R2 r1 rec 20k
+Cr2 rec 0 1n
+* 4-bit ripple counter on the clock (Qbar fed back to D)
+A2 c1n 0 clk 0 0 c1n c1 0 DFLOP Td=5n
+A3 c2n 0 c1n 0 0 c2n c2 0 DFLOP Td=5n
+A4 c3n 0 c2n 0 0 c3n c3 0 DFLOP Td=5n
+A5 c4n 0 c3n 0 0 c4n c4 0 DFLOP Td=5n
+.tran 0 5m 0 50n
+.meas tran q_avg AVG V(q) FROM 1m TO 5m
+.meas tran rec_pp PP V(rec) FROM 1m TO 5m
+.meas tran vin_pp PP V(vin) FROM 1m TO 5m
+.meas tran integ_max MAX V(integ) FROM 1m TO 5m
+.meas tran integ_min MIN V(integ) FROM 1m TO 5m
+.meas tran c4_period TRIG V(c4) VAL=0.5 RISE=10 TARG V(c4) VAL=0.5 RISE=20
+.end

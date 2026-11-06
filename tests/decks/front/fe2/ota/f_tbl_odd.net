@@ -1,0 +1,6 @@
+* OTA probe f_tbl_odd: LTspice fatal table form
+Va a 0 0.3
+A1 0 a 0 0 0 0 o 0 OTA tbl=(0 0 1 1m 2)
+R1 o 0 1k
+.op
+.end

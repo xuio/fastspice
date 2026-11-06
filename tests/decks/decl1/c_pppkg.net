@@ -1,0 +1,9 @@
+* C ppPkg (parts per package) and MTBF
+V1 a 0 PULSE(0 1 0 1u 1u 0.5m 1m)
+R1 a b 1k
+C1 b 0 330n Rser=0.009 MTBF=0 Lser=0 ppPkg=2
+C2 b 0 100n ppPkg=1 tol=10
+L1 b c 10u ppPkg=3 mtbf=5
+R2 c 0 10 pwr=1 tol=5 ppPkg=2
+.tran 2m
+.end

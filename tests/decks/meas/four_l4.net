@@ -1,0 +1,12 @@
+* four layout probe: window longer than the simulation, tstart inside the window, unknown trace
+V1 s 0 SIN(0 1 1k)
+R1 s b 1k
+D1 b 0 dmod
+.model dmod D
+.tran 0 3m 2.5m 2u
+.four 1k 3 V(b)
+.four 1k 3 5 V(b)
+.four 1k 3 V(nosuch)
+.four 300 2 V(b)
+.options plotwinsize=0
+.end

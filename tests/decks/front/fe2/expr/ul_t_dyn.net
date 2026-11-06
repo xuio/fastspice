@@ -1,0 +1,7 @@
+* uplim/dnlim with time-dependent limit and z
+Bp p 0 V=uplim(time-1.5,0.5*(time-1.5)+1,0.3)
+Bq q 0 V=dnlim(time-1.5,0.3*time-1,0.1*time)
+Br r 0 V=dnlim(3.9,uplim(0.6*(time-1)+5.2,-2.2*(time-1.5)+4.2,0.5),0.3)
+.tran 0 3 0 1m
+.options plotwinsize=0 numdgt=15
+.end

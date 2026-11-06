@@ -1,0 +1,30 @@
+* MOS level 2/3 parameter isolation: NSUB, XJ, PHI, NFS, DELTA, LD/WD, VMAX one at a time (body at -1 V)
+Vd d 0 0
+Vg g 0 0
+Vb b 0 -1
+M1 d g 0 b A1 L=1u W=10u
+M2 d g 0 b A2 L=1u W=10u
+M3 d g 0 b A3 L=1u W=10u
+M4 d g 0 b A4 L=1u W=10u
+M5 d g 0 b A5 L=1u W=10u
+M6 d g 0 b B1 L=2u W=20u
+M7 d g 0 b B2 L=2u W=20u
+M8 d g 0 b B3 L=2u W=20u
+M9 d g 0 b B4 L=2u W=20u
+M10 d g 0 b B5 L=2u W=20u
+M11 d g 0 b B6 L=2u W=20u
+.model A1 nmos(level=2 kp=60u vto=0.8 gamma=0.4 tox=25n)
+.model A2 nmos(level=2 kp=60u vto=0.8 gamma=0.4 tox=25n nsub=3e15)
+.model A3 nmos(level=2 kp=60u vto=0.8 gamma=0.4 tox=25n nsub=3e15 phi=0.6)
+.model A4 nmos(level=2 kp=60u vto=0.8 gamma=0.4 tox=25n xj=0.4u)
+.model A5 nmos(level=2 kp=60u vto=0.8 gamma=0.4 tox=25n nsub=3e15 xj=0.4u lambda=0.01)
+.model B1 nmos(level=3 kp=60u vto=0.8 gamma=0.4 tox=20n)
+.model B2 nmos(level=3 kp=60u vto=0.8 gamma=0.4 tox=20n nsub=1e16 xj=0.3u)
+.model B3 nmos(level=3 kp=60u vto=0.8 gamma=0.4 tox=20n nfs=1e11)
+.model B4 nmos(level=3 kp=60u vto=0.8 gamma=0.4 tox=20n delta=0.5)
+.model B5 nmos(level=3 kp=60u vto=0.8 gamma=0.4 tox=20n ld=0.1u wd=0.1u)
+.model B6 nmos(level=3 kp=60u vto=0.8 gamma=0.4 tox=20n nsub=1e16 vmax=1.2e5)
+.dc Vd -0.5 6 0.1 Vg 0 4 0.5
+.options reltol=1e-9 abstol=1e-15 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

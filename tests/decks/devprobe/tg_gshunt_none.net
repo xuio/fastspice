@@ -1,0 +1,11 @@
+* control: the same circuit without gshunt
+V1 a 0 1
+R1 a b 1meg
+R2 b 0 1meg
+D1 a c dg
+D2 c f dg
+C1 f 0 1n
+.model dg D(Is=1e-14 N=1)
+.op
+.options plotwinsize=0 numdgt=15
+.end

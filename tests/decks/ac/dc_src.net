@@ -1,0 +1,8 @@
+* .dc source sweep: names, axis, currents, diode continuation
+V1 a 0 0
+R1 a b 1k
+D1 b 0 DX
+.model DX D(Is=1e-14 N=1.5)
+.dc V1 -1 2 0.25
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,8 @@
+* noise: resistor models with T_ABS (TI noiseless resistors: T_ABS=-273.15)
+.model RNL RES(T_ABS=-273.15)
+.model RHOT RES(T_ABS=100)
+V1 in 0 AC 1
+R1 in out RNL 1k
+R2 out 0 RHOT 3k
+.noise V(out) V1 dec 1 1 1k
+.end

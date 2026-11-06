@@ -1,0 +1,55 @@
+* tran probe
+V1 in 0 SINE(0.2 1 1k 0.1m)
+R1 in out 1k
+C1 out 0 100n
+V2 sq 0 PULSE(0 2 0.3m 50u 80u 0.2m 0.5m)
+R2 sq 0 1k
+L1 sq lx 1m
+R3 lx 0 10
+.tran 0 3m 0 1u
+
+.meas TRAN f1 FIND V(out) AT 1.2345m
+.meas TRAN f2 FIND V(out) AT=1.2345m
+.meas TRAN w1 WHEN V(out)=0.5 RISE=2
+.meas TRAN w2 WHEN V(out)=0.5 FALL=1
+.meas TRAN w3 WHEN V(out)=0.5 CROSS=3
+.meas TRAN w4 WHEN V(out)=0.5 RISE=LAST
+.meas TRAN w5 WHEN V(out)=0.5 TD=1.1m RISE=1
+.meas TRAN w6 WHEN V(out)=V(sq) CROSS=2
+.meas TRAN w7 WHEN V(out)=0.5
+.meas TRAN w8 WHEN V(out)=5
+.meas TRAN fw1 FIND V(in) WHEN V(out)=0.5 FALL=2
+.meas TRAN a1 AVG V(out) FROM 0.5m TO 2.2m
+.meas TRAN a2 AVG V(out)
+.meas TRAN r1 RMS V(out) FROM 0.5m TO 2.2m
+.meas TRAN r2 RMS V(out)
+.meas TRAN i1 INTEG V(out) FROM 0.5m TO 2.2m
+.meas TRAN i2 INTEG I(L1) FROM 0.5m TO 2.2m
+.meas TRAN m1 MAX V(out) FROM 0.5m TO 2.2m
+.meas TRAN m2 MIN V(out) FROM 0.5m TO 2.2m
+.meas TRAN m3 MAX V(out)
+.meas TRAN m4 MAX V(out) FROM 1.0001m TO 1.0002m
+.meas TRAN m5 MAX V(sq) FROM 0.35m
+.meas TRAN m6 MIN V(sq) TO 0.35m
+.meas TRAN p1 PP V(out) FROM 0.5m TO 2.2m
+.meas TRAN t1 TRIG V(out) VAL=0.5 RISE=1 TARG V(out) VAL=0.5 FALL=2
+.meas TRAN t2 TRIG V(sq) VAL=1 RISE=2 TD=0.5m TARG V(out) VAL=0.6 RISE=1 TD=1m
+.meas TRAN t3 AVG V(out) TRIG V(out) VAL=0.5 RISE=1 TARG V(out) VAL=0.5 FALL=2
+.meas TRAN t4 TRIG AT=1m TARG V(out) VAL=0.5 RISE=2
+.meas TRAN d1 DERIV V(out) AT 1.2345m
+.meas TRAN d2 DERIV V(out) WHEN V(out)=0.5 RISE=2
+.meas TRAN x1 FIND V(out)*I(L1)+1 AT 1.5m
+.meas TRAN x2 MAX V(out)-V(in) FROM 0.5m TO 2.2m
+.meas TRAN pp1 PARAM f1*2+w8
+.meas TRAN pp2 PARAM fwd+1
+.meas TRAN fwd PARAM f1*3
+.meas TRAN pp3 PARAM w1-w2
+.meas TRAN e1 FIND V(out) AT 5m
+.meas TRAN e2 AVG V(out) FROM 2m TO 5m
+.meas TRAN fn FIND V(out) WHEN V(in)=V(out)*2 CROSS=2
+.meas TRAN wl WHEN V(out)=0.5 CROSS=LAST
+.meas TRAN wfl WHEN V(out)=0.5 FALL=LAST
+.meas TRAN pv PARAM V(out)*2
+.meas TRAN pv2 PARAM if(V(sq)>1,1,0)+I(L1)
+.options plotwinsize=0
+.end

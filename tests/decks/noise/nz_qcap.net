@@ -1,0 +1,7 @@
+* noise: Q= capacitor in the noise path
+V1 in 0 AC 1
+R1 in a 1k
+C1 a 0 Q=1u*x
+R2 a 0 1k
+.noise V(a) V1 dec 1 1 1k
+.end

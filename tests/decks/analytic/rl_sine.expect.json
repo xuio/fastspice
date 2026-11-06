@@ -1,0 +1,27 @@
+{
+ "deck": "rl_sine.net",
+ "description": "RL with a sine source: |I| = A/|R + jwL|",
+ "checks": [
+  {
+   "meas": "ipp",
+   "expect": 0.12453056993,
+   "rtol": 0.003,
+   "atol": 1e-09,
+   "formula": "2A/|R+Rser+jwL|; default stepping"
+  },
+  {
+   "meas": "irms",
+   "expect": 0.0440282052313,
+   "rtol": 0.003,
+   "atol": 1e-09,
+   "formula": "A/(sqrt2 |Z|); default stepping"
+  },
+  {
+   "meas": "vpp",
+   "expect": 1.56489729952,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "2A |Rser+jwL|/|Z|"
+  }
+ ]
+}

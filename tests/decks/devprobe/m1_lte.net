@@ -1,0 +1,12 @@
+* MOS1 intrinsic (TOX) charges and the truncation error: the only dynamics of the circuit are
+* the intrinsic gate charges (Cox*W*L = 17 pF, no overlap or junction capacitances) charged
+* through 10k from a pulse; the point count shows whether they enter LTspice's LTE control
+* (compare m1_lte_c: the same with a linear 17 pF capacitor instead of TOX)
+V1 in 0 PULSE(0 4 10u 10n 10n 100u 300u)
+R1 in g 10k
+Vd d 0 2
+M1 d g 0 0 MT L=100u W=100u
+.model MT nmos(level=1 vto=1 kp=50u tox=20n)
+.tran 0 500u 0 100u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,9 @@
+* pnj_hot_r400: pnjlim with vcrit < vt
+V1 b 0 -1
+R1 b a 1k
+D1 a 0 DX
+.temp 400
+.model DX D(Is=1.6036e-8)
+.op
+.options plotwinsize=0 numdgt=15
+.end

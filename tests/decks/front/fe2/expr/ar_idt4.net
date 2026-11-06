@@ -1,0 +1,8 @@
+* idt(V(a),0,0,0)
+V1 a 0 SINE(0 1 1k)
+V2 r 0 PULSE(0 1 0.5m 1u 1u 0.1m 1m)
+B1 o 0 V=idt(V(a),0,0,0)
+R1 o 0 1k
+.tran 2m
+.options plotwinsize=0 numdgt=15
+.end

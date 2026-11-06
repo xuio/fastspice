@@ -1,0 +1,7 @@
+* EXP with 4 values
+V1 a 0 EXP(0 1 1u 1u)
+R1 a 0 1k
+.tran 5u
+.options plotwinsize=0
+.meas tran x FIND V(a) AT=2.5u
+.end

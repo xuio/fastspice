@@ -1,0 +1,7 @@
+* probe p3: toggle DFLOP (D = Qbar, Td=0, Trise=Tfall=5n) clocked by a 5n ramp from 0 at t=0, uic: Qbar and CLK both slew from their t=0 values
+V1 clk 0 PULSE(0 1 0 5n 5n 50n 100n)
+A1 qb 0 clk 0 0 qb q 0 DFLOP trise=5n tfall=5n
+R1 q 0 1k
+R2 qb 0 1k
+.tran 300n uic
+.end

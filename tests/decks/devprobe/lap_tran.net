@@ -1,0 +1,25 @@
+* LTspice Laplace (E/G): 1st order, 2nd order underdamped, lead-lag (feedthrough), high-pass, RHP zero, G output, expression input, subcircuit
+V1 in 0 PULSE(0 1 10u 1n 1n 1 2)
+V2 in2 0 0.5
+E1 o1 0 in 0 Laplace=1/(1+1e-4*s)
+R1 o1 0 1k
+E2 o2 0 in 0 Laplace=3.94784176e+09/(s*s+37699.1118*s+3.94784176e+09)
+R2 o2 0 1k
+E3 o3 0 in 0 Laplace=(1+2e-4*s)/(1+5e-5*s)
+R3 o3 0 1k
+E4 o4 0 in 0 Laplace=s*1e-4/(1+1e-4*s)
+R4 o4 0 1k
+E5 o5 0 in 0 Laplace=(1-s/(2*pi*40k))/(1+s/(2*pi*5k))
+R5 o5 0 1k
+G6 0 o6 in 0 Laplace=1m/(1+3e-5*s)
+R6 o6 0 1k
+E7 o7 0 LAPLACE {V(in)+V(in2)} = {2/(1+1e-4*s)}
+R7 o7 0 1k
+X8 in o8 LP tau=2e-5
+R8 o8 0 1k
+.subckt LP a b tau=1u
+E1 b 0 a 0 Laplace=1/(1+tau*s)
+.ends
+.tran 0 1m 0 1u
+.options plotwinsize=0 numdgt=15
+.end

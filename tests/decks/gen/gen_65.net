@@ -1,0 +1,20 @@
+* fs-testgen converter circuit
+* fs-testgen v1 seed=65 cfg=b57474c0f62c6287 topology=converter attempt=0
+.param p1=7.8
+.param p2=0.55
+.param p3=91
+V1 src 0 SIN(0 33 1000000)
+C1 src a 0.00015
+D1 0 a DM1
+D2 a out DM2
+C2 out 0 0.00056
+R1 out 0 2.7
+.model DM1 D(Is=0.000000000000018 N=2 Rs=3.9)
+.model DM2 D(Is=0.00000000000022 N=2 Rs=0.056 Cjo=0.0000000000012)
+.options plotwinsize=0
+.tran 0 0.000136
+.meas tran m1 INTEG V(src)
+.meas tran m2 AVG I(V1) FROM=0.000068
+.meas tran m3 PP V(out) FROM=0.000068
+.meas tran m4 AVG I(V1) FROM=0.000068
+.end

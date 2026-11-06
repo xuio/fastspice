@@ -1,0 +1,24 @@
+* Temperature sweep: bipolar bandgap reference, .step temp -40 .. 125 C
+* What it is: a classic bandgap core: Q2 has 8 times the emitter area of Q1, so the difference
+*   of their base-emitter voltages is proportional to absolute temperature; R2/R3 scales it
+*   so that it cancels the falling Vbe. An ideal amplifier (gain 1e4, output limited to the
+*   supply) forces equal voltages at a and b; Rst is a start-up resistor. .dc ramps the supply
+*   from 0 to 5 V at every temperature.
+* What to look at: V(ref) against the supply, one curve per temperature (it settles near
+*   1.2 V once the supply exceeds about 1.5 V). The Meas tab lists V(ref) at 5 V per temperature:
+*   the spread over 165 C is a few mV, against about 300 mV for a single Vbe (Vbe1).
+Vdd vdd 0 5
+Bamp ref 0 V=limit(1e4*(V(a)-V(b)), 0, V(vdd))
+R1 ref a 100k
+R2 ref b 100k
+R3 b c 9.1k
+Q1 a a 0 QN
+Q2 c c 0 QN 8
+Rst vdd a 20Meg
+.model QN NPN(Is=1e-16 Bf=100 Eg=1.16 Xti=3.5 Vaf=80)
+.step temp -40 125 15
+.dc Vdd 0 5 0.05
+.meas DC vref FIND V(ref) AT 5
+.meas DC vbe1 FIND V(a) AT 5
+.meas DC iq FIND I(Vdd) AT 5
+.end

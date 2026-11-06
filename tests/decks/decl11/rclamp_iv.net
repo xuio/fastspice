@@ -1,0 +1,29 @@
+* Rclamp: the clamp resistance of the Isrc/Isink stage; no effect on other stages (spec 6.4)
+Vhi hi 0 1
+Vlo lo 0 -1
+Vs sw 0 0
+A1 hi 0 0 0 0 0 o1 0 BUF Isrc=10u Rout=1k Vhigh=2 Rclamp=100 Ref=0
+Vm1 o1 sw 0
+A2 lo 0 0 0 0 0 o2 0 BUF Isrc=10u Rout=1k Vhigh=2 Rclamp=100 Ref=0
+Vm2 o2 sw 0
+A3 hi 0 0 0 0 0 o3 0 BUF Isink=10u Rout=1k Vlow=-1 Rclamp=100 Ref=0
+Vm3 o3 sw 0
+A4 lo 0 0 0 0 0 o4 0 BUF Isink=10u Rout=1k Vlow=-1 Rclamp=100 Ref=0
+Vm4 o4 sw 0
+A5 hi 0 0 0 0 0 o5 0 SCHMITT Vt=0 Vh=1m Vhigh=0 Rclamp=100 Vlow=-10
+Vm5 o5 sw 0
+A6 lo 0 0 0 0 0 o6 0 SCHMITT Vt=0 Vh=1m Vhigh=0 Rclamp=100 Vlow=-10
+Vm6 o6 sw 0
+A7 hi 0 0 0 0 0 o7 0 AND Vlow=0 Rlow=100 Vhigh=0 Rhigh=10G Rclamp=10G Ref=0
+Vm7 o7 sw 0
+A8 hi 0 0 0 0 0 o8 0 BUF Rclamp=1K Vhigh=.2 Rout=10 Ref=0
+Vm8 o8 sw 0
+A9 lo 0 0 0 0 0 o9 0 BUF Rclamp=100 Vhigh=1 Vlow=-1 Rout=1k Ref=0
+Vm9 o9 sw 0
+A10 hi 0 0 0 0 0 o10 0 BUF Isrc=1m Isink=2m Rhigh=2k Rlow=500 Vhigh=1.5 Vlow=-.5 Rclamp=20 Ref=0
+Vm10 o10 sw 0
+A11 lo 0 0 0 0 0 o11 0 BUF Isrc=1m Isink=2m Rhigh=2k Rlow=500 Vhigh=1.5 Vlow=-.5 Rclamp=20 Ref=0
+Vm11 o11 sw 0
+.options numdgt=15
+.dc Vs -12 12 0.02
+.end

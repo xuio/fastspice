@@ -1,0 +1,13 @@
+{
+"deck": "bsim4_chk_lpe0.net",
+"returncode": 255,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Fatal: Lpe0 = -1e-07 is less than -Leff.",
+"Fatal Error: Fatal error(s) detected during BSIM4.6.1 parameter checking for m1 in model x"
+]
+}

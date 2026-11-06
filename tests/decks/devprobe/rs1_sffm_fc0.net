@@ -1,0 +1,9 @@
+* SFFM probe rs1_sffm_fc0
+V1 a 0 SFFM(0 1 0 2 10k)
+R1 a 0 1k
+.tran 0 200u
+.options plotwinsize=0 numdgt=15
+.meas tran vmax MAX V(a)
+.meas tran vmin MIN V(a)
+.meas tran vx FIND V(a) AT=37.3u
+.end

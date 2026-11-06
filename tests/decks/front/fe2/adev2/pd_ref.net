@@ -1,0 +1,35 @@
+* adev2 probe pd_ref: PHASEDET input and enable thresholds: a ramps 0 -> 1 V over 1 us from 1 us (b steps at 3 us); e ramps 0 -> 1 V over 1 us from 5 us while a and b step
+Va a 0 PWL(0 0 1u 0 2u 1 6u 1 6.001u 0 7u 0 7.001u 1 8u 1 8.001u 0)
+Vb b 0 PWL(0 0 3u 0 3.001u 1 4u 1 4.001u 0 7.5u 0 7.501u 1 8u 1 8.001u 0)
+Ve e 0 PWL(0 1 4.5u 1 4.501u 0 5u 0 6u 1)
+Va2 a2 0 PWL(0 0 5.2u 0 5.201u 1 5.9u 1 5.901u 0)
+Vb2 b2 0 PWL(0 0 5.95u 0 5.951u 1 6.5u 1 6.501u 0)
+
+A1 a b e 0 0 0 q1 0 PHASEDET Iout=1m
+A2 a b e 0 0 0 q2 0 PHASEDET Iout=1m Ref=0.8
+A3 a b e 0 0 0 q3 0 PHASEDET Iout=1m Ref=0.2
+A4 a b e 0 0 0 q4 0 PHASEDET Iout=1m Vhigh=2 Vlow=1
+A5 a b e 0 0 0 q5 0 PHASEDET Iout=1m Vhigh=0.1 Vlow=-0.1
+A6 a2 b2 e 0 0 0 q6 0 PHASEDET Iout=1m
+A7 a2 b2 e 0 0 0 q7 0 PHASEDET Iout=1m Ref=0.8
+A8 a2 b2 e 0 0 0 q8 0 PHASEDET Iout=1m Vhigh=2 Vlow=1
+R1 q1 0 1k
+R2 q2 0 1k
+R3 q3 0 1k
+R4 q4 0 1k
+R5 q5 0 1k
+R6 q6 0 1k
+R7 q7 0 1k
+R8 q8 0 1k
+RL_q1 q1 0 1Meg
+RL_q2 q2 0 1Meg
+RL_q3 q3 0 1Meg
+RL_q4 q4 0 1Meg
+RL_q5 q5 0 1Meg
+RL_q6 q6 0 1Meg
+RL_q7 q7 0 1Meg
+RL_q8 q8 0 1Meg
+.tran 0 9u 0 5n
+.options plotwinsize=0
+.save V(q1) V(q2) V(q3) V(q4) V(q5) V(q6) V(q7) V(q8)
+.end

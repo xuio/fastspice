@@ -1,0 +1,7 @@
+* diode instance n= with capacitance in .tran
+V1 a 0 SIN(0 2 1Meg)
+R1 a b 100
+D1 b 0 DC n=3
+.model DC D(Is=1e-14 Cjo=10p Tt=5n Rs=2 Bv=5 Ibv=1m)
+.tran 3u
+.end

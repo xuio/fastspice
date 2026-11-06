@@ -1,0 +1,15 @@
+{
+"deck": "print_f_maxb.net",
+"returncode": 255,
+"log": [
+"Questionable use of curly braces in \".print tran {max(v(a),1)}\"",
+"Error: undefined symbol in: \"max([v](a),1)\"",
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+".OP point found by inspection.",
+"Fatal Error: Bad .save request.  Did you veto everything with the '^' character?"
+]
+}

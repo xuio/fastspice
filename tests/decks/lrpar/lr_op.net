@@ -1,0 +1,6 @@
+* default inductor damping Rpar = L*1e12 in the .tran OP (LTspice: I(V1) = -1.001 mA, fixture lr_op.raw)
+V1 n 0 1
+L1 n 0 1u Rser=1k
+.tran 0.1n 2n 0 0.1n
+.options plotwinsize=0 numdgt=15
+.end

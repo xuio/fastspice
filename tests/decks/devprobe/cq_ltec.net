@@ -1,0 +1,7 @@
+* LTE participation: C=1n (compare the time grid with cq_lteq, Q=1n*x) (k2c)
+V1 in 0 PULSE(0 1 0.1u 10n 10n 2u 4u)
+R1 in a 1k
+C1 a 0 1n
+.tran 0 8u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,10 @@
+* lc_ring_q50: must not degrade: free series LC ring, Q=50, .ic + uic; envelope at cycle 20
+C1 a 0 253.302959n
+L1 a b 1m
+R1 b 0 1.25563706
+.ic V(a)=1
+.tran 0 0.00210010501 uic
+.meas tran per TRIG V(a) VAL=0 RISE=2 TARG V(a) VAL=0 RISE=3
+.meas tran vmax20 MAX V(a) FROM=0.00195009751 TO=0.00205010251
+.options plotwinsize=0
+.end

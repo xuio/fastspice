@@ -1,0 +1,14 @@
+* b4_uic_inv: BSIM4 inverter, transient with uic (no OP)
+* Under uic the BSIM4 first step (MODEINITTRAN) loads at the state1 voltages and copies the
+* state1 charges; SPICE3 fills them with one MODETRANOP|MODEUIC|MODEINITJCT load (NIiter). Without
+* that load state1 was all zero and every first-step attempt failed ("timestep too small" at t = 0).
+V1 vdd 0 1.2
+Vin in 0 PULSE(0 1.2 1n 0.1n 0.1n 2n 5n)
+M1 out in vdd vdd P4 L=0.1u W=2u
+M2 out in 0 0 N4 L=0.1u W=1u
+C1 out 0 10f
+.model N4 nmos(level=14 capmod=2)
+.model P4 pmos(level=14 capmod=2)
+.tran 0 10n 0 10p uic
+.options plotwinsize=0 numdgt=15
+.end

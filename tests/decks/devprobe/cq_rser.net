@@ -1,0 +1,8 @@
+* Rser and Cpar on a Q= capacitor (k2c)
+V1 in 0 SIN(0 1 1Meg)
+R1 in a 100
+V2 a a1 0
+C1 a1 0 Q=1n*x+0.2n*x**2 Rser=50 Cpar=0.5n
+.tran 0 3u 0 2n
+.options plotwinsize=0 numdgt=15
+.end

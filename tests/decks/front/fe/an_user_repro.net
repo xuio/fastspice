@@ -1,0 +1,7 @@
+* user repro
+V1 a 0 SINE(0 1 1k)
+R1 a 0 1k
+.op
+.tran 2m
+.meas tran vmax MAX V(a)
+.end

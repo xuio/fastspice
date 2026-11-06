@@ -1,0 +1,9 @@
+* noise: P-JFET in its linear region (small Vds), gate reverse biased, .temp 45
+VSS vss 0 -0.3
+RD d vss 100
+Vin g 0 DC 0.2 AC 1
+J1 d g 0 JP
+.model JP PJF(BETA=2m VTO=1.5 LAMBDA=0.02 RD=15 RS=15 KF=2e-16 AF=1 IS=1e-13)
+.temp 45
+.noise V(d) Vin dec 2 1 10Meg
+.end

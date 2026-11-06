@@ -1,0 +1,20 @@
+* probe p3 c_two
+E1 n1 0 0 B 100
+R1 n1 n2 1k
+C1 n2 0 159.155n
+E2 n3 0 n2 0 1
+R2 n3 n4 1k
+C2 n4 0 795.775p
+E3 A 0 n4 0 1
+E11 m1 0 0 Q 100
+R11 m1 m2 1k
+C11 m2 0 159.155n
+E12 m3 0 m2 0 1
+R12 m3 m4 1k
+C12 m4 0 795.775p
+E13 P 0 m4 0 1
+@1 A B fstart=1k fend=16k oct=1 pp0=10m tsettle=0.3m
+@2 P Q fstart=2k fend=64k oct=2 pp0=10m tsettle=0.1m
+@3 P Q fstart=2k fend=64k enabled=0
+.fra
+.end

@@ -1,0 +1,21 @@
+* probe: BJT CN (quasi-saturation hole mobility temperature exponent) with/without RCO, at 100 C
+V1 b 0 0.75
+V2 c 0 1
+VmA b bA 0
+VmB b bB 0
+VmC b bC 0
+VmD b bD 0
+VmE b bE 0
+QA c bA 0 QA
+QB c bB 0 QB
+QC c bC 0 QC
+QD c bD 0 QD
+QE c bE 0 QE
+.model QA NPN(IS=1e-16 BF=100 RCO=100 VO=5 GAMMA=1e-11 QCO=1e-12)
+.model QB NPN(IS=1e-16 BF=100 RCO=100 VO=5 GAMMA=1e-11 QCO=1e-12 CN=5)
+.model QC NPN(IS=1e-16 BF=100 CN=5)
+.model QD NPN(IS=1e-16 BF=100)
+.model QE NPN(IS=1e-16 BF=100 RCO=100 VO=5 GAMMA=1e-11 QCO=1e-12 CN=2.42)
+.temp 100
+.dc V2 0.1 2 0.1
+.end

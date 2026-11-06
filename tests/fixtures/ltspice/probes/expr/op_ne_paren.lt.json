@@ -1,0 +1,25 @@
+{
+  "deck": "probes/expr/op_ne_paren.net",
+  "deck_fnv64": "7e3b284292ff3a0b",
+  "error": "Fatal Error: Unexpected equal sign in behavioral expression",
+  "exit_code": 255,
+  "log": {
+    "banner": "Fatal Error: Unexpected equal sign in behavioral expression",
+    "defcon_lines": 0,
+    "elapsed_s": null,
+    "errors": [
+      "Fatal Error: Unexpected equal sign in behavioral expression"
+    ],
+    "meas": {},
+    "meas_errors": [],
+    "method": null,
+    "op": [],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": null,
+  "raw": null,
+  "timed_out": false,
+  "wall_s": 0.028
+}

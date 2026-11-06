@@ -1,0 +1,21 @@
+* JFET temperature at .temp 85: VTOTC, BETATCE, XTI, IS/N, ISR/NR, TNOM, instance temp
+Vd d 0 3
+Vg g 0 0
+J1 d g 0 JA
+J2 d g 0 JB
+J3 d g 0 JC
+J4 d g 0 JB temp=-20
+J5 d g 0 JD
+J6 d g 0 JE
+J7 d g 0 JF
+.model JA njf(beta=1m vto=-2 lambda=0.02 is=1e-13)
+.model JB njf(beta=1m vto=-2 lambda=0.02 vtotc=-2.5m betatce=-0.5 is=1e-13 xti=4 tnom=40)
+.model JC njf(beta=1m vto=-2 is=1e-12 n=1.3 isr=1e-10 nr=2.2 xti=2)
+.model JD njf(beta=1m vto=-2 alpha=1e-3 vk=8 lambda=0.01)
+.model JE njf(beta=1m vto=-2 is=1e-12 n=1.3 xti=2)
+.model JF njf(beta=1m vto=-2 is=1e-20 isr=1e-10 nr=2 m=0.4 pb=0.8)
+.temp 85
+.dc Vg -3 1 0.02
+.options reltol=1e-9 abstol=1e-15 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

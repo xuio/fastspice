@@ -1,0 +1,10 @@
+* laplace2: E LAPLACE second order wn = 2pi 10k, zeta = 0.3: overshoot
+V1 in 0 PULSE(0 1 10u 1n 1n 1 2)
+E1 out 0 in 0 Laplace=3.94784176e+09/(s*s+37699.1118*s+3.94784176e+09)
+R1 out 0 1k
+.tran 0 1m
+.meas tran vmax MAX V(out)
+.meas tran vpk FIND V(out) AT=6.24142418e-05
+.meas tran vend FIND V(out) AT=1m
+.options plotwinsize=0
+.end

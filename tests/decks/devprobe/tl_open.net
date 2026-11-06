@@ -1,0 +1,7 @@
+* T line: mismatched source (Rs=20), open far end: reflections
+V1 src 0 PULSE(0 1 1n 0.2n 0.2n 30n 100n)
+Rs src a 20
+T1 a 0 b 0 Z0=50 Td=2n
+.tran 0.1n 40n
+.options plotwinsize=0 numdgt=15
+.end

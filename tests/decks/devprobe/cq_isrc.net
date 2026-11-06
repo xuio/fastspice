@@ -1,0 +1,10 @@
+* Q= capacitors driven by current sources: V(t) shows the integration (k2c)
+I1 0 a PWL(0 0 0.2u 5m 2u 5m 2.2u -5m 4u -5m 4.2u 0)
+R1 a 0 100k
+C1 a 0 Q=1n*x+0.2n*x**2
+I2 0 b PWL(0 0 0.2u 1m 2u 1m 2.2u -1m 5u -1m 5.2u 0)
+R2 b 0 1.8k
+C2 b 0 Q=table(x, -2,-3n, 0,0, 1,1n, 3,5n)
+.tran 0 6u 0 5n
+.options plotwinsize=0 numdgt=15
+.end

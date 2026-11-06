@@ -1,0 +1,16 @@
+* probe: hard (hysteretic) switch closing an ESD charge onto a low-capacitance node
+C1 chg 0 150p IC=8000
+S1 chg src ctl 0 SWE
+R1 src port 330
+C2 port chas 0.4p
+D1 chas port DC
+C3 port 0 2f
+L1 chas 0 5n
+R2 chas 0 10k
+VCTL ctl 0 PULSE(0 5 1u 0.5n 0.5n 200n 4u)
+.model SWE SW(Ron=0.5 Roff=1G Vt=2 Vh=0.1)
+.model DC D(Is=1e-14 Cjo=0.5p Rs=0.5 BV=30 IBV=1m)
+.tran 0.5n 1.2u 0 0.2n uic
+.meas TRAN vport MAX abs(V(port)) FROM 0.99u TO 1.1u
+.meas TRAN vchas MAX abs(V(chas)) FROM 0.99u TO 1.1u
+.end

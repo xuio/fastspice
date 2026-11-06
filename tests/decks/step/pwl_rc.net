@@ -1,0 +1,7 @@
+* PWL into RC
+V1 a 0 PWL(0 0 1m 1 2m 1 3m 0 10m 0)
+R1 a b 1k
+C1 b 0 1u
+.tran 0 20m
+.options plotwinsize=0 numdgt=15
+.end

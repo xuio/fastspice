@@ -1,0 +1,7192 @@
+//! Elaboration: parameters, functions, models, subcircuit flattening, element recognition and
+//! IR emission for one `.step` point.
+//!
+//! Scoping (LTspice 17.2.4 probes `tests/decks/front/subparam.net`, `f4_*.net`):
+//! - lexical: a subcircuit body sees its own parameters, then the scope where the `.subckt` is
+//!   defined (global for top-level definitions), never the caller's (`lex` probe); a PSpice-
+//!   dialect file whose name only resolves in a caller's scope is reported
+//!   (`ps:param:caller-scope`), never silently used;
+//! - inside a subcircuit instance: X-line override > `.subckt` line default > body `.param`
+//!   (the body `.param` of a name that is also a subcircuit parameter is shadowed; probe s3);
+//! - parameters are evaluated lazily and memoized per instance; cycles are errors.
+//!
+//! Unknown numbering (fs-ir module docs): ground, then netlist nodes in order of first
+//! appearance among the terminals of the flattened instance list, then internal nodes of
+//! parasitic expansion, then branch unknowns in instance order. Expressions are lowered with
+//! provisional node/current references that are remapped when numbering is complete.
+
+use fs_ir::fx::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::rc::Rc;
+
+use fs_ir::{
+    Analysis, Circuit, DcKind, DcSweep, ExprId, ExprNode, IStr, InstFlags, InstId, InstKind,
+    Instance, Laplace, Leaf, MeasCard, Model, ModelId, Op, Options, Param, SaveItem, Source,
+    SrcLoc, StepPoint, Sweep, Unknown, UnknownId, UnknownKind, Value, Wave, WaveKind,
+};
+
+use crate::Severity;
+use crate::ast::{self, Ast, BinOp, Syn};
+use crate::diag::Diags;
+use crate::laplace;
+use crate::lex::{balanced, call_form, kv, split_args, split_tokens, split_top, unbrace};
+use crate::library::{Dialect, ElemCard, Lib, model_class};
+use crate::num::{lt_value, round15, si_value};
+use crate::pool::Pool;
+
+mod machine;
+
+/// An elaboration error: severity, feature key, message.
+#[derive(Clone, Debug)]
+pub struct LErr {
+    pub sev: Severity,
+    pub key: String,
+    pub msg: String,
+}
+
+pub fn err(key: impl Into<String>, msg: impl Into<String>) -> LErr {
+    LErr {
+        sev: Severity::Error,
+        key: key.into(),
+        msg: msg.into(),
+    }
+}
+
+pub fn decline(key: impl Into<String>, msg: impl Into<String>) -> LErr {
+    LErr {
+        sev: Severity::Unsupported,
+        key: key.into(),
+        msg: msg.into(),
+    }
+}
+
+/// `a` followed by `b` (the hot `format!("{a}{b}")` of hierarchical names without the
+/// formatting machinery).
+/// An A-device parameter item that is a plain number (`10n`, `-1.25`, `200m`).
+fn is_number_item(t: &str) -> bool {
+    let mut c = t.chars();
+    let lead = match c.next() {
+        Some('+' | '-') => c.next(),
+        x => x,
+    };
+    lead.is_some_and(|ch| ch.is_ascii_digit() || ch == '.') && lt_value(t).is_some()
+}
+
+/// LTspice's A-device parameter forms without `=` (probes pa, pc):
+/// - `table (x y ...)` / `tbl (...)` with a blank before the list is `table(x y ...)`
+///   (VARISTOR and OTA currents equal to the form without the blank);
+/// - `name number` is `name=number` (`td 10n`, `Trise 10n`, `Tfall 20n` on BUF and SCHMITT:
+///   the same edge times as with `=`). Only plain numbers bind; a word stays a flag.
+fn adev_regroup(items: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(items.len());
+    let mut it = items.into_iter().peekable();
+    while let Some(t) = it.next() {
+        let low = t.to_ascii_lowercase();
+        if matches!(low.as_str(), "table" | "tbl") && it.peek().is_some_and(|n| n.starts_with('('))
+        {
+            let n = it.next().expect("peeked");
+            out.push(format!("{t}{n}"));
+            continue;
+        }
+        let word = t.starts_with(|c: char| c.is_ascii_alphabetic())
+            && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if word && it.peek().is_some_and(|n| is_number_item(n)) {
+            let n = it.next().expect("peeked");
+            out.push(format!("{t}={n}"));
+            continue;
+        }
+        out.push(t);
+    }
+    out
+}
+
+fn cat(a: &str, b: &str) -> String {
+    let mut s = String::with_capacity(a.len() + b.len());
+    s.push_str(a);
+    s.push_str(b);
+    s
+}
+
+/// Expression parse cache shared by all step points (templates are parsed once).
+#[derive(Default)]
+pub struct ParseCache {
+    map: HashMap<String, Result<Rc<Ast>, String>>,
+    /// [`split_tokens`] of element/instance card texts (a pure function of the text), shared
+    /// by every instance of a subcircuit card and by every step point.
+    toks: HashMap<String, Rc<[String]>>,
+    /// The run's generator of `mc()`/`flat()`/`gauss()` (`fs_spec::random`): one per load,
+    /// continued across the step points.
+    pub rng: fs_spec::random::LtRandom,
+    /// The run's expression syntax (from the main deck's dialect; set before the first parse,
+    /// so the text alone keys the map).
+    pub syn: ast::Syntax,
+}
+
+impl ParseCache {
+    pub fn get(&mut self, src: &str) -> Result<Rc<Ast>, LErr> {
+        if let Some(r) = self.map.get(src) {
+            return r.clone().map_err(|m| err("syntax:expr", m));
+        }
+        let r = ast::parse_with(src, self.syn).map(Rc::new).map_err(|e| e.0);
+        self.map.insert(src.to_string(), r.clone());
+        r.map_err(|m| err("syntax:expr", m))
+    }
+
+    /// `split_tokens(text)`, memoized.
+    pub fn tokens(&mut self, text: &str) -> Rc<[String]> {
+        if let Some(t) = self.toks.get(text) {
+            return t.clone();
+        }
+        let t: Rc<[String]> = split_tokens(text).into();
+        self.toks.insert(text.to_string(), t.clone());
+        t
+    }
+}
+
+/// Lowering context.
+#[derive(Clone, Copy, Debug)]
+pub struct Cx {
+    /// Run-time (behavioural) context: V()/I()/time allowed, `temp` is the run-time leaf.
+    pub runtime: bool,
+    /// `x` of `Q=`/`Flux=` expressions.
+    pub allow_x: bool,
+}
+
+/// A-device types handed to fs-dev (one line per type; the kinds refuse what they do not
+/// implement). `inv` stays: LTspice rejects it and fs-dev names that.
+const ADEV_TYPES: &[&str] = &[
+    "buf",
+    "inv",
+    "and",
+    "or",
+    "xor",
+    "schmitt",
+    "dflop",
+    "srflop",
+    "counter",
+    "phasedet",
+    "ota",
+    "varistor",
+    "samplehold",
+    "modulator",
+    "dac5",
+    // LTspice refuses a plain-text EXTOSC in a netlist; the plain model
+    // copies spell it, and fs-dev implements it (on by default,
+    // `fs_adev_extosc=0` turns it off; documented deviation)
+    "extosc",
+    // the same for TIMER: fs-dev implements it (on by default,
+    // `fs_adev_timer=0` turns it off; documented deviation)
+    "timer",
+];
+
+/// Internal type name of the PWM latch: the target of the masked type name in the
+/// plain models. Only that masked name maps to it; the name itself is not in [`ADEV_TYPES`], so a
+/// netlist that spells it is refused like any unknown type (LTspice has no plain-text name for it).
+pub const ADEV_PWMLATCH: &str = "pwmlatch";
+
+const PARAM: Cx = Cx {
+    runtime: false,
+    allow_x: false,
+};
+const RUNTIME: Cx = Cx {
+    runtime: true,
+    allow_x: false,
+};
+
+struct Env {
+    scope: usize,
+    /// Card indices from the top level down to this instance's X line: the netlist position
+    /// of its contents (LTspice's output order).
+    key: Vec<u32>,
+    parent: Option<usize>,
+    caller: Option<usize>,
+    prefix: String,
+    ports: HashMap<String, String>,
+    /// Per formal port (lower case): the indices into `x_ports` of this instance's port and of
+    /// every enclosing instance port the name reaches through (`Ix` attribution).
+    port_tags: HashMap<String, Vec<u32>>,
+    overrides: HashMap<String, ExprId>,
+    memo: HashMap<String, ExprId>,
+    busy: HashSet<String>,
+    dialect: Dialect,
+}
+
+enum Pending {
+    Ic {
+        target: Target,
+        value: f64,
+        nodeset: bool,
+        loc: SrcLoc,
+    },
+    Save {
+        target: Target,
+        /// The name read literally (`v(vvdd:39763)`: a node named `vvdd:39763`) where it
+        /// differs from the hierarchical reading `target` (`xvvdd.39763`); LTspice saves the
+        /// literal node when both exist (probe tests/decks/front/save_colon*).
+        literal: Option<Target>,
+        loc: SrcLoc,
+    },
+    /// A `.print` wildcard: `V(*)` (kind `V`), `I(*)` (`I`) or a terminal-kind
+    /// wildcard `IB(*)`, `ID(*)`, `I1(*)` (`Ib`, `Id`, `I1`: LTspice's spelling).
+    SaveAll { kind: String },
+    /// A `.print V(<pattern>)` / `I(<pattern>)` name glob (`*` = any run of characters,
+    /// lowercase): the matching top-level node voltages / element currents (`node` = `V`).
+    SaveGlob {
+        node: bool,
+        pat: String,
+        loc: SrcLoc,
+    },
+}
+
+/// `name` matches the lowercase glob `pat` (`*` = any run of characters, the rest literal).
+fn glob_match(pat: &str, name: &str) -> bool {
+    let (p, n) = (pat.as_bytes(), name.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    let mut back: Option<(usize, usize)> = None;
+    while j < n.len() {
+        if i < p.len() && p[i] == b'*' {
+            back = Some((i, j));
+            i += 1;
+        } else if i < p.len() && p[i] == n[j] {
+            i += 1;
+            j += 1;
+        } else if let Some((bi, bj)) = back {
+            back = Some((bi, bj + 1));
+            i = bi + 1;
+            j = bj + 1;
+        } else {
+            return false;
+        }
+    }
+    p[i..].iter().all(|&c| c == b'*')
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Target {
+    Node(String),
+    Current(String),
+    /// `Ix(U1:p)`: subcircuit instance path (`xu1`, `xu1.x2`) and lower-case port name.
+    Port(String, String),
+    /// `Id(M1)` on `.save`: flattened instance name and LTspice's kind spelling (`Id`).
+    Term(String, String),
+}
+
+/// The nodes LTspice 17.2.4 saves for a `.print` expression item `{...}` (40 probes
+/// devprobe/print_e_*, _f_*): at most one `V()`. Skip leading `(` and blanks; if the text
+/// then starts with `V(`, that `V()` (one or two nodes) is saved and the rest ignored; otherwise
+/// retry after the next comma (at any depth). `I()`, `VR()`/`VM()`/`P()`, names and numbers
+/// save nothing; a hierarchical `V(x1.m)` saves nothing either. `None`: nothing saved.
+fn print_expr_v(item: &str) -> Option<Vec<String>> {
+    let s = item.strip_prefix('{').unwrap_or(item);
+    let s = s.strip_suffix('}').unwrap_or(s);
+    let mut rest = s;
+    loop {
+        let r = rest.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
+        let b = r.as_bytes();
+        if b.len() >= 2 && b[0].eq_ignore_ascii_case(&b'v') && b[1] == b'(' {
+            let body = &r[2..];
+            let mut depth = 0i32;
+            let end = body.char_indices().find_map(|(k, c)| match c {
+                '(' => {
+                    depth += 1;
+                    None
+                }
+                ')' if depth == 0 => Some(k),
+                ')' => {
+                    depth -= 1;
+                    None
+                }
+                _ => None,
+            })?;
+            let args: Vec<String> = body[..end]
+                .split(',')
+                .map(|p| p.chars().filter(|c| !c.is_whitespace()).collect())
+                .collect();
+            let ok = (1..=2).contains(&args.len())
+                && args
+                    .iter()
+                    .all(|a: &String| !a.is_empty() && !a.contains(['.', '(', ')']));
+            return ok.then_some(args);
+        }
+        rest = &rest[rest.find(',')? + 1..];
+    }
+}
+
+/// A device current on `.save` as LTspice reads it (probes devprobe/of3_one_*,
+/// of3_xs_*): `I(R1)`, `Id(M1)`, `Ig(u1:m1)`: the flattened instance name, every `:` segment
+/// before the element an X instance written without its `X` (`u1:2:m1` is `xu1.x2.m1`;
+/// `xu1.m1` and `xu1:m1` name nothing in LTspice), and the kind (`None` for `I`, else `Id`,
+/// `Ig`, ... as LTspice spells it). `None` for anything else (`V(..)`, `Ix(..)`).
+fn dev_current(tok: &str) -> Option<(String, Option<String>)> {
+    let t = tok.trim();
+    let open = t.find('(')?;
+    let kind = t[..open].trim().to_ascii_lowercase();
+    let is_kind = kind == "i"
+        || (kind.len() == 2 && kind.starts_with('i') && kind != "ix" && kind.is_ascii());
+    if !is_kind {
+        return None;
+    }
+    let close = open + t[open..].find(')')?;
+    if !t[close + 1..].trim().is_empty() {
+        return None;
+    }
+    let inner: String = t[open + 1..close]
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_lowercase();
+    let segs: Vec<&str> = inner.split(':').collect();
+    if segs.iter().any(|s| s.is_empty()) {
+        return None;
+    }
+    let (leaf, path) = segs.split_last()?;
+    let mut name: String = path.iter().map(|p| format!("x{p}.")).collect();
+    name.push_str(leaf);
+    let kind = (kind != "i").then(|| format!("I{}", &kind[1..]));
+    Some((name, kind))
+}
+
+/// `Ix(U1:X2:p)` read as LTspice names it: the instance path segments without their
+/// `X` (`U1:X2` is `xu1.xx2`), the last segment the port. `literal`: the segments as written
+/// (`XU1:p` is `xu1`). `None` without a `:`.
+fn port_target(prefix: &str, inner: &str, literal: bool) -> Option<Target> {
+    let (path, port) = inner.rsplit_once(':')?;
+    if path.is_empty() || port.is_empty() || path.split(':').any(str::is_empty) {
+        return None;
+    }
+    let segs: Vec<String> = path
+        .split(':')
+        .map(|s| {
+            let s = s.to_lowercase();
+            if literal { s } else { format!("x{s}") }
+        })
+        .collect();
+    Some(Target::Port(
+        format!("{prefix}{}", segs.join(".")),
+        port.to_lowercase(),
+    ))
+}
+
+pub struct Elab<'a> {
+    lib: &'a Lib,
+    pub diags: &'a mut Diags,
+    cache: &'a mut ParseCache,
+    pool: Pool,
+    envs: Vec<Env>,
+    insts: Vec<Instance>,
+    inst_ix: HashMap<IStr, InstId>,
+    /// Provisional nodes: name, internal?, first expression-reference location.
+    nodes: Vec<(String, bool)>,
+    node_ix: HashMap<String, u32>,
+    node_ref_loc: HashMap<u32, SrcLoc>,
+    /// Provisional current references: flattened instance name, terminal letter of a device
+    /// terminal current (`Id(M1)`: `d`; None for `I(R1)`), first location.
+    currents: Vec<(String, Option<char>, SrcLoc)>,
+    current_ix: HashMap<(String, Option<char>), u32>,
+    pending_controls: Vec<(InstId, Vec<String>, SrcLoc)>,
+    pending: Vec<Pending>,
+    models: Vec<Model>,
+    model_memo: HashMap<(usize, usize), ModelId>,
+    /// Per library scope: every `p` with a model named `p.<suffix>` (binned sets).
+    set_prefixes: HashMap<usize, HashSet<String>>,
+    /// First resistor with an AC resistance (`R n1 n2 1k AC 5k`): only the AC analyses use it.
+    r_ac: Option<(String, SrcLoc)>,
+    /// `@` FRA devices in card order and the `.fra` card's location, if any.
+    fra_devs: Vec<fs_ir::FraDev>,
+    fra_card: Option<SrcLoc>,
+    globals: HashSet<String>,
+    temp: f64,
+    /// `.options fs_crser=<nonzero>`: a capacitor with a numeric Rser
+    /// (and no Lser) becomes one branch (`InstKind::CapRser`). Read from the directives in
+    /// [`elaborate`] ([`crser_option`], or the command line), since `.options` is elaborated
+    /// after the elements.
+    crser: bool,
+    func_depth: u32,
+    cur_loc: Option<SrcLoc>,
+    /// The netlist position of the card being elaborated (`Env::key` plus its card index);
+    /// recorded per instance in `inst_keys` (output order).
+    cur_key: Vec<u32>,
+    inst_keys: Vec<Vec<u32>>,
+    /// Letter of the element card being elaborated (random functions, `random_call`).
+    cur_letter: char,
+    model_busy: HashSet<usize>,
+    /// `.print` cards (LTspice reads them as `.save`; an empty resulting set is fatal there).
+    print_locs: Vec<SrcLoc>,
+    /// A `.print ... all` (every vector).
+    print_all: bool,
+    /// `.save` cards.
+    save_locs: Vec<SrcLoc>,
+    /// Capacitor series-chain internal nodes and the capacitor's first terminal (node ids),
+    /// for the `uic` start values implied by `.ic` (`Circuit::ic_implied`).
+    chain_follow: Vec<(u32, u32)>,
+    /// Subcircuit instance ports in flattening order: (instance path, port, outer node name).
+    x_ports: Vec<(String, String, String)>,
+    /// Per `x_ports` entry: the (instance, terminal position) pairs whose terminal was written
+    /// as that port inside the instance (nested instances included), for `Ix`.
+    port_terms: Vec<Vec<(InstId, u32)>>,
+    /// Port-tagged terminals read since the current element card started: (reading position
+    /// among the card's terminals, node, `x_ports` indices); [`Self::push`] assigns them to
+    /// each new instance's terminal positions.
+    term_pending: Vec<(u32, u32, Vec<u32>)>,
+    /// Terminals read since the current element card started (the next one's position).
+    term_seq: u32,
+    /// Flattened names of element cards that were declined or failed, and the flattened names
+    /// of all their other words (possible nodes): a current or node only they would have
+    /// provided is reported as a Note, not as a second error.
+    failed_elems: HashSet<String>,
+    failed_words: HashSet<String>,
+}
+
+/// Device-model parameters of the LTspice ideal diode.
+/// LTspice's reading of the text `1e308` (probe parity/num_exp); an infinite `.param` used in a
+/// B source becomes this (probe parity/ctx_div0_bp).
+const LT_1E308: f64 = 9.999999999999998e307;
+
+const IDEAL_DIODE_PARAMS: [&str; 9] = [
+    "ron",
+    "roff",
+    "vfwd",
+    "vrev",
+    "rrev",
+    "ilimit",
+    "revilimit",
+    "epsilon",
+    "revepsilon",
+];
+
+/// A source table token (`table(...)`, `tbl(...)`, `table=(...)`, or `table`/`tbl` followed by a
+/// `(...)` token, case-insensitive): the text inside the parentheses, and whether the next
+/// token was used.
+fn source_table_args(t: &str, next: Option<&String>) -> Option<(String, bool)> {
+    let is_kw = |s: &str| s.eq_ignore_ascii_case("table") || s.eq_ignore_ascii_case("tbl");
+    let inner = |s: &str| {
+        let s = s.trim();
+        (s.starts_with('(') && s.ends_with(')') && s.len() >= 2)
+            .then(|| s[1..s.len() - 1].to_string())
+    };
+    if let Some((n, args)) = call_form(t) {
+        if is_kw(n.trim()) {
+            return Some((args.to_string(), false));
+        }
+    }
+    if let Some((k, v)) = kv(t) {
+        if is_kw(k.trim()) {
+            return inner(v).map(|a| (a, false));
+        }
+    }
+    if is_kw(t) {
+        return next.and_then(|n| inner(n)).map(|a| (a, true));
+    }
+    None
+}
+
+/// The upper-case form of a latin-1 letter as LTspice prints it (`å` -> `Å`); characters
+/// without a single-character latin-1 upper case (`ß`, `ÿ`, `µ`) stay as they are.
+fn upper_latin1(c: char) -> char {
+    let mut u = c.to_uppercase();
+    match (u.next(), u.next()) {
+        (Some(x), None) if (x as u32) < 0x100 => x,
+        _ => c,
+    }
+}
+
+/// Elements whose current is a branch unknown (voltage-defined elements, 3.1).
+/// Whether an instance dimension `x` lies in a bin `[lo, hi]` (both ends inclusive, LTspice
+/// 17.2.4: probes devprobe/bsim4_bb_l_eq_40n, l_eq_20u, w_eq_wmin, w_eq_wmax).
+fn bin_fits(x: f64, lo: f64, hi: f64) -> bool {
+    lo <= x && x <= hi
+}
+
+/// `.options fs_crser=<x>` of the top-level directives: `Ok(x != 0)` for
+/// the last setting (fastspice-only keys keep the last setting, options),
+/// `Ok(true)` when absent (default on since; `fs_crser=0` opts out and reproduces the
+/// R + internal node + C chain bit for bit), `Err(loc)` when the last setting is not a number literal (a bare
+/// flag, a string or an expression: the option must be known before the elements are
+/// elaborated, so nothing is evaluated).
+fn crser_option(lib: &Lib) -> Result<bool, SrcLoc> {
+    let mut out = Ok(true);
+    for d in &lib.directives {
+        if !matches!(d.word.as_str(), "options" | "option" | "opt" | "opts") {
+            continue;
+        }
+        for t in split_tokens(&d.rest) {
+            let (key, val) = match kv(&t) {
+                Some((k, v)) => (k.to_ascii_lowercase(), Some(v)),
+                None => (t.to_ascii_lowercase(), None),
+            };
+            if key == "fs_crser" {
+                out = val.and_then(si_value).map(|x| x != 0.0).ok_or(d.loc);
+            }
+        }
+    }
+    out
+}
+
+fn has_branch(inst: &Instance) -> bool {
+    matches!(
+        inst.kind,
+        InstKind::Vsource
+            | InstKind::Inductor
+            | InstKind::FluxInductor
+            | InstKind::CapRser
+            | InstKind::Vcvs
+            | InstKind::Ccvs
+            | InstKind::BehavioralV
+    ) || (inst.kind == InstKind::Laplace
+        && inst
+            .params
+            .iter()
+            .any(|p| p.key == "output" && p.value == Value::Str("v".into())))
+}
+
+/// Two-terminal-current elements whose `I(...)` an expression may read through a series sense
+/// source: the terminal whose inflow is LTspice's `I(dev)` (the element's whole current;
+/// control terminals of G/S/W draw none). LTspice reports voltage-controlled switches from the
+/// second terminal to the first (devprobe sw_tran, ps_dc), everything else into the first.
+/// Multi-terminal devices have per-terminal currents ([`device_terminal`]; `I(M1)` is an error
+/// like in LTspice); A and T stay `Leaf::DeviceCurrent` (declined `lt:bfunc:i(device)`).
+fn sense_terminal(kind: InstKind) -> Option<usize> {
+    match kind {
+        InstKind::LtSwitch | InstKind::PSwitch => Some(1),
+        InstKind::Resistor
+        | InstKind::Capacitor
+        | InstKind::ChargeCap
+        | InstKind::Isource
+        | InstKind::Vccs
+        | InstKind::Cccs
+        | InstKind::BehavioralI
+        | InstKind::BehavioralR
+        | InstKind::Laplace
+        | InstKind::Diode
+        | InstKind::IdealDiode
+        | InstKind::LtCSwitch
+        | InstKind::PCSwitch => Some(0),
+        _ => None,
+    }
+}
+
+/// MOSFETs, BJTs and JFETs: currents are per terminal (`Id(M1)`), `I(M1)` is LTspice's fatal
+/// "Unknown device current" (probes fe2/expr/dc_mos_i, dc_bjt_i).
+fn is_terminal_device(kind: InstKind) -> bool {
+    matches!(
+        kind,
+        InstKind::Mos1
+            | InstKind::Mos2
+            | InstKind::Mos3
+            | InstKind::Bsim3
+            | InstKind::Bsim4
+            | InstKind::Vdmos
+            | InstKind::Bjt
+            | InstKind::Jfet
+    )
+}
+
+/// The terminal whose inflow is LTspice's `I<t>(dev)` (probes tests/decks/front/fe2/expr/dc_*:
+/// every value is the current INTO the terminal: `Is(M1) < 0` for a conducting NMOS,
+/// `Ie(Q1) < 0` for an active NPN, PMOS/PNP mirrored; inside subcircuits by the local name,
+/// dc_mos_sub). MOS (all levels): d g s b; VDMOS: d g s; BJT: c b e; JFET: d g s.
+/// Other combinations (BJT substrate, VDMOS `Ib`, other elements) are not probed: None.
+/// A VDMOS's 4th node is its source (LTspice: fatal error otherwise), and LTspice 17.2.4
+/// stops on `Ib(M1)` with "Unknown device current" (probe devprobe/vdmos_bulk_ib).
+fn device_terminal(kind: InstKind, t: char, n_terms: usize) -> Option<usize> {
+    let k = match (kind, t) {
+        (InstKind::Vdmos, 'b') => return None,
+        (
+            InstKind::Mos1
+            | InstKind::Mos2
+            | InstKind::Mos3
+            | InstKind::Bsim3
+            | InstKind::Bsim4
+            | InstKind::Vdmos,
+            _,
+        ) => match t {
+            'd' => 0,
+            'g' => 1,
+            's' => 2,
+            'b' => 3,
+            _ => return None,
+        },
+        (InstKind::Bjt, 'c') => 0,
+        (InstKind::Bjt, 'b') => 1,
+        (InstKind::Bjt, 'e') => 2,
+        (InstKind::Jfet, 'd') => 0,
+        (InstKind::Jfet, 'g') => 1,
+        (InstKind::Jfet, 's') => 2,
+        _ => return None,
+    };
+    (k < n_terms).then_some(k)
+}
+
+fn lt_hier_node(node: &str) -> String {
+    // `Q8:11` -> `xq8.11`
+    if !node.contains(':') {
+        return node.to_string();
+    }
+    let parts: Vec<&str> = node.split(':').collect();
+    let (leaf, path) = parts.split_last().expect("non-empty");
+    let mut out: Vec<String> = path
+        .iter()
+        .map(|p| {
+            if p.to_lowercase().starts_with('x') {
+                p.to_string()
+            } else {
+                format!("x{p}")
+            }
+        })
+        .collect();
+    out.push(leaf.to_string());
+    out.join(".")
+}
+
+/// A `.param` value with `(` left open: LTspice closes them at the end, inside the value's `{}`
+/// (`.param p=if(1>0,2,if(1<0,3,4)` is 2, `{1m/Pwr(10,(q/20)}` is 1m/10**(q/20); probes
+/// fe2/expr/up_param, up_param2). Instance values and B sources with a missing `)` stay errors
+/// (LTspice: "unbalanced parentheses", up_inst; Syntax Error, up_b). None if balanced.
+fn close_parens(text: &str) -> Option<String> {
+    let mut depth = 0i64;
+    for c in text.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    if depth <= 0 {
+        return None;
+    }
+    let t = text.trim_end();
+    let close = ")".repeat(depth as usize);
+    Some(match t.strip_suffix('}') {
+        Some(inner) => format!("{inner}{close}}}"),
+        None => format!("{t}{close}"),
+    })
+}
+
+/// A plain value whose number is followed by a second `.` (`3..01k`, `1.2.3`, `4.6.1`,
+/// `2.5.k`, `-.0.01`): LTspice's reader takes the (signed) number before it and ignores the
+/// rest, suffix included (probes fe2/expr/nm_dd, nm_ddd, nm_ver, nm_dot2 for instance values;
+/// nm_model_dd (`Vh=-.0.01` is bitwise `Vh=0`) for model parameters; nm_gtab (`-.0.4` is -0)
+/// for E/G table points). None for anything else.
+fn number_before_dot(text: &str) -> Option<f64> {
+    let t = text.trim();
+    let (neg, body) = match t.as_bytes().first() {
+        Some(b'-') => (true, &t[1..]),
+        Some(b'+') => (false, &t[1..]),
+        _ => (false, t),
+    };
+    let (num_end, end) = crate::num::match_number(body)?;
+    // the mantissa ends at a '.' (no suffix letters in between)
+    if end != num_end || !body[num_end..].starts_with('.') {
+        return None;
+    }
+    let v = lt_value(&body[..num_end])?;
+    Some(if neg { -v } else { v })
+}
+
+/// `text` without the whitespace-separated words equal to `word` (ASCII case-insensitive)
+/// outside brackets, and whether there was one.
+fn strip_word(text: &str, word: &str) -> (String, bool) {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut found = false;
+    let (mut i, mut depth) = (0usize, 0i32);
+    while i < b.len() {
+        let at_word = depth == 0
+            && (i == 0 || b[i - 1].is_ascii_whitespace())
+            && text[i..].len() >= word.len()
+            && text.is_char_boundary(i + word.len())
+            && text[i..i + word.len()].eq_ignore_ascii_case(word)
+            && b.get(i + word.len())
+                .is_none_or(|c| c.is_ascii_whitespace());
+        if at_word {
+            found = true;
+            i += word.len();
+            continue;
+        }
+        let c = text[i..].chars().next().expect("in range");
+        match c {
+            '(' | '{' => depth += 1,
+            ')' | '}' => depth -= 1,
+            _ => {}
+        }
+        out.push(c);
+        i += c.len_utf8();
+    }
+    (out.trim().to_string(), found)
+}
+
+/// Skip `k` whitespace-separated words (bracket groups kept) and return the rest.
+fn after_tokens(text: &str, k: usize) -> &str {
+    let mut i = 0usize;
+    let b = text.as_bytes();
+    for _ in 0..k {
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let mut depth = 0i32;
+        while i < b.len() && (depth > 0 || !b[i].is_ascii_whitespace()) {
+            match b[i] {
+                b'(' | b'{' => depth += 1,
+                b')' | b'}' => depth -= 1,
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    text[i..].trim()
+}
+
+/// Find a top-level ` kw=` (kw in `opts`, case-insensitive) in `s`; returns its byte offset.
+/// (trip cut): mark a behavioral source for the LTspice
+/// `tripdv`/`tripdt` step rule (`btrip` = 1; the device applies the defaults or the given
+/// values). LTspice 17.2.4 applies it to B `V=`/`I=`, E/G `VALUE=`, E/G `TABLE {x} =`, E/G
+/// POLY(n) and F/H POLY(n); not to B `R=`, linear E/G/F/H, the E/G `nc+ nc- table=` form or
+/// the I/V `table(...)` load line (devprobe btrip_*): those stay unmarked.
+fn mark_btrip(i: &mut Instance) {
+    i.params.push(Param {
+        key: "btrip".into(),
+        value: Value::Num(1.0),
+    });
+}
+
+fn find_option(s: &str, opts: &[&str]) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut depth = 0i32;
+    for i in 0..b.len() {
+        match b[i] {
+            b'(' | b'{' => depth += 1,
+            b')' | b'}' => depth -= 1,
+            _ => {}
+        }
+        if depth != 0 || !(i == 0 || b[i - 1].is_ascii_whitespace()) {
+            continue;
+        }
+        for o in opts {
+            let e = i + o.len();
+            if e <= b.len() && s[i..e].eq_ignore_ascii_case(o) {
+                let mut k = e;
+                while k < b.len() && b[k] == b' ' {
+                    k += 1;
+                }
+                if k < b.len() && b[k] == b'=' && i > 0 {
+                    return Some(i);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The node names of a parenthesized node group `(a,b)`, `(a, b)`, `( a , b )`, `(a)`: LTspice
+/// reads the parentheses and commas around nodes as separators (probes
+/// `tests/decks/front/fe/np_*`, E/G linear and POLY, S, R, D, also on output nodes). None for
+/// anything else (expressions, keywords, values with operators inside braces).
+fn node_group(t: &str) -> Option<Vec<&str>> {
+    let inner = t.strip_prefix('(')?.strip_suffix(')')?;
+    if inner.contains(['(', ')', '{', '}', '=', '\'', '"']) {
+        return None;
+    }
+    let parts: Vec<&str> = inner
+        .split([',', ' ', '\t'])
+        .filter(|p| !p.is_empty())
+        .collect();
+    (!parts.is_empty()).then_some(parts)
+}
+
+/// Expand node groups among the first `max_nodes` node fields of an element card (see
+/// [`node_group`]). Scanning stops at the first field that cannot be a node (a `key=value`, a
+/// `{}` expression, a call form like `POLY(2)` or `table(...)`, or a controlled-source keyword),
+/// so value lists after the nodes are never touched. None when nothing was expanded.
+fn expand_node_groups(text: &str, max_nodes: usize) -> Option<String> {
+    let toks = split_tokens(text);
+    let mut out: Vec<String> = vec![toks.first()?.clone()];
+    let mut nodes = 0usize;
+    let mut changed = false;
+    let mut i = 1;
+    while i < toks.len() && nodes < max_nodes {
+        let t = &toks[i];
+        if let Some(parts) = node_group(t) {
+            if nodes + parts.len() > max_nodes {
+                break;
+            }
+            nodes += parts.len();
+            out.extend(parts.iter().map(|p| p.to_string()));
+            changed = true;
+            i += 1;
+            continue;
+        }
+        let low = t.to_ascii_lowercase();
+        let keyword = ["poly", "value", "table", "laplace", "freq", "chebyshev"]
+            .iter()
+            .any(|k| kw_at(&low, k));
+        if kv(t).is_some() || t.contains(['{', '(', '=']) || keyword {
+            break;
+        }
+        nodes += 1;
+        out.push(t.clone());
+        i += 1;
+    }
+    if !changed {
+        return None;
+    }
+    out.extend(toks[i..].iter().cloned());
+    Some(out.join(" "))
+}
+
+/// `xN` / `XN` with a decimal integer N >= 1 (a capacitor's parallel count, see `elem_rcl`).
+fn cap_parallel_count(t: &str) -> Option<u32> {
+    let d = t.strip_prefix(['x', 'X'])?;
+    if d.is_empty() || !d.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    d.parse::<u32>().ok().filter(|&n| n >= 1)
+}
+
+fn is_valueish(t: &str) -> bool {
+    si_value(t).is_some()
+        || t.starts_with('{')
+        || t.starts_with('\'')
+        || t.starts_with('-')
+        || t.starts_with('+')
+        || t.starts_with('.')
+        || t.starts_with('(')
+}
+
+impl<'a> Elab<'a> {
+    pub fn new(
+        lib: &'a Lib,
+        diags: &'a mut Diags,
+        cache: &'a mut ParseCache,
+        step: &[(String, f64)],
+        temp: f64,
+    ) -> Self {
+        let mut e = Elab {
+            lib,
+            diags,
+            cache,
+            pool: Pool::default(),
+            envs: Vec::new(),
+            insts: Vec::new(),
+            inst_ix: HashMap::default(),
+            nodes: vec![("0".to_string(), false)],
+            node_ix: HashMap::from_iter([("0".to_string(), 0)]),
+            node_ref_loc: HashMap::default(),
+            currents: Vec::new(),
+            current_ix: HashMap::default(),
+            pending_controls: Vec::new(),
+            pending: Vec::new(),
+            models: Vec::new(),
+            model_memo: HashMap::default(),
+            set_prefixes: HashMap::default(),
+            r_ac: None,
+            fra_devs: Vec::new(),
+            fra_card: None,
+            globals: lib.globals.iter().cloned().collect(),
+            temp,
+            crser: false,
+            func_depth: 0,
+            cur_loc: None,
+            cur_key: Vec::new(),
+            inst_keys: Vec::new(),
+            cur_letter: ' ',
+            model_busy: HashSet::default(),
+            print_locs: Vec::new(),
+            print_all: false,
+            save_locs: Vec::new(),
+            chain_follow: Vec::new(),
+            x_ports: Vec::new(),
+            port_terms: Vec::new(),
+            term_pending: Vec::new(),
+            term_seq: 0,
+            failed_elems: HashSet::default(),
+            failed_words: HashSet::default(),
+        };
+        // `step`: the swept parameters without the temperature sweep (step::point_env); a
+        // `.step param temp` value shadows the builtin `temp` like any parameter
+        let mut overrides = HashMap::default();
+        for (n, v) in step {
+            let id = e.pool.konst(*v);
+            overrides.insert(n.clone(), id);
+        }
+        e.envs.push(Env {
+            key: Vec::new(),
+            scope: 0,
+            parent: None,
+            caller: None,
+            prefix: String::new(),
+            ports: HashMap::default(),
+            port_tags: HashMap::default(),
+            overrides,
+            memo: HashMap::default(),
+            busy: HashSet::default(),
+            dialect: lib.scopes.first().map_or(Dialect::LtSpice, |s| s.dialect),
+        });
+        e
+    }
+
+    fn report(&mut self, e: LErr, loc: Option<SrcLoc>) {
+        self.diags.push(e.sev, e.key, loc, e.msg);
+    }
+
+    /// A `.model` on a resistor or capacitor as LTspice 17.2.4 reads it (probes
+    /// tests/decks/front/fe/mn_r_*, mn_c_model3, fe2/elem/rm_*): the value is multiplied by the
+    /// model's `R` / `C` (default 1; `RES` or `R` type, `CAP` or `C` with `C=` only). A resistor
+    /// model's `TC1`/`TC2` (polynomial) and `TCE` (PSpice exponential, `1.01^(TCE*dT)`) apply
+    /// at its `T_ABS` (else the instance or circuit temperature) against its `TNOM` (else the
+    /// run's tnom; the model TNOM also serves the instance's own tc/tce, rm_tnom_inst_tc,
+    /// rm_tnom_inst_tce), multiplied with the instance's coefficients (rm_model_inst_tc,
+    /// rm_tnom_inst_both); `T_ABS` or `TNOM` alone change nothing (`mn_r_tabs`, rm_tnom_only),
+    /// `LEVEL` is ignored (rm_level), `RSH` only matters without a value (rm_rsh,
+    /// rm_rsh_val_lw; the caller declines that case). Returns (scale, the device parameters
+    /// `mtc1 mtc2 mtce tnom` that are given, T_ABS). Anything else declines
+    /// (`lt:elem:<R|C|L>:model`; LTspice ignores `TC3`/a `TC` list with a message, rm_model_tc3,
+    /// rm_model_tclist, and reads `L n1 n2 model value` as its nonlinear inductor, mn_l_model).
+    #[allow(clippy::type_complexity)]
+    fn passive_model(
+        &self,
+        m: ModelId,
+        letter: char,
+        name: &str,
+    ) -> Result<(f64, Vec<Param>, Option<f64>), LErr> {
+        let up = letter.to_ascii_uppercase();
+        let md = &self.models[m as usize];
+        let decl = |what: String| {
+            Err(decline(
+                format!("lt:elem:{up}:model"),
+                format!("{name}: {what}"),
+            ))
+        };
+        let (scale_key, allowed): (&str, &[&str]) = match (letter, md.type_name.as_str()) {
+            ('r', "res" | "r") => (
+                "r",
+                &["r", "tc1", "tc2", "tce", "tnom", "t_abs", "rsh", "level"],
+            ),
+            // only the C scale is probed for capacitor models
+            ('c', "cap" | "c") => ("c", &["c"]),
+            _ => {
+                return decl(format!(
+                    "model {} of type {} on {up} is not supported",
+                    md.name, md.type_name
+                ));
+            }
+        };
+        for p in &md.params {
+            if !allowed.contains(&p.key.as_str()) || !matches!(p.value, Value::Num(_)) {
+                return decl(format!(
+                    "model parameter {} of {} is not supported",
+                    p.key, md.name
+                ));
+            }
+        }
+        let scale = self.model_num(m, scale_key).unwrap_or(1.0);
+        let mut extra = Vec::new();
+        for (mk, dk) in [
+            ("tc1", "mtc1"),
+            ("tc2", "mtc2"),
+            ("tce", "mtce"),
+            ("tnom", "tnom"),
+        ] {
+            if let Some(v) = self.model_num(m, mk) {
+                extra.push(Param {
+                    key: dk.into(),
+                    value: Value::Num(v),
+                });
+            }
+        }
+        Ok((scale, extra, self.model_num(m, "t_abs")))
+    }
+
+    /// An unresolved subcircuit or model: an error, or only a Note when the deck loaded an
+    /// encrypted binary model file (already declined with `lt:enc:binary`), whose definitions
+    /// are unknown, so the coverage report shows the one real cause.
+    fn unresolved(&self, key: impl Into<String>, msg: String) -> LErr {
+        if self.lib.encrypted_files.is_empty() {
+            return err(key, msg);
+        }
+        LErr {
+            sev: Severity::Note,
+            key: key.into(),
+            msg: format!("{msg} (possibly defined in an encrypted model file)"),
+        }
+    }
+
+    // ------------------------------------------------------------------ parameters
+
+    /// Look up a parameter lexically from `env`.
+    pub fn param(&mut self, env: usize, name: &str) -> Result<Option<ExprId>, LErr> {
+        let lib = self.lib;
+        let mut cur = Some(env);
+        while let Some(e) = cur {
+            if let Some(&v) = self.envs[e].overrides.get(name) {
+                return Ok(Some(v));
+            }
+            if let Some(&v) = self.envs[e].memo.get(name) {
+                return Ok(Some(v));
+            }
+            let scope = &lib.scopes[self.envs[e].scope];
+            let def = scope
+                .defaults
+                .iter()
+                .rev()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str())
+                .or_else(|| scope.params.get(name).map(|p| p.text.as_str()));
+            if let Some(text) = def {
+                let closed = close_parens(text);
+                let text = closed.as_deref().unwrap_or(text);
+                if !self.envs[e].busy.insert(name.to_string()) {
+                    return Err(err(
+                        "lt:param:cycle",
+                        format!("parameter {name} depends on itself"),
+                    ));
+                }
+                let r = self.eval_text(text, e, PARAM);
+                self.envs[e].busy.remove(name);
+                let v = r.map_err(|mut x| {
+                    x.msg = format!("in parameter {name}: {}", x.msg);
+                    x
+                })?;
+                self.envs[e].memo.insert(name.to_string(), v);
+                return Ok(Some(v));
+            }
+            cur = self.envs[e].parent;
+        }
+        Ok(None)
+    }
+
+    /// Lower an expression text (with optional braces/quotes) or number in `env`.
+    pub fn eval_text(&mut self, text: &str, env: usize, cx: Cx) -> Result<ExprId, LErr> {
+        let t = unbrace(text);
+        if let Some(v) = si_value(t) {
+            // a B-source literal is read with the netlist parser (`crate::num`)
+            let v = if cx.runtime {
+                lt_value(t).unwrap_or(v)
+            } else {
+                v
+            };
+            return Ok(self.pool.konst(v));
+        }
+        if t.is_empty() {
+            return Err(err("syntax:expr", "empty value"));
+        }
+        let a = self.cache.get(t)?;
+        self.lower(&a, env, cx, None)
+    }
+
+    /// A constant in the global scope (for `.step`/`.temp` values).
+    pub fn eval_num_pub(&mut self, text: &str) -> Result<f64, LErr> {
+        self.eval_num(text, 0)
+    }
+
+    /// A source DC value or waveform argument as LTspice hands it to the device:
+    /// [`Self::eval_value`]'s rule (probe parity/sub_dev: `PULSE({1/3} ...)`).
+    fn eval_inst_num(&mut self, text: &str, env: usize) -> Result<f64, LErr> {
+        if let Some(n) = lt_value(text.trim()) {
+            return Ok(n);
+        }
+        Ok(round15(self.eval_num(text, env)?, true))
+    }
+
+    /// The levels of a `.dc` card in card order (the innermost first): `[lin|oct|dec]`
+    /// (`src` | `temp` | `param X`) (`start stop step` | `list v1 v2 ...`); a `param` level
+    /// only as the first one (LTspice 17.2.4 stops with "Syntax error in .DC command" else,
+    /// probe `devprobe/rs4_dpnest`; `step` module docs).
+    pub(crate) fn dc_card(&mut self, toks: &[String]) -> Result<Vec<DcLevel>, LErr> {
+        let kind_of = |t: &str| match t.to_ascii_lowercase().as_str() {
+            "lin" => Some(DcKind::Lin),
+            "oct" => Some(DcKind::Oct),
+            "dec" => Some(DcKind::Dec),
+            _ => None,
+        };
+        // an incomplete sweep group (`src start stop` without its step, a stray type word):
+        // declined, never dropped silently (LTspice's handling is not probed)
+        let incomplete = |from: usize| {
+            decline(
+                "lt:dc:incomplete-sweep",
+                format!(
+                    ".dc: incomplete sweep `{}` (needs src start stop step, or src list values)",
+                    toks[from.min(toks.len())..].join(" ")
+                ),
+            )
+        };
+        // a list value: a number or a braced expression (a source name starts with a letter)
+        let is_value = |t: &str| {
+            t.starts_with(|ch: char| ch.is_ascii_digit() || matches!(ch, '.' | '+' | '-' | '{'))
+        };
+        let mut levels: Vec<DcLevel> = Vec::new();
+        let mut i = 0;
+        while i < toks.len() {
+            let from = i;
+            let mut kind = DcKind::Plain;
+            if let Some(k) = kind_of(&toks[i]) {
+                kind = k;
+                i += 1;
+            }
+            let word = toks.get(i).ok_or_else(|| incomplete(from))?.to_lowercase();
+            i += 1;
+            if word == "list" {
+                // `.dc list V1 ...` (probe `ac/dc_list2`)
+                return Err(decline(
+                    "lt:dc:syntax",
+                    ".dc: `list` before the source stops LTspice 17.2.4 (\"Syntax error in .DC \
+                     command\")",
+                ));
+            }
+            let param = word == "param";
+            let source = if param {
+                if !levels.is_empty() {
+                    return Err(decline(
+                        "lt:dc:param-outer",
+                        ".dc: a param sweep after the first level stops LTspice 17.2.4 \
+                         (\"Syntax error in .DC command\")",
+                    ));
+                }
+                i += 1;
+                toks.get(i - 1)
+                    .ok_or_else(|| incomplete(from))?
+                    .to_lowercase()
+            } else {
+                word
+            };
+            if toks.get(i).is_some_and(|t| t.eq_ignore_ascii_case("list")) {
+                if kind != DcKind::Plain {
+                    // not probed
+                    return Err(decline(
+                        "lt:dc:sweep-type",
+                        format!(".dc: a sweep type word before a list level (`{source}`)"),
+                    ));
+                }
+                i += 1;
+                let mut list = Vec::new();
+                while let Some(t) = toks.get(i).filter(|t| is_value(t)) {
+                    list.push(self.sweep_num(t)?);
+                    i += 1;
+                }
+                let (Some(&start), Some(&stop)) = (list.first(), list.last()) else {
+                    return Err(incomplete(from));
+                };
+                levels.push(DcLevel {
+                    sweep: DcSweep {
+                        source,
+                        start,
+                        stop,
+                        step: 0.0,
+                        kind: DcKind::List,
+                        list,
+                    },
+                    param,
+                });
+                continue;
+            }
+            if i + 2 >= toks.len() {
+                return Err(incomplete(from));
+            }
+            levels.push(DcLevel {
+                sweep: DcSweep {
+                    source,
+                    start: self.sweep_num(&toks[i])?,
+                    stop: self.sweep_num(&toks[i + 1])?,
+                    step: self.sweep_num(&toks[i + 2])?,
+                    kind,
+                    list: Vec::new(),
+                },
+                param,
+            });
+            i += 3;
+        }
+        if levels.is_empty() {
+            return Err(err("syntax:dc", "unparsable .dc"));
+        }
+        Ok(levels)
+    }
+
+    fn sweep_num(&mut self, t: &str) -> Result<f64, LErr> {
+        let s = t.trim();
+        let (neg, body) = match s.as_bytes().first() {
+            Some(b'-') => (true, &s[1..]),
+            Some(b'+') => (false, &s[1..]),
+            _ => (false, s),
+        };
+        match crate::num::lt_value(body) {
+            Some(v) if neg => Ok(-v),
+            Some(v) => Ok(v),
+            None => self.eval_num(t, 0),
+        }
+    }
+
+    fn eval_num(&mut self, text: &str, env: usize) -> Result<f64, LErr> {
+        let id = self.eval_text(text, env, PARAM)?;
+        self.pool
+            .get_const(id)
+            .ok_or_else(|| err("lt:value:not-constant", format!("{text} is not a constant")))
+    }
+
+    fn to_value(&self, id: ExprId) -> Value {
+        match self.pool.get_const(id) {
+            Some(v) => Value::Num(v),
+            None => Value::Expr(id),
+        }
+    }
+
+    /// Instance value: a plain literal is read with LTspice's netlist parser, a computed value is
+    /// handed on as 15-digit text (`crate::num`, probes parity/num_v, sub_chain, sub_where).
+    fn eval_value(&mut self, text: &str, env: usize) -> Result<Value, LErr> {
+        self.eval_value_mode(text, env, true)
+    }
+
+    fn eval_value_mode(&mut self, text: &str, env: usize, round: bool) -> Result<Value, LErr> {
+        if let Some(v) = number_before_dot(text) {
+            // `3..01k` is 3, `1.2.3` is 1.2, `2.5.k` is 2.5 (probes fe2/expr/nm_*)
+            self.diags.push(
+                Severity::Note,
+                "lt:value:trailing-dot",
+                self.cur_loc,
+                format!("value {text} read as {v} (LTspice ignores the text from the second '.')"),
+            );
+            return Ok(Value::Num(v));
+        }
+        let parts = split_top(unbrace_list(text), ',');
+        if parts.len() > 1 {
+            let mut l = Vec::new();
+            for p in parts {
+                let id = self.eval_text(&p, env, PARAM)?;
+                l.push(self.inst_value(&p, id, round));
+            }
+            return Ok(Value::List(l));
+        }
+        let id = self.eval_text(text, env, PARAM)?;
+        Ok(self.inst_value(text, id, round))
+    }
+
+    fn inst_value(&self, text: &str, id: ExprId, round: bool) -> Value {
+        match (self.pool.get_const(id), round) {
+            (Some(v), true) => Value::Num(match lt_value(text.trim()) {
+                Some(n) => n,
+                None => round15(v, true),
+            }),
+            _ => self.to_value(id),
+        }
+    }
+
+    /// Model-card value: number/expression, or a string for bare words that are not
+    /// parameters (`mfg=Vishay`, `type=...`).
+    fn eval_value_or_str(&mut self, text: &str, env: usize) -> Result<Value, LErr> {
+        let t = text.trim();
+        let bare = !t.is_empty()
+            && t.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'))
+            && t.starts_with(|c: char| c.is_ascii_alphabetic());
+        if bare && si_value(t).is_none() {
+            let low = t.to_ascii_lowercase();
+            if !low.contains(['-', '/']) {
+                if let Some(id) = self.param(env, &low)? {
+                    return Ok(self.to_value(id));
+                }
+            }
+            return Ok(Value::Str(t.to_string()));
+        }
+        if t.starts_with('"') && t.ends_with('"') && t.len() >= 2 {
+            return Ok(Value::Str(t[1..t.len() - 1].to_string()));
+        }
+        // model parameters: not probed for the 15-digit hand-over, kept exact
+        self.eval_value_mode(text, env, false)
+    }
+
+    // ------------------------------------------------------------------ lowering
+
+    fn node_ref(&mut self, env: usize, raw: &str, loc: Option<SrcLoc>) -> ExprId {
+        let loc = loc.or(self.cur_loc);
+        let name = self.node_name(env, &lt_hier_node(raw));
+        if name == "0" {
+            return self.pool.konst(0.0);
+        }
+        let id = self.node_id(&name, false);
+        if let Some(l) = loc {
+            self.node_ref_loc.entry(id).or_insert(l);
+        }
+        self.pool.leaf(Leaf::V(id))
+    }
+
+    /// The condition `c` of an `if`/ternary in run-time context that reads a device terminal
+    /// current (`Id(M1)`, `Ic(Q1)`, ... expression items):
+    /// `hold(c > 0.5)` (the comparison only when `c` is not one already), so the
+    /// branch is chosen from the previous accepted point's values and held for the step. Other
+    /// conditions are returned unchanged.
+    fn hold_terminal_condition(&mut self, c: ExprId, rt: bool) -> ExprId {
+        if !rt || !self.reads_terminal_current(c) {
+            return c;
+        }
+        let truth = matches!(
+            self.pool.pool.get(c),
+            ExprNode::Op(Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge, _)
+        );
+        let c = if truth {
+            c
+        } else {
+            let half = self.pool.konst(0.5);
+            self.pool.op(Op::Gt, vec![c, half], rt)
+        };
+        self.pool.op(Op::Hold, vec![c], rt)
+    }
+
+    /// Does `e` read a device terminal current (a `DeviceCurrent` leaf with a terminal)?
+    fn reads_terminal_current(&self, e: ExprId) -> bool {
+        let mut seen = HashSet::default();
+        let mut stack = vec![e];
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            match self.pool.pool.get(id) {
+                ExprNode::Leaf(Leaf::DeviceCurrent(ci)) => {
+                    if self
+                        .currents
+                        .get(*ci as usize)
+                        .is_some_and(|c| c.1.is_some())
+                    {
+                        return true;
+                    }
+                }
+                ExprNode::Op(_, args) => stack.extend(args.iter().copied()),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn current_ref(&mut self, env: usize, raw: &str, loc: SrcLoc, term: Option<char>) -> ExprId {
+        let loc = if loc.line == 0 {
+            self.cur_loc.unwrap_or(loc)
+        } else {
+            loc
+        };
+        let name = format!(
+            "{}{}",
+            self.envs[env].prefix,
+            lt_hier_node(raw).to_lowercase()
+        );
+        let next = self.currents.len() as u32;
+        let id = *self.current_ix.entry((name.clone(), term)).or_insert(next);
+        if id == next {
+            self.currents.push((name, term, loc));
+        }
+        self.pool.leaf(Leaf::DeviceCurrent(id))
+    }
+
+    fn lower(
+        &mut self,
+        a: &Ast,
+        env: usize,
+        cx: Cx,
+        args: Option<&HashMap<String, ExprId>>,
+    ) -> Result<ExprId, LErr> {
+        let rt = cx.runtime;
+        Ok(match a {
+            Ast::Num(v) => self.pool.konst(*v),
+            Ast::Lit { param, netlist } => self.pool.konst(if rt { *netlist } else { *param }),
+            Ast::Syn(k, inner) => {
+                if self.envs[env].dialect == Dialect::Ngspice {
+                    self.ng_syntax(*k)?;
+                } else {
+                    self.syntax(*k, rt)?;
+                }
+                self.lower(inner, env, cx, args)?
+            }
+            Ast::Name(n) => {
+                if let Some(&v) = args.and_then(|m| m.get(n)) {
+                    return Ok(v);
+                }
+                if cx.allow_x && n == "x" {
+                    return Ok(self.pool.leaf(Leaf::X));
+                }
+                if let Some(v) = self.param(env, n)? {
+                    return if rt {
+                        self.param_in_runtime(n, v)
+                    } else {
+                        Ok(v)
+                    };
+                }
+                match n.as_str() {
+                    "time" if rt => self.pool.leaf(Leaf::Time),
+                    "time" => {
+                        return Err(err(
+                            "lt:expr:time-in-param",
+                            "time used in a parameter context",
+                        ));
+                    }
+                    "pi" => self.pool.konst(std::f64::consts::PI),
+                    "e" => self.pool.konst(std::f64::consts::E),
+                    // LTspice uses the CODATA-2000 values (probe numbers.net:
+                    // (k-1.38e-23)*1e29 = 650.3, (q-1.602e-19)*1e25 = 176.462)
+                    "k" => self.pool.konst(1.3806503e-23),
+                    "q" => self.pool.konst(1.60217646e-19),
+                    "temp" | "temper" if rt => self.pool.leaf(Leaf::Temp),
+                    "temp" | "temper" => self.pool.konst(self.temp),
+                    "freq" | "frequency" => {
+                        return Err(decline(
+                            "lt:expr:freq",
+                            "freq in a time-domain expression is not supported",
+                        ));
+                    }
+                    _ => {
+                        if self.envs[env].dialect == Dialect::PSpice {
+                            let mut c = self.envs[env].caller;
+                            while let Some(ce) = c {
+                                if self.param(ce, n)?.is_some() {
+                                    return Err(decline(
+                                        "ps:param:caller-scope",
+                                        format!(
+                                            "{n} resolves only in a calling subcircuit (PSpice dynamic scope); LTspice resolves lexically"
+                                        ),
+                                    ));
+                                }
+                                c = self.envs[ce].caller;
+                            }
+                        }
+                        return Err(err(
+                            "lt:expr:unknown-name",
+                            format!("unknown parameter {n}"),
+                        ));
+                    }
+                }
+            }
+            Ast::Probe(kind, pargs)
+                if ast::TERMINAL_PROBES.contains(&kind.as_str())
+                    && self.find_func(env, kind).is_some() =>
+            {
+                // a `.func` named like a terminal-current word (`ib(x)`): a call
+                let mut cargs = Vec::with_capacity(pargs.len());
+                for a in pargs {
+                    cargs.push((*self.cache.get(a)?).clone());
+                }
+                self.lower_call(kind, &cargs, env, cx, args)?
+            }
+            Ast::Probe(kind, pargs) => {
+                if !rt {
+                    return Err(err(
+                        "lt:expr:probe-in-param",
+                        format!("{kind}({}) used in a parameter context", pargs.join(",")),
+                    ));
+                }
+                let loc = None;
+                match (kind.as_str(), pargs.len()) {
+                    ("v", 1) => self.node_ref(env, &pargs[0], loc),
+                    ("v", 2) => {
+                        let p = self.node_ref(env, &pargs[0], loc);
+                        let m = self.node_ref(env, &pargs[1], loc);
+                        self.pool.op(Op::Sub, vec![p, m], true)
+                    }
+                    ("i", 1) => self.current_ref(env, &pargs[0], SrcLoc { file: 0, line: 0 }, None),
+                    (t, 1) if ast::TERMINAL_PROBES.contains(&t) => {
+                        // device terminal current: the inflow at terminal `t[1]` (probes
+                        // fe2/expr/dc_*); resolved in `finish`
+                        let letter = t.chars().nth(1).expect("two letters");
+                        self.diags.feature(format!("lt:expr:terminal-current:{t}"));
+                        self.current_ref(env, &pargs[0], SrcLoc { file: 0, line: 0 }, Some(letter))
+                    }
+                    _ => {
+                        return Err(decline(
+                            format!("lt:expr:probe:{kind}"),
+                            format!("probe {kind}({}) is not supported", pargs.join(",")),
+                        ));
+                    }
+                }
+            }
+            Ast::Un(op, x) => {
+                let v = self.lower(x, env, cx, args)?;
+                match op {
+                    '-' => self.pool.op(Op::Neg, vec![v], rt),
+                    '+' => v,
+                    _ if self.envs[env].dialect == Dialect::Ngspice => {
+                        // ngspice truth is `x != 0` (oracle: !0.4 = 0)
+                        let z = self.pool.konst(0.0);
+                        self.pool.op(Op::Eq, vec![v, z], rt)
+                    }
+                    _ => self.pool.op(Op::Not, vec![v], rt),
+                }
+            }
+            Ast::Bin(op, l, r) => {
+                let ng = self.envs[env].dialect == Dialect::Ngspice;
+                let mut a = self.lower(l, env, cx, args)?;
+                let mut b = self.lower(r, env, cx, args)?;
+                if ng && matches!(op, BinOp::And | BinOp::Or | BinOp::Xor) {
+                    // ngspice truth is `x != 0` (oracle: 0.4 && 1 = 1, 0.3 || 0 = 1); the 0/1
+                    // operands then read the same under the `> 0.5` ops
+                    a = self.ng_truth(a, rt);
+                    b = self.ng_truth(b, rt);
+                }
+                if ng && *op == BinOp::Pow && !rt {
+                    // ngspice numparam (`.param`, `{}` values): `x^y` = `x**y` = |x|**y
+                    // (oracle: (-2)^3 = 8, (-8)^(1/3) = 2; B sources: -8 and 0)
+                    let ab = self.pool.op(Op::Abs, vec![a], rt);
+                    return Ok(self.pool.op(Op::Pow, vec![ab, b], rt));
+                }
+                let o = match op {
+                    BinOp::Or => Op::Or,
+                    BinOp::Xor => Op::Xor,
+                    BinOp::And => Op::And,
+                    BinOp::Eq => Op::Eq,
+                    BinOp::Ne => Op::Ne,
+                    BinOp::Lt => Op::Lt,
+                    BinOp::Gt => Op::Gt,
+                    BinOp::Le => Op::Le,
+                    BinOp::Ge => Op::Ge,
+                    BinOp::Add => Op::Add,
+                    BinOp::Sub => Op::Sub,
+                    BinOp::Mul => Op::Mul,
+                    BinOp::Div => Op::Div,
+                    BinOp::Pow => Op::Pow,
+                };
+                if o == Op::Pow && !rt {
+                    if let (Some(x), Some(y)) = (self.pool.get_const(a), self.pool.get_const(b)) {
+                        if fs_spec::exprop::pow_domain(x, y) {
+                            // LTspice: "WARNING: Can't resolve .param", fatal where it is used
+                            return Err(err(
+                                "lt:param:pow-domain",
+                                format!(
+                                    "({x})**({y}): negative base with a non-integer exponent cannot be resolved in a parameter (LTspice leaves it undefined)"
+                                ),
+                            ));
+                        }
+                    }
+                }
+                self.pool.op(o, vec![a, b], rt)
+            }
+            Ast::Tern(c, x, y) if self.envs[env].dialect == Dialect::Ngspice => {
+                // ngspice: `c ? x : y` in both contexts, truth `c != 0` (oracle: 0.4 ? 2 : 3 = 2)
+                let c = self.lower(c, env, cx, args)?;
+                let c = self.ng_truth(c, rt);
+                let x = self.lower(x, env, cx, args)?;
+                let y = self.lower(y, env, cx, args)?;
+                self.pool.op(Op::If, vec![c, x, y], rt)
+            }
+            Ast::Tern(c, x, y) => {
+                if !rt {
+                    return Err(err(
+                        "lt:syntax:ternary",
+                        "?: in a parameter expression: LTspice cannot resolve it (use if())",
+                    ));
+                }
+                self.diags.feature("lt:syntax:ternary");
+                let c = self.lower(c, env, cx, args)?;
+                let c = self.hold_terminal_condition(c, rt);
+                let x = self.lower(x, env, cx, args)?;
+                let y = self.lower(y, env, cx, args)?;
+                self.pool.op(Op::If, vec![c, x, y], rt)
+            }
+            Ast::Call(name, cargs) => self.lower_call(name, cargs, env, cx, args)?,
+        })
+    }
+
+    /// `x != 0` as 0/1: ngspice's truth, readable by the `> 0.5` logic ops.
+    fn ng_truth(&mut self, x: ExprId, rt: bool) -> ExprId {
+        let z = self.pool.konst(0.0);
+        self.pool.op(Op::Ne, vec![x, z], rt)
+    }
+
+    /// The LTspice-specific spellings in an ngspice deck: `&&`, `||` and `!=` are ngspice's own
+    /// operators in both contexts (oracle probes ng_expr*); a single `=` as a comparison is
+    /// not probed (declined).
+    fn ng_syntax(&mut self, k: Syn) -> Result<(), LErr> {
+        match k {
+            Syn::AndAnd | Syn::OrOr | Syn::Ne | Syn::NameNe => Ok(()),
+            Syn::Eq1 => Err(decline(
+                "ng:syntax:eq1",
+                "`=` as a comparison in an ngspice expression is not supported (use ==)",
+            )),
+        }
+    }
+
+    /// Context-dependent spellings (probes `tests/decks/front/parity/syn_*`, `syn2_*`).
+    fn syntax(&mut self, k: Syn, rt: bool) -> Result<(), LErr> {
+        let key = format!("lt:syntax:{}", k.key());
+        let msg = match (k, rt) {
+            (Syn::AndAnd | Syn::OrOr, true) => {
+                "LTspice rejects && and || in B sources (Grammatical Error); use & and |"
+            }
+            (Syn::AndAnd | Syn::OrOr, false) => {
+                "LTspice cannot resolve && or || in a parameter; use & and |"
+            }
+            (Syn::NameNe | Syn::Eq1, true) => {
+                "LTspice rejects this in B sources (Unexpected equal sign): use == for equality and a space between a name and !="
+            }
+            (Syn::Ne | Syn::NameNe, false) => {
+                "LTspice rejects != in a parameter (Missing expression); use <>"
+            }
+            (Syn::Ne, true) | (Syn::Eq1, false) => {
+                self.diags.feature(key);
+                return Ok(());
+            }
+        };
+        Err(err(key, msg))
+    }
+
+    /// A `.param` value read by a B source: LTspice substitutes it as 15-digit text read back
+    /// with the netlist parser; +-inf becomes +-1e308 (Singular deck expression), NaN is fatal
+    /// (probes parity/sub_b, ctx_*_bp, ctx_inf_*).
+    fn param_in_runtime(&mut self, name: &str, id: ExprId) -> Result<ExprId, LErr> {
+        let Some(v) = self.pool.get_const(id) else {
+            return Ok(id);
+        };
+        if v.is_nan() {
+            return Err(err(
+                "lt:param:nan",
+                format!(
+                    "parameter {name} is NaN in a B source; LTspice stops (Unknown symbol: nan)"
+                ),
+            ));
+        }
+        if v.is_infinite() {
+            self.diags.push(
+                Severity::Warning,
+                "lt:param:singular",
+                self.cur_loc,
+                format!("Singular deck expression: {name}={v}, used as 1e308 like LTspice"),
+            );
+            return Ok(self.pool.konst(LT_1E308.copysign(v)));
+        }
+        Ok(self.pool.konst(round15(v, true)))
+    }
+
+    /// `mc(x, tol)`, `flat(x)`, `gauss(x)` (`fs_spec::random`): one sample per evaluation, in
+    /// parameter contexts and element values. LTspice stops on `mc()` in a B source ("mc(): No
+    /// such function", probe mc5); `flat`/`gauss` there and any of them in E/F/G/H
+    /// expressions are not probed (declined).
+    fn random_call(&mut self, name: &str, v: &[ExprId], rt: bool) -> Result<ExprId, LErr> {
+        let behavioral = matches!(self.cur_letter, 'b' | 'e' | 'g' | 'f' | 'h');
+        if rt && behavioral {
+            if self.cur_letter != 'b' {
+                return Err(decline(
+                    format!("lt:func:{name}:behavioral"),
+                    format!("{name}() in a controlled source (not probed)"),
+                ));
+            }
+            return Err(if name == "mc" {
+                err(
+                    "lt:func:mc:runtime",
+                    "mc(): No such function (LTspice: mc() only in parameter expressions)",
+                )
+            } else {
+                decline(
+                    format!("lt:func:{name}:runtime"),
+                    format!("{name}() in a B source or other runtime expression"),
+                )
+            });
+        }
+        let mut a = [0.0; 2];
+        for (k, &id) in v.iter().enumerate() {
+            match self.pool.get_const(id) {
+                Some(x) => a[k] = x,
+                None => {
+                    return Err(decline(
+                        format!("lt:func:{name}:nonconst"),
+                        format!("{name}() with a non-constant argument"),
+                    ));
+                }
+            }
+        }
+        self.diags.feature(format!("lt:func:{name}"));
+        let r = &mut self.cache.rng;
+        let x = match name {
+            "mc" => r.mc(a[0], a[1]),
+            "flat" => r.flat(a[0]),
+            _ => r.gauss(a[0]),
+        };
+        Ok(self.pool.konst(x))
+    }
+
+    fn find_func(&self, env: usize, name: &str) -> Option<(usize, &'a crate::library::FuncDef)> {
+        let lib = self.lib;
+        let mut cur = Some(env);
+        while let Some(e) = cur {
+            if let Some(f) = lib.scopes[self.envs[e].scope].funcs.get(name) {
+                return Some((e, f));
+            }
+            cur = self.envs[e].parent;
+        }
+        None
+    }
+
+    fn lower_call(
+        &mut self,
+        name: &str,
+        cargs: &[Ast],
+        env: usize,
+        cx: Cx,
+        args: Option<&HashMap<String, ExprId>>,
+    ) -> Result<ExprId, LErr> {
+        let rt = cx.runtime;
+        let mut v = Vec::with_capacity(cargs.len());
+        for c in cargs {
+            v.push(self.lower(c, env, cx, args)?);
+        }
+        let arity = |n: usize| -> Result<(), LErr> {
+            if cargs.len() == n {
+                Ok(())
+            } else {
+                Err(err(
+                    "lt:expr:arity",
+                    format!("{name}() expects {n} arguments, got {}", cargs.len()),
+                ))
+            }
+        };
+        if fs_spec::random::is_random_fn(name) {
+            arity(if name == "mc" { 2 } else { 1 })?;
+            return self.random_call(name, &v, rt);
+        }
+        if name == "if" {
+            arity(3)?;
+            self.diags.feature("lt:func:if");
+            let mut v = v;
+            v[0] = self.hold_terminal_condition(v[0], rt);
+            return Ok(self.pool.op(Op::If, v, rt));
+        }
+        if let Some((fenv, f)) = self.find_func(env, name) {
+            if f.args.len() != v.len() {
+                return Err(err(
+                    "lt:expr:arity",
+                    format!(
+                        ".func {name} expects {} arguments, got {}",
+                        f.args.len(),
+                        v.len()
+                    ),
+                ));
+            }
+            if self.func_depth > 64 {
+                return Err(err(
+                    "lt:func:recursive",
+                    format!(".func {name} is recursive"),
+                ));
+            }
+            self.diags.feature("lt:dot:func:call");
+            let bind: HashMap<String, ExprId> = f.args.iter().cloned().zip(v).collect();
+            let body = self.cache.get(&f.body)?;
+            self.func_depth += 1;
+            let r = self.lower(&body, fenv, cx, Some(&bind));
+            self.func_depth -= 1;
+            return r;
+        }
+        if name == "softstart" {
+            // parameters only (LTspice probes fe2/expr/ss_grid, ss_grid2, ss_params, ss_cap):
+            // softstart(a, b) = a > 1 ? a : min(b, 1), constant in a transient; in a B source
+            // LTspice stops ("softstart(): No such function", ss_tran)
+            if rt {
+                return Err(err(
+                    "lt:func:softstart:runtime",
+                    "softstart() in a B source: LTspice stops (No such function)",
+                ));
+            }
+            arity(2)?;
+            self.diags.feature("lt:func:softstart");
+            let one = self.pool.konst(1.0);
+            let gt = self.pool.op(Op::Gt, vec![v[0], one], false);
+            let mn = self.pool.op(Op::Min, vec![v[1], one], false);
+            return Ok(self.pool.op(Op::If, vec![gt, v[0], mn], false));
+        }
+        // ngspice B sources: `pwr(x, y)` keeps the sign of x (oracle: pwr(-2, 2) = -4,
+        // pwr(-8, 1/3) = -2; numparam: 4 and 2, LTspice's pwr)
+        let name = if rt && name == "pwr" && self.envs[env].dialect == Dialect::Ngspice {
+            "pwrs"
+        } else {
+            name
+        };
+        let (op, n): (Op, usize) = match name {
+            "abs" => (Op::Abs, 1),
+            "sqrt" => (Op::Sqrt, 1),
+            "exp" => (Op::Exp, 1),
+            "ln" | "log" => (Op::Ln, 1),
+            "log10" => (Op::Log10, 1),
+            "sin" => (Op::Sin, 1),
+            "cos" => (Op::Cos, 1),
+            "tan" => (Op::Tan, 1),
+            "asin" | "arcsin" => (Op::Asin, 1),
+            "acos" | "arccos" => (Op::Acos, 1),
+            "atan" | "arctan" => (Op::Atan, 1),
+            "atan2" => (Op::Atan2, 2),
+            "sinh" => (Op::Sinh, 1),
+            "cosh" => (Op::Cosh, 1),
+            "tanh" => (Op::Tanh, 1),
+            "asinh" => (Op::Asinh, 1),
+            "acosh" => (Op::Acosh, 1),
+            "atanh" => (Op::Atanh, 1),
+            "hypot" => (Op::Hypot, 2),
+            "min" => (Op::Min, 2),
+            "max" => (Op::Max, 2),
+            "limit" => (Op::Limit, 3),
+            "pwr" => (Op::Pwr, 2),
+            "pwrs" => (Op::Pwrs, 2),
+            "pow" => (Op::Pow, 2),
+            "sgn" => (Op::Sgn, 1),
+            "u" => (Op::U, 1),
+            "stp" => (Op::Stp, 1),
+            "uramp" => (Op::Uramp, 1),
+            "int" => (Op::Int, 1),
+            "floor" => (Op::Floor, 1),
+            "ceil" => (Op::Ceil, 1),
+            "round" => (Op::Round, 1),
+            "buf" => (Op::Buf, 1),
+            "inv" => (Op::Inv, 1),
+            "uplim" => (Op::Uplim, 3),
+            "dnlim" => (Op::Dnlim, 3),
+            "ddt" => (Op::Ddt, 1),
+            // `tbl` is `table` (probe fe2/expr/tb_tbl: bitwise equal)
+            "table" | "tbl" => {
+                if cargs.len() < 3 || cargs.len() % 2 == 0 {
+                    return Err(err(
+                        "lt:expr:arity",
+                        "table() needs x followed by x,y pairs",
+                    ));
+                }
+                // LTspice reads the points as written (fs-expr `prim::table`, probes
+                // fe2/expr/ts_*); Q=/Flux= expressions: the charge device declines unsorted
+                // tables itself (`lt:elem:C:q:table-unsorted`, fs-dev chargecap SPEC)
+                self.diags.feature(format!("lt:func:{name}"));
+                if !cx.allow_x && v[1..].iter().any(|&p| self.reads_unknowns(p)) {
+                    return self.table_dynamic(&v, rt);
+                }
+                return Ok(self.pool.op(Op::Table, v, rt));
+            }
+            // stateful (fs-expr canon, fs-dev bstate; probes tests/decks/front/fe2/sdt): sdt/idt
+            // (x[, ic[, reset]]), delay/absdelay (x, td[, tmax]); B sources only
+            "sdt" | "idt" | "delay" | "absdelay" => {
+                let (op, lo, hi) = match name {
+                    "sdt" | "idt" => (Op::Sdt, 1, 3),
+                    _ => (Op::Delay, 2, 3),
+                };
+                if cargs.len() < lo || cargs.len() > hi {
+                    return Err(err(
+                        "lt:expr:arity",
+                        format!("{name}() expects {lo} to {hi} arguments"),
+                    ));
+                }
+                if !rt {
+                    return Err(err(
+                        "lt:expr:stateful-in-param",
+                        format!("{name}() in a parameter context"),
+                    ));
+                }
+                self.diags.feature(format!("lt:func:{name}"));
+                return Ok(self.pool.op(op, v, rt));
+            }
+            _ => {
+                return Err(decline(
+                    format!("lt:func:{name}"),
+                    format!("unknown or unsupported function {name}()"),
+                ));
+            }
+        };
+        arity(n)?;
+        if matches!(op, Op::Ddt) && !rt {
+            return Err(err(
+                "lt:expr:stateful-in-param",
+                format!("{name}() in a parameter context"),
+            ));
+        }
+        if matches!(op, Op::Uplim | Op::Dnlim) && !rt {
+            // LTspice: "WARNING: Can't resolve .param" (probe fe2/expr/ul_param)
+            return Err(err(
+                "lt:expr:uplim-in-param",
+                format!("{name}() in a parameter: LTspice cannot resolve it"),
+            ));
+        }
+        self.diags.feature(format!("lt:func:{name}"));
+        Ok(self.pool.op(op, v, rt))
+    }
+
+    /// Does expression `id` read a node voltage or a current (an unknown)?
+    fn reads_unknowns(&self, id: ExprId) -> bool {
+        let p = &self.pool.pool;
+        let mut stack = vec![id];
+        let mut seen = HashSet::default();
+        while let Some(i) = stack.pop() {
+            if !seen.insert(i) {
+                continue;
+            }
+            match p.get(i) {
+                fs_ir::ExprNode::Leaf(Leaf::V(_) | Leaf::DeviceCurrent(_) | Leaf::Branch(_)) => {
+                    return true;
+                }
+                fs_ir::ExprNode::Op(_, args) => stack.extend(args.iter().copied()),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// `table(x, x1,y1, ...)` with points that read unknowns (`V(AA)` as an x point): the same
+    /// rule as fs-expr's `prim::table` written out with plain ops, so the derivatives w.r.t.
+    /// the points follow from the op rules (fs-expr declines tables whose points depend on
+    /// unknowns): `x < x1 ? y1 : x > xn ? yn : x <= x2 ? s1 : x <= x3 ? s2 : ... : s(n-1)`,
+    /// `s_i = x == x_i ? y_i : y_i + (x - x_i) * ((y_{i+1} - y_i) / (x_{i+1} - x_i))` (an
+    /// unselected arm's error flag does not count, 4.6). The product is rounded on its own
+    /// where `prim::table` fuses it (at most one ulp; LTspice fuses, probe ts_fma). Probe
+    /// fe2/expr/ts_varn. At most 64 points (`lt:bfunc:table:dynamic-size`).
+    fn table_dynamic(&mut self, v: &[ExprId], rt: bool) -> Result<ExprId, LErr> {
+        let x = v[0];
+        let pts: Vec<(ExprId, ExprId)> = v[1..].chunks_exact(2).map(|c| (c[0], c[1])).collect();
+        let n = pts.len();
+        if n > 64 {
+            return Err(decline(
+                "lt:bfunc:table:dynamic-size",
+                format!("table() with {n} points, some not constant (at most 64)"),
+            ));
+        }
+        self.diags.feature("lt:func:table:dynamic-points");
+        let p = &mut self.pool;
+        let seg = |p: &mut Pool, i: usize| -> ExprId {
+            let ((x0, y0), (x1, y1)) = (pts[i], pts[i + 1]);
+            let dy = p.op(Op::Sub, vec![y1, y0], rt);
+            let dx = p.op(Op::Sub, vec![x1, x0], rt);
+            let s = p.op(Op::Div, vec![dy, dx], rt);
+            let t = p.op(Op::Sub, vec![x, x0], rt);
+            let m = p.op(Op::Mul, vec![t, s], rt);
+            let val = p.op(Op::Add, vec![y0, m], rt);
+            let at = p.op(Op::Eq, vec![x, x0], rt);
+            p.op(Op::If, vec![at, y0, val], rt)
+        };
+        if n == 1 {
+            return Ok(pts[0].1);
+        }
+        // innermost: the last segment
+        let mut e = seg(p, n - 2);
+        for i in (0..n - 2).rev() {
+            let s = seg(p, i);
+            let c = p.op(Op::Le, vec![x, pts[i + 1].0], rt);
+            e = p.op(Op::If, vec![c, s, e], rt);
+        }
+        let hi = p.op(Op::Gt, vec![x, pts[n - 1].0], rt);
+        e = p.op(Op::If, vec![hi, pts[n - 1].1, e], rt);
+        let lo = p.op(Op::Lt, vec![x, pts[0].0], rt);
+        Ok(p.op(Op::If, vec![lo, pts[0].1, e], rt))
+    }
+
+    // ------------------------------------------------------------------ nodes and instances
+
+    fn node_name(&self, env: usize, raw: &str) -> String {
+        let low = raw.to_lowercase();
+        if low == "0" || low == "gnd" {
+            return "0".into();
+        }
+        if self.globals.contains(&low) {
+            return low;
+        }
+        if self.envs[env].dialect == Dialect::PSpice && low.starts_with("$g_") {
+            return low;
+        }
+        if let Some(o) = self.envs[env].ports.get(&low) {
+            return o.clone();
+        }
+        cat(&self.envs[env].prefix, &low)
+    }
+
+    fn node_id(&mut self, name: &str, internal: bool) -> u32 {
+        if let Some(&i) = self.node_ix.get(name) {
+            return i;
+        }
+        let i = self.nodes.len() as u32;
+        self.nodes.push((name.to_string(), internal));
+        self.node_ix.insert(name.to_string(), i);
+        i
+    }
+
+    fn term(&mut self, env: usize, raw: &str) -> u32 {
+        let n = self.node_name(env, raw);
+        let id = self.node_id(&n, false);
+        let seq = self.term_seq;
+        self.term_seq += 1;
+        // a terminal written as a subcircuit port: remember which ports carry its current
+        if let Some(tags) = self.envs[env].port_tags.get(&raw.to_lowercase()) {
+            self.term_pending.push((seq, id, tags.clone()));
+        }
+        id
+    }
+
+    fn internal(&mut self, name: &str) -> u32 {
+        self.node_id(name, true)
+    }
+
+    fn inst(&self, name: String, kind: InstKind, terminals: Vec<u32>, loc: SrcLoc) -> Instance {
+        Instance {
+            name: name.into(),
+            kind,
+            terminals,
+            branch: None,
+            model: None,
+            params: Vec::new(),
+            controls: Vec::new(),
+            source: None,
+            laplace: None,
+            m: 1.0,
+            temp: None,
+            flags: InstFlags::default(),
+            loc: Some(loc),
+        }
+    }
+
+    fn push(&mut self, inst: Instance) -> Result<InstId, LErr> {
+        if self.inst_ix.contains_key(&inst.name) {
+            return Err(err(
+                "lt:elem:duplicate",
+                format!("duplicate element name {}", inst.name),
+            ));
+        }
+        let id = self.insts.len() as InstId;
+        // the card's port-tagged terminals in reading order onto their own reading position
+        // when the instance has that node there, else the first free terminal position on the
+        // same node (`Ix` attribution: an A-device's com written as a port after
+        // inputs written as the global `0` is the com); every instance of the
+        // card (a synthesized series/parallel part too) matches afresh, controlling nodes
+        // match nothing
+        let mut used = vec![false; inst.terminals.len()];
+        for (seq, node, tags) in &self.term_pending {
+            let own = *seq as usize;
+            let t = if own < inst.terminals.len() && inst.terminals[own] == *node {
+                Some(own).filter(|&t| !used[t])
+            } else {
+                None
+            };
+            let Some(t) = t.or_else(|| {
+                (0..inst.terminals.len()).find(|&t| !used[t] && inst.terminals[t] == *node)
+            }) else {
+                continue;
+            };
+            used[t] = true;
+            for &k in tags {
+                if let Some(v) = self.port_terms.get_mut(k as usize) {
+                    v.push((id, t as u32));
+                }
+            }
+        }
+        self.inst_ix.insert(inst.name.clone(), id);
+        self.insts.push(inst);
+        self.inst_keys.push(self.cur_key.clone());
+        Ok(id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn synth(
+        &mut self,
+        base: &str,
+        role: &str,
+        kind: InstKind,
+        a: u32,
+        b: u32,
+        value: Value,
+        loc: SrcLoc,
+    ) -> Result<(), LErr> {
+        let mut i = self.inst(format!("{base}#{role}"), kind, vec![a, b], loc);
+        i.flags.synthetic = true;
+        i.params.push(Param {
+            key: "value".into(),
+            value,
+        });
+        self.push(i)?;
+        Ok(())
+    }
+
+    /// `I(dev)` read by an expression (B source, E/G `VALUE=`) where `dev` has no branch
+    /// unknown, and device terminal currents `Id(M1)`, `Ic(Q1)`, ...: a synthetic 0 V source
+    /// `<dev>#isense` (`<dev>#i<t>` for terminal `t`) in series with the sensed terminal
+    /// ([`sense_terminal`], [`device_terminal`]; `+` at the original node, `-` at a new
+    /// internal node of the same name that replaces it), whose branch current is exactly the
+    /// current into that terminal, implicit in Newton. Returns (element, terminal letter) ->
+    /// sense source. The sense source is `synthetic` and `sensed_i` (so G8 and the
+    /// modified-trap voltage-source rule ignore it).
+    fn insert_current_senses(&mut self) -> HashMap<(InstId, Option<char>), InstId> {
+        // no element card is open: nothing may match the last card's port terminals
+        self.term_pending.clear();
+        self.term_seq = 0;
+        let mut out = HashMap::default();
+        let refs: Vec<(String, Option<char>)> = self
+            .currents
+            .iter()
+            .map(|(n, t, _)| (n.clone(), *t))
+            .collect();
+        for (n, term) in refs {
+            let Some(&ci) = self.inst_ix.get(n.as_str()) else {
+                continue;
+            };
+            let inst = &self.insts[ci as usize];
+            let k = match term {
+                None if has_branch(inst) => continue,
+                None => sense_terminal(inst.kind),
+                Some(t) => device_terminal(inst.kind, t, inst.terminals.len()),
+            };
+            let Some(k) = k else {
+                continue;
+            };
+            if out.contains_key(&(ci, term)) || inst.terminals.len() <= k {
+                continue;
+            }
+            let name = match term {
+                None => format!("{}#isense", inst.name),
+                Some(t) => format!("{}#i{t}", inst.name),
+            };
+            let a = inst.terminals[k];
+            let src_loc = inst.loc;
+            let loc = src_loc.unwrap_or(SrcLoc { file: 0, line: 0 });
+            // a VDMOS's 4th node is its source (`M1 d g s s`, LTspice: fatal error otherwise):
+            // it moves behind the sense source with the source, so `Is` reads the whole
+            // source current and the device keeps bulk == source (LTspice 17.2.4 probe
+            // devprobe/vdmos_bulk: equal to the 3-node form; LT3905.sub `Is(M1)`)
+            let moved: Vec<usize> = (0..inst.terminals.len())
+                .filter(|&j| {
+                    j == k
+                        || (inst.kind == InstKind::Vdmos
+                            && k == 2
+                            && j == 3
+                            && inst.terminals[j] == a)
+                })
+                .collect();
+            let mid = self.internal(&name);
+            for &j in &moved {
+                self.insts[ci as usize].terminals[j] = mid;
+            }
+            // `I(B)` of a B current source with `Rpar=` includes the resistor's current, like
+            // its output column (LTspice 17.2.4 probes fe2/expr/rp_iref, rp_iref_x: I(B2) =
+            // I(B1) = 1.998 mA for `B1 0 r I=2 Rpar=1` into 1k), so the synthesized `<B>#rpar`
+            // (same terminals and orientation, [`Self::synth`]) moves behind the sense source
+            // too. made it a separate element; before, it was part of the expression.
+            if term.is_none() && self.insts[ci as usize].kind == InstKind::BehavioralI {
+                let rp = format!("{}#rpar", self.insts[ci as usize].name);
+                if let Some(&ri) = self.inst_ix.get(rp.as_str()) {
+                    let r = &mut self.insts[ri as usize];
+                    if r.flags.synthetic && r.terminals.get(k) == Some(&a) {
+                        r.terminals[k] = mid;
+                    }
+                }
+            }
+            let mut v = self.inst(name, InstKind::Vsource, vec![a, mid], loc);
+            v.flags.synthetic = true;
+            v.flags.sensed_i = true;
+            v.source = Some(Source {
+                dc: Some(0.0),
+                ac: None,
+                wave: None,
+            });
+            match self.push(v) {
+                Ok(vid) => {
+                    out.insert((ci, term), vid);
+                    // the sensed terminal moved to `mid`: its port (`Ix`) now
+                    // reaches the element through the sense source's `+` terminal
+                    for v in &mut self.port_terms {
+                        if moved.iter().any(|&j| v.contains(&(ci, j as u32))) {
+                            v.push((vid, 0));
+                        }
+                    }
+                }
+                Err(e) => self.diags.push(e.sev, e.key, src_loc, e.msg),
+            }
+        }
+        out
+    }
+
+    // ------------------------------------------------------------------ models
+
+    fn find_model(&mut self, env: usize, name: &str) -> Result<Option<ModelId>, LErr> {
+        let lib = self.lib;
+        let low = name.to_lowercase();
+        let mut cur = Some(env);
+        while let Some(e) = cur {
+            if let Some(&def) = lib.scopes[self.envs[e].scope].models.get(&low) {
+                return self.instantiate_model(def, e).map(Some);
+            }
+            cur = self.envs[e].parent;
+        }
+        Ok(None)
+    }
+
+    /// The model `name` for an element of `letter`: the innermost scope with a definition of
+    /// that name in the element's model family wins, and in that scope the last such
+    /// definition (LTspice 17.2.4 keeps one model per name and family: `.model S SW` and
+    /// `.model S D` serve `S1` and `D1`, an `S` element in a subcircuit with only a local
+    /// `.model S D` finds a global `.model S SW`; probes tests/decks/front/fe2/elem/dm_*).
+    /// Falls back to [`Self::find_model`] (any type) when no definition fits, so a wrong type
+    /// is still reported by the caller. An AKO model without a type fits every family.
+    fn find_model_for(
+        &mut self,
+        env: usize,
+        name: &str,
+        letter: char,
+    ) -> Result<Option<ModelId>, LErr> {
+        match self.find_model_typed(env, name, letter)? {
+            Some(m) => Ok(Some(m)),
+            None => self.find_model(env, name),
+        }
+    }
+
+    /// [`Self::find_model_for`] without the fallback: only a definition of the element's
+    /// family (`None` for letters without a family).
+    fn find_model_typed(
+        &mut self,
+        env: usize,
+        name: &str,
+        letter: char,
+    ) -> Result<Option<ModelId>, LErr> {
+        let fam = match letter {
+            'd' => "d",
+            's' => "sw",
+            'w' => "csw",
+            'm' => "m",
+            'q' => "q",
+            'j' => "j",
+            'r' => "r",
+            'c' => "c",
+            'l' => "l",
+            _ => return Ok(None),
+        };
+        let lib = self.lib;
+        let low = name.to_lowercase();
+        let mut cur = Some(env);
+        while let Some(e) = cur {
+            if let Some(defs) = lib.scopes[self.envs[e].scope].model_defs.get(&low) {
+                let fit = defs.iter().rev().copied().find(|&d| {
+                    let c = model_class(&lib.models[d].type_name);
+                    c == fam || c.is_empty()
+                });
+                if let Some(def) = fit {
+                    return self.instantiate_model(def, e).map(Some);
+                }
+            }
+            cur = self.envs[e].parent;
+        }
+        Ok(None)
+    }
+
+    /// The candidates of a binned model set for a MOSFET model token `name` (LTspice 17.2.4,
+    /// probes tests/decks/devprobe/bsim4_bb_*): in the innermost scope with a member
+    /// `name.<suffix>` (any suffix without a further dot; the last definition of each name in
+    /// the MOSFET family, as [`Self::find_model_typed`]), every member plus a plain model
+    /// `name` of that scope, in definition order; `bool` = plain. `None` when no scope up to
+    /// the first one with a plain `name` has a member (the plain lookup applies).
+    fn find_model_set(
+        &mut self,
+        env: usize,
+        name: &str,
+    ) -> Result<Option<Vec<(ModelId, bool)>>, LErr> {
+        let lib = self.lib;
+        let low = name.to_lowercase();
+        let prefix = format!("{low}.");
+        let fam = |d: usize| {
+            let c = model_class(&lib.models[d].type_name);
+            c == "m" || c.is_empty()
+        };
+        let mut cur = Some(env);
+        while let Some(e) = cur {
+            let sc = self.envs[e].scope;
+            let has = self
+                .set_prefixes
+                .entry(sc)
+                .or_insert_with(|| {
+                    let mut h = HashSet::default();
+                    for k in lib.scopes[sc].model_defs.keys() {
+                        for (i, _) in k.match_indices('.') {
+                            h.insert(k[..i].to_string());
+                        }
+                    }
+                    h
+                })
+                .contains(&low);
+            let plain = lib.scopes[sc]
+                .model_defs
+                .get(&low)
+                .and_then(|defs| defs.iter().rev().copied().find(|&d| fam(d)));
+            if !has {
+                if plain.is_some() {
+                    return Ok(None);
+                }
+                cur = self.envs[e].parent;
+                continue;
+            }
+            let mut defs: Vec<(usize, bool)> = lib.scopes[sc]
+                .model_defs
+                .iter()
+                .filter(|(k, _)| {
+                    k.len() > prefix.len()
+                        && k.starts_with(&prefix)
+                        && !k[prefix.len()..].contains('.')
+                })
+                .filter_map(|(_, defs)| defs.iter().rev().copied().find(|&d| fam(d)))
+                .map(|d| (d, false))
+                .collect();
+            if defs.is_empty() {
+                if plain.is_some() {
+                    return Ok(None);
+                }
+                cur = self.envs[e].parent;
+                continue;
+            }
+            defs.extend(plain.map(|d| (d, true)));
+            // definition order (library model index = card order)
+            defs.sort_unstable();
+            let mut out = Vec::with_capacity(defs.len());
+            for (d, p) in defs {
+                out.push((self.instantiate_model(d, e)?, p));
+            }
+            return Ok(Some(out));
+        }
+        Ok(None)
+    }
+
+    /// The model of a binned set for an instance: the LAST defined candidate that fits wins
+    /// (LTspice 17.2.4, probes bsim4_bb_overlap/order_fwd/order_names: overlapping members and
+    /// shared range ends go to the later definition; bsim4_bb_plain_*: a plain model of the
+    /// set's name always fits). A member fits when `lmin <= L <= lmax` and `wmin <= W <= wmax`
+    /// (both ends inclusive, bsim4_bb_l_eq_*/w_eq_*; BSIM defaults 0, 1 m) on the drawn L and
+    /// the total W (not L+XL, bsim4_bb_xl; not W/NF, bsim4_bb_nf). `Err` when no candidate fits
+    /// (LTspice: fatal "Unable to find definition of model", bsim4_bin_out) or when the
+    /// ranges are needed and L, W or a range is not a number or L/W is not given (defaults not
+    /// probed: declined).
+    fn select_bin(
+        &self,
+        name: &str,
+        set: &[(ModelId, bool)],
+        inst: &Instance,
+    ) -> Result<ModelId, LErr> {
+        let num = |ps: &[Param], k: &str, def: Option<f64>| -> Result<f64, LErr> {
+            match ps.iter().rev().find(|p| p.key == k).map(|p| &p.value) {
+                Some(Value::Num(v)) => Ok(*v),
+                None => def.ok_or_else(|| {
+                    decline(
+                        "lt:model:bin:default-lw",
+                        format!("{name}: a binned model set needs {k} on the instance (the default is not probed)"),
+                    )
+                }),
+                Some(_) => Err(decline(
+                    "lt:model:bin:expr",
+                    format!("{name}: {k} of a binned model set must be a number"),
+                )),
+            }
+        };
+        for &(m, plain) in set.iter().rev() {
+            if plain {
+                return Ok(m);
+            }
+            let (l, w) = (num(&inst.params, "l", None)?, num(&inst.params, "w", None)?);
+            let mp = &self.models[m as usize].params;
+            let fits = |x: f64, lo: &str, hi: &str| -> Result<bool, LErr> {
+                Ok(bin_fits(
+                    x,
+                    num(mp, lo, Some(0.0))?,
+                    num(mp, hi, Some(1.0))?,
+                ))
+            };
+            if fits(l, "lmin", "lmax")? && fits(w, "wmin", "wmax")? {
+                return Ok(m);
+            }
+        }
+        Err(self.unresolved(
+            "lt:model:unresolved:M".to_string(),
+            format!("{name}: no model of the binned set {} fits its L and W (LTspice: Unable to find definition of model)", self.models[set[0].0 as usize].name),
+        ))
+    }
+
+    fn instantiate_model(&mut self, def: usize, env: usize) -> Result<ModelId, LErr> {
+        if let Some(&m) = self.model_memo.get(&(def, env)) {
+            return Ok(m);
+        }
+        let lib = self.lib;
+        let md = &lib.models[def];
+        if !self.model_busy.insert(def) {
+            return Err(err(
+                "lt:model:ako-cycle",
+                format!("AKO cycle at model {}", md.name),
+            ));
+        }
+        let r = self.instantiate_model_inner(def, env);
+        self.model_busy.remove(&def);
+        r
+    }
+
+    fn instantiate_model_inner(&mut self, def: usize, env: usize) -> Result<ModelId, LErr> {
+        let lib = self.lib;
+        let md = &lib.models[def];
+        let mut params: Vec<Param> = Vec::new();
+        let mut type_name = md.type_name.clone();
+        if let Some(base) = &md.ako {
+            // AKO: copy the base (resolved lexically from the model's scope) and override
+            let b = self.find_model(env, base)?.ok_or_else(|| {
+                err(
+                    "lt:model:ako-unresolved",
+                    format!("AKO base model {base} of {} not found", md.name),
+                )
+            })?;
+            let bm = self.models[b as usize].clone();
+            params = bm.params;
+            if type_name.is_empty() {
+                type_name = bm.type_name;
+            }
+        }
+        let mut toks: Vec<String> = Vec::new();
+        for part in split_top(&md.body, ',') {
+            toks.extend(split_tokens(&part));
+        }
+        let mut i = 0;
+        while i < toks.len() {
+            let t = &toks[i];
+            i += 1;
+            let low = t.to_ascii_lowercase();
+            if low.starts_with("dev") || low.starts_with("lot") {
+                // PSpice Monte-Carlo tolerances (DEV=5%, LOT/GAUSS=...): no effect on a
+                // nominal run
+                if low.contains('=') || low.contains('/') {
+                    self.diags.feature("ps:model:tolerance");
+                    continue;
+                }
+            }
+            match kv(t) {
+                Some((k, v)) => {
+                    let key = k.to_ascii_lowercase();
+                    // `VERSION=4.7.0`: a dotted release number is a version string (BSIM cards;
+                    // LTspice reports it verbatim in its version warning), not an expression
+                    let value = if key == "version" && is_dotted_version(v) {
+                        Value::Str(v.trim().to_string())
+                    } else {
+                        self.eval_value_or_str(v, env)?
+                    };
+                    params.retain(|p| p.key != key);
+                    params.push(Param {
+                        key: key.into(),
+                        value,
+                    });
+                }
+                None => {
+                    if t.ends_with('%') {
+                        continue;
+                    }
+                    let key = low;
+                    params.retain(|p| p.key != key);
+                    params.push(Param {
+                        key: key.into(),
+                        value: Value::Num(1.0),
+                    });
+                }
+            }
+        }
+        let prefix = self.envs[env].prefix.clone();
+        self.diags
+            .feature(format!("{}:model:{type_name}", md.dialect.prefix()));
+        let id = self.models.len() as ModelId;
+        self.models.push(Model {
+            name: format!("{prefix}{}", md.name),
+            type_name,
+            params,
+            loc: Some(md.loc),
+        });
+        self.model_memo.insert((def, env), id);
+        Ok(id)
+    }
+
+    fn model_num(&self, m: ModelId, key: &str) -> Option<f64> {
+        self.models[m as usize]
+            .params
+            .iter()
+            .rev()
+            .find(|p| p.key == key)
+            .and_then(|p| match p.value {
+                Value::Num(v) => Some(v),
+                _ => None,
+            })
+    }
+
+    // ------------------------------------------------------------------ flattening
+
+    /// Flatten scope instance `env`: its elements in card order, then its subcircuit
+    /// instances depth-first in card order.
+    pub fn flatten(&mut self, env: usize, depth: u32) {
+        let lib = self.lib;
+        let scope = &lib.scopes[self.envs[env].scope];
+        let mut xs: Vec<(u32, &ElemCard)> = Vec::new();
+        for (k, card) in scope.elems.iter().enumerate() {
+            if card.text.starts_with(['x', 'X']) {
+                xs.push((k as u32, card));
+                continue;
+            }
+            self.cur_key.clone_from(&self.envs[env].key);
+            self.cur_key.push(k as u32);
+            self.cur_loc = Some(card.loc);
+            if let Err(e) = self.element(card, env) {
+                self.report(e, Some(card.loc));
+                self.note_failed(card, env);
+            }
+        }
+        for (card, nodeset) in &scope.ics {
+            if let Err(e) = self.ic_card(card, env, *nodeset) {
+                self.report(e, Some(card.loc));
+            }
+        }
+        for (k, card) in xs {
+            self.cur_key.clone_from(&self.envs[env].key);
+            self.cur_key.push(k);
+            match self.subckt_instance(card, env, depth) {
+                Ok(Some(child)) => self.flatten(child, depth + 1),
+                Ok(None) => {}
+                Err(e) => {
+                    self.report(e, Some(card.loc));
+                    self.note_failed(card, env);
+                }
+            }
+        }
+    }
+
+    /// Remember a failed element card (see `failed_elems`).
+    fn note_failed(&mut self, card: &ElemCard, env: usize) {
+        let toks = split_tokens(&card.text);
+        let Some(first) = toks.first() else { return };
+        let prefix = self.envs[env].prefix.clone();
+        self.failed_elems
+            .insert(format!("{prefix}{}", lt_hier_node(first).to_lowercase()));
+        for t in &toks[1..] {
+            for w in t.split(['(', ')', ',', ' ']).filter(|w| !w.is_empty()) {
+                let n = self.node_name(env, w);
+                self.failed_words.insert(n);
+            }
+        }
+    }
+
+    fn find_subckt(&self, env: usize, name: &str) -> Option<usize> {
+        let lib = self.lib;
+        let mut s = Some(self.envs[env].scope);
+        while let Some(i) = s {
+            if let Some(&c) = lib.scopes[i].subckts.get(name) {
+                return Some(c);
+            }
+            s = lib.scopes[i].parent;
+        }
+        None
+    }
+
+    fn subckt_instance(
+        &mut self,
+        card: &ElemCard,
+        env: usize,
+        depth: u32,
+    ) -> Result<Option<usize>, LErr> {
+        let lib = self.lib;
+        let toks = self.cache.tokens(&card.text);
+        let name = toks[0].to_lowercase();
+        // subcircuit name = last bare token before `params:` or the first name=value
+        let mut end = toks.len();
+        for (i, t) in toks.iter().enumerate().skip(1) {
+            let tl = t.to_ascii_lowercase();
+            if tl.starts_with("params:") || kv(t).is_some() {
+                end = i;
+                break;
+            }
+        }
+        if end < 2 {
+            return Err(err("syntax:elem:X", "X without a subcircuit name"));
+        }
+        let sname = toks[end - 1].to_lowercase();
+        let nodes = &toks[1..end - 1];
+        let Some(sc) = self.find_subckt(env, &sname) else {
+            // no subcircuit: an X element whose model is a Verilog-A module
+            // (`.model <name> <module>`, then `N` or `X` instances)
+            if !lib.hdl.is_empty()
+                && let Some(m) = self.find_model(env, &sname)?
+                && self.va_module(m).is_some()
+            {
+                self.elem_va(&toks, env, card.loc, card.dialect.prefix(), 'X')?;
+                return Ok(None);
+            }
+            return Err(self.unresolved(
+                "lt:elem:X:unresolved",
+                format!("subcircuit {sname} not found"),
+            ));
+        };
+        let def = &lib.scopes[sc];
+        if def.encrypted {
+            return Err(decline(
+                "lt:enc",
+                format!("subcircuit {sname} is Cadence-encrypted (D19)"),
+            ));
+        }
+        // LTspice drops surplus trailing node tokens equal to the subcircuit name (any case),
+        // only down to the port count (`X1 a b DIV DIV`, a `.asc` symbol whose pin list repeats
+        // the model name; LTspice 17.2.4 probes devprobe/x_name1..12, backlog C10): `X1 a DIV DIV
+        // DIV` keeps node DIV on the last port, `X1 a DIV b DIV` is still a port mismatch.
+        let mut nodes = nodes;
+        while nodes.len() > def.ports.len()
+            && nodes.last().is_some_and(|t| t.eq_ignore_ascii_case(&sname))
+        {
+            nodes = &nodes[..nodes.len() - 1];
+            self.diags.feature("lt:elem:X:name-repeat");
+        }
+        if nodes.len() != def.ports.len() {
+            return Err(err(
+                "lt:elem:X:ports",
+                format!(
+                    "{name}: {} nodes given, subcircuit {sname} has {} ports",
+                    nodes.len(),
+                    def.ports.len()
+                ),
+            ));
+        }
+        if depth > 200 {
+            return Err(err(
+                "lt:subckt:recursive",
+                format!("subcircuit nesting deeper than 200 at {sname}"),
+            ));
+        }
+        self.diags
+            .feature(format!("{}:elem:X", card.dialect.prefix()));
+        let mut ports = HashMap::default();
+        let path = cat(&self.envs[env].prefix, &name);
+        let mut x_ports = Vec::with_capacity(def.ports.len());
+        let mut port_tags = HashMap::default();
+        let base = self.x_ports.len() as u32;
+        for (i, (p, n)) in def.ports.iter().zip(nodes).enumerate() {
+            let outer = self.node_name(env, n);
+            x_ports.push((path.clone(), p.to_lowercase(), outer.clone()));
+            let mut tags = vec![base + i as u32];
+            if let Some(up) = self.envs[env].port_tags.get(&n.to_lowercase()) {
+                tags.extend_from_slice(up);
+            }
+            port_tags.insert(p.clone(), tags);
+            ports.insert(p.clone(), outer);
+        }
+        let mut overrides = HashMap::default();
+        // `a = 24, b=1k`: a comma separates parameters (the tokenizer glues `a=24,` to the next
+        // token as a value list); split where every part after the first is `name=value`
+        // (LTspice examples LTP8800-1A, AD5423; probe fe2/elem/x_comma)
+        let mut ptoks: Vec<String> = Vec::with_capacity(toks.len() - end);
+        for t in &toks[end..] {
+            let parts = split_top(t, ',');
+            if kv(t).is_some()
+                && parts.len() > 1
+                && parts[1..].iter().all(|p| p.is_empty() || kv(p).is_some())
+            {
+                ptoks.extend(parts.into_iter().filter(|p| !p.is_empty()));
+            } else {
+                ptoks.push(t.clone());
+            }
+        }
+        for t in &ptoks {
+            let t2 = if t.to_ascii_lowercase().starts_with("params:") {
+                &t[7..]
+            } else {
+                t.as_str()
+            };
+            if t2.is_empty() {
+                continue;
+            }
+            let Some((k, v)) = kv(t2) else {
+                return Err(err(
+                    "syntax:elem:X",
+                    format!("unexpected token {t} in subcircuit parameters"),
+                ));
+            };
+            let key = k.to_ascii_lowercase();
+            // a parameter of the subcircuit: a `params:` default or a `.param` of its body,
+            // which the instance value overrides too (no notice for the latter)
+            if !def.defaults.iter().any(|(d, _)| *d == key) && !def.params.contains_key(&key) {
+                self.diags.push(
+                    Severity::Warning,
+                    "lt:elem:X:unknown-param",
+                    Some(card.loc),
+                    format!("{name}: {sname} has no parameter {k}"),
+                );
+            }
+            let mut id = self.eval_text(v, env, PARAM)?;
+            // a computed value reaches the subcircuit as 15-digit text read with the expression
+            // parser; a plain literal keeps its exact reading (probe parity/sub_where X1, X2)
+            if si_value(v.trim()).is_none() {
+                if let Some(x) = self.pool.get_const(id) {
+                    id = self.pool.konst(round15(x, false));
+                }
+            }
+            overrides.insert(key, id);
+        }
+        if !overrides.is_empty() {
+            self.diags.feature("lt:elem:X:params");
+        }
+        // lexical parent: the env of the scope where the subcircuit is defined, found on the
+        // current env's lexical chain
+        let def_parent = def.parent.unwrap_or(0);
+        let mut parent = Some(env);
+        while let Some(p) = parent {
+            if self.envs[p].scope == def_parent {
+                break;
+            }
+            parent = self.envs[p].parent;
+        }
+        let parent = parent.unwrap_or(0);
+        let prefix = format!("{}{}.", self.envs[env].prefix, name);
+        self.port_terms
+            .resize(self.x_ports.len() + x_ports.len(), Vec::new());
+        self.x_ports.extend(x_ports);
+        self.envs.push(Env {
+            scope: sc,
+            key: self.cur_key.clone(),
+            parent: Some(parent),
+            caller: Some(env),
+            prefix,
+            ports,
+            port_tags,
+            overrides,
+            memo: HashMap::default(),
+            busy: HashSet::default(),
+            dialect: def.dialect,
+        });
+        Ok(Some(self.envs.len() - 1))
+    }
+
+    // ------------------------------------------------------------------ elements
+
+    fn element(&mut self, card: &ElemCard, env: usize) -> Result<(), LErr> {
+        // port-tagged terminals of an earlier card that pushed no instance (declined) are stale
+        self.term_pending.clear();
+        self.term_seq = 0;
+        if card.text.starts_with('.') {
+            // a `.machine` block (library.rs keeps it as one card)
+            return self.elem_machine(card, env);
+        }
+        let letter = card.text.chars().next().unwrap_or(' ').to_ascii_lowercase();
+        // PSpice node groups `(n+,n-)` (probes fe/np_*): read as plain node fields
+        let max_nodes = match letter {
+            'e' | 'g' | 's' | 'm' | 'q' => 4,
+            'j' => 3,
+            'r' | 'c' | 'l' | 'd' | 'w' => 2,
+            _ => 0,
+        };
+        let expanded;
+        let card = match expand_node_groups(&card.text, max_nodes) {
+            Some(text) => {
+                self.diags
+                    .feature(format!("{}:elem:node-group", card.dialect.prefix()));
+                expanded = ElemCard {
+                    text,
+                    loc: card.loc,
+                    dialect: card.dialect,
+                };
+                &expanded
+            }
+            None => card,
+        };
+        let toks = self.cache.tokens(&card.text);
+        let dp = card.dialect.prefix();
+        let upper = letter.to_ascii_uppercase();
+        self.diags.feature(format!("{dp}:elem:{upper}"));
+        let need = |n: usize| -> Result<(), LErr> {
+            if toks.len() < n {
+                Err(err(
+                    format!("syntax:elem:{upper}"),
+                    format!("{} needs at least {} fields", toks[0], n),
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        let name = cat(&self.envs[env].prefix, &toks[0].to_lowercase());
+        let loc = card.loc;
+        self.cur_letter = letter;
+        match letter {
+            'r' => {
+                need(3)?;
+                self.elem_rcl(&toks, &name, env, loc, 'r', dp)
+            }
+            'c' | 'l' => {
+                need(3)?;
+                self.elem_rcl(&toks, &name, env, loc, letter, dp)
+            }
+            'k' => {
+                need(4)?;
+                let mut i = self.inst(name, InstKind::Mutual, vec![], loc);
+                let k = self.eval_value(&toks[toks.len() - 1], env)?;
+                i.params.push(Param {
+                    key: "k".into(),
+                    value: k,
+                });
+                let ls: Vec<String> = toks[1..toks.len() - 1]
+                    .iter()
+                    .map(|t| cat(&self.envs[env].prefix, &t.to_lowercase()))
+                    .collect();
+                let id = self.push(i)?;
+                self.pending_controls.push((id, ls, loc));
+                Ok(())
+            }
+            'v' | 'i' => {
+                need(3)?;
+                self.elem_source(&toks, &name, env, loc, letter, dp)
+            }
+            '@' => {
+                need(3)?;
+                self.elem_fra(&toks, &name, env, loc)
+            }
+            'e' | 'g' => {
+                need(4)?;
+                self.elem_eg(card, &toks, &name, env, loc, letter, dp)
+            }
+            'f' | 'h' => {
+                need(4)?;
+                self.elem_fh(&toks, &name, env, loc, letter, dp)
+            }
+            'b' => {
+                need(4)?;
+                self.elem_b(card, &toks, &name, env, loc, dp)
+            }
+            'n' => self.elem_va(&toks, env, loc, dp, 'N'),
+            'd' | 's' | 'w' | 'm' | 'q' | 'j' => self.elem_semi(&toks, &name, env, loc, letter, dp),
+            't' => {
+                need(5)?;
+                let terms: Vec<u32> = toks[1..5].iter().map(|n| self.term(env, n)).collect();
+                let mut i = self.inst(name, InstKind::TLine, terms, loc);
+                self.kv_params(&mut i, &toks[5..], env, dp, 'T')?;
+                self.push(i)?;
+                Ok(())
+            }
+            'a' => {
+                need(10)?;
+                let terms: Vec<u32> = toks[1..9].iter().map(|n| self.term(env, n)).collect();
+                let mut typ = toks[9].to_lowercase();
+                // plain copies of LTspice's encrypted models replace LTspice-internal type names
+                // by masked bytes: never guess what they are. The one masked type
+                // name in the plain models (six equal masked bytes, read as latin-1) is the PWM
+                // latch
+                // it goes to fs-dev as `pwmlatch` (LTspice refuses every
+                // plain-text form of it, so `pwmlatch` typed in a deck stays refused below).
+                let masked_latch = typ == "\u{fd}\u{fd}\u{fd}\u{fd}\u{fd}\u{fd}";
+                if masked_latch {
+                    self.diags.feature("lt:adev:hidden");
+                    typ = ADEV_PWMLATCH.to_string();
+                } else if !typ.is_ascii() {
+                    self.diags.feature("lt:adev:hidden");
+                    return Err(decline(
+                        "lt:adev:hidden",
+                        "A-device type name is not readable (non-ASCII bytes: an LTspice-internal \
+                         type hidden in a plain model copy)",
+                    ));
+                } else {
+                    self.diags
+                        .feature(format!("lt:adev:{}", typ.to_uppercase()));
+                }
+                // types some fs-dev kind implements (one line per type); every other type is
+                // refused here so a deck reports all of its A-device keys
+                if !masked_latch && !ADEV_TYPES.contains(&typ.as_str()) {
+                    return Err(decline(
+                        format!("lt:adev:{}", typ.to_uppercase()),
+                        format!("A-device type {} is not supported", typ.to_uppercase()),
+                    ));
+                }
+                let mut i = self.inst(name, InstKind::LtADevice, terms, loc);
+                i.params.push(Param {
+                    key: "type".into(),
+                    value: Value::Str(typ),
+                });
+                self.adev_params(&mut i, &toks[10..], env)?;
+                self.push(i)?;
+                Ok(())
+            }
+            // latin-1 letters: LTspice 17.2.4 knows two of them as element types (`Å`/`å` and
+            // `Ö`/`ö`: undocumented devices; `Ö1 p q 0 p 0 Gm1=1m Ibias=1m` runs and draws
+            // current, two nodes are "Too few nodes"); every other byte 0x80-0xFF is its fatal
+            // "Unknown SPICE device type" (probes tests/decks/front/fe2/elem/ch_*, cs_*)
+            'å' | 'Å' | 'ö' | 'Ö' => {
+                let up = upper_latin1(letter);
+                Err(decline(
+                    format!("{dp}:elem:{up}"),
+                    format!(
+                        "element type {up} is an undocumented LTspice-internal device ({})",
+                        toks[0]
+                    ),
+                ))
+            }
+            c if !c.is_ascii() => {
+                let up = upper_latin1(c);
+                Err(err(
+                    format!("{dp}:elem:{up}"),
+                    format!(
+                        "unknown element type {up} ({}; LTspice: Unknown SPICE device type)",
+                        toks[0]
+                    ),
+                ))
+            }
+            _ => Err(decline(
+                format!("{dp}:elem:{upper}"),
+                format!("element type {upper} is not supported ({})", toks[0]),
+            )),
+        }
+    }
+
+    /// A-device parameters. Items are separated by blanks or by commas at bracket
+    /// depth 0 (`G = 1, Vhigh = 5`). Forms, as IR params with lower-case keys:
+    /// - `key=value` folded in the parameter context: `Num` (the 15-digit hand-over of other
+    ///   instance values) or `List`;
+    /// - `key=expr` that reads the circuit (`Powerup=V(5,3)>3`, `Ibuck=I(R9)-I(I1)`): the
+    ///   run-time expression, `Expr`;
+    /// - `key=word` naming no parameter (`EAclk=A26`, another instance): `Str` of the word in the
+    ///   instance's scope (`<prefix><word>`, lower case);
+    /// - noise-only keys (`en enk in ink incm incmk`) whose value reads `freq`, and the OTA's
+    ///   `ibuck` whose value names device pin currents (`Ibuck=I7(A6)`): `Str` of
+    ///   the raw text (the kind decides; both are measured no-ops in `.op`/`.tran`); a noise
+    ///   value with blanks around operators (`en=16n + 50f*freq`) continues over the items that
+    ///   follow an operator or start with one;
+    /// - `table(...)` / `tbl(...)`: key `table`, a `List` of numbers (instance-value reading);
+    /// - a bare word: a flag, `Num(1)`.
+    ///
+    /// The fs-dev kinds refuse every key and value form they do not implement.
+    fn adev_params(
+        &mut self,
+        inst: &mut Instance,
+        toks: &[String],
+        env: usize,
+    ) -> Result<(), LErr> {
+        let mut items: Vec<String> = Vec::new();
+        for t in toks {
+            for p in split_top(t, ',') {
+                if !p.is_empty() {
+                    items.push(p);
+                }
+            }
+        }
+        // a noise-only value written with blanks around operators continues over the next item
+        // (`en=16n + 50f*freq`, `en= 1n + 128n/ (1.1+ ...)`): text only, so the
+        // join cannot change a simulated value
+        let mut joined: Vec<String> = Vec::with_capacity(items.len());
+        for p in items {
+            let ops = ['+', '-', '*', '/', '^'];
+            let cont = joined.last().is_some_and(|l: &String| {
+                kv(l).is_some_and(|(k, v)| {
+                    matches!(
+                        k.to_ascii_lowercase().as_str(),
+                        "en" | "enk" | "in" | "ink" | "incm" | "incmk"
+                    ) && (v.trim_end().ends_with(ops) || p.starts_with(ops))
+                })
+            });
+            match joined.last_mut() {
+                Some(l) if cont => {
+                    l.push(' ');
+                    l.push_str(&p);
+                }
+                _ => joined.push(p),
+            }
+        }
+        let items = adev_regroup(joined);
+        let typ = inst
+            .params
+            .iter()
+            .find(|p| p.key == "type")
+            .and_then(|p| match &p.value {
+                Value::Str(s) => Some(s.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        // a number right after a bare `table(..)` / `tbl(..)` (or after such a continuation)
+        let mut after_table = false;
+        for (ix, t) in items.iter().enumerate() {
+            let prev_table = std::mem::take(&mut after_table);
+            // a number standing alone (probes pa/pb, LTspice
+            // 17.2.4, every type it knows): directly after the type (`VARISTOR 1`,
+            // `OTA 200m Iout=2`, `BUF 0.37 Vhigh=5`) it is ignored (the same outputs as without
+            // it); after a bare table list it continues the list (`DAC5 table(100 200) 0.37`
+            // selects 0.37 for word 2; `VARISTOR table(-2 -1 0 0 2 1) 0.37` is LTspice's
+            // odd-count fatal); anywhere else LTspice stops with `Unknown parameter`
+            if is_number_item(t) {
+                if ix == 0 {
+                    self.diags.feature("lt:elem:A:positional");
+                    continue;
+                }
+                if prev_table {
+                    let x = self.eval_inst_num(t, env)?;
+                    if let Some(Param {
+                        value: Value::List(l),
+                        ..
+                    }) = inst.params.last_mut()
+                    {
+                        self.diags.feature("lt:elem:A:table-cont");
+                        l.push(Value::Num(x));
+                        after_table = true;
+                        continue;
+                    }
+                }
+                return Err(decline(
+                    "lt:adev:positional",
+                    format!(
+                        "A-device {}: value {t} without a parameter name after other parameters \
+                         (LTspice 17.2.4: fatal \"Unknown parameter\")",
+                        typ.to_uppercase()
+                    ),
+                ));
+            }
+            // a parenthesized value list (`tbl=(0,1u 1,2u)`, `G=table(0 4u 0.5 4u)`): LTspice
+            // reads it as a table (probe pb: `G=table(..)` and `tbl=(..)` give the
+            // same OTA currents); a `List` of the numbers under the key as written, which the
+            // kinds refuse or read
+            if let Some((k, v)) = kv(t) {
+                let key = k.to_ascii_lowercase();
+                if let Some(l) = self.adev_list(&key, v, env)? {
+                    self.diags.feature(format!("lt:elem:A:{key}"));
+                    inst.params.push(Param {
+                        key: key.into(),
+                        value: Value::List(l),
+                    });
+                    continue;
+                }
+            }
+            let low = t.to_ascii_lowercase();
+            if let Some((k, v)) = kv(t) {
+                let key = k.to_ascii_lowercase();
+                self.diags.feature(format!("lt:elem:A:{key}"));
+                // the OTA's `ibuck` is kept as text: read as an expression, its pin currents
+                // would add sense elements for a value the kind ignores
+                let rng = self.cache.rng.clone();
+                let value = match if key == "ibuck" {
+                    Ok(Value::Str(v.trim().to_string()))
+                } else {
+                    self.eval_value(v, env)
+                } {
+                    Ok(value) => value,
+                    Err(e) => {
+                        let word = v.trim();
+                        let bare = !word.is_empty()
+                            && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                            && word.starts_with(|c: char| c.is_ascii_alphabetic());
+                        if bare && si_value(word).is_none() {
+                            Value::Str(format!(
+                                "{}{}",
+                                self.envs[env].prefix,
+                                word.to_ascii_lowercase()
+                            ))
+                        } else {
+                            // the failed attempt's random samples are not used
+                            self.cache.rng = rng;
+                            match self.eval_text(v, env, RUNTIME) {
+                                Ok(id) => self.to_value(id),
+                                Err(_)
+                                    if matches!(
+                                        key.as_str(),
+                                        "en" | "enk" | "in" | "ink" | "incm" | "incmk"
+                                    ) =>
+                                {
+                                    Value::Str(word.to_string())
+                                }
+                                Err(_) => return Err(e),
+                            }
+                        }
+                    }
+                };
+                inst.params.push(Param {
+                    key: key.into(),
+                    value,
+                });
+            } else if (low.starts_with("table(") || low.starts_with("tbl(")) && low.ends_with(')') {
+                self.diags.feature("lt:elem:A:table");
+                let inner = &t[t.find('(').map_or(0, |i| i + 1)..t.len() - 1];
+                let mut l = Vec::new();
+                for part in split_top(inner, ',') {
+                    for x in split_tokens(&part) {
+                        l.push(Value::Num(self.eval_inst_num(&x, env)?));
+                    }
+                }
+                inst.params.push(Param {
+                    key: "table".into(),
+                    value: Value::List(l),
+                });
+                after_table = true;
+            } else if low.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && low.starts_with(|c: char| c.is_ascii_alphabetic())
+            {
+                self.diags.feature(format!("lt:elem:A:{low}"));
+                inst.params.push(Param {
+                    key: low.into(),
+                    value: Value::Num(1.0),
+                });
+            } else {
+                return Err(err("syntax:elem:A", format!("unexpected token {t}")));
+            }
+        }
+        Ok(())
+    }
+
+    /// An A-device value that is a table list: `table(...)` / `tbl(...)` (any key), or a bare
+    /// `(...)` under the keys `tbl` / `table`, holding at least two items separated by commas
+    /// and/or blanks that all read as constant numbers (instance-value reading). `None` leaves
+    /// the value to the expression path (`table(V(a),...)` stays a run-time expression).
+    fn adev_list(&mut self, key: &str, v: &str, env: usize) -> Result<Option<Vec<Value>>, LErr> {
+        let s = v.trim();
+        let low = s.to_ascii_lowercase();
+        let rest = if let Some(r) = low.strip_prefix("table") {
+            &s[s.len() - r.len()..]
+        } else if let Some(r) = low.strip_prefix("tbl") {
+            &s[s.len() - r.len()..]
+        } else if matches!(key, "tbl" | "table") {
+            s
+        } else {
+            return Ok(None);
+        };
+        let rest = rest.trim_start();
+        if !rest.starts_with('(') || !rest.ends_with(')') {
+            return Ok(None);
+        }
+        // the first `(` must close at the end (`(a)*(b)` is an expression)
+        let mut depth = 0i32;
+        for (i, c) in rest.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 && i + 1 != rest.len() {
+                        return Ok(None);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let inner = &rest[1..rest.len() - 1];
+        let parts: Vec<String> = split_top(inner, ',')
+            .iter()
+            .flat_map(|p| split_tokens(p))
+            .collect();
+        if parts.len() < 2 {
+            return Ok(None);
+        }
+        let rng = self.cache.rng.clone();
+        let mut l = Vec::with_capacity(parts.len());
+        for x in &parts {
+            match self.eval_inst_num(x, env) {
+                Ok(n) => l.push(Value::Num(n)),
+                Err(_) => {
+                    self.cache.rng = rng;
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(l))
+    }
+
+    /// Generic `key=value` / flag parameters; `m` and `temp` go to the instance fields.
+    /// The `.hdl` module a model's type names (case-insensitive; the first `.hdl` file and
+    /// module in card order wins): (module name as written, port count).
+    fn va_module(&self, m: ModelId) -> Option<(String, usize)> {
+        let ty = &self.models[m as usize].type_name;
+        self.lib.hdl.iter().find_map(|h| {
+            h.modules
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(ty))
+                .cloned()
+        })
+    }
+
+    /// A Verilog-A instance: `N<name> n1 .. nk <model> [k=v ..]` (also `X` with a model
+    /// instead of a subcircuit). The model is the last bare token before the first `k=v`;
+    /// the nodes before it are the module ports in header order.
+    fn elem_va(
+        &mut self,
+        toks: &[String],
+        env: usize,
+        loc: SrcLoc,
+        dp: &str,
+        letter: char,
+    ) -> Result<(), LErr> {
+        // `X1 a b mod params: p=1`: the `params:` marker carries no meaning here
+        let toks: Vec<String> = toks
+            .iter()
+            .filter(|t| !t.eq_ignore_ascii_case("params:"))
+            .cloned()
+            .collect();
+        let toks = toks.as_slice();
+        let name = cat(&self.envs[env].prefix, &toks[0].to_lowercase());
+        let end = toks
+            .iter()
+            .skip(1)
+            .position(|t| kv(t).is_some())
+            .map_or(toks.len(), |i| i + 1);
+        if end < 3 {
+            return Err(err(
+                format!("syntax:elem:{letter}"),
+                format!("{} needs nodes and a model", toks[0]),
+            ));
+        }
+        let mname = &toks[end - 1];
+        let Some(m) = self.find_model(env, mname)? else {
+            return Err(self.unresolved(
+                format!("{dp}:elem:{letter}:model"),
+                format!("model {mname} not found"),
+            ));
+        };
+        let Some((module, nports)) = self.va_module(m) else {
+            return Err(err(
+                "va:elem:module",
+                format!(
+                    "model {mname} has type {} which is no module of a .hdl file",
+                    self.models[m as usize].type_name
+                ),
+            ));
+        };
+        let nodes = &toks[1..end - 1];
+        if nodes.len() != nports {
+            return Err(err(
+                "va:elem:ports",
+                format!(
+                    "{}: module {module} has {nports} ports, {} nodes given",
+                    toks[0],
+                    nodes.len()
+                ),
+            ));
+        }
+        self.diags.feature(format!("va:elem:{letter}"));
+        let terms: Vec<u32> = nodes.iter().map(|n| self.term(env, n)).collect();
+        let mut i = self.inst(name, InstKind::Va, terms, loc);
+        i.model = Some(m);
+        self.kv_params(&mut i, &toks[end..], env, "va", letter)?;
+        self.push(i)?;
+        Ok(())
+    }
+
+    fn kv_params(
+        &mut self,
+        inst: &mut Instance,
+        toks: &[String],
+        env: usize,
+        dp: &str,
+        letter: char,
+    ) -> Result<(), LErr> {
+        for t in toks {
+            match kv(t) {
+                Some((k, v)) => {
+                    let key = k.to_ascii_lowercase();
+                    self.diags.feature(format!("{dp}:elem:{letter}:{key}"));
+                    match key.as_str() {
+                        "m" => inst.m = self.eval_num(v, env)?,
+                        "temp" => inst.temp = Some(self.eval_num(v, env)?),
+                        _ => {
+                            let value = match self.eval_value(v, env) {
+                                // LTspice 17.2.4 cannot resolve a name
+                                // that only a calling subcircuit defines (PSpice's dynamic
+                                // scope); on a capacitor's IC= it says "undefined symbol",
+                                // drops the IC and runs on (rc 0, V = 0 at t = 0 with and
+                                // without uic: probes cs2_*)
+                                // The same here, loudly; elsewhere (an R value) it
+                                // stops, and the decline stays.
+                                Err(x)
+                                    if x.key == "ps:param:caller-scope"
+                                        && letter.eq_ignore_ascii_case(&'c')
+                                        && key == "ic" =>
+                                {
+                                    self.diags.push(
+                                        Severity::Warning,
+                                        "ps:param:caller-scope-ic",
+                                        None,
+                                        format!(
+                                            "{}: IC={v} ignored, as LTspice does: {}",
+                                            inst.name, x.msg
+                                        ),
+                                    );
+                                    continue;
+                                }
+                                r => r?,
+                            };
+                            inst.params.push(Param {
+                                key: key.into(),
+                                value,
+                            });
+                        }
+                    }
+                }
+                None => {
+                    let key = t.to_ascii_lowercase();
+                    if key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                        && key.starts_with(|c: char| c.is_ascii_alphabetic())
+                    {
+                        self.diags.feature(format!("{dp}:elem:{letter}:{key}"));
+                        inst.params.push(Param {
+                            key: key.into(),
+                            value: Value::Num(1.0),
+                        });
+                    } else {
+                        return Err(err(
+                            format!("syntax:elem:{letter}"),
+                            format!("unexpected token {t}"),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn elem_rcl(
+        &mut self,
+        toks: &[String],
+        name: &str,
+        env: usize,
+        loc: SrcLoc,
+        letter: char,
+        dp: &str,
+    ) -> Result<(), LErr> {
+        let up = letter.to_ascii_uppercase();
+        let a = self.term(env, &toks[1]);
+        let b = self.term(env, &toks[2]);
+        let mut value: Option<(String, bool)> = None; // (text, given as key=)
+        let mut model: Option<ModelId> = None;
+        let mut rest: Vec<String> = Vec::new();
+        let mut para: Vec<(String, String)> = Vec::new();
+        let mut charge: Option<String> = None;
+        // `R=` expressions continue over the following words up to the next `key=` (LTspice
+        // probes fe2/expr/rs_const, rs_space_eq, rs_behav, rs_behav2, rs_tail)
+        let mut r_expr = false;
+        // `tc = a b c d`: blank-separated values after `tc=` continue its list (LTspice 17.2.4,
+        // probes fe2/elem/rm_tc_list4, rm_tc_list2sp, rm_tc_list_neg, rm_tc_list_par)
+        let mut tc_at: Option<usize> = None;
+        // `AC 5k` / `ac=5k`: the resistance of the AC analyses; DC and transient use the value
+        // (probes rm_ac, rm_ac_eq, rm_ac_tran)
+        let mut ac_next = false;
+        let mut has_ac = false;
+        // capacitor `xN` after the value (the schematic's parallel count): LTspice reads the
+        // first such word as `m=N` at its place, so the last of it and `m=` wins; a second `xN`,
+        // `x0`, `x1.5` and `xN` on R/L are "Unknown parameter" for LTspice (probes
+        // front/coverage/cx_tran, cx_prec, cx_r, cx_l) and stay unknown here
+        let mut c_mult_seen = false;
+        for t in &toks[3..] {
+            if letter == 'c' && value.is_some() && !c_mult_seen && kv(t).is_none() {
+                if let Some(n) = cap_parallel_count(t) {
+                    c_mult_seen = true;
+                    self.diags.feature(format!("{dp}:elem:C:xN"));
+                    rest.push(format!("m={n}"));
+                    continue;
+                }
+            }
+            if ac_next {
+                ac_next = false;
+                has_ac = true;
+                continue;
+            }
+            if r_expr && kv(t).is_none() {
+                if let Some((v, _)) = value.as_mut() {
+                    v.push(' ');
+                    v.push_str(t);
+                    continue;
+                }
+            }
+            r_expr = false;
+            if let Some((k, v)) = kv(t) {
+                let key = k.to_ascii_lowercase();
+                tc_at = None;
+                // schematic attributes LTspice ignores (probe fe2/expr/mf_lc: bitwise equal
+                // to mf_lc_ref without them; R tol/pwr and C MTBF/ppPkg: probes decl1/r_tol,
+                // c_mtbf, c_pppkg bitwise equal to r_plain, c_plain, c_pppkg_ref, also with
+                // ppPkg=2; LTspice rejects `tol` on a C and `ppPkg` on an L or R as "Unknown
+                // parameter", so those stay declined)
+                let meta = match letter {
+                    'l' => matches!(key.as_str(), "ipk" | "mfg" | "pn" | "type"),
+                    'c' => matches!(
+                        key.as_str(),
+                        "v" | "irms" | "mfg" | "pn" | "type" | "mtbf" | "pppkg"
+                    ),
+                    'r' => matches!(key.as_str(), "tol" | "pwr"),
+                    _ => false,
+                };
+                if meta {
+                    self.diags.feature(format!("{dp}:elem:{up}:meta:{key}"));
+                    continue;
+                }
+                match (letter, key.as_str()) {
+                    ('r', "r") if value.is_none() => {
+                        value = Some((v.to_string(), true));
+                        r_expr = true;
+                    }
+                    ('c', "c") | ('l', "l") if value.is_none() => {
+                        value = Some((v.to_string(), true))
+                    }
+                    ('c', "q") | ('l', "flux") => charge = Some(v.to_string()),
+                    (_, "rser" | "lser" | "rpar" | "cpar") => para.push((key, v.to_string())),
+                    ('r', "ac") if value.is_some() => has_ac = true,
+                    ('r', "tc") => {
+                        tc_at = Some(rest.len());
+                        rest.push(t.clone());
+                    }
+                    _ => rest.push(t.clone()),
+                }
+                continue;
+            }
+            if let Some(ix) = tc_at {
+                if is_valueish(t) {
+                    self.diags.feature(format!("{dp}:elem:R:tc-blank-list"));
+                    rest[ix].push(',');
+                    rest[ix].push_str(t);
+                    continue;
+                }
+                tc_at = None;
+            }
+            if letter == 'r' && value.is_some() && t.eq_ignore_ascii_case("ac") {
+                ac_next = true;
+                continue;
+            }
+            if value.is_none() && model.is_none() && !is_valueish(t) {
+                // PSpice `R n1 n2 model value` / `C n1 n2 model value`
+                if let Some(m) = self.find_model_for(env, t, letter)? {
+                    model = Some(m);
+                    continue;
+                }
+            }
+            if value.is_none() {
+                value = Some((t.clone(), false));
+            } else if letter == 'r' && is_valueish(t) && matches!(value, Some((_, false))) {
+                // a second plain value on an R (`R1 a 0 1k 2k`, `R1 a 0 2N3904 1k`): LTspice
+                // 17.2.4 silently uses the LAST plain value (probes devprobe/valparse_r2_two,
+                // valparse_r2_rkm_two, valparse_r2_pn_nomod, valparse_r2_pn_npn). Same value
+                // here, with a warning naming the dropped token. L and C are left as they are
+                // (LTspice: an error on L, a floating-node error on C).
+                if let Some((old, _)) = value.replace((t.clone(), false)) {
+                    self.diags.feature(format!("{dp}:elem:R:value-replaced"));
+                    self.diags.push(
+                        Severity::Warning,
+                        "lt:elem:R:value-replaced",
+                        Some(loc),
+                        format!(
+                            "{name}: more than one value; dropped {old}, using the last one, {t} \
+                             (as LTspice)"
+                        ),
+                    );
+                }
+            } else {
+                rest.push(t.clone());
+            }
+        }
+        // A bare name as the value (`C1 a b CW` with `.param CW=1u`, no
+        // model CW) is a model name to LTspice 17.2.4, which stops: R/C "Unable to find
+        // definition of model "cw"" (also `CW*2`), L "Unknown parameter" (probes
+        // bp_*; `{CW}` and `R=CW` work). An error here
+        // too, in LTspice-dialect netlists only (PSpice and ngspice libraries keep the name as
+        // a parameter); a later plain value on an R still replaces it.
+        if let (Some((t, false)), None) = (&value, model) {
+            let bare = t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+            if bare && !is_valueish(t) && self.envs[env].dialect == Dialect::LtSpice {
+                return Err(err(
+                    format!("lt:elem:{up}:bare-name"),
+                    format!(
+                        "{name}: value {t} is a bare name, which LTspice reads as a model name \
+                         and stops (no model {t}); write {{{t}}} for a parameter"
+                    ),
+                ));
+            }
+        }
+        // PSpice-style `R n1 n2 model value` / `C n1 n2 model value` (the devices take no model;
+        // the model is folded into the instance here or declined): `model_scale` multiplies
+        // the value, `model_tc` and `model_temp` are the model's TC1/TC2 and T_ABS
+        let mut model_scale = 1.0;
+        let mut model_tc: Vec<Param> = Vec::new();
+        let mut model_temp: Option<f64> = None;
+        if let Some(m) = model {
+            let (scale, tc, temp) = self.passive_model(m, letter, name)?;
+            model_scale = scale;
+            model_tc = tc;
+            model_temp = temp;
+            self.diags.feature(format!("{dp}:elem:{up}:model"));
+            if value.is_none() && self.model_num(m, "rsh").is_some() {
+                return Err(decline(
+                    "lt:elem:R:rsh",
+                    format!("{name}: a resistor from the model's RSH (no value) is not supported"),
+                ));
+            }
+        }
+        let mut inst;
+        if let Some(q) = charge {
+            let kind = if letter == 'c' {
+                InstKind::ChargeCap
+            } else {
+                InstKind::FluxInductor
+            };
+            let key = if letter == 'c' { "q" } else { "flux" };
+            self.diags.feature(format!("{dp}:elem:{up}:{key}"));
+            let e = self.eval_text(
+                &q,
+                env,
+                Cx {
+                    runtime: true,
+                    allow_x: true,
+                },
+            )?;
+            inst = self.inst(name.to_string(), kind, vec![a, b], loc);
+            inst.params.push(Param {
+                key: key.into(),
+                value: Value::Expr(e),
+            });
+        } else {
+            let Some((vtext, _)) = value else {
+                return Err(err(
+                    format!("lt:elem:{up}:novalue"),
+                    format!("{name} has no value"),
+                ));
+            };
+            let (kind, pv) = if letter == 'r' && number_before_dot(&vtext).is_some() {
+                (InstKind::Resistor, self.eval_value(&vtext, env)?)
+            } else if letter == 'r' {
+                // the probing RUNTIME lowering must not consume random samples: the value is
+                // drawn once, by the evaluation whose result is used (fs_spec::random docs)
+                let rng = self.cache.rng.clone();
+                let e = self.eval_text(&vtext, env, RUNTIME)?;
+                if self.pool.get_const(e).is_some() {
+                    // a constant resistance is a parameter-context value handed on as 15
+                    // digits (probe parity/sub_dev: R {1/3} gives I = 3.0000000000000027)
+                    self.cache.rng = rng;
+                    let p = self.eval_text(&vtext, env, PARAM)?;
+                    (InstKind::Resistor, self.inst_value(&vtext, p, true))
+                } else {
+                    self.diags.feature(format!("{dp}:elem:R:behavioral"));
+                    (InstKind::BehavioralR, Value::Expr(e))
+                }
+            } else {
+                let k = if letter == 'c' {
+                    InstKind::Capacitor
+                } else {
+                    InstKind::Inductor
+                };
+                (k, self.eval_value(&vtext, env)?)
+            };
+            inst = self.inst(name.to_string(), kind, vec![a, b], loc);
+            let key = if kind == InstKind::BehavioralR {
+                "r"
+            } else {
+                "value"
+            };
+            inst.params.push(Param {
+                key: key.into(),
+                value: pv,
+            });
+        }
+        if ac_next {
+            return Err(err("syntax:elem:R", format!("{name}: AC without a value")));
+        }
+        if has_ac {
+            self.diags.feature(format!("{dp}:elem:R:ac"));
+            if self.r_ac.is_none() {
+                self.r_ac = Some((name.to_string(), loc));
+            }
+        }
+        if letter == 'r' {
+            // device parameters the front end derives from a model: on the card they are
+            // LTspice's "Unknown parameter" (ignored with a message; probe rm_inst_tnom)
+            for t in &rest {
+                if let Some((k, _)) = kv(t) {
+                    let k = k.to_ascii_lowercase();
+                    if matches!(k.as_str(), "tnom" | "mtc1" | "mtc2" | "mtce") {
+                        return Err(decline(
+                            format!("lt:elem:R:{k}"),
+                            format!("{name}: {k}= on a resistor (LTspice: Unknown parameter)"),
+                        ));
+                    }
+                }
+            }
+        }
+        // tc=a,b and other parameters
+        self.kv_params(&mut inst, &rest, env, dp, up)?;
+        if model.is_some() {
+            let decl = |what: &str| {
+                decline(
+                    format!("lt:elem:{up}:model"),
+                    format!("{name}: {what} with a .model is not supported"),
+                )
+            };
+            if model_scale != 1.0 {
+                let key = if inst.kind == InstKind::BehavioralR {
+                    "r"
+                } else {
+                    "value"
+                };
+                match inst.params.iter_mut().find(|p| p.key == key) {
+                    Some(Param {
+                        value: Value::Num(v),
+                        ..
+                    }) => *v *= model_scale,
+                    _ => return Err(decl("a non-constant value")),
+                }
+            }
+            // the model's coefficients multiply the instance's (rm_model_inst_tc); T_ABS sets
+            // the temperature of both (an instance temp= with T_ABS is not probed)
+            let model_coef = model_tc
+                .iter()
+                .any(|p| matches!(p.key.as_str(), "mtc1" | "mtc2" | "mtce"));
+            if let Some(t) = model_temp.filter(|_| model_coef) {
+                let inst_tc = inst
+                    .params
+                    .iter()
+                    .any(|p| matches!(p.key.as_str(), "tc" | "tc1" | "tc2" | "tce"));
+                if inst.temp.is_some() || inst_tc {
+                    return Err(decl("an instance temp or tc with the model's T_ABS"));
+                }
+                inst.temp = Some(t);
+            } else if let (Some(t), None) = (model_temp, inst.temp) {
+                // T_ABS without model coefficients: no DC effect, but it is the resistor's
+                // noise temperature (LTspice probe tests/decks/noise/nz_tabs: T_ABS=100 gives
+                // 4kT/R at 100 C, TI's T_ABS=-273.15 resistors are noiseless).
+                inst.temp = Some(t);
+            }
+            if inst.kind != InstKind::Resistor && !model_tc.is_empty() {
+                return Err(decl("a behavioral value"));
+            }
+            inst.params.extend(model_tc);
+            if inst.kind == InstKind::Resistor {
+                // the model's name for LTspice's tempco sign-change warning; the key
+                // cannot be written on a netlist line
+                if let Some(m) = model {
+                    inst.params.push(Param {
+                        key: "#model".into(),
+                        value: Value::Str(self.models[m as usize].name.to_lowercase()),
+                    });
+                }
+            }
+        }
+        if letter == 'l' {
+            // inductor Rser stays a parameter (the device applies the 1 mOhm default)
+            if let Some(pos) = para.iter().position(|(k, _)| k == "rser") {
+                let (_, v) = para.remove(pos);
+                self.diags.feature("lt:elem:L:rser");
+                let value = self.eval_value(&v, env)?;
+                inst.params.push(Param {
+                    key: "rser".into(),
+                    value,
+                });
+            } else {
+                self.diags.feature("lt:elem:L:rser-default");
+            }
+        }
+        if inst.kind == InstKind::ChargeCap && !para.is_empty() {
+            // LTspice ignores the parasitics of a Q= capacitor with a warning ("Ignoring Rser
+            // for arbitrary capacitance device."; probes cq_rser, cq_par2)
+            for (k, _) in std::mem::take(&mut para) {
+                self.diags.feature(format!("{dp}:elem:C:q:{k}-ignored"));
+                self.diags.push(
+                    Severity::Warning,
+                    "lt:elem:C:q:parasitic-ignored",
+                    Some(loc),
+                    format!("{name}: ignoring {k} for a Q= capacitor (as LTspice)"),
+                );
+            }
+        }
+        let mut pvals: HashMap<String, Value> = HashMap::default();
+        for (k, v) in &para {
+            self.diags.feature(format!("{dp}:elem:{up}:{k}"));
+            let val = self.eval_value(v, env)?;
+            pvals.insert(k.clone(), val);
+        }
+        let nonzero = |v: Option<&Value>| match v {
+            None => false,
+            Some(Value::Num(x)) => *x != 0.0,
+            Some(_) => true,
+        };
+        // series chain for capacitors: a -[rser]- n1 -[lser]- n2 -[C]- b
+        let mut chain: Vec<(&str, InstKind, Value)> = Vec::new();
+        if letter == 'c' {
+            if let Some(v) = pvals.get("rser").filter(|v| nonzero(Some(v))) {
+                chain.push(("rser", InstKind::Resistor, v.clone()));
+            }
+            if let Some(v) = pvals.get("lser").filter(|v| nonzero(Some(v))) {
+                chain.push(("lser", InstKind::Inductor, v.clone()));
+            }
+            // `fs_crser` (default on): a numeric Rser without Lser makes the
+            // capacitor one branch (InstKind::CapRser) instead of R + internal node + C
+            if self.crser
+                && inst.kind == InstKind::Capacitor
+                && chain.len() == 1
+                && chain[0].0 == "rser"
+                && matches!(chain[0].2, Value::Num(r) if r.is_finite() && r > 0.0)
+                && matches!(params_value(&inst.params), Some(Value::Num(c)) if c.is_finite() && *c > 0.0)
+                && inst.m > 0.0
+            {
+                let (_, _, v) = chain.pop().expect("one");
+                self.diags.feature(format!("{dp}:elem:C:rser-branch"));
+                inst.kind = InstKind::CapRser;
+                inst.params.push(Param {
+                    key: "rser".into(),
+                    value: v,
+                });
+            }
+        } else if letter == 'r' && (pvals.contains_key("rser") || pvals.contains_key("lser")) {
+            return Err(decline(
+                "lt:elem:R:series-parasitic",
+                "Rser/Lser on a resistor is not supported",
+            ));
+        } else if letter == 'l' && pvals.contains_key("lser") {
+            return Err(decline(
+                "lt:elem:L:lser",
+                "Lser on an inductor is not supported",
+            ));
+        }
+        let rpar = pvals.get("rpar").cloned();
+        let mut cpar = pvals.get("cpar").cloned();
+        // LTspice: a capacitor with Lser and without Cpar gets Cpar = 1e-6 * C ("c1: Increased
+        // Cpar to 1e-10" in the log), in AC and in the transient; an explicit Cpar is kept,
+        // also below that value (probes tests/decks/ac/cpar_lser, cpar_t_*)
+        if letter == 'c' && nonzero(pvals.get("lser")) && cpar.is_none() {
+            if let Some(Value::Num(c)) = params_value(&inst.params) {
+                let min = c * 1e-6;
+                if min.is_finite() && min > 0.0 {
+                    self.diags.push(
+                        Severity::Note,
+                        "lt:elem:C:cpar-min",
+                        Some(loc),
+                        format!("{name}: Increased Cpar to {min:e} (LTspice's minimum with Lser)"),
+                    );
+                    cpar = Some(Value::Num(min));
+                }
+            }
+        }
+        if letter == 'r' && rpar.is_some() {
+            return Err(decline(
+                "lt:elem:R:rpar",
+                "Rpar on a resistor is not supported",
+            ));
+        }
+        if letter == 'l' {
+            if let Some(v) = &rpar {
+                // marker for the device: an explicit Rpar replaces LTspice's default transient
+                // damping Rpar = L*1e12; the resistor itself is synthesized below
+                inst.params.push(Param {
+                    key: "rpar".into(),
+                    value: v.clone(),
+                });
+            }
+        }
+        let mut chain_nodes = vec![a];
+        for k in 0..chain.len() {
+            let n = self.internal(&format!("{name}#n{}", k + 1));
+            chain_nodes.push(n);
+            self.chain_follow.push((n, a));
+        }
+        inst.terminals[0] = *chain_nodes.last().expect("non-empty");
+        // a capacitor with m (or xN) is m parallel copies of the whole element, parasitics
+        // included: Rser/m, Lser/m, Rpar/m, Cpar*m (probe front/coverage/cx_tran: `1u x2 Rser=100`
+        // == `1u m=2 Rser=100`, both charging as 2u through 50 ohm)
+        let para_m = if letter == 'c' { inst.m } else { 1.0 };
+        if para_m != 1.0
+            && (!chain.is_empty()
+                || inst.kind == InstKind::CapRser
+                || rpar.is_some()
+                || nonzero(cpar.as_ref()))
+        {
+            self.diags.feature(format!("{dp}:elem:C:m-parasitics"));
+        }
+        self.push(inst)?;
+        let set_m = |s: &mut Self| {
+            if para_m != 1.0 {
+                let id = s.insts.len() - 1;
+                s.insts[id].m = para_m;
+            }
+        };
+        for (k, (role, kind, v)) in chain.into_iter().enumerate() {
+            self.synth(name, role, kind, chain_nodes[k], chain_nodes[k + 1], v, loc)?;
+            set_m(self);
+            if kind == InstKind::Inductor {
+                // the series inductance of a capacitor has no implicit 1 mOhm Rser
+                let id = self.insts.len() - 1;
+                self.insts[id].params.push(Param {
+                    key: "rser".into(),
+                    value: Value::Num(0.0),
+                });
+                // ... and no default transient damping Rpar (LTspice probe Q1: the ring
+                // amplitude of C+Lser equals a hand-built L-C chain without Rpar); the marker
+                // Rpar=0 means "no resistor" (probe Q3)
+                self.insts[id].params.push(Param {
+                    key: "rpar".into(),
+                    value: Value::Num(0.0),
+                });
+            }
+        }
+        // an inductor's Rpar=0 is no resistor at all (LTspice: bit-identical to Rpar=1e30, not
+        // a short; probe Q3), only the marker that turns the default damping off
+        if let Some(v) = rpar.filter(|v| letter != 'l' || nonzero(Some(v))) {
+            self.synth(name, "rpar", InstKind::Resistor, a, b, v, loc)?;
+            set_m(self);
+        }
+        if nonzero(cpar.as_ref()) {
+            self.synth(
+                name,
+                "cpar",
+                InstKind::Capacitor,
+                a,
+                b,
+                cpar.expect("given"),
+                loc,
+            )?;
+            set_m(self);
+        }
+        Ok(())
+    }
+
+    /// `@name out in [zm] key=value ...`: LTspice's FRA device (fs-spec `fra`). The
+    /// stimulus is a V source `out -> in` (`zm`: a current source into `out`) driven by the
+    /// segment schedule; the analysis (fs-out) runs when the deck has a `.fra` card.
+    fn elem_fra(
+        &mut self,
+        toks: &[String],
+        name: &str,
+        env: usize,
+        loc: SrcLoc,
+    ) -> Result<(), LErr> {
+        if !self.envs[env].prefix.is_empty() {
+            return Err(decline(
+                "lt:fra:subckt",
+                format!("{name}: an FRA device inside a subcircuit is not supported"),
+            ));
+        }
+        let (out, inp) = (self.node_name(env, &toks[1]), self.node_name(env, &toks[2]));
+        let mut zm = false;
+        let mut kvs: Vec<(String, Vec<String>)> = Vec::new();
+        for t in &toks[3..] {
+            if let Some((k, v)) = kv(t) {
+                kvs.push((k.to_ascii_lowercase(), vec![v.to_string()]));
+            } else if t.eq_ignore_ascii_case("zm") && kvs.is_empty() {
+                zm = true;
+            } else if let Some(last) = kvs.last_mut().filter(|_| is_valueish(t)) {
+                // list values (`flist=1k 2k`, `nmax=1 3 8k 3`)
+                last.1.push(t.clone());
+            } else {
+                return Err(err(
+                    "syntax:elem:@",
+                    format!("unexpected token {t} in FRA device {name}"),
+                ));
+            }
+        }
+        let num = |this: &mut Self, k: &str| -> Result<Option<Vec<f64>>, LErr> {
+            let Some((_, vs)) = kvs.iter().find(|(key, _)| key == k) else {
+                return Ok(None);
+            };
+            let mut out = Vec::with_capacity(vs.len());
+            for v in vs {
+                out.push(this.eval_inst_num(v, env)?);
+            }
+            Ok(Some(out))
+        };
+        const KEYS: [&str; 16] = [
+            "fstart", "fend", "oct", "fcoarse", "flist", "nmax", "pp0", "pp1", "f0", "f1",
+            "tavgmin", "tsettle", "delay", "intnode", "refnode", "enabled",
+        ];
+        if let Some((k, _)) = kvs.iter().find(|(k, _)| !KEYS.contains(&k.as_str())) {
+            return Err(decline(
+                format!("lt:fra:param:{k}"),
+                format!("{name}: FRA parameter {k} is not supported"),
+            ));
+        }
+        let one = |this: &mut Self, k: &str| -> Result<Option<f64>, LErr> {
+            Ok(num(this, k)?.and_then(|v| v.first().copied()))
+        };
+        let (Some(fstart), Some(fend)) = (one(self, "fstart")?, one(self, "fend")?) else {
+            let miss = if one(self, "fstart")?.is_none() {
+                "fstart"
+            } else {
+                "fend"
+            };
+            return Err(err(
+                "lt:fra:missing",
+                format!("Instance {name}: Missing parameter \"{miss}\" (LTspice: Fatal Error)"),
+            ));
+        };
+        let mut p = fs_spec::fra::FraParams::new(fstart, fend);
+        if let Some(x) = one(self, "oct")? {
+            p.oct = x;
+        }
+        p.fcoarse = one(self, "fcoarse")?;
+        p.flist = num(self, "flist")?.unwrap_or_default();
+        p.nmax = num(self, "nmax")?.unwrap_or_default();
+        if let Some(x) = one(self, "pp0")? {
+            p.pp0 = x;
+        }
+        p.pp1 = one(self, "pp1")?;
+        p.f0 = one(self, "f0")?;
+        p.f1 = one(self, "f1")?;
+        if let Some(x) = one(self, "tavgmin")? {
+            p.tavgmin = x;
+        }
+        p.tsettle = one(self, "tsettle")?;
+        if let Some(x) = one(self, "delay")? {
+            p.delay = x;
+        }
+        let enabled = one(self, "enabled")?.is_none_or(|x| x != 0.0);
+        let node_kv = |k: &str| {
+            kvs.iter()
+                .find(|(key, _)| key == k)
+                .and_then(|(_, v)| v.first().cloned())
+        };
+        let intnode = node_kv("intnode").map(|n| self.node_name(env, &n));
+        let refnode = node_kv("refnode").map(|n| self.node_name(env, &n));
+        let sched = p
+            .schedule()
+            .map_err(|m| err("lt:fra:param", format!("{name}: {m}")))?;
+        let schedule = sched.encode();
+        if enabled {
+            let (a, b) = (self.term(env, &toks[1]), self.term(env, &toks[2]));
+            let (kind, terms) = if zm {
+                // the current flows into `out` (a current source in -> out)
+                (InstKind::Isource, vec![b, a])
+            } else {
+                (InstKind::Vsource, vec![a, b])
+            };
+            let mut inst = self.inst(name.to_string(), kind, terms, loc);
+            inst.source = Some(Source {
+                dc: None,
+                ac: None,
+                wave: Some(Wave {
+                    kind: WaveKind::Fra,
+                    args: schedule.clone(),
+                    ncycles: None,
+                    pwl: Vec::new(),
+                    pwl_repeat: None,
+                }),
+            });
+            self.push(inst)?;
+        }
+        self.fra_devs.push(fs_ir::FraDev {
+            name: name.trim_start_matches('@').to_string(),
+            out,
+            inp,
+            intnode,
+            refnode,
+            zm,
+            enabled,
+            schedule,
+        });
+        Ok(())
+    }
+
+    fn elem_source(
+        &mut self,
+        toks: &[String],
+        name: &str,
+        env: usize,
+        loc: SrcLoc,
+        letter: char,
+        dp: &str,
+    ) -> Result<(), LErr> {
+        let up = letter.to_ascii_uppercase();
+        let a = self.term(env, &toks[1]);
+        let b = self.term(env, &toks[2]);
+        let mut src = Source {
+            dc: None,
+            ac: None,
+            wave: None,
+        };
+        let mut params: Vec<Param> = Vec::new();
+        let mut para: HashMap<String, Value> = HashMap::default();
+        let rest = &toks[3..];
+        let mut i = 0;
+        let mut m = 1.0;
+        let mut temp = None;
+        while i < rest.len() {
+            let t = &rest[i];
+            let low = t.to_ascii_lowercase();
+            i += 1;
+            // `table(x1 y1 ...)`, `tbl(...)`, `table=(...)`, `table (...)`: the I(v) table
+            if let Some(args) = source_table_args(t, rest.get(i)) {
+                if args.1 {
+                    i += 1;
+                }
+                let first = i == 1 || (i == 2 && args.1);
+                if !first || i < rest.len() {
+                    return Err(decline(
+                        format!("lt:elem:{up}:table-extra"),
+                        format!(
+                            "{name}: a source table with other values or options is not probed"
+                        ),
+                    ));
+                }
+                return self.source_table(toks, name, env, loc, letter, dp, &args.0);
+            }
+            if let Some((k, v)) = kv(t) {
+                let key = k.to_ascii_lowercase();
+                self.diags.feature(format!("{dp}:elem:{up}:{key}"));
+                match key.as_str() {
+                    "rser" | "cpar" | "rpar" => {
+                        let val = self.eval_value(v, env)?;
+                        para.insert(key, val);
+                    }
+                    "m" => m = self.eval_num(v, env)?,
+                    "temp" => temp = Some(self.eval_num(v, env)?),
+                    "dc" => src.dc = Some(self.eval_inst_num(v, env)?),
+                    _ => {
+                        let value = self.eval_value(v, env)?;
+                        params.push(Param {
+                            key: key.into(),
+                            value,
+                        });
+                    }
+                }
+                continue;
+            }
+            if low == "dc" && i < rest.len() {
+                src.dc = Some(self.eval_inst_num(&rest[i], env)?);
+                i += 1;
+                continue;
+            }
+            if low == "ac" {
+                let mut vals = Vec::new();
+                while i < rest.len() && vals.len() < 2 && is_valueish(&rest[i]) {
+                    vals.push(self.eval_num(&rest[i], env)?);
+                    i += 1;
+                }
+                self.diags.feature(format!("{dp}:elem:{up}:ac"));
+                src.ac = Some((
+                    vals.first().copied().unwrap_or(1.0),
+                    vals.get(1).copied().unwrap_or(0.0),
+                ));
+                continue;
+            }
+            if low == "load" || low == "load2" || low == "noiseless" {
+                self.diags.feature(format!("{dp}:elem:{up}:{low}"));
+                if low == "load2" {
+                    return Err(decline(
+                        "lt:elem:I:load2",
+                        "current source load2 is not supported",
+                    ));
+                }
+                params.push(Param {
+                    key: low.into(),
+                    value: Value::Num(1.0),
+                });
+                continue;
+            }
+            // waveform: NAME(args) or NAME (args) or NAME args...
+            let (wname, wargs): (String, Option<String>) = match call_form(t) {
+                Some((n, inner)) => (n.to_ascii_lowercase(), Some(inner.to_string())),
+                None => (low.clone(), None),
+            };
+            if matches!(
+                wname.as_str(),
+                "pulse" | "sin" | "sine" | "exp" | "sffm" | "pwl" | "wavefile"
+            ) {
+                let args_text = match wargs {
+                    Some(s) => s,
+                    None => {
+                        if i < rest.len() && rest[i].starts_with('(') && rest[i].ends_with(')') {
+                            let s = rest[i][1..rest[i].len() - 1].to_string();
+                            i += 1;
+                            s
+                        } else {
+                            // `PWL REPEAT ...` / `PWL FILE ...` without parentheses
+                            if wname == "pwl" {
+                                let nx = rest.get(i).map(|s| s.to_ascii_lowercase());
+                                for w in ["repeat", "file"] {
+                                    if nx.as_deref().is_some_and(|n| n.starts_with(w)) {
+                                        return Err(decline(
+                                            format!("lt:src:pwl:{w}"),
+                                            format!(
+                                                "PWL {} is not supported yet",
+                                                w.to_uppercase()
+                                            ),
+                                        ));
+                                    }
+                                }
+                            }
+                            // bare arguments up to the next keyword
+                            let mut parts = Vec::new();
+                            while i < rest.len() && kv(&rest[i]).is_none() && is_valueish(&rest[i])
+                            {
+                                parts.push(rest[i].clone());
+                                i += 1;
+                            }
+                            parts.join(" ")
+                        }
+                    }
+                };
+                self.diags.feature(format!("{dp}:src:{wname}"));
+                src.wave = Some(self.wave(&wname, &args_text, env)?);
+                continue;
+            }
+            if src.dc.is_none() && src.wave.is_none() && is_valueish(t) {
+                src.dc = Some(self.eval_inst_num(t, env)?);
+                continue;
+            }
+            if src.dc.is_none() && src.wave.is_none() {
+                // a bare parameter name as the value
+                if let Ok(v) = self.eval_inst_num(t, env) {
+                    src.dc = Some(v);
+                    continue;
+                }
+            }
+            if low == "trigger" && src.wave.as_ref().is_some_and(|w| w.kind == WaveKind::Pwl) {
+                // LTspice 17.2.4 runs `PWL(...) trigger <condition>` (probe fe2/elem/vt_trigger)
+                return Err(decline(
+                    "lt:src:pwl:trigger",
+                    format!("{name}: PWL trigger is not supported yet"),
+                ));
+            }
+            return Err(err(
+                format!("syntax:elem:{up}"),
+                format!("unexpected token {t} in source {name}"),
+            ));
+        }
+        let kind = if letter == 'v' {
+            InstKind::Vsource
+        } else {
+            InstKind::Isource
+        };
+        let rser = para.remove("rser");
+        let cpar = para.remove("cpar");
+        let rpar = para.remove("rpar");
+        let nonzero = |v: &Option<Value>| match v {
+            None => false,
+            Some(Value::Num(x)) => *x != 0.0,
+            Some(_) => true,
+        };
+        // Rpar= and Cpar= on an independent current source: LTspice 17.2.4 logs
+        // `Unknown parameter "rpar"` ("cpar") as an error on that line and runs the source
+        // without them (laptop probes tests/decks/front/fe2/elem/i_rpar, i_rpar_dc, i_cpar:
+        // `I1 0 a 1m Rpar=1k` into 1k gives V(a) = 1 V, not 0.5 V). Declined like the other
+        // unknown parameters: a synthesized resistor or capacitor would silently change
+        // the circuit relative to LTspice.
+        if letter == 'i' {
+            for (key, v) in [("rpar", &rpar), ("cpar", &cpar)] {
+                if v.is_some() {
+                    return Err(decline(
+                        format!("lt:elem:I:{key}"),
+                        format!(
+                            "{name}: {key}= on a current source (LTspice: Unknown parameter \"{key}\", ignored)"
+                        ),
+                    ));
+                }
+            }
+        }
+        let mut inst = self.inst(name.to_string(), kind, vec![a, b], loc);
+        inst.source = Some(src);
+        inst.params = params;
+        inst.m = m;
+        inst.temp = temp;
+        if letter == 'v' && nonzero(&rser) {
+            // V in series with Rser: a -[V]- n1 -[rser]- b
+            let n = self.internal(&format!("{name}#n1"));
+            inst.terminals[1] = n;
+            self.push(inst)?;
+            self.synth(
+                name,
+                "rser",
+                InstKind::Resistor,
+                n,
+                b,
+                rser.expect("given"),
+                loc,
+            )?;
+        } else {
+            // LTspice 17.2.4 knows Rser/Cpar only on V sources: Rser, Cpar and Rpar on a
+            // current source and Rpar on a voltage source are its "Error on line N ... Unknown
+            // parameter", the value is ignored and the run goes on (probe td/all.net,
+            // 10-14). Declined like the other "Unknown parameter" forms (rm_inst_tnom,
+            // it_v_table): never applied silently.
+            if letter == 'i' {
+                for (k, v) in [("rser", &rser), ("cpar", &cpar), ("rpar", &rpar)] {
+                    if v.is_some() {
+                        return Err(decline(
+                            format!("lt:elem:I:{k}"),
+                            format!(
+                                "{name}: {k}= on a current source (LTspice: Unknown parameter, ignored)"
+                            ),
+                        ));
+                    }
+                }
+            }
+            self.push(inst)?;
+        }
+        if letter == 'v' && rpar.is_some() {
+            return Err(decline(
+                "lt:elem:V:rpar",
+                format!("{name}: rpar= on a voltage source (LTspice: Unknown parameter, ignored)"),
+            ));
+        }
+        if let Some(v) = rpar {
+            self.synth(name, "rpar", InstKind::Resistor, a, b, v, loc)?;
+        }
+        if nonzero(&cpar) {
+            self.synth(
+                name,
+                "cpar",
+                InstKind::Capacitor,
+                a,
+                b,
+                cpar.expect("given"),
+                loc,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// `I n+ n- table(x1 y1 x2 y2 ...)` (also `tbl`, `table=`, commas or blanks): LTspice's
+    /// "I(v) table", the current (n+ through the source to n-, as a DC value) as the linear
+    /// table of the source's own voltage V(n+,n-), clamped outside (probes
+    /// fe2/elem/it_table_op, it_table_op_rev, it_table_op_neg2, it_table_tran, it_tbl_comma,
+    /// it_tbl_upper, it_table_sp, it_table_sub, it_table_param, it_table_eq). Lowered to a
+    /// behavioral current source `I=table(V(n+,n-), ...)`. An odd value count is LTspice's
+    /// fatal "Missing value for final in I(v) table" (it_table_odd), descending x its fatal
+    /// "Load I(v) pairs out of order" (it_table_unsorted). On a V source LTspice reports
+    /// "Unknown parameter" and runs a 0 V source (it_v_table): declined.
+    #[allow(clippy::too_many_arguments)]
+    fn source_table(
+        &mut self,
+        toks: &[String],
+        name: &str,
+        env: usize,
+        loc: SrcLoc,
+        letter: char,
+        dp: &str,
+        args: &str,
+    ) -> Result<(), LErr> {
+        if letter != 'i' {
+            return Err(decline(
+                "lt:elem:V:table",
+                format!("{name}: table on a voltage source (LTspice: Unknown parameter, runs 0 V)"),
+            ));
+        }
+        self.diags.feature(format!("{dp}:elem:I:table"));
+        let vals = split_args(args);
+        if vals.is_empty() || vals.len() % 2 != 0 {
+            return Err(err(
+                "lt:elem:I:table",
+                format!(
+                    "{name}: odd number of table values (LTspice: Missing value for final in I(v) table)"
+                ),
+            ));
+        }
+        let mut xs = Vec::new();
+        for v in vals.iter().step_by(2) {
+            xs.push(self.eval_num(v, env)?);
+        }
+        if xs.windows(2).any(|w| w[1] < w[0]) {
+            return Err(err(
+                "lt:elem:I:table-order",
+                format!(
+                    "{name}: table x points out of order (LTspice: Load I(v) pairs out of order)"
+                ),
+            ));
+        }
+        let p = self.node_ref(env, &toks[1], Some(loc));
+        let n = self.node_ref(env, &toks[2], Some(loc));
+        let x = self.pool.op(Op::Sub, vec![p, n], true);
+        let mut targs = vec![x];
+        targs.extend(self.table_points(args, env)?);
+        let e = self.pool.op(Op::Table, targs, true);
+        let a = self.term(env, &toks[1]);
+        let b = self.term(env, &toks[2]);
+        let i = self.behavioral(name, InstKind::BehavioralI, vec![a, b], e, loc);
+        self.push(i)?;
+        Ok(())
+    }
+
+    fn wave(&mut self, wname: &str, args_text: &str, env: usize) -> Result<Wave, LErr> {
+        let args = split_args(args_text);
+        let kind = match wname {
+            "pulse" => WaveKind::Pulse,
+            "sin" | "sine" => WaveKind::Sin,
+            "exp" => WaveKind::Exp,
+            "sffm" => WaveKind::Sffm,
+            "pwl" => WaveKind::Pwl,
+            _ => {
+                return Err(decline(
+                    "lt:src:wavefile",
+                    "wavefile= sources are not supported",
+                ));
+            }
+        };
+        let mut w = Wave {
+            kind,
+            args: Vec::new(),
+            ncycles: None,
+            pwl: Vec::new(),
+            pwl_repeat: None,
+        };
+        if kind == WaveKind::Pwl {
+            let mut vals: Vec<(String, bool)> = Vec::new();
+            // a lone `+` before a time is the relative mark: `+ 10m` is `+10m` (probe
+            // pwl_plus, the form of LTspice's LTC4228-2 example)
+            let mut merged: Vec<String> = Vec::with_capacity(args.len());
+            let mut it = args.iter().peekable();
+            while let Some(a) = it.next() {
+                if a.trim() == "+"
+                    && let Some(n) = it.next()
+                {
+                    merged.push(format!("+{}", n.trim_start()));
+                    continue;
+                }
+                merged.push(a.clone());
+            }
+            for a in &merged {
+                let low = a.to_ascii_lowercase();
+                if low.starts_with("repeat") || low.starts_with("endrepeat") || low == "forever" {
+                    return Err(decline(
+                        "lt:src:pwl:repeat",
+                        "PWL REPEAT is not supported yet",
+                    ));
+                }
+                if low.starts_with("file=") || low.starts_with("trigger") {
+                    return Err(decline(
+                        format!("lt:src:pwl:{}", low.split('=').next().unwrap_or("x")),
+                        format!("PWL {a} is not supported yet"),
+                    ));
+                }
+                if let Some((k, _)) = kv(a) {
+                    return Err(decline(
+                        format!("lt:src:pwl:{}", k.to_ascii_lowercase()),
+                        format!("PWL option {a} is not supported yet"),
+                    ));
+                }
+                vals.push((a.clone(), a.starts_with('+')));
+            }
+            if vals.len() % 2 != 0 {
+                return Err(err("syntax:src:pwl", "PWL needs time/value pairs"));
+            }
+            if vals.is_empty() {
+                // LTspice: "Missing time points in PWL source" (probe fe2/elem/wv_pwl0)
+                return Err(err("syntax:src:pwl", "PWL without time/value pairs"));
+            }
+            let mut last_t = 0.0;
+            for p in vals.chunks(2) {
+                let (tt, rel) = &p[0];
+                let t = self.eval_inst_num(tt.trim_start_matches('+'), env)?;
+                let t = if *rel {
+                    self.diags.feature("lt:src:pwl:relative");
+                    last_t + t
+                } else {
+                    t
+                };
+                let v = self.eval_inst_num(&p[1].0, env)?;
+                w.pwl.push((t, v));
+                last_t = t;
+            }
+            return Ok(w);
+        }
+        let mut nums = Vec::with_capacity(args.len());
+        for a in &args {
+            nums.push(self.eval_inst_num(a, env)?);
+        }
+        let (max, ncyc_at) = match kind {
+            WaveKind::Pulse => (8, Some(7)),
+            WaveKind::Sin => (7, Some(6)),
+            // LTspice accepts and ignores a 6th and 7th SFFM value (probe rs1_sffm_x7)
+            WaveKind::Sffm => (7, None),
+            WaveKind::Exp => (7, None),
+            WaveKind::Pwl | WaveKind::Fra => unreachable!(),
+        };
+        if nums.len() > max {
+            return Err(err(
+                "syntax:src:args",
+                format!("{wname} takes at most {max} arguments, got {}", nums.len()),
+            ));
+        }
+        if kind == WaveKind::Pulse && nums.len() < 5 {
+            // LTspice 17.2.4's fatal "requires a minimum of 5 parameters" (V and I, 0-4
+            // values; probes fe2/elem/wv_pulse0..4, wv_ipulse1..4, wv_pulse4_sp)
+            return Err(err(
+                "lt:src:pulse:args",
+                format!(
+                    "PULSE with {} values (LTspice: requires a minimum of 5 parameters)",
+                    nums.len()
+                ),
+            ));
+        }
+        if let Some(k) = ncyc_at {
+            if nums.len() > k {
+                w.ncycles = Some(nums[k]);
+                self.diags.feature(format!("lt:src:{wname}:ncycles"));
+                nums.truncate(k);
+            }
+        }
+        w.args = nums;
+        Ok(w)
+    }
+
+    fn behavioral(
+        &mut self,
+        name: &str,
+        kind: InstKind,
+        terms: Vec<u32>,
+        e: ExprId,
+        loc: SrcLoc,
+    ) -> Instance {
+        let mut i = self.inst(name.to_string(), kind, terms, loc);
+        let key = match kind {
+            InstKind::BehavioralV => "v",
+            InstKind::BehavioralI => "i",
+            _ => "r",
+        };
+        i.params.push(Param {
+            key: key.into(),
+            value: Value::Expr(e),
+        });
+        i
+    }
+
+    /// SPICE POLY(n): p0 + p1*x1 + ... + pn*xn + p*x1*x1 + p*x1*x2 + ... (terms by degree,
+    /// then lexicographic), summed left to right; powers as repeated products.
+    fn poly(&mut self, xs: &[ExprId], coeffs: &[f64]) -> ExprId {
+        let n = xs.len();
+        let mut terms: Vec<Vec<usize>> = vec![vec![]];
+        let mut deg = 1;
+        while terms.len() < coeffs.len() {
+            // combinations with replacement of size deg in lexicographic order
+            let mut idx = vec![0usize; deg];
+            loop {
+                terms.push(idx.clone());
+                // next
+                let mut k = deg;
+                loop {
+                    if k == 0 {
+                        break;
+                    }
+                    k -= 1;
+                    if idx[k] + 1 < n {
+                        idx[k] += 1;
+                        for j in k + 1..deg {
+                            idx[j] = idx[k];
+                        }
+                        break;
+                    }
+                    if k == 0 {
+                        idx.clear();
+                        break;
+                    }
+                }
+                if idx.is_empty() || terms.len() >= coeffs.len() {
+                    break;
+                }
+            }
+            deg += 1;
+            if n == 0 {
+                break;
+            }
+        }
+        let mut acc: Option<ExprId> = None;
+        for (c, t) in coeffs.iter().zip(terms) {
+            let mut term = self.pool.konst(*c);
+            for v in t {
+                term = self.pool.op(Op::Mul, vec![term, xs[v]], true);
+            }
+            acc = Some(match acc {
+                None => term,
+                Some(a) => self.pool.op(Op::Add, vec![a, term], true),
+            });
+        }
+        acc.unwrap_or_else(|| self.pool.konst(0.0))
+    }
+
+    /// The `x,y` points of a TABLE: parentheses outside `{}` and commas separate (`(0,0) (1,1m)`,
+    /// `(0,0,1,1m)`, `0,0,1,1m`); values in the parameter context; an even count of at least 2
+    /// (LTspice: "a table needs to be followed by pairs of numbers", probe fe/gt_g5_odd) with
+    /// x in any order (LTspice reads them as written: fs-expr `prim::table`).
+    fn table_points(&mut self, rest: &str, env: usize) -> Result<Vec<ExprId>, LErr> {
+        let mut flat = String::new();
+        let mut depth = 0;
+        for c in rest.chars() {
+            match c {
+                '{' => {
+                    depth += 1;
+                    flat.push(c)
+                }
+                '}' => {
+                    depth -= 1;
+                    flat.push(c)
+                }
+                '(' | ')' if depth == 0 => flat.push(' '),
+                _ => flat.push(c),
+            }
+        }
+        let vals = split_args(&flat);
+        if vals.len() < 2 || vals.len() % 2 != 0 {
+            return Err(err("syntax:abm:table", "TABLE needs (x,y) pairs"));
+        }
+        let mut pts = Vec::with_capacity(vals.len());
+        for v in &vals {
+            pts.push(match number_before_dot(v) {
+                Some(n) => self.pool.konst(n),
+                None => self.eval_text(v, env, PARAM)?,
+            });
+        }
+        Ok(pts)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn elem_eg(
+        &mut self,
+        card: &ElemCard,
+        toks: &[String],
+        name: &str,
+        env: usize,
+        loc: SrcLoc,
+        letter: char,
+        dp: &str,
+    ) -> Result<(), LErr> {
+        let up = letter.to_ascii_uppercase();
+        let a = self.term(env, &toks[1]);
+        let b = self.term(env, &toks[2]);
+        let raw = after_tokens(&card.text, 3);
+        let low = raw.to_ascii_lowercase();
+        let (bkind, lkind) = if letter == 'e' {
+            (InstKind::BehavioralV, InstKind::Vcvs)
+        } else {
+            (InstKind::BehavioralI, InstKind::Vccs)
+        };
+        if kw_at(&low, "value") {
+            self.diags.feature(format!("{dp}:elem:{up}:value"));
+            let mut t = raw[5..].trim_start();
+            t = t.strip_prefix('=').unwrap_or(t).trim();
+            // `tripdv=`/`tripdt=` after the expression (LTspice 17.2.4 honours them on
+            // E VALUE=, probes f81g e_val_dv10, devprobe/btrip_evdv, btrip_gvdv)
+            let (t, opts) = match find_option(t, &["tripdv", "tripdt"]) {
+                Some(p) => (t[..p].trim(), &t[p..]),
+                None => (t, ""),
+            };
+            let e = self.eval_text(&caret_pow(t), env, RUNTIME)?;
+            let mut i = self.behavioral(name, bkind, vec![a, b], e, loc);
+            self.kv_params(&mut i, &split_tokens(opts), env, dp, up)?;
+            mark_btrip(&mut i);
+            self.push(i)?;
+            return Ok(());
+        }
+        if kw_at(&low, "table") {
+            self.diags.feature(format!("{dp}:abm:table"));
+            let t = raw[5..].trim_start();
+            let t = t.strip_prefix('=').unwrap_or(t).trim_start();
+            // input expression: a {..} group or a token, then [=] pairs
+            let (inp, rest) = if t.starts_with('{') {
+                let mut depth = 0;
+                let mut end = 0;
+                for (k, c) in t.char_indices() {
+                    match c {
+                        '{' => depth += 1,
+                        '}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                end = k + 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                (&t[..end], &t[end..])
+            } else {
+                let e = t.find(['=', ' ']).unwrap_or(t.len());
+                (&t[..e], &t[e..])
+            };
+            let x = self.eval_text(inp, env, RUNTIME)?;
+            let rest = rest.trim_start();
+            let rest = rest.strip_prefix('=').unwrap_or(rest);
+            let mut args = vec![x];
+            args.extend(self.table_points(rest, env)?);
+            let e = self.pool.op(Op::Table, args, true);
+            let mut i = self.behavioral(name, bkind, vec![a, b], e, loc);
+            // LTspice 17.2.4 trip-cuts E/G `TABLE {x} =` (devprobe btrip_etab, btrip_gtab)
+            mark_btrip(&mut i);
+            self.push(i)?;
+            return Ok(());
+        }
+        if kw_at(&low, "laplace") {
+            self.diags.feature(format!("{dp}:abm:laplace"));
+            let t = raw[7..].trim_start();
+            let t = t.strip_prefix('=').unwrap_or(t).trim_start();
+            // {in} = {H}
+            let split = top_level_eq(t)
+                .ok_or_else(|| err("syntax:abm:laplace", "LAPLACE needs {input} = {H(s)}"))?;
+            let (inp, h) = (t[..split].trim(), t[split + 1..].trim());
+            let x = self.eval_text(inp, env, RUNTIME)?;
+            return self.laplace_inst(name, letter, vec![a, b], x, h, env, loc);
+        }
+        if kw_at(&low, "freq") {
+            return Err(decline(
+                format!("{dp}:abm:freq"),
+                "FREQ tables are not supported in transient analysis",
+            ));
+        }
+        if kw_at(&low, "chebyshev") {
+            return Err(decline(
+                format!("{dp}:abm:chebyshev"),
+                "CHEBYSHEV is not supported",
+            ));
+        }
+        if kw_at(&low, "poly") {
+            let (n, after) = poly_head(raw)?;
+            self.diags.feature(format!("{dp}:elem:{up}:poly"));
+            // controlling nodes may be written as groups `(a,b)` / `(a, b)` (probes
+            // fe/np_poly_*); only the first 2n node fields are expanded
+            let mut ts: Vec<String> = Vec::new();
+            let mut nodes = 0;
+            // groups written without a space, `POLY(2)(12,11)(15,14)` (probes fe2/expr/pg_e,
+            // pg_g): one group per `(...)`
+            let after = after.replace(")(", ") (");
+            for t in split_args(&after) {
+                match node_group(&t) {
+                    Some(parts) if nodes < 2 * n && nodes + parts.len() <= 2 * n => {
+                        nodes += parts.len();
+                        ts.extend(parts.iter().map(|p| p.to_string()));
+                        self.diags.feature(format!("{dp}:elem:node-group"));
+                    }
+                    _ => {
+                        nodes += 1;
+                        ts.push(t);
+                    }
+                }
+            }
+            if ts.len() < 2 * n {
+                return Err(err("syntax:poly", "POLY: not enough controlling nodes"));
+            }
+            let mut xs = Vec::new();
+            for k in 0..n {
+                let p = self.node_ref(env, &ts[2 * k], Some(loc));
+                let m = self.node_ref(env, &ts[2 * k + 1], Some(loc));
+                xs.push(self.pool.op(Op::Sub, vec![p, m], true));
+            }
+            let mut coeffs = Vec::new();
+            for c in &poly_coeffs(&ts[2 * n..]) {
+                coeffs.push(self.eval_num(c, env)?);
+            }
+            let e = self.poly(&xs, &coeffs);
+            let mut i = self.behavioral(name, bkind, vec![a, b], e, loc);
+            // LTspice 17.2.4 trip-cuts E/G POLY(n) (devprobe btrip_epoly; laptop probes
+            // E POLY(2), G POLY(1))
+            mark_btrip(&mut i);
+            self.push(i)?;
+            return Ok(());
+        }
+        // linear: nc+ nc- gain, or LTspice nc+ nc- laplace=H / table=(...) / value=
+        if toks.len() < 5 {
+            return Err(err(
+                format!("syntax:elem:{up}"),
+                format!("{name}: expected controlling nodes and a gain"),
+            ));
+        }
+        let cp = self.term(env, &toks[3]);
+        let cm = self.term(env, &toks[4]);
+        let rest5 = after_tokens(&card.text, 5);
+        let r5 = rest5.to_ascii_lowercase();
+        if kw_at(&r5, "laplace") {
+            self.diags.feature(format!("{dp}:elem:{up}:laplace"));
+            let t = rest5[7..].trim_start();
+            let t = t.strip_prefix('=').unwrap_or(t).trim();
+            let (h, opts) = match find_option(t, &["window", "nfft", "mtol"]) {
+                Some(p) => (t[..p].trim(), Some(&t[p..])),
+                None => (t, None),
+            };
+            if opts.is_some() {
+                self.diags.push(
+                    Severity::Note,
+                    "lt:laplace:fft-options",
+                    Some(loc),
+                    "Laplace window/nfft/mtol options only tune LTspice's FFT method; ignored",
+                );
+            }
+            let p = self.node_ref(env, &toks[3], Some(loc));
+            let m = self.node_ref(env, &toks[4], Some(loc));
+            let x = self.pool.op(Op::Sub, vec![p, m], true);
+            return self.laplace_inst(name, letter, vec![a, b, cp, cm], x, h, env, loc);
+        }
+        if kw_at(&r5, "table") {
+            // `nc+ nc- table(x1,y1,...)` / `table=(...)` / `table (x1,y1) ...`: the table of
+            // V(nc+,nc-) (probes fe/gt_g5, gt_g5eq, gt_e5, gt_g5sp; clamped outside, gt_g5out,
+            // gt_g5_below; the same values as PSpice `TABLE {V(nc+,nc-)} = ...`, gt_*_tran)
+            self.diags.feature(format!("{dp}:elem:{up}:ctrl-table"));
+            let t = rest5[5..].trim_start();
+            let t = t.strip_prefix('=').unwrap_or(t);
+            let p = self.node_ref(env, &toks[3], Some(loc));
+            let m = self.node_ref(env, &toks[4], Some(loc));
+            let x = self.pool.op(Op::Sub, vec![p, m], true);
+            let mut args = vec![x];
+            args.extend(self.table_points(t, env)?);
+            let e = self.pool.op(Op::Table, args, true);
+            let i = self.behavioral(name, bkind, vec![a, b], e, loc);
+            self.push(i)?;
+            return Ok(());
+        }
+        if kw_at(&r5, "value") {
+            return Err(decline(
+                format!("lt:elem:{up}:ctrl-{}", &r5[..5]),
+                format!(
+                    "{name}: controlled-source form '{}' is not supported",
+                    &rest5[..5]
+                ),
+            ));
+        }
+        if toks.len() < 6 {
+            return Err(err(
+                format!("syntax:elem:{up}"),
+                format!("{name}: missing gain"),
+            ));
+        }
+        // `Gain=3` / `gain = 3` (probes fe2/expr/eg_e, eg_g, eg_e_sp)
+        let gtext = match kv(&toks[5]) {
+            Some((k, v)) if k.eq_ignore_ascii_case("gain") => {
+                self.diags.feature(format!("{dp}:elem:{up}:gain-key"));
+                v
+            }
+            _ => toks[5].as_str(),
+        };
+        let gain = self.eval_value(gtext, env)?;
+        let mut extra: Vec<String> = toks[6..].to_vec();
+        if letter == 'g'
+            && let Some(e) = self.g_dir(name, &mut extra, &gain, &toks[3..5], env, loc, dp)?
+        {
+            let i = self.behavioral(name, bkind, vec![a, b], e, loc);
+            self.push(i)?;
+            return Ok(());
+        }
+        let mut i = self.inst(name.to_string(), lkind, vec![a, b, cp, cm], loc);
+        i.params.push(Param {
+            key: "value".into(),
+            value: gain,
+        });
+        self.kv_params(&mut i, &extra, env, dp, up)?;
+        self.push(i)?;
+        Ok(())
+    }
+
+    /// LTspice's linear G with `dir=` / `vto=` (undocumented instance keys; LTspice 17.2.4 probes
+    /// tests/decks/devprobe/g_dir, g_dir2, g_dir3, g_dir_ac, g_dir_tran; backlog C11/C13):
+    /// `d = trunc(dir)` (0 when absent: dir 0.999, 0.5, -0.7, 1e-9 act as 0, +-1.5 as +-1, 2 as
+    /// 1). `d = 0` is the plain linear G (vto ignored). Otherwise the one-sided square law
+    /// `I = s*gain*max(s*(V(nc+,nc-) - vto), 0)^2`, `s = sign(d)`, vto default 0, independent of
+    /// the output voltage (the AC gain is its derivative). Takes both keys out of `rest`;
+    /// returns the current expression when the square law applies (then no other key may
+    /// follow: declined `lt:elem:G:dir:extra`, not probed).
+    #[allow(clippy::too_many_arguments)]
+    fn g_dir(
+        &mut self,
+        name: &str,
+        rest: &mut Vec<String>,
+        gain: &Value,
+        ctrl: &[String],
+        env: usize,
+        loc: SrcLoc,
+        dp: &str,
+    ) -> Result<Option<ExprId>, LErr> {
+        let mut dir = None;
+        let mut vto = None;
+        let mut keep = Vec::with_capacity(rest.len());
+        for t in rest.drain(..) {
+            match kv(&t) {
+                Some((k, v)) if k.eq_ignore_ascii_case("dir") => dir = Some(v.to_string()),
+                Some((k, v)) if k.eq_ignore_ascii_case("vto") => vto = Some(v.to_string()),
+                _ => keep.push(t),
+            }
+        }
+        *rest = keep;
+        if dir.is_none() && vto.is_none() {
+            return Ok(None);
+        }
+        if dir.is_some() {
+            self.diags.feature(format!("{dp}:elem:G:dir"));
+        }
+        if vto.is_some() {
+            self.diags.feature(format!("{dp}:elem:G:vto"));
+        }
+        let d = match &dir {
+            Some(t) => self.eval_num(t, env)?.trunc(),
+            None => 0.0,
+        };
+        if d == 0.0 || d.is_nan() {
+            if vto.is_some() {
+                self.diags.push(
+                    Severity::Note,
+                    "lt:elem:G:vto:ignored",
+                    Some(loc),
+                    format!("{name}: vto= without a nonzero dir= is ignored (as LTspice)"),
+                );
+            }
+            return Ok(None);
+        }
+        if !rest.is_empty() {
+            return Err(decline(
+                "lt:elem:G:dir:extra",
+                format!("{name}: other options with dir= are not probed"),
+            ));
+        }
+        let g = match gain {
+            Value::Num(x) => self.pool.konst(*x),
+            Value::Expr(e) => *e,
+            _ => {
+                return Err(decline(
+                    "lt:elem:G:dir:gain",
+                    format!("{name}: dir= with a non-numeric gain"),
+                ));
+            }
+        };
+        let v0 = match &vto {
+            Some(t) => match self.eval_value(t, env)? {
+                Value::Num(x) => self.pool.konst(x),
+                Value::Expr(e) => e,
+                _ => {
+                    return Err(decline(
+                        "lt:elem:G:vto:value",
+                        format!("{name}: vto= is not a number"),
+                    ));
+                }
+            },
+            None => self.pool.konst(0.0),
+        };
+        let p = self.node_ref(env, &ctrl[0], Some(loc));
+        let m = self.node_ref(env, &ctrl[1], Some(loc));
+        let v = self.pool.op(Op::Sub, vec![p, m], true);
+        let mut x = self.pool.op(Op::Sub, vec![v, v0], true);
+        let mut k = g;
+        if d < 0.0 {
+            x = self.pool.op(Op::Neg, vec![x], true);
+            k = self.pool.op(Op::Neg, vec![k], true);
+        }
+        let zero = self.pool.konst(0.0);
+        let x = self.pool.op(Op::Max, vec![x, zero], true);
+        let kx = self.pool.op(Op::Mul, vec![k, x], true);
+        Ok(Some(self.pool.op(Op::Mul, vec![kx, x], true)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn laplace_inst(
+        &mut self,
+        name: &str,
+        letter: char,
+        terms: Vec<u32>,
+        input: ExprId,
+        h: &str,
+        env: usize,
+        loc: SrcLoc,
+    ) -> Result<(), LErr> {
+        let htext = caret_pow(unbrace(h));
+        let ast = self.cache.get(&htext)?;
+        let r = laplace::rational(&ast, &mut |a: &Ast| -> Result<f64, LErr> {
+            let id = self.lower(a, env, PARAM, None)?;
+            self.pool.get_const(id).ok_or_else(|| {
+                decline(
+                    "lt:laplace:non-constant",
+                    "Laplace coefficient is not a constant",
+                )
+            })
+        })?;
+        let (num, den) = laplace::normalize(r)?;
+        let mut i = self.inst(name.to_string(), InstKind::Laplace, terms, loc);
+        i.laplace = Some(Laplace { input, num, den });
+        i.params.push(Param {
+            key: "output".into(),
+            value: Value::Str(if letter == 'e' { "v" } else { "i" }.into()),
+        });
+        self.push(i)?;
+        Ok(())
+    }
+
+    fn elem_fh(
+        &mut self,
+        toks: &[String],
+        name: &str,
+        env: usize,
+        loc: SrcLoc,
+        letter: char,
+        dp: &str,
+    ) -> Result<(), LErr> {
+        let up = letter.to_ascii_uppercase();
+        let a = self.term(env, &toks[1]);
+        let b = self.term(env, &toks[2]);
+        let t3 = toks[3].to_ascii_lowercase();
+        if t3.starts_with("poly") {
+            let joined = toks[3..].join(" ");
+            let (n, after) = poly_head(&joined)?;
+            self.diags.feature(format!("{dp}:elem:{up}:poly"));
+            let ts = split_args(after);
+            if ts.len() < n {
+                return Err(err("syntax:poly", "POLY: not enough controlling sources"));
+            }
+            let mut xs = Vec::new();
+            for t in &ts[..n] {
+                xs.push(self.current_ref(env, t, loc, None));
+            }
+            let mut coeffs = Vec::new();
+            for c in &poly_coeffs(&ts[n..]) {
+                coeffs.push(self.eval_num(c, env)?);
+            }
+            let e = self.poly(&xs, &coeffs);
+            let kind = if letter == 'f' {
+                InstKind::BehavioralI
+            } else {
+                InstKind::BehavioralV
+            };
+            let mut i = self.behavioral(name, kind, vec![a, b], e, loc);
+            // LTspice 17.2.4 trip-cuts F/H POLY(n) (devprobe btrip_hpoly; laptop probe
+            // F POLY(1))
+            mark_btrip(&mut i);
+            self.push(i)?;
+            return Ok(());
+        }
+        if toks.len() < 5 {
+            return Err(err(
+                format!("syntax:elem:{up}"),
+                format!("{name}: expected a controlling source and a gain"),
+            ));
+        }
+        let kind = if letter == 'f' {
+            InstKind::Cccs
+        } else {
+            InstKind::Ccvs
+        };
+        let gain = self.eval_value(&toks[4], env)?;
+        let mut i = self.inst(name.to_string(), kind, vec![a, b], loc);
+        i.params.push(Param {
+            key: "value".into(),
+            value: gain,
+        });
+        self.kv_params(&mut i, &toks[5..], env, dp, up)?;
+        let ctrl = cat(&self.envs[env].prefix, &toks[3].to_lowercase());
+        let id = self.push(i)?;
+        self.pending_controls.push((id, vec![ctrl], loc));
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn elem_b(
+        &mut self,
+        card: &ElemCard,
+        toks: &[String],
+        name: &str,
+        env: usize,
+        loc: SrcLoc,
+        dp: &str,
+    ) -> Result<(), LErr> {
+        let a = self.term(env, &toks[1]);
+        let b = self.term(env, &toks[2]);
+        // LTspice's `NoJacob` flag, anywhere after the nodes (probes fe2/expr/nj_*,
+        // fe2/elem/br_nojacob_before): the B source's derivative stamps are left out (fs-dev
+        // behavioral, instance flag `nojacob`)
+        let (stripped, nojacob) = strip_word(after_tokens(&card.text, 3), "nojacob");
+        let mut raw = stripped.as_str();
+        // `Rpar=`/`Cpar=` may stand before `I=` (LTspice 17.2.4, probes
+        // fe2/elem/br_rpar_before, br_cpar_before); other words there are not probed (`ic=0
+        // I=1m` gives 0 A, br_ic_before; an unknown one is fatal, br_unknown_before)
+        let mut pre: Vec<String> = Vec::new();
+        loop {
+            let t = after_tokens(raw, 0);
+            let first = split_tokens(t).into_iter().next().unwrap_or_default();
+            let is_pre = kv(&first)
+                .is_some_and(|(k, _)| matches!(k.to_ascii_lowercase().as_str(), "rpar" | "cpar"));
+            if !is_pre {
+                break;
+            }
+            pre.push(first);
+            raw = after_tokens(raw, 1);
+        }
+        let mut ch = raw.chars();
+        let k = ch.next().unwrap_or(' ').to_ascii_lowercase();
+        let after = ch.as_str().trim_start();
+        // `I{expr}` / `V{expr}` without `=` is `I={expr}` (probes br_curly, br_curly_if,
+        // br_curly_v)
+        let body = match after.strip_prefix('=') {
+            Some(b) => b,
+            None if after.starts_with('{') && matches!(k, 'v' | 'i' | 'r') => {
+                self.diags.feature(format!("{dp}:elem:B:brace-value"));
+                after
+            }
+            None => {
+                return Err(err(
+                    "syntax:elem:B",
+                    format!("{name}: expected V=, I= or R="),
+                ));
+            }
+        };
+        let opts_list = [
+            "rpar",
+            "cpar",
+            "ic",
+            "tripdv",
+            "tripdt",
+            "laplace",
+            "window",
+            "nfft",
+            "mtol",
+            "noiseless",
+        ];
+        let (expr, opts) = match find_option(body, &opts_list) {
+            Some(p) => (&body[..p], &body[p..]),
+            None => (body, ""),
+        };
+        let kind = match k {
+            'v' => InstKind::BehavioralV,
+            'i' => InstKind::BehavioralI,
+            'r' => InstKind::BehavioralR,
+            _ => {
+                return Err(err(
+                    "syntax:elem:B",
+                    format!("{name}: expected V=, I= or R="),
+                ));
+            }
+        };
+        self.diags.feature(format!("{dp}:elem:B:{k}"));
+        let e = self.eval_text(expr.trim(), env, RUNTIME)?;
+        let mut otoks = pre;
+        otoks.extend(split_tokens(opts));
+        // Rpar on an I= source: a resistor across the source whose current is part of I(B)
+        // (I(B1) = 2 mA for `I=1m Rpar=1k` at 1 V, probes br_rpar_after, br_rpar_before,
+        // br_rpar_expr, br_rpar_tran), synthesized as the plain resistor `<name>#rpar` like
+        // Cpar below (I(B) sums it: fs-core plan `whole_element_currents`); on V= it is
+        // LTspice's fatal "Parallel resistance is only allowed for behavioral current sources"
+        // (br_rpar_v); R= is not probed. It was
+        // lowered into the expression as `expr + V(n+,n-)/Rpar`, where the run-time ops
+        // saturate at 1e200, so a node pushed beyond that by a saturated source (`I=x/0`) got
+        // a capped resistor current with an uncapped tangent and never converged; LTspice's
+        // Rpar is never saturated (probes fe2/expr/rp_div0 = rp_div0_sep: 9.99998999e202 V).
+        // As a separate resistor it also keeps its stamps under NoJacob (probes nj_rpar_fp/
+        // _isw), conducts for the floating-node check (core/float_brpar) and is not scaled by
+        // OP source stepping (core/srcstep_rpar*).
+        let mut rpar: Option<Value> = None;
+        if let Some(pos) = otoks
+            .iter()
+            .position(|t| kv(t).is_some_and(|(k, _)| k.eq_ignore_ascii_case("rpar")))
+        {
+            let t = otoks.remove(pos);
+            let v = kv(&t).map(|(_, v)| v.to_string()).unwrap_or_default();
+            match k {
+                'i' => {
+                    self.diags.feature(format!("{dp}:elem:B:I:rpar"));
+                    let rv = self.eval_inst_num(&v, env)?;
+                    if !(rv.is_finite() && rv != 0.0) {
+                        return Err(decline(
+                            "lt:elem:B:I:rpar",
+                            format!("{name}: Rpar={rv} is not probed"),
+                        ));
+                    }
+                    rpar = Some(Value::Num(rv));
+                }
+                'v' => {
+                    return Err(err(
+                        "lt:elem:B:V:rpar",
+                        format!(
+                            "{name}: Rpar on a V= source (LTspice: Parallel resistance is only allowed for behavioral current sources)"
+                        ),
+                    ));
+                }
+                _ => {
+                    return Err(decline(
+                        "lt:elem:B:R:rpar",
+                        format!("{name}: Rpar on an R= source is not supported"),
+                    ));
+                }
+            }
+        }
+        // Cpar on an I= source: a capacitor across the source whose current is part of I(B),
+        // in the transient and in AC (LTspice 17.2.4 probes tests/decks/decl1/b_cpar_op,
+        // b_cpar_tran, b_cpar_ac, b_cpar_m, fe2/elem/br_cpar_before), synthesized as
+        // `<name>#cpar` (I(B) sums it: fs-core plan `whole_element_currents`); Cpar=0 is no
+        // capacitor. V= and R= are not probed and stay declined (device check_known).
+        let mut cpar: Option<Value> = None;
+        if k == 'i'
+            && let Some(pos) = otoks
+                .iter()
+                .position(|t| kv(t).is_some_and(|(k, _)| k.eq_ignore_ascii_case("cpar")))
+        {
+            let t = otoks.remove(pos);
+            let v = kv(&t).map(|(_, v)| v.to_string()).unwrap_or_default();
+            self.diags.feature(format!("{dp}:elem:B:I:cpar"));
+            let cv = self.eval_inst_num(&v, env)?;
+            if !cv.is_finite() || cv < 0.0 {
+                return Err(decline(
+                    "lt:elem:B:I:cpar",
+                    format!("{name}: Cpar={cv} is not probed"),
+                ));
+            }
+            if cv != 0.0 {
+                cpar = Some(Value::Num(cv));
+            }
+        }
+        let mut i = self.behavioral(name, kind, vec![a, b], e, loc);
+        for t in &otoks {
+            if let Some((ok, _)) = kv(t) {
+                let okl = ok.to_ascii_lowercase();
+                if matches!(okl.as_str(), "laplace" | "window" | "nfft" | "mtol") {
+                    return Err(decline(
+                        "lt:elem:B:laplace",
+                        "B-source laplace= is not supported yet (M2)",
+                    ));
+                }
+            }
+        }
+        self.kv_params(&mut i, &otoks, env, dp, 'B')?;
+        if k != 'r' {
+            mark_btrip(&mut i);
+        }
+        if nojacob {
+            self.diags.feature("lt:elem:B:nojacob");
+            i.params.push(Param {
+                key: "nojacob".into(),
+                value: Value::Num(1.0),
+            });
+        }
+        self.push(i)?;
+        if let Some(r) = rpar {
+            self.synth(name, "rpar", InstKind::Resistor, a, b, r, loc)?;
+        }
+        if let Some(c) = cpar {
+            self.synth(name, "cpar", InstKind::Capacitor, a, b, c, loc)?;
+        }
+        Ok(())
+    }
+
+    fn elem_semi(
+        &mut self,
+        toks: &[String],
+        name: &str,
+        env: usize,
+        loc: SrcLoc,
+        letter: char,
+        dp: &str,
+    ) -> Result<(), LErr> {
+        let up = letter.to_ascii_uppercase();
+        // candidate model positions; the model is found by name, also when the name reads as a
+        // number (`D1 a b 300pA`, `.model 300pA D(...)`): LTspice 17.2.4, probes
+        // tests/decks/front/fe/mn_{d,s,w,m_vd3,m_vd4,m_nmos,q,j}. For M and Q the first
+        // position that names a model wins (4 before 5: `Q1 c b e 100 2` with models 100 and 2
+        // is model 100 with area 2, `mn_q_both`; `Q1 c b e qa qb` is model qa, `mn_q_names`;
+        // NMOS/PMOS models at both 4 and 5 take token 5, below).
+        let cands: &[usize] = match letter {
+            'd' => &[3],
+            's' => &[5],
+            'w' => &[4],
+            'm' | 'q' => &[4, 5],
+            'j' => &[4],
+            _ => &[],
+        };
+        // a model of the element's family at any candidate position first (fe2/elem/dm_*),
+        // then any model (reported as a misfit below)
+        let mut found: Option<(usize, ModelId)> = None;
+        // a binned model set `t.1`, `t.2`, ... (MOSFETs) comes before a plain model `t`
+        // (probes devprobe/bsim4_bb_plain_*); the member is chosen by L/W below
+        let mut bin_set: Option<Vec<(ModelId, bool)>> = None;
+        if letter == 'm' {
+            for &p in cands {
+                if let Some(t) = toks.get(p).filter(|t| kv(t).is_none()) {
+                    if let Some(set) = self.find_model_set(env, t)? {
+                        found = Some((p, set[0].0));
+                        bin_set = Some(set);
+                        break;
+                    }
+                }
+            }
+        }
+        for typed in [true, false] {
+            if found.is_some() {
+                break;
+            }
+            for &p in cands {
+                if let Some(t) = toks.get(p) {
+                    if kv(t).is_some() {
+                        continue;
+                    }
+                    let m = if typed {
+                        self.find_model_typed(env, t, letter)?
+                    } else {
+                        self.find_model(env, t)?
+                    };
+                    if let Some(m) = m {
+                        found = Some((p, m));
+                        break;
+                    }
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        let Some((mp, model)) = found else {
+            let mname = cands
+                .iter()
+                .rev()
+                .find_map(|&p| toks.get(p).filter(|t| kv(t).is_none()))
+                .cloned()
+                .unwrap_or_default();
+            return Err(self.unresolved(
+                format!("lt:model:unresolved:{up}"),
+                format!("{name}: model {mname} not found"),
+            ));
+        };
+        // M with NMOS/PMOS models at both 4 and 5: LTspice takes token 5 (4 nodes; the bulk
+        // node keeps the model's name). Probes fe/mn_m_nmos_names (model mb, bulk node ma
+        // floating) and fe/mn_m_nmos_bulk (model ma, bulk node mb). VDMOS keeps token 4
+        // (3 nodes, mn_m_names).
+        let (mp, model) = {
+            let is_mos = |t: &str| matches!(t, "nmos" | "pmos");
+            let mut r = (mp, model);
+            if letter == 'm' && mp == 4 && is_mos(&self.models[model as usize].type_name) {
+                if let Some(t5) = toks.get(5).filter(|t| kv(t).is_none()) {
+                    if let Some(m5) = self.find_model_typed(env, t5, letter)? {
+                        if is_mos(&self.models[m5 as usize].type_name) {
+                            r = (5, m5);
+                            // the bulk node merely shares a set's name (token 5 is the model)
+                            bin_set = None;
+                        }
+                    }
+                }
+            }
+            r
+        };
+        let mtype = self.models[model as usize].type_name.clone();
+        let mkeys: Vec<String> = self.models[model as usize]
+            .params
+            .iter()
+            .map(|p| p.key.to_string())
+            .collect();
+        let (kind, ctrl_tok) = match (letter, mtype.as_str()) {
+            ('d', "d") => {
+                if mkeys
+                    .iter()
+                    .any(|k| IDEAL_DIODE_PARAMS.contains(&k.as_str()))
+                {
+                    self.diags.feature("lt:model:D:ideal");
+                    (InstKind::IdealDiode, None)
+                } else {
+                    (InstKind::Diode, None)
+                }
+            }
+            ('s', "sw") => {
+                // level=2 needs Vh != 0 (either sign: sw_level2_vhpos, sw_level2_vhneg run
+                // alike): else LTspice's fatal "Missing negative hysteresis in model" (probes
+                // fe2/elem/sw_level2, sw_level2_novh, sw_level2_vh0_eps, sw_ilimit_l2)
+                if self.model_num(model, "level") == Some(2.0)
+                    && !self.model_num(model, "vh").is_some_and(|v| v != 0.0)
+                {
+                    return Err(err(
+                        "lt:model:SW:level2-vh",
+                        format!(
+                            "{name}: a level=2 switch model needs Vh != 0 (LTspice: Missing negative hysteresis)"
+                        ),
+                    ));
+                }
+                (InstKind::LtSwitch, None)
+            }
+            ('s', "vswitch") => (InstKind::PSwitch, None),
+            ('w', "csw") => (InstKind::LtCSwitch, Some(3)),
+            ('w', "iswitch") => (InstKind::PCSwitch, Some(3)),
+            ('m', "vdmos") => (InstKind::Vdmos, None),
+            ('m', "nmos" | "pmos") => {
+                let level = self.model_num(model, "level").unwrap_or(1.0);
+                match level as i64 {
+                    1 => (InstKind::Mos1, None),
+                    2 => (InstKind::Mos2, None),
+                    3 => (InstKind::Mos3, None),
+                    // LTspice reads LEVEL=7 like LEVEL=8 (BSIM3; probe level7.net, F9)
+                    7 | 8 | 49 => (InstKind::Bsim3, None),
+                    // LTspice runs BSIM4 4.6.1 for LEVEL=14 and 54 alike (probe bsim4_ver)
+                    14 | 54 => (InstKind::Bsim4, None),
+                    l => {
+                        return Err(decline(
+                            format!("lt:model:{mtype}:level{l}"),
+                            format!("MOSFET level {l} is not supported"),
+                        ));
+                    }
+                }
+            }
+            ('q', "npn" | "pnp" | "lpnp") => (InstKind::Bjt, None),
+            ('j', "njf" | "pjf") => (InstKind::Jfet, None),
+            _ => {
+                return Err(err(
+                    format!("lt:model:type:{up}:{mtype}"),
+                    format!("{name}: model type {mtype} does not fit element {up}"),
+                ));
+            }
+        };
+        let node_end = match ctrl_tok {
+            Some(c) => c,
+            None => mp,
+        };
+        if kind != InstKind::Vdmos && letter == 'm' && mp == 4 {
+            return Err(err(
+                "syntax:elem:M",
+                format!("{name}: a {mtype} MOSFET needs 4 nodes"),
+            ));
+        }
+        let terms: Vec<u32> = toks[1..node_end]
+            .iter()
+            .map(|n| self.term(env, n))
+            .collect();
+        let mut i = self.inst(name.to_string(), kind, terms, loc);
+        i.model = Some(model);
+        if let Some(c) = ctrl_tok {
+            let ctrl = cat(&self.envs[env].prefix, &toks[c].to_lowercase());
+            let mut rest: Vec<String> = Vec::new();
+            for t in &toks[mp + 1..] {
+                rest.push(t.clone());
+            }
+            self.flags_and_values(&mut i, &rest, env, dp, up)?;
+            let id = self.push(i)?;
+            self.pending_controls.push((id, vec![ctrl], loc));
+            return Ok(());
+        }
+        let rest: Vec<String> = toks[mp + 1..].to_vec();
+        self.flags_and_values(&mut i, &rest, env, dp, up)?;
+        if let Some(set) = &bin_set {
+            // probed for BSIM3 and BSIM4 (bsim4_bb_bsim3, bsim4_bb_*) only
+            if !matches!(kind, InstKind::Bsim3 | InstKind::Bsim4) {
+                return Err(decline(
+                    "lt:model:bin:level",
+                    format!("{name}: binned model sets are supported for BSIM3/BSIM4 only"),
+                ));
+            }
+            let m = self.select_bin(name, set, &i)?;
+            // every member must give the element kind of the first (type and level)
+            let same = {
+                let (a, b) = (&self.models[m as usize], &self.models[model as usize]);
+                a.type_name == b.type_name
+                    && self.model_num(m, "level") == self.model_num(model, "level")
+            };
+            if !same {
+                return Err(decline(
+                    "lt:model:bin:mixed",
+                    format!("{name}: the binned model set mixes types or levels"),
+                ));
+            }
+            self.diags.feature(format!("{dp}:model:bin"));
+            i.model = Some(m);
+        }
+        // SW `Lser > 0` at level 1: a series inductance in the switch branch, n1 -[S]- x -[L]-
+        // n2 (probes front/fe2/sw/tr_lser, front/coverage/sw_lser_dcbias). The switch
+        // keeps its law on V(n1) - V(x) and is told by `#lser` that its model's Lser is this
+        // inductor. Level 2 ignores Lser (LTspice: "Unrecognized parameter").
+        // With `Ilimit` or `Vser` (probes devprobe/sw_lser_*, front/coverage/sw_lser_*)
+        // LTspice's limit and one-way rule read the WHOLE element's `V(n1) - V(n2) + Vser`, so
+        // the switch gets n2 as a fifth (sense) terminal; law and transient start in
+        // fs-dev switch.rs. Declined: `Von`/`Voff` with Lser (no corpus model).
+        if kind == InstKind::LtSwitch && self.model_num(model, "level") != Some(2.0) {
+            if let Some(l) = self
+                .model_num(model, "lser")
+                .filter(|l| *l > 0.0 && l.is_finite())
+            {
+                let mps = &self.models[model as usize].params;
+                let given = |k: &str| {
+                    mps.iter()
+                        .rev()
+                        .find(|p| p.key == k)
+                        .map(|p| p.value != Value::Num(0.0))
+                };
+                if given("von").is_some() || given("voff").is_some() {
+                    return Err(decline(
+                        format!("{dp}:model:SW:lser:vonvoff"),
+                        format!("{name}: SW Lser together with Von/Voff is not supported"),
+                    ));
+                }
+                let far = given("ilimit") == Some(true) || given("vser") == Some(true);
+                self.diags.feature(format!("{dp}:model:SW:lser"));
+                let n2 = i.terminals[1];
+                let x = self.internal(&format!("{name}#n1"));
+                i.terminals[1] = x;
+                if far {
+                    self.diags.feature(format!("{dp}:model:SW:lser:far"));
+                    i.terminals.push(n2);
+                }
+                i.params.push(Param {
+                    key: "#lser".into(),
+                    value: Value::Num(l),
+                });
+                self.push(i)?;
+                self.synth(name, "lser", InstKind::Inductor, x, n2, Value::Num(l), loc)?;
+                let id = self.insts.len() - 1;
+                self.insts[id].params.push(Param {
+                    key: "rser".into(),
+                    value: Value::Num(0.0),
+                });
+                return Ok(());
+            }
+        }
+        self.push(i)?;
+        Ok(())
+    }
+
+    /// Positional values (area), `on`/`off` flags and key=value parameters of semiconductors
+    /// and switches.
+    fn flags_and_values(
+        &mut self,
+        inst: &mut Instance,
+        rest: &[String],
+        env: usize,
+        dp: &str,
+        up: char,
+    ) -> Result<(), LErr> {
+        let mut kvs = Vec::new();
+        for t in rest {
+            if kv(t).is_some() {
+                kvs.push(t.clone());
+                continue;
+            }
+            let low = t.to_ascii_lowercase();
+            if low == "off" || low == "on" {
+                self.diags.feature(format!("{dp}:elem:{up}:{low}"));
+                inst.params.push(Param {
+                    key: low.into(),
+                    value: Value::Num(1.0),
+                });
+                continue;
+            }
+            if is_valueish(t) || inst.params.iter().all(|p| p.key != "area") {
+                self.diags.feature(format!("{dp}:elem:{up}:area"));
+                let v = self.eval_value(t, env)?;
+                inst.params.push(Param {
+                    key: "area".into(),
+                    value: v,
+                });
+                continue;
+            }
+            kvs.push(t.clone());
+        }
+        self.kv_params(inst, &kvs, env, dp, up)
+    }
+
+    // ------------------------------------------------------------------ .ic / .nodeset / .save
+
+    fn probe_target(&self, env: usize, tok: &str) -> Option<(Target, String)> {
+        // `V(a)=1`, `V( a )`, `I(L1)=0.5`; returns the target and the text after `)`
+        let t = tok.trim();
+        let open = t.find('(')?;
+        let kind = t[..open].trim().to_ascii_lowercase();
+        let close = open + t[open..].find(')')?;
+        let inner: String = t[open + 1..close]
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        let after = t[close + 1..].to_string();
+        let target = match kind.as_str() {
+            "v" => Target::Node(self.node_name(env, &lt_hier_node(&inner))),
+            "i" => Target::Current(format!(
+                "{}{}",
+                self.envs[env].prefix,
+                lt_hier_node(&inner).to_lowercase()
+            )),
+            "ix" => port_target(&self.envs[env].prefix, &inner, false)?,
+            _ => return None,
+        };
+        Some((target, after))
+    }
+
+    /// [`Self::probe_target`] with the name read literally (no `a:b` -> `xa.b` mapping).
+    fn probe_literal(&self, env: usize, tok: &str) -> Option<Target> {
+        let t = tok.trim();
+        let open = t.find('(')?;
+        let kind = t[..open].trim().to_ascii_lowercase();
+        let close = open + t[open..].find(')')?;
+        let inner: String = t[open + 1..close]
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        match kind.as_str() {
+            "v" => Some(Target::Node(self.node_name(env, &inner))),
+            "i" => Some(Target::Current(format!(
+                "{}{}",
+                self.envs[env].prefix,
+                inner.to_lowercase()
+            ))),
+            "ix" => port_target(&self.envs[env].prefix, &inner, true),
+            _ => None,
+        }
+    }
+
+    fn ic_card(&mut self, card: &ElemCard, env: usize, nodeset: bool) -> Result<(), LErr> {
+        let toks = split_tokens(&card.text);
+        let mut i = 0;
+        while i < toks.len() {
+            let t = &toks[i];
+            i += 1;
+            let Some((target, after)) = self.probe_target(env, t) else {
+                return Err(err("syntax:ic", format!("unexpected token {t} in .ic")));
+            };
+            let after = after.trim();
+            let vtext = if let Some(v) = after.strip_prefix('=') {
+                if v.trim().is_empty() {
+                    i += 1;
+                    toks.get(i - 1).cloned().unwrap_or_default()
+                } else {
+                    v.to_string()
+                }
+            } else if after.is_empty() {
+                // PSpice `.IC V(x) value` (no '=')
+                i += 1;
+                let v = toks.get(i - 1).cloned().unwrap_or_default();
+                v.strip_prefix('=').map(str::to_string).unwrap_or(v)
+            } else {
+                return Err(err("syntax:ic", format!("unexpected text {after} in .ic")));
+            };
+            let value = self.eval_num(&vtext, env)?;
+            self.pending.push(Pending::Ic {
+                target,
+                value,
+                nodeset,
+                loc: card.loc,
+            });
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------ finalization
+
+    pub fn finish(mut self, mut c: Circuit) -> Circuit {
+        let sense_of = self.insert_current_senses();
+        let n_prov = self.nodes.len();
+        // numbering: ground, netlist nodes by first terminal appearance, internals, branches
+        let mut map: Vec<Option<UnknownId>> = vec![None; n_prov];
+        map[0] = Some(0);
+        let mut unknowns = vec![Unknown {
+            name: "0".into(),
+            kind: UnknownKind::Ground,
+        }];
+        for pass_internal in [false, true] {
+            for inst in &self.insts {
+                for &t in &inst.terminals {
+                    let t = t as usize;
+                    if map[t].is_none() && self.nodes[t].1 == pass_internal {
+                        map[t] = Some(unknowns.len() as UnknownId);
+                        unknowns.push(Unknown {
+                            name: IStr::from(self.nodes[t].0.as_str()),
+                            kind: if pass_internal {
+                                UnknownKind::Internal
+                            } else {
+                                UnknownKind::Node
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        for inst in &mut self.insts {
+            for t in &mut inst.terminals {
+                *t = map[*t as usize].expect("numbered");
+            }
+        }
+        for inst in &mut self.insts {
+            if has_branch(inst) {
+                inst.branch = Some(unknowns.len() as UnknownId);
+                unknowns.push(Unknown {
+                    name: format!("i({})", inst.name).into(),
+                    kind: UnknownKind::Branch,
+                });
+            }
+        }
+        // controls (F/H/W controlling sources, K inductors)
+        let pending = std::mem::take(&mut self.pending_controls);
+        for (id, names, loc) in pending {
+            for n in names {
+                match self.inst_ix.get(n.as_str()) {
+                    Some(&ci) => {
+                        let ok = {
+                            let ctl = &self.insts[ci as usize];
+                            let k = self.insts[id as usize].kind;
+                            if k == InstKind::Mutual {
+                                matches!(ctl.kind, InstKind::Inductor | InstKind::FluxInductor)
+                            } else {
+                                ctl.branch.is_some()
+                            }
+                        };
+                        if !ok {
+                            self.diags.push(
+                                Severity::Error,
+                                "lt:elem:control-kind",
+                                Some(loc),
+                                format!(
+                                    "{}: {n} cannot be a controlling element",
+                                    self.insts[id as usize].name
+                                ),
+                            );
+                        }
+                        self.insts[ci as usize].flags.sensed_i = true;
+                        self.insts[id as usize].controls.push(ci);
+                    }
+                    None => self.diags.push(
+                        Severity::Error,
+                        "lt:elem:control-unresolved",
+                        Some(loc),
+                        format!(
+                            "{}: controlling element {n} not found",
+                            self.insts[id as usize].name
+                        ),
+                    ),
+                }
+            }
+        }
+        // current references in expressions
+        let mut cur_leaf: Vec<Leaf> = Vec::with_capacity(self.currents.len());
+        for (n, term, loc) in &self.currents {
+            let l = (loc.line != 0).then_some(*loc);
+            let shown = match term {
+                None => format!("I({n})"),
+                Some(t) => format!("I{t}({n})"),
+            };
+            match self.inst_ix.get(n.as_str()) {
+                Some(&ci) => {
+                    self.insts[ci as usize].flags.sensed_i = true;
+                    let kind = self.insts[ci as usize].kind;
+                    // a device without a branch, or a terminal current, reads its sense source
+                    // (insert_current_senses)
+                    let own = if term.is_none() {
+                        self.insts[ci as usize].branch
+                    } else {
+                        None
+                    };
+                    let branch = own.or_else(|| {
+                        sense_of
+                            .get(&(ci, *term))
+                            .and_then(|&s| self.insts[s as usize].branch)
+                    });
+                    match (term, branch) {
+                        (_, Some(u)) => cur_leaf.push(Leaf::Branch(u)),
+                        (None, None) if is_terminal_device(kind) => {
+                            // LTspice: "Unknown device current, i(m1)" (fatal; probes
+                            // fe2/expr/dc_mos_i, dc_bjt_i)
+                            self.diags.push(
+                                Severity::Error,
+                                "lt:expr:device-current",
+                                l,
+                                format!(
+                                    "{shown}: a multi-terminal device has no I(); LTspice stops (Unknown device current); use Id/Ig/Is/Ib or Ic/Ib/Ie"
+                                ),
+                            );
+                            cur_leaf.push(Leaf::DeviceCurrent(ci));
+                        }
+                        (None, None) => cur_leaf.push(Leaf::DeviceCurrent(ci)),
+                        (Some(t), None) => {
+                            self.diags.push(
+                                Severity::Unsupported,
+                                format!("lt:expr:terminal-current:{kind:?}:{t}").to_lowercase(),
+                                l,
+                                format!(
+                                    "{shown}: this terminal current of a {kind:?} is not probed"
+                                ),
+                            );
+                            cur_leaf.push(Leaf::DeviceCurrent(ci));
+                        }
+                    }
+                }
+                None if self.failed_elems.contains(n) => {
+                    self.diags.push(
+                        Severity::Note,
+                        "lt:expr:element-declined",
+                        l,
+                        format!("{shown}: the element was declined (reported there)"),
+                    );
+                    cur_leaf.push(Leaf::DeviceCurrent(0));
+                }
+                None => {
+                    self.diags.push(
+                        Severity::Error,
+                        "lt:expr:unknown-element",
+                        l,
+                        format!("{shown}: element not found"),
+                    );
+                    cur_leaf.push(Leaf::DeviceCurrent(0));
+                }
+            }
+        }
+        // nodes used only in expressions
+        let mut node_map: Vec<UnknownId> = Vec::with_capacity(n_prov);
+        for (i, m) in map.iter().enumerate() {
+            match m {
+                Some(u) => node_map.push(*u),
+                None if !self.node_ref_loc.contains_key(&(i as u32)) => node_map.push(0),
+                None if self.failed_words.contains(&self.nodes[i].0) => {
+                    self.diags.push(
+                        Severity::Note,
+                        "lt:expr:node-of-declined",
+                        self.node_ref_loc.get(&(i as u32)).copied(),
+                        format!(
+                            "node {} is connected only to a declined element (reported there)",
+                            self.nodes[i].0
+                        ),
+                    );
+                    node_map.push(0);
+                }
+                None => {
+                    self.diags.push(
+                        Severity::Error,
+                        "lt:expr:unknown-node",
+                        self.node_ref_loc.get(&(i as u32)).copied(),
+                        format!(
+                            "node {} is referenced but connected to nothing",
+                            self.nodes[i].0
+                        ),
+                    );
+                    node_map.push(0);
+                }
+            }
+        }
+        // compact the pool, remap expression ids
+        let mut roots = Vec::new();
+        fn collect(v: &Value, out: &mut Vec<ExprId>) {
+            match v {
+                Value::Expr(e) => out.push(*e),
+                Value::List(l) => l.iter().for_each(|x| collect(x, out)),
+                _ => {}
+            }
+        }
+        for inst in &self.insts {
+            inst.params
+                .iter()
+                .for_each(|p| collect(&p.value, &mut roots));
+            if let Some(l) = &inst.laplace {
+                roots.push(l.input);
+            }
+        }
+        for m in &self.models {
+            m.params.iter().for_each(|p| collect(&p.value, &mut roots));
+        }
+        let (pool, idmap) = self.pool.compact(&roots, |l| match l {
+            Leaf::V(u) => Leaf::V(node_map[u as usize]),
+            Leaf::DeviceCurrent(k) => cur_leaf[k as usize],
+            other => other,
+        });
+        fn remap(v: &mut Value, m: &[Option<ExprId>]) {
+            match v {
+                Value::Expr(e) => *e = m[*e as usize].expect("live"),
+                Value::List(l) => l.iter_mut().for_each(|x| remap(x, m)),
+                _ => {}
+            }
+        }
+        for inst in &mut self.insts {
+            inst.params
+                .iter_mut()
+                .for_each(|p| remap(&mut p.value, &idmap));
+            if let Some(l) = &mut inst.laplace {
+                l.input = idmap[l.input as usize].expect("live");
+            }
+        }
+        for m in &mut self.models {
+            m.params
+                .iter_mut()
+                .for_each(|p| remap(&mut p.value, &idmap));
+        }
+        // .ic / .nodeset / .save
+        let node_by_name: HashMap<&str, UnknownId> = unknowns
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.kind != UnknownKind::Branch)
+            .map(|(i, u)| (u.name.as_str(), i as UnknownId))
+            .collect();
+        // subcircuit ports (`Ix(U1:p)`)
+        let port_terms = std::mem::take(&mut self.port_terms);
+        c.ports = std::mem::take(&mut self.x_ports)
+            .into_iter()
+            .zip(port_terms)
+            .map(|((inst, port, node), terms)| fs_ir::SubcktPort {
+                inst,
+                port,
+                node: node_by_name.get(node.as_str()).copied(),
+                terms,
+            })
+            .collect();
+        // `.ic I(L)` of a transient without uic becomes the inductor's `ic=`
+        let tran_no_uic = matches!(c.analyses.as_slice(), [Analysis::Tran { uic: false, .. }]);
+        let mut ic_set: HashSet<InstId> = HashSet::default();
+        for p in std::mem::take(&mut self.pending) {
+            match p {
+                Pending::Ic {
+                    target,
+                    value,
+                    nodeset,
+                    loc,
+                } => {
+                    // LTspice refuses `.ic I(x)` for anything but an inductor ("Only inductor
+                    // currents or node voltages may be specified on a .ic line", fixture
+                    // tg_ic_branch_uic); setting the branch unknown of a V/E/H/B source would
+                    // be a silent no-op (it is algebraic), so the deck is declined loudly.
+                    // `.nodeset` keeps its Newton-guess meaning.
+                    if let (Target::Current(n), false) = (&target, nodeset) {
+                        if let Some(&i) = self.inst_ix.get(n.as_str()) {
+                            let kind = self.insts[i as usize].kind;
+                            if !matches!(kind, InstKind::Inductor | InstKind::FluxInductor) {
+                                self.diags.push(
+                                    Severity::Unsupported,
+                                    "lt:ic:branch-current-unsupported",
+                                    Some(loc),
+                                    format!(
+                                        ".ic I({n}): only inductor currents or node voltages \
+                                         may be given on a .ic line (LTspice refuses the deck)"
+                                    ),
+                                );
+                                continue;
+                            }
+                            // Without uic, LTspice 17.2.4 treats `.ic I(L)` exactly as
+                            // the element's `ic=` (probe both forms equal to all
+                            // digits; fixture tg_ic_l_op), so it becomes that parameter. Only
+                            // in a transient without uic: under uic `.ic` sets the start value
+                            // directly, and `.op`/`.ac` with `.ic I(L)` are unprobed (the
+                            // planner keeps declining them, `lt:ic:branch`).
+                            if kind == InstKind::Inductor && tran_no_uic {
+                                let inst = &mut self.insts[i as usize];
+                                let given = inst.params.iter().position(|p| p.key == "ic");
+                                match given {
+                                    // a later `.ic` of the same inductor wins, as for nodes
+                                    Some(p) if ic_set.contains(&i) => {
+                                        inst.params.remove(p);
+                                    }
+                                    Some(_) => {
+                                        self.diags.push(
+                                            Severity::Unsupported,
+                                            "lt:ic:inductor-ic-twice",
+                                            Some(loc),
+                                            format!(
+                                                ".ic I({n}): the inductor already has ic= \
+                                                 (which one LTspice uses is unprobed)"
+                                            ),
+                                        );
+                                        continue;
+                                    }
+                                    None => {}
+                                }
+                                inst.params.push(Param {
+                                    key: "ic".into(),
+                                    value: Value::Num(value),
+                                });
+                                ic_set.insert(i);
+                                continue;
+                            }
+                        }
+                    }
+                    let u = match &target {
+                        Target::Node(n) => node_by_name.get(n.as_str()).copied(),
+                        Target::Current(n) => self
+                            .inst_ix
+                            .get(n.as_str())
+                            .and_then(|&i| self.insts[i as usize].branch),
+                        Target::Port(..) | Target::Term(..) => None,
+                    };
+                    match u {
+                        Some(u) => {
+                            if nodeset {
+                                c.nodeset.push((u, value))
+                            } else {
+                                c.ic.push((u, value))
+                            }
+                        }
+                        None => self.diags.push(
+                            Severity::Error,
+                            "lt:ic:unresolved",
+                            Some(loc),
+                            format!("initial condition target {target:?} not found"),
+                        ),
+                    }
+                }
+                Pending::Save {
+                    target,
+                    literal,
+                    loc,
+                } => {
+                    let find = |t: &Target| match t {
+                        Target::Node(n) => node_by_name.get(n.as_str()).map(|&u| SaveItem::V(u)),
+                        Target::Current(n) => self.inst_ix.get(n.as_str()).map(|&i| SaveItem::I(i)),
+                        Target::Port(i, p) => c
+                            .ports
+                            .iter()
+                            .position(|sp| sp.inst == *i && sp.port == *p)
+                            .map(|k| SaveItem::Port(k as u32)),
+                        Target::Term(n, k) => self
+                            .inst_ix
+                            .get(n.as_str())
+                            .map(|&i| SaveItem::Term(i, k.clone())),
+                    };
+                    // the literal name first (`Pending::Save::literal`)
+                    let item = literal.as_ref().and_then(find).or_else(|| find(&target));
+                    match item {
+                        // LTspice writes no column for a kind the device does not have
+                        // (`Ig(Q1)`, `Id(D1)`, `Ib` of a VDMOS; probes devprobe/of3_one_*)
+                        Some(SaveItem::Term(i, k))
+                            if !fs_ir::term_currents(self.insts[i as usize].kind)
+                                .contains(&k.as_str()) =>
+                        {
+                            self.diags.push(
+                                Severity::Warning,
+                                "lt:save:kind",
+                                Some(loc),
+                                format!(
+                                    ".save {k}({}): no such current of this element; \
+                                     LTspice writes no column (ignored)",
+                                    self.insts[i as usize].name
+                                ),
+                            )
+                        }
+                        Some(s) => c.saves.push(s),
+                        None => self.diags.push(
+                            Severity::Warning,
+                            "lt:save:unresolved",
+                            Some(loc),
+                            format!(".save target {target:?} not found (ignored)"),
+                        ),
+                    }
+                }
+                Pending::SaveGlob { node, pat, loc } => {
+                    // LTspice 17.2.4 matches the top-level names (probes
+                    // devprobe/print_vglob: `V(b*)` -> v(b); _iglob: `I(R*)` -> the
+                    // top-level resistors, not those inside X1); sorted for a stable order
+                    // LTspice's V(*) also writes device-internal nodes (`v(q1#base)`, probe
+                    // print_vint); whether a pattern does is unprobed: declined when
+                    // it could match one of a top-level device
+                    let internal = (self.insts.iter())
+                        .filter(|i| !i.flags.synthetic && !i.name.contains('.'))
+                        .find(|i| node && glob_match(&pat, &format!("{}#", i.name.to_lowercase())));
+                    if let Some(i) = internal {
+                        self.diags.push(
+                            Severity::Unsupported,
+                            "lt:print:item",
+                            Some(loc),
+                            format!(
+                                ".print V({pat}) could match an internal node of {} (not                                  modelled)",
+                                i.name
+                            ),
+                        );
+                        continue;
+                    }
+                    let mut add: Vec<SaveItem> = if node {
+                        let mut v: Vec<(&str, UnknownId)> = (node_by_name.iter())
+                            .filter(|(n, _)| {
+                                !n.contains(['.', '#']) && glob_match(&pat, &n.to_lowercase())
+                            })
+                            .map(|(n, &u)| (*n, u))
+                            .collect();
+                        v.sort_unstable();
+                        v.into_iter().map(|(_, u)| SaveItem::V(u)).collect()
+                    } else {
+                        let mut v: Vec<(&str, InstId)> = (self.inst_ix.iter())
+                            .filter(|&(n, &i)| {
+                                let inst = &self.insts[i as usize];
+                                !inst.flags.synthetic
+                                    && !n.contains('.')
+                                    && glob_match(&pat, &n.to_lowercase())
+                            })
+                            .map(|(n, &i)| (n.as_str(), i))
+                            .collect();
+                        v.sort_unstable();
+                        v.into_iter().map(|(_, i)| SaveItem::I(i)).collect()
+                    };
+                    if add.is_empty() {
+                        self.diags.push(
+                            Severity::Warning,
+                            "lt:save:unresolved",
+                            Some(loc),
+                            format!(".print pattern {pat:?} matches no top-level name (ignored)"),
+                        );
+                    }
+                    for s in add.drain(..) {
+                        if !c.saves.contains(&s) {
+                            c.saves.push(s);
+                        }
+                    }
+                }
+                Pending::SaveAll { kind } => {
+                    let top = |i: &fs_ir::Instance| !i.flags.synthetic && !i.name.contains('.');
+                    match kind.as_str() {
+                        "V" => {
+                            // a top-level T line's and device's internal nodes (`V(t1#int1)`,
+                            // `V(q1#base)`, ...) are written by the core's plan
+                            if !c.saves.contains(&SaveItem::AllV) {
+                                c.saves.push(SaveItem::AllV);
+                            }
+                        }
+                        "I" => {
+                            if !c.saves.contains(&SaveItem::AllI) {
+                                c.saves.push(SaveItem::AllI);
+                            }
+                        }
+                        k => {
+                            // `IB(*)`: that terminal current of every top-level device that
+                            // has it, then the port currents of every top-level subcircuit
+                            // instance (LTspice writes these for any `I<x>(*)`, probes
+                            // devprobe/print_w_ibstar, _w_idstar, _d_i1star, _d_ibonly)
+                            let mut add = Vec::new();
+                            for (i, inst) in self.insts.iter().enumerate() {
+                                if top(inst) && fs_ir::term_currents(inst.kind).contains(&k) {
+                                    add.push(SaveItem::Term(i as InstId, k.to_string()));
+                                }
+                            }
+                            for (j, sp) in c.ports.iter().enumerate() {
+                                if !sp.inst.contains('.') {
+                                    add.push(SaveItem::Port(j as u32));
+                                }
+                            }
+                            for s in add {
+                                if !c.saves.contains(&s) {
+                                    c.saves.push(s);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Under `uic`, LTspice 17.2.4 starts a capacitor with Rser/Lser at the `.ic`
+        // voltage of its terminals, as one without (probe tests/decks/devprobe/tg_ic_cser_uic);
+        // the chain's internal nodes take the `.ic` value of the capacitor's first terminal
+        // (the last `.ic` of a node wins, as in the transient start). A chain node whose outer
+        // terminal has no `.ic` starts at 0 like that terminal, so nothing is implied for it.
+        if !c.ic.is_empty() {
+            let mut last: HashMap<UnknownId, f64> = HashMap::default();
+            for &(u, v) in &c.ic {
+                last.insert(u, v);
+            }
+            for &(n, a) in &self.chain_follow {
+                let (n, a) = (node_map[n as usize], node_map[a as usize]);
+                if let (Some(&v), true) = (last.get(&a), n != 0 && !last.contains_key(&n)) {
+                    c.ic_implied.push((n, v));
+                }
+            }
+        }
+        if !c.saves.is_empty() {
+            // the FRA analysis reads its nodes from the transient (a deviation from LTspice,
+            // whose raw holds only the .save columns: here they are written too)
+            for d in &c.fras {
+                let nodes = [
+                    Some(&d.out),
+                    Some(&d.inp),
+                    d.intnode.as_ref(),
+                    d.refnode.as_ref(),
+                ];
+                for n in nodes.into_iter().flatten() {
+                    if let Some(&u) = node_by_name.get(n.as_str()) {
+                        if !c.saves.contains(&SaveItem::V(u)) {
+                            c.saves.push(SaveItem::V(u));
+                        }
+                    }
+                }
+            }
+        }
+        if self.print_all {
+            // `.print all` saves every vector (probe fe/pr_all); with `.save` not probed
+            if let Some(&loc) = self.save_locs.first() {
+                self.diags.push(
+                    Severity::Unsupported,
+                    "lt:print:all-with-save",
+                    Some(loc),
+                    ".print all together with .save: LTspice's choice is not probed",
+                );
+            }
+            c.saves.clear();
+        } else if let (Some(&loc), true) = (self.print_locs.first(), c.saves.is_empty()) {
+            // LTspice: "Fatal Error: Bad .save request." (probes fe/pr_none, pr_vm, pr_sub)
+            self.diags.push(
+                Severity::Error,
+                "lt:print:empty",
+                Some(loc),
+                ".print saves no existing vector: LTspice stops (\"Bad .save request\")",
+            );
+        }
+        // `.four I(V)` of a SIN voltage source: LTspice prints a power factor from its phase
+        for tr in c.fours.iter_mut().flat_map(|f| f.traces.iter_mut()) {
+            let Some(name) = tr.text.strip_prefix("I(").and_then(|s| s.strip_suffix(')')) else {
+                continue;
+            };
+            let Some(inst) = self.inst_ix.get(name).map(|&i| &self.insts[i as usize]) else {
+                continue;
+            };
+            if inst.kind != InstKind::Vsource || inst.flags.synthetic {
+                continue;
+            }
+            if let Some(w) = inst.source.as_ref().and_then(|s| s.wave.as_ref()) {
+                if w.kind == WaveKind::Sin {
+                    tr.sin_phase = Some(w.args.get(5).copied().unwrap_or(0.0));
+                }
+            }
+        }
+        // the circuit lives for the whole run: no growth slack (up to ~2x on a big deck)
+        c.unknowns = unknowns;
+        // LTspice's netlist order (subcircuit contents in place of their X line), kept only where
+        // it differs from the instance order
+        let mut order: Vec<InstId> = (0..self.insts.len() as InstId).collect();
+        order.sort_by(|&a, &b| self.inst_keys[a as usize].cmp(&self.inst_keys[b as usize]));
+        if order.iter().enumerate().any(|(k, &i)| k as InstId != i) {
+            c.out_order = order;
+        }
+        c.unknowns.shrink_to_fit();
+        c.instances = self.insts;
+        c.instances.shrink_to_fit();
+        c.models = self.models;
+        c.exprs = pool.pool;
+        c
+    }
+
+    // ------------------------------------------------------------------ directives
+
+    pub fn directives(&mut self, c: &mut Circuit) {
+        let lib = self.lib;
+        let mut analysis_cards: Vec<(usize, &crate::library::Directive)> = Vec::new();
+        for d in &lib.directives {
+            self.cur_loc = Some(d.loc);
+            let before = c.analyses.len();
+            if let Err(e) = self.directive(d, c) {
+                self.report(e, Some(d.loc));
+            }
+            if c.analyses.len() > before {
+                analysis_cards.push((c.analyses.len() - 1, d));
+            }
+        }
+        self.select_analysis(c, &analysis_cards);
+        self.fra_fixup(c);
+        if let Some((name, loc)) = &self.r_ac {
+            if c.analyses
+                .iter()
+                .any(|a| matches!(a, Analysis::Ac { .. } | Analysis::Noise { .. }))
+            {
+                self.diags.push(
+                    Severity::Unsupported,
+                    "lt:elem:R:ac",
+                    Some(*loc),
+                    format!("{name}: an AC resistance in an AC or noise analysis is not supported"),
+                );
+            }
+        }
+    }
+
+    /// `.fra`: the transient ends with the last enabled device's schedule (unless Tstop
+    /// is given) and the devices go to the IR for fs-out. Without `.fra` an `@` device only
+    /// injects its stimulus (LTspice ends such a `.tran` after 5 points).
+    fn fra_fixup(&mut self, c: &mut Circuit) {
+        let devs = std::mem::take(&mut self.fra_devs);
+        let fra_tran =
+            self.fra_card.is_some() && matches!(c.analyses.first(), Some(Analysis::Tran { .. }));
+        if !fra_tran {
+            if let Some(d) = devs.first() {
+                self.diags.push(
+                    Severity::Warning,
+                    "lt:fra:no-fra-card",
+                    self.fra_card,
+                    format!(
+                        "@{}: an FRA device without a .fra analysis only injects its stimulus \
+                         (LTspice ends such a transient after 5 points)",
+                        d.name
+                    ),
+                );
+            }
+            return;
+        }
+        let end = devs
+            .iter()
+            .filter(|d| d.enabled)
+            .filter_map(|d| fs_spec::fra::Schedule::decode(&d.schedule).ok())
+            .map(|s| s.end())
+            .fold(f64::NAN, fs_spec::fmax);
+        if let Some(Analysis::Tran { tstop, .. }) = c.analyses.first_mut() {
+            if tstop.is_nan() {
+                *tstop = end;
+            }
+            if tstop.is_nan() || *tstop <= 0.0 {
+                self.diags.push(
+                    Severity::Error,
+                    "lt:fra:no-device",
+                    self.fra_card,
+                    ".fra without an enabled @ FRA device",
+                );
+            }
+        }
+        c.fras = devs;
+    }
+
+    /// LTspice 17.2.4's rule for several analysis cards (probes `tests/decks/front/fe/an_*`):
+    /// `.op` is not exclusive: with any other analysis card (before or after it, in the deck or
+    /// an `.include`d file) LTspice runs only that analysis, byte-identical to the deck without
+    /// the `.op` (raw and `.op.raw`), and repeated `.op` cards run one OP. Two cards of
+    /// `.tran`/`.ac`/`.dc`/`.noise`/`.tf` (any order, also the same kind twice) stop LTspice
+    /// with "Fatal Error: Previous analysis already found: <first card>". The IR therefore
+    /// carries exactly the one analysis LTspice runs.
+    fn select_analysis(&mut self, c: &mut Circuit, cards: &[(usize, &crate::library::Directive)]) {
+        // a `.dc param` card is a stepped `.op` in the IR but an analysis card of its own
+        // (whether LTspice also runs it alone next to `.op` is not probed)
+        let is_op = |i: usize, d: &crate::library::Directive| {
+            matches!(c.analyses[i], Analysis::Op) && d.word != "dc"
+        };
+        let others: Vec<&(usize, &crate::library::Directive)> =
+            cards.iter().filter(|(i, d)| !is_op(*i, d)).collect();
+        if let [(_, first), (_, second), ..] = others.as_slice() {
+            self.diags.push(
+                Severity::Error,
+                "lt:analysis:multiple",
+                Some(second.loc),
+                format!(
+                    "a second analysis card .{}: LTspice stops (\"Previous analysis already found: {}\")",
+                    second.word, first.text
+                ),
+            );
+        }
+        let n_op = cards.iter().filter(|(i, d)| is_op(*i, d)).count();
+        if !others.is_empty() && n_op > 0 {
+            for (i, d) in cards {
+                if is_op(*i, d) {
+                    self.diags.push(
+                        Severity::Note,
+                        "lt:op:with-analysis",
+                        Some(d.loc),
+                        format!(
+                            ".op with .{}: LTspice runs only the .{} (its operating point is the analysis' own)",
+                            others[0].1.word, others[0].1.word
+                        ),
+                    );
+                }
+            }
+            let keep: Vec<bool> = (0..c.analyses.len())
+                .map(|i| !cards.iter().any(|(j, d)| *j == i && is_op(i, d)))
+                .collect();
+            let mut k = keep.iter();
+            c.analyses.retain(|_| k.next().copied().unwrap_or(true));
+        } else if n_op > 1 {
+            c.analyses.truncate(1);
+        }
+    }
+
+    fn directive(&mut self, d: &crate::library::Directive, c: &mut Circuit) -> Result<(), LErr> {
+        let dp = d.dialect.prefix();
+        let toks = split_tokens(&d.rest);
+        match d.word.as_str() {
+            "tran" => {
+                self.diags.feature(format!("{dp}:dot:tran"));
+                let mut args = Vec::new();
+                let mut mods = Vec::new();
+                for t in &toks {
+                    if mods.is_empty() && (t.starts_with('{') || si_value(t).is_some()) {
+                        args.push(self.eval_num(t, 0)?);
+                    } else {
+                        mods.push(t.to_ascii_lowercase());
+                    }
+                }
+                let (tstep, tstop, tstart, tmax) = match args.len() {
+                    1 => (0.0, args[0], 0.0, None),
+                    2 => (args[0], args[1], 0.0, None),
+                    3 => (args[0], args[1], args[2], None),
+                    4 => (args[0], args[1], args[2], Some(args[3])),
+                    _ => return Err(err("syntax:tran", "unparsable .tran")),
+                };
+                let (mut uic, mut startup) = (false, false);
+                for m in mods {
+                    self.diags.feature(format!("{dp}:tran:{m}"));
+                    match m.as_str() {
+                        "uic" => uic = true,
+                        "startup" => startup = true,
+                        "nodiscard" => self.diags.push(
+                            Severity::Note,
+                            "lt:tran:nodiscard",
+                            Some(d.loc),
+                            ".tran nodiscard ignored (affects only output before tstart)",
+                        ),
+                        "steady" => {
+                            return Err(decline("lt:tran:steady", ".tran steady is not supported"));
+                        }
+                        _ => {
+                            return Err(err("syntax:tran", format!("unknown .tran modifier {m}")));
+                        }
+                    }
+                }
+                c.analyses.push(Analysis::Tran {
+                    tstep,
+                    tstop,
+                    tstart,
+                    tmax,
+                    uic,
+                    startup,
+                });
+            }
+            "fra" => {
+                // `.fra [Tstart=t] [Tstop=t] [dTmax=t] [uic] [startup]`: a transient that
+                // ends with the last FRA segment unless Tstop is given (fixed up in
+                // `directives` once every device is known)
+                self.diags.feature(format!("{dp}:dot:fra"));
+                let (mut tstart, mut tstop, mut tmax) = (0.0, f64::NAN, None);
+                let (mut uic, mut startup) = (false, false);
+                for t in &toks {
+                    match kv(t) {
+                        Some((k, v)) => {
+                            let x = self.eval_num(v, 0)?;
+                            match k.to_ascii_lowercase().as_str() {
+                                "tstart" => tstart = x,
+                                "tstop" => tstop = x,
+                                "dtmax" => tmax = Some(x),
+                                _ => {
+                                    return Err(err(
+                                        "syntax:fra",
+                                        format!("unknown .fra parameter {k}"),
+                                    ));
+                                }
+                            }
+                        }
+                        None => match t.to_ascii_lowercase().as_str() {
+                            "uic" => uic = true,
+                            "startup" => startup = true,
+                            _ => {
+                                return Err(err("syntax:fra", format!("unknown .fra token {t}")));
+                            }
+                        },
+                    }
+                }
+                self.fra_card = Some(d.loc);
+                c.analyses.push(Analysis::Tran {
+                    tstep: 0.0,
+                    tstop,
+                    tstart,
+                    tmax,
+                    uic,
+                    startup,
+                });
+            }
+            "op" => {
+                self.diags.feature(format!("{dp}:dot:op"));
+                c.analyses.push(Analysis::Op);
+            }
+            "ac" => {
+                self.diags.feature(format!("{dp}:dot:ac"));
+                // numbers with the netlist reader (probes tests/decks/ac/ac_oct2, ac_list:
+                // 0.7 = 7*0.1 = 0.7000000000000001 on LTspice's axis)
+                if toks.first().is_some_and(|t| t.eq_ignore_ascii_case("list")) {
+                    let mut list = Vec::new();
+                    for t in &toks[1..] {
+                        list.push(self.sweep_num(t)?);
+                    }
+                    if list.is_empty() {
+                        return Err(err("syntax:ac", "unparsable .ac list"));
+                    }
+                    c.analyses.push(Analysis::Ac {
+                        sweep: Sweep::List,
+                        points: list.len() as f64,
+                        fstart: list[0],
+                        fstop: list[list.len() - 1],
+                        list,
+                    });
+                } else {
+                    if toks.len() < 4 {
+                        return Err(err("syntax:ac", "unparsable .ac"));
+                    }
+                    let sweep = sweep_kind(&toks[0])?;
+                    c.analyses.push(Analysis::Ac {
+                        sweep,
+                        points: self.sweep_num(&toks[1])?,
+                        fstart: self.sweep_num(&toks[2])?,
+                        fstop: self.sweep_num(&toks[3])?,
+                        list: Vec::new(),
+                    });
+                }
+            }
+            "noise" => {
+                self.diags.feature(format!("{dp}:dot:noise"));
+                // `.noise out in list f1 f2 ...` (probe tests/decks/front/fe2/parse/noise_list:
+                // LTspice's values at those frequencies equal the `dec` run's)
+                if toks.get(2).is_some_and(|t| t.eq_ignore_ascii_case("list")) {
+                    let mut list = Vec::new();
+                    for t in &toks[3..] {
+                        list.push(self.sweep_num(t)?);
+                    }
+                    if list.is_empty() {
+                        return Err(err("syntax:noise", "unparsable .noise list"));
+                    }
+                    c.analyses.push(Analysis::Noise {
+                        output: toks[0].to_lowercase(),
+                        input: toks[1].to_lowercase(),
+                        sweep: Sweep::List,
+                        points: list.len() as f64,
+                        fstart: list[0],
+                        fstop: list[list.len() - 1],
+                        list,
+                    });
+                } else {
+                    if toks.len() < 6 {
+                        return Err(err("syntax:noise", "unparsable .noise"));
+                    }
+                    c.analyses.push(Analysis::Noise {
+                        output: toks[0].to_lowercase(),
+                        input: toks[1].to_lowercase(),
+                        sweep: sweep_kind(&toks[2])?,
+                        points: self.eval_num(&toks[3], 0)?,
+                        fstart: self.eval_num(&toks[4], 0)?,
+                        fstop: self.eval_num(&toks[5], 0)?,
+                        list: Vec::new(),
+                    });
+                }
+            }
+            "tf" => {
+                self.diags.feature(format!("{dp}:dot:tf"));
+                if toks.len() < 2 {
+                    return Err(err("syntax:tf", "unparsable .tf"));
+                }
+                c.analyses.push(Analysis::Tf {
+                    output: toks[0].to_lowercase(),
+                    input: toks[1].to_lowercase(),
+                });
+            }
+            "dc" => {
+                self.diags.feature(format!("{dp}:dot:dc"));
+                let mut levels = self.dc_card(&toks)?;
+                // the outer levels (all levels after a `param` first one) run as step points
+                // (`step::plan`, which declines what it cannot run)
+                // an inner `temp` level stays the `.dc` analysis: its points are warm-started
+                // `.op`s of one sweep (`step` module docs)
+                let inner = levels.swap_remove(0);
+                if inner.param {
+                    // a stepped `.op` (`step` module docs)
+                    c.analyses.push(Analysis::Op);
+                } else {
+                    c.analyses.push(Analysis::Dc {
+                        sweeps: vec![inner.sweep],
+                    });
+                }
+            }
+            "four" | "fourier" => {
+                self.diags.feature(format!("{dp}:dot:four"));
+                let card = self.four_card(&toks, d.loc)?;
+                c.fours.push(card);
+            }
+            "options" | "option" | "opt" | "opts" => {
+                self.diags.feature(format!("{dp}:dot:options"));
+                self.options(&toks, &mut c.options)?;
+            }
+            "temp" => {
+                // handled with .step (circuit temperature)
+            }
+            "step" => {}
+            "save" => {
+                self.diags.feature(format!("{dp}:dot:save"));
+                self.save_locs.push(d.loc);
+                for t in &toks {
+                    if t.contains('*') {
+                        // as on `.print` (`save_wildcard`)
+                        let queued = match call_form(t) {
+                            Some((f, inner)) => self.save_wildcard(
+                                &f.to_ascii_lowercase(),
+                                inner,
+                                t,
+                                d.loc,
+                                "save",
+                            )?,
+                            None => false,
+                        };
+                        if !queued {
+                            self.diags.push(
+                                Severity::Warning,
+                                "lt:save:wildcard",
+                                Some(d.loc),
+                                format!(".save {t}: this wildcard saves no column (ignored)"),
+                            );
+                        }
+                        continue;
+                    }
+                    if let Some((name, kind)) = dev_current(t) {
+                        // LTspice names a subcircuit element `u1:r1` only: a dotted name
+                        // (`I(xu1.r1)`) writes no column (probes devprobe/of3_one_x*_dot)
+                        if t[t.find('(').unwrap_or(0)..].contains('.') {
+                            self.diags.push(
+                                Severity::Warning,
+                                "lt:save:unresolved",
+                                Some(d.loc),
+                                format!(
+                                    ".save {t}: LTspice names subcircuit elements as \
+                                     `u1:r1`; no column (ignored)"
+                                ),
+                            );
+                            continue;
+                        }
+                        let target = match kind {
+                            Some(k) => Target::Term(name, k),
+                            None => Target::Current(name),
+                        };
+                        self.pending.push(Pending::Save {
+                            target,
+                            literal: None,
+                            loc: d.loc,
+                        });
+                        continue;
+                    }
+                    // `V(a,b)` saves `V(a)` and `V(b)` (ground writes
+                    // no column), as on `.print`; LTspice 17.2.4 probes
+                    // sv_*: `V(ss,vic)`, `V(ss, vic)`, `V(vic,ss)` ->
+                    // columns V(ss) V(vic); `V(vic,0)` -> V(vic); `V(vic,nope)` -> V(vic)
+                    if let Some((f, inner)) = call_form(t)
+                        && f.eq_ignore_ascii_case("v")
+                        && let [p, q] = inner.split(',').map(str::trim).collect::<Vec<_>>()[..]
+                        && !p.is_empty()
+                        && !q.is_empty()
+                    {
+                        for n in [p, q] {
+                            if n == "0" {
+                                continue;
+                            }
+                            let one = format!("V({n})");
+                            if let Some((target, _)) = self.probe_target(0, &one) {
+                                let literal = self.probe_literal(0, &one).filter(|l| *l != target);
+                                self.pending.push(Pending::Save {
+                                    target,
+                                    literal,
+                                    loc: d.loc,
+                                });
+                            }
+                        }
+                        continue;
+                    }
+                    match self.probe_target(0, t) {
+                        // LTspice 17.2.4 writes no column for `Ix(..)` on `.save`, in any
+                        // spelling (probes devprobe/of1_ix_save1..3); said, not silent
+                        Some((Target::Port(..), _)) => self.diags.push(
+                            Severity::Warning,
+                            "lt:save:ix",
+                            Some(d.loc),
+                            format!(
+                                ".save {t}: a subcircuit port current on .save writes no \
+                                 column (as LTspice; ignored)"
+                            ),
+                        ),
+                        Some((target, _)) => {
+                            let literal = self.probe_literal(0, t).filter(|l| *l != target);
+                            self.pending.push(Pending::Save {
+                                target,
+                                literal,
+                                loc: d.loc,
+                            })
+                        }
+                        None => self.diags.push(
+                            Severity::Warning,
+                            "lt:save:form",
+                            Some(d.loc),
+                            format!(".save item {t} not understood (ignored)"),
+                        ),
+                    }
+                }
+            }
+            "print" => {
+                self.diags.feature(format!("{dp}:dot:print"));
+                self.print_card(&toks, d.loc)?;
+            }
+            "meas" | "measure" => {
+                self.diags.feature(format!("{dp}:dot:meas"));
+                c.meas.push(MeasCard {
+                    text: d.text.clone(),
+                    loc: Some(d.loc),
+                });
+            }
+            "title" => {
+                // LTspice 17.2.4 ignores `.title` (probes tests/decks/front/title_*: the raw
+                // `Title:` and the log's `Circuit:` stay the deck's first line, no message)
+                self.diags.feature(format!("{dp}:dot:title"));
+            }
+            w => {
+                return Err(err(
+                    format!("{dp}:dot:unknown:{w}"),
+                    format!("unknown dot card .{w}"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// A wildcard item `<f>(<inner>)` (`inner` contains `*`) of `.print` or `.save` (`card`):
+    /// `Ok(true)` when it was queued, `Ok(false)` when LTspice writes no column for it (the
+    /// caller reports it). LTspice 17.2.4 treats the two cards alike (`.save I(*)` writes
+    /// only the current columns, fixture devprobe/adp_istar).
+    /// (probes devprobe/print_w_*, _m_stars, _d_*): V(*) and I(*) save every
+    /// top-level node / element current, I<x>(*) one terminal kind; W(*), P(*) save nothing.
+    /// A name pattern other than a bare `*`: LTspice 17.2.4 saves nothing for `i2(R*)` (probe
+    /// devprobe/print_d_i1star); for `V(b*)`, `I(R*)` it saves the matching top-level
+    /// nodes / element currents (probes print_vglob, _iglob). Unprobed and
+    /// declined: a pattern that could match a hierarchical name (leading `*`, leading `x`),
+    /// `?`/`[`, a node pair.
+    fn save_wildcard(
+        &mut self,
+        fl: &str,
+        inner: &str,
+        t: &str,
+        loc: SrcLoc,
+        card: &str,
+    ) -> Result<bool, LErr> {
+        if inner.trim() == "*" {
+            if fl == "v" || fl.starts_with('i') {
+                let kind = if fl == "v" {
+                    "V".to_string()
+                } else {
+                    format!("I{}", &fl[1..])
+                };
+                self.pending.push(Pending::SaveAll { kind });
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if fl != "v" && fl != "i" {
+            return Ok(false);
+        }
+        let pat: String = (inner.chars())
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_lowercase();
+        if pat.starts_with('*') || pat.starts_with('x') || pat.contains(['?', '[', ',', '.', ':']) {
+            return Err(decline(
+                format!("lt:{card}:item"),
+                format!(".{card} item {t}: this name pattern is not supported"),
+            ));
+        }
+        self.pending.push(Pending::SaveGlob {
+            node: fl == "v",
+            pat,
+            loc,
+        });
+        Ok(true)
+    }
+
+    /// `.print [tran|ac|dc|op|noise|tf] item ...`: LTspice 17.2.4 reads it as `.save` of its
+    /// items (probes `tests/decks/front/fe/pr_*`): the raw holds exactly the printed vectors
+    /// (which changes the compressed points and hence `.meas` results), the analysis word is
+    /// dropped whatever the analysis (`pr_ac`, `pr_dc`), `V(a,b)` saves `V(a)` and `V(b)`
+    /// (`pr_diff`), commas separate (`pr_comma`), several `.print`/`.save` cards add up
+    /// (`pr_two`, `pr_save`), an unknown node is skipped (`pr_unres`), `all` saves every vector
+    /// (`pr_all`), other items are ignored with a Warning (`format=csv`, `precision=10`,
+    /// `file=x`, `vm(a)`, `VR(a)`, `IM(V1)`/`IP`/`IR`/`II`/`IDB`, `-I(R1)`, `R1:R`, `PZ`: `pr_kv`, `pr_prec`, `pr_file`,
+    /// `pr_vm_mix`, `pr_vr_mix`, `pr_neg`, `pr_colon`, `pr_word`), and an empty set is fatal
+    /// ("Bad .save request", `pr_none`, `pr_vm`, `pr_print_bad`, `pr_sub`). An expression item
+    /// `{...}` saves at most one `V()` ([`print_expr_v`]); `V(*)`, `I(*)`, `IB(*)`-like
+    /// wildcards save the top-level vectors of that class (`Pending::SaveAll`; `V(*)` also
+    /// writes top-level device and T line internal nodes), `W(*)`/`P(*)` nothing. Declined: `Ic(Q1)`-like device
+    /// currents, hierarchical `x1.n` names.
+    fn print_card(&mut self, toks: &[String], loc: SrcLoc) -> Result<(), LErr> {
+        let mut items: Vec<String> = Vec::new();
+        for t in toks {
+            items.extend(split_top(t, ',').into_iter().filter(|p| !p.is_empty()));
+        }
+        if items.first().is_some_and(|w| {
+            matches!(
+                w.to_ascii_lowercase().as_str(),
+                "tran" | "ac" | "dc" | "op" | "noise" | "tf"
+            )
+        }) {
+            items.remove(0);
+        }
+        let bad = |t: &str, why: &str| decline("lt:print:item", format!(".print item {t}: {why}"));
+        let mut ignored = Vec::new();
+        for t in &items {
+            if t.eq_ignore_ascii_case("all") {
+                self.print_all = true;
+                continue;
+            }
+            if t.starts_with('{') {
+                // LTspice saves at most one V() of an expression (below)
+                match print_expr_v(t) {
+                    Some(nodes) => {
+                        for p in nodes {
+                            let target = Target::Node(self.node_name(0, &lt_hier_node(&p)));
+                            let literal =
+                                Some(Target::Node(self.node_name(0, &p))).filter(|l| *l != target);
+                            self.pending.push(Pending::Save {
+                                target,
+                                literal,
+                                loc,
+                            });
+                        }
+                    }
+                    None => ignored.push(t.clone()),
+                }
+                continue;
+            }
+            let Some((f, inner)) = call_form(t) else {
+                ignored.push(t.clone());
+                continue;
+            };
+            let fl = f.to_ascii_lowercase();
+            if inner.contains('*') {
+                if !self.save_wildcard(&fl, inner, t, loc, "print")? {
+                    ignored.push(t.clone());
+                }
+                continue;
+            }
+            if fl == "ix" {
+                // a subcircuit port current, as on `.save`
+                let inner: String = inner.chars().filter(|c| !c.is_whitespace()).collect();
+                let Some(target) = port_target("", &inner, false) else {
+                    return Err(bad(t, "expected Ix(<instance>:<port>)"));
+                };
+                let literal = port_target("", &inner, true).filter(|l| *l != target);
+                self.pending.push(Pending::Save {
+                    target,
+                    literal,
+                    loc,
+                });
+                continue;
+            }
+            if fl != "v" && fl != "i" {
+                // The complex-part forms IM/IP/IR/II/IDB save nothing in LTspice 17.2.4,
+                // like VM/VR (probe `.print ac IM(V1) IR(R1) IP(Q1) ...` -> no vector)
+                if fl.starts_with('i') && !matches!(fl.as_str(), "im" | "ip" | "ir" | "ii" | "idb")
+                {
+                    // Ic(Q1), Ix(X1:p): device and pin currents LTspice may save
+                    return Err(bad(t, "device terminal currents are not supported"));
+                }
+                ignored.push(t.clone());
+                continue;
+            }
+            let inner: String = inner.chars().filter(|c| !c.is_whitespace()).collect();
+            let parts: Vec<&str> = inner.split(',').collect();
+            if inner.contains('.') || parts.iter().any(|p| p.is_empty()) {
+                // LTspice cannot resolve `x1.n` ("Bad .save request", pr_sub)
+                return Err(bad(t, "hierarchical or empty names are not supported"));
+            }
+            match (fl.as_str(), parts.len()) {
+                ("v", 1 | 2) => {
+                    for p in parts {
+                        let target = Target::Node(self.node_name(0, &lt_hier_node(p)));
+                        let literal =
+                            Some(Target::Node(self.node_name(0, p))).filter(|l| *l != target);
+                        self.pending.push(Pending::Save {
+                            target,
+                            literal,
+                            loc,
+                        });
+                    }
+                }
+                ("i", 1) => {
+                    let target = Target::Current(lt_hier_node(parts[0]).to_lowercase());
+                    let literal =
+                        Some(Target::Current(parts[0].to_lowercase())).filter(|l| *l != target);
+                    self.pending.push(Pending::Save {
+                        target,
+                        literal,
+                        loc,
+                    });
+                }
+                _ => return Err(bad(t, "unexpected argument count")),
+            }
+        }
+        if !ignored.is_empty() {
+            self.diags.push(
+                Severity::Warning,
+                "lt:print:ignored",
+                Some(loc),
+                format!(".print items ignored as by LTspice: {}", ignored.join(" ")),
+            );
+        }
+        self.print_locs.push(loc);
+        Ok(())
+    }
+
+    /// `.four <freq> [Nharmonics] [Nperiods] <trace> ...` (LTspice 17.2.4, probes
+    /// tests/decks/meas/four_*): numbers until the first trace; Nharmonics 0 = the default 9, a
+    /// negative one is LTspice's fatal error (declined); Nperiods 0 = 1, negative = the whole
+    /// run, a non-integer literal (`2.5`, `1.0`) makes LTspice skip the card silently. A trace is
+    /// `name(args)`; LTspice ignores anything after the closing parenthesis (`V(b)*2` is
+    /// `V(b)`).
+    fn four_card(&mut self, toks: &[String], loc: SrcLoc) -> Result<fs_ir::FourCard, LErr> {
+        let numeric = |t: &str| {
+            t.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '+' | '-' | '{'))
+        };
+        let n_nums = toks.iter().take_while(|t| numeric(t)).count();
+        if n_nums == 0 || n_nums > 3 {
+            return Err(err("syntax:four", "unparsable .four"));
+        }
+        let freq = self.eval_num(&toks[0], 0)?;
+        if !(freq.is_finite() && freq > 0.0) {
+            return Err(decline(
+                "lt:four:freq",
+                format!(".four frequency {freq} is not positive"),
+            ));
+        }
+        // integer argument: a plain integer literal or a `{}` expression with an integral value
+        let int_arg = |s: &mut Self, t: &str| -> Result<Option<i64>, LErr> {
+            let body = t.strip_prefix(['+', '-']).unwrap_or(t);
+            if !body.is_empty() && body.bytes().all(|b| b.is_ascii_digit()) {
+                return Ok(t.parse::<i64>().ok());
+            }
+            if t.starts_with('{') {
+                let v = s.eval_num(t, 0)?;
+                if v.fract() == 0.0 && v.abs() < 1e15 {
+                    return Ok(Some(v as i64));
+                }
+            }
+            Ok(None)
+        };
+        let mut nharm = 9u32;
+        if n_nums >= 2 {
+            match int_arg(self, &toks[1])? {
+                Some(0) => {}
+                Some(n) if n > 0 && n <= 100_000 => nharm = n as u32,
+                Some(n) if n < 0 => {
+                    return Err(decline(
+                        "lt:four:nharm",
+                        format!(".four harmonics {n}: LTspice stops with a fatal error"),
+                    ));
+                }
+                _ => {
+                    return Err(decline(
+                        "lt:four:nharm",
+                        format!(".four harmonics {} not understood", toks[1]),
+                    ));
+                }
+            }
+        }
+        let (mut nperiods, mut ignored) = (1i64, false);
+        if n_nums == 3 {
+            match int_arg(self, &toks[2])? {
+                Some(n) => nperiods = n,
+                // LTspice prints nothing for a card with a non-integer period count literal
+                None if si_value(&toks[2]).is_some() && !toks[2].starts_with('{') => ignored = true,
+                None => {
+                    return Err(decline(
+                        "lt:four:nperiods",
+                        format!(".four periods {} not understood", toks[2]),
+                    ));
+                }
+            }
+        }
+        let mut traces = Vec::new();
+        for t in &toks[n_nums..] {
+            let (Some(open), Some(close)) = (t.find('('), t.find(')')) else {
+                return Err(decline(
+                    "lt:four:trace",
+                    format!(".four trace {t} is not of the form V(...) or I(...)"),
+                ));
+            };
+            if close < open || open == 0 {
+                return Err(decline(
+                    "lt:four:trace",
+                    format!(".four trace {t} is not of the form V(...) or I(...)"),
+                ));
+            }
+            let f = &t[..open];
+            let f = if f.eq_ignore_ascii_case("v") || f.eq_ignore_ascii_case("i") {
+                f.to_ascii_uppercase()
+            } else {
+                f.to_string()
+            };
+            let inner: String = t[open + 1..close]
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect::<String>()
+                .to_lowercase();
+            traces.push(fs_ir::FourTrace {
+                text: format!("{f}({inner})"),
+                sin_phase: None,
+            });
+        }
+        if traces.is_empty() {
+            return Err(err("syntax:four", ".four without a trace"));
+        }
+        Ok(fs_ir::FourCard {
+            freq,
+            nharm,
+            nperiods,
+            ignored,
+            traces,
+            loc: Some(loc),
+        })
+    }
+
+    fn options(&mut self, toks: &[String], o: &mut Options) -> Result<(), LErr> {
+        use crate::options::{Applied, OptErr, OptVal, set_deck_option};
+        for t in toks {
+            let (key, val) = match kv(t) {
+                Some((k, v)) => (k.to_ascii_lowercase(), Some(v)),
+                None => (t.to_ascii_lowercase(), None),
+            };
+            self.diags.feature(format!("lt:option:{key}"));
+            // LTspice 17.2.4 has no seed option: "unrecognized option: seed", fatal (probe
+            // mc_seed); its random functions always start from the same state
+            if key == "seed" {
+                return Err(err(
+                    "lt:option:seed",
+                    "unrecognized option: seed (LTspice stops; its mc() sequence is fixed)",
+                ));
+            }
+            // a value that does not evaluate stays text (kept by unknown keys); a numeric key
+            // reports the evaluation error
+            let mut eval_err = None;
+            let arg = match val {
+                None => OptVal::Flag,
+                Some(v) if key == "method" => OptVal::Text(v),
+                Some(v) => match self.eval_num(v, 0) {
+                    Ok(x) => OptVal::Num(x),
+                    Err(e) => {
+                        eval_err = Some(e);
+                        OptVal::Text(v)
+                    }
+                },
+            };
+            // the first setting of an LTspice key wins (`set_deck_option`)
+            match set_deck_option(o, &key, arg) {
+                Ok(Applied::Set | Applied::Duplicate) => {}
+                Ok(Applied::PivtolIgnored) => self.diags.push(
+                    Severity::Note,
+                    "lt:option:pivtol-ignored",
+                    None,
+                    ".options pivtol is ignored (LTspice has no absolute pivot threshold)",
+                ),
+                // (option a): accepted, loudly ignored
+                Ok(Applied::PtrantauIgnored) => self.diags.push(
+                    Severity::Warning,
+                    "lt:option:ptrantau-ignored",
+                    None,
+                    ".options ptrantau is IGNORED: fastspice's pseudo transient holds the sources \
+                     instead of ramping them with LTspice's time constant; a circuit with more \
+                     than one DC operating point may settle in another one than LTspice's",
+                ),
+                // fs-out never compresses waveforms (LTspice's plotwinsize=0, `nocompression`);
+                // the value still selects LTspice's nested-.dc point drop (`.dc`)
+                Ok(Applied::PlotwinsizeNoCompression) => self.diags.push(
+                    Severity::Note,
+                    "lt:option:plotwinsize-no-compression",
+                    None,
+                    ".options plotwinsize: no waveform compression, every point is written as with \
+                     plotwinsize=0 (nested .dc sweeps still drop points as LTspice does)",
+                ),
+                Err(OptErr::NeedsValue) => {
+                    return Err(err("syntax:options", format!("option {key} needs a value")));
+                }
+                Err(OptErr::NotNumeric) => {
+                    return Err(eval_err.unwrap_or_else(|| {
+                        err("syntax:options", format!("option {key} needs a number"))
+                    }));
+                }
+                Err(OptErr::Method(v)) => {
+                    return Err(err(
+                        "lt:syntax:method",
+                        format!("unknown integration method {v} (LTspice accepts trap and gear)"),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `4.7.0`, `3.2.4`: digits in two or more dot-separated groups (a plain `4.7` stays a number).
+fn is_dotted_version(v: &str) -> bool {
+    let t = v.trim();
+    let groups: Vec<&str> = t.split('.').collect();
+    groups.len() >= 3
+        && groups
+            .iter()
+            .all(|g| !g.is_empty() && g.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The text of an E/G `VALUE=` expression or a Laplace transfer function H(s) with every `^`
+/// read as `**` (power). Everywhere else LTspice reads `^` as XOR (`.param`, `.func` bodies even
+/// when called from a VALUE, B sources, TABLE and LAPLACE inputs, `.meas`); in these two texts it
+/// is power with `**`'s binding: `2*3^2` = 18, `-2^2` = 4, `2^3^2` = 512, `0.4^0.6` = 0.577
+/// (LTspice 17.2.4 probes tests/decks/front/fe2/expr/cp_value, cp_laplace).
+fn caret_pow(t: &str) -> std::borrow::Cow<'_, str> {
+    if t.contains('^') {
+        std::borrow::Cow::Owned(t.replace('^', "**"))
+    } else {
+        std::borrow::Cow::Borrowed(t)
+    }
+}
+
+fn unbrace_list(s: &str) -> &str {
+    let t = s.trim();
+    if t.starts_with('{') && t.ends_with('}') && balanced(&t[1..t.len() - 1]) {
+        // a braced expression is a single value even with commas inside calls
+        return "";
+    }
+    t
+}
+
+/// `s` starts with keyword `kw` followed by `=`, `{`, `(` or whitespace.
+fn kw_at(s: &str, kw: &str) -> bool {
+    s.starts_with(kw)
+        && s[kw.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| c == '=' || c == '{' || c == '(' || c.is_whitespace())
+}
+
+fn sweep_kind(t: &str) -> Result<Sweep, LErr> {
+    Ok(match t.to_ascii_lowercase().as_str() {
+        "lin" => Sweep::Lin,
+        "oct" => Sweep::Oct,
+        "dec" => Sweep::Dec,
+        "list" => Sweep::List,
+        o => return Err(err("syntax:sweep", format!("unknown sweep type {o}"))),
+    })
+}
+
+/// The element value (`value` parameter) of an instance's parameter list.
+fn params_value(ps: &[Param]) -> Option<&Value> {
+    ps.iter().find(|p| p.key == "value").map(|p| &p.value)
+}
+
+/// `POLY(n) rest` -> (n, rest).
+fn poly_head(s: &str) -> Result<(usize, &str), LErr> {
+    let t = s.trim_start();
+    let open = t
+        .find('(')
+        .ok_or_else(|| err("syntax:poly", "POLY without (n)"))?;
+    let close = t
+        .find(')')
+        .ok_or_else(|| err("syntax:poly", "POLY without (n)"))?;
+    let n: usize = t[open + 1..close]
+        .trim()
+        .parse()
+        .map_err(|_| err("syntax:poly", "POLY(n): n is not an integer"))?;
+    if n == 0 {
+        return Err(err("syntax:poly", "POLY(0)"));
+    }
+    Ok((n, &t[close + 1..]))
+}
+
+/// POLY coefficient fields with a parenthesized list `(c0, c1, ...)` / `(c0 c1 ...)` expanded
+/// (LTspice 17.2.4, probes lt2 and `tests/decks/front/fe2/parse/poly_paren`); a
+/// group with one item stays an expression (`(2*3)`).
+fn poly_coeffs(ts: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(ts.len());
+    for t in ts {
+        let inner = t
+            .strip_prefix('(')
+            .and_then(|r| r.strip_suffix(')'))
+            .filter(|r| balanced(r));
+        match inner.map(split_args) {
+            Some(parts) if parts.len() > 1 => out.extend(parts),
+            _ => out.push(t.clone()),
+        }
+    }
+    out
+}
+
+/// Offset of the first top-level `=` that is not part of `==`, `<=`, `>=`, `!=`.
+fn top_level_eq(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut depth = 0i32;
+    for i in 0..b.len() {
+        match b[i] {
+            b'(' | b'{' => depth += 1,
+            b')' | b'}' => depth -= 1,
+            b'=' if depth == 0 => {
+                let prev = if i > 0 { b[i - 1] } else { b' ' };
+                let next = b.get(i + 1).copied().unwrap_or(b' ');
+                if !matches!(prev, b'<' | b'>' | b'!' | b'=') && next != b'=' {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Step-point construction helpers live in `step.rs`; this is the entry for one point, at
+/// circuit temperature `temp` with the swept parameter values `params` (`step::point_env`).
+/// `crser`: the command line's `fs_crser` (`--option fs_crser=N`), which overrides the deck's
+/// `.options fs_crser` (it must be known before the elements are elaborated).
+pub fn elaborate(
+    lib: &Lib,
+    diags: &mut Diags,
+    cache: &mut ParseCache,
+    point: &StepPoint,
+    temp: f64,
+    params: &[(String, f64)],
+    crser: Option<bool>,
+) -> Circuit {
+    let mut e = Elab::new(lib, diags, cache, params, temp);
+    e.crser = match (crser, crser_option(lib)) {
+        (Some(on), _) => on,
+        (None, Ok(on)) => on,
+        (None, Err(loc)) => {
+            if point.index == 0 {
+                e.diags.push(
+                    Severity::Warning,
+                    "fs:option:fs_crser:nonliteral",
+                    Some(loc),
+                    ".options fs_crser needs a number literal; ignored (the default stays: \
+                     capacitors with Rser are one series-RC branch; fs_crser=0 opts out)",
+                );
+            }
+            true
+        }
+    };
+    let mut c = Circuit {
+        title: lib.title.clone(),
+        files: lib
+            .files
+            .iter()
+            .map(|f| f.path.display().to_string())
+            .collect(),
+        temp,
+        step: point.clone(),
+        hdl: lib.hdl.iter().map(|h| h.path.clone()).collect(),
+        ..Default::default()
+    };
+    // the global parameters that use a random function, in reverse card order, before the
+    // elements (fs_spec::random docs, probe mc_order)
+    if let Some(g) = lib.scopes.first() {
+        let mut ps: Vec<&crate::library::ParamDef> = g
+            .params
+            .values()
+            .filter(|p| crate::library::has_random_call(&p.text))
+            .collect();
+        ps.sort_by_key(|p| (p.loc.file, p.loc.line, p.name.clone()));
+        for p in ps.into_iter().rev() {
+            if let Err(x) = e.param(0, &p.name) {
+                e.diags.push(x.sev, x.key, Some(p.loc), x.msg);
+            }
+        }
+    }
+    e.flatten(0, 0);
+    e.directives(&mut c);
+    // top-level .param values and .func definitions for .meas (fs-out): LTspice's .meas sees
+    // the global parameters of the step point, not subcircuit ones (probes parity/mp_*)
+    if let Some(g) = lib.scopes.first() {
+        let mut ps: Vec<&crate::library::ParamDef> = g.params.values().collect();
+        ps.sort_by_key(|p| (p.loc.file, p.loc.line, p.name.clone()));
+        for p in ps {
+            if let Ok(Some(id)) = e.param(0, &p.name) {
+                if let Some(v) = e.pool.get_const(id) {
+                    c.params.push((p.name.clone(), v));
+                }
+            }
+        }
+        let mut fs: Vec<(&String, &crate::library::FuncDef)> = g.funcs.iter().collect();
+        fs.sort_by_key(|(n, f)| (f.loc.file, f.loc.line, (*n).clone()));
+        c.funcs = fs
+            .into_iter()
+            .map(|(n, f)| fs_ir::FuncDef {
+                name: n.clone(),
+                args: f.args.clone(),
+                body: f.body.clone(),
+            })
+            .collect();
+    }
+    e.finish(c)
+}
+
+/// One level of a `.dc` card ([`Elab::dc_card`]): `param` marks a `.dc param X` level, whose
+/// `sweep.source` is the lower-case parameter name.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DcLevel {
+    pub sweep: DcSweep,
+    pub param: bool,
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::{Target, port_target};
+
+    fn port(i: &str, p: &str) -> Option<Target> {
+        Some(Target::Port(i.into(), p.into()))
+    }
+
+    /// `Ix(U1:X2:p)` as LTspice names ports: segments without their X, case-free.
+    #[test]
+    fn ix_names_parse() {
+        assert_eq!(port_target("", "U1:Out", false), port("xu1", "out"));
+        assert_eq!(port_target("", "u1:X2:A", false), port("xu1.xx2", "a"));
+        assert_eq!(port_target("xa.", "1:p", false), port("xa.x1", "p"));
+        // literal: the segments as written
+        assert_eq!(port_target("", "XU1:Out", true), port("xu1", "out"));
+        assert_eq!(port_target("", "XU1:X2:a", true), port("xu1.x2", "a"));
+        for bad in ["U1", "U1:", ":p", "U1::p", ""] {
+            assert_eq!(port_target("", bad, false), None, "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod dev_current_tests {
+    use super::dev_current;
+
+    /// `.save` device currents as LTspice reads them (probes devprobe/of3_one_*,
+    /// of3_xs_*): kind case-free and spelled `Id`, path segments are X instances without
+    /// their X.
+    #[test]
+    fn device_current_names_parse() {
+        let dc = |n: &str, k: Option<&str>| Some((n.to_string(), k.map(str::to_string)));
+        assert_eq!(dev_current("I(R1)"), dc("r1", None));
+        assert_eq!(dev_current("id(M1)"), dc("m1", Some("Id")));
+        assert_eq!(dev_current("IS( m1 )"), dc("m1", Some("Is")));
+        assert_eq!(dev_current("Id(AB:MQ)"), dc("xab.mq", Some("Id")));
+        assert_eq!(dev_current("Id(u1:2:mq)"), dc("xu1.x2.mq", Some("Id")));
+        // `xu1:m1` is instance XXU1's m1 in LTspice; a dotted name is one element name
+        assert_eq!(dev_current("Id(xu1:m1)"), dc("xxu1.m1", Some("Id")));
+        assert_eq!(dev_current("Id(xu1.m1)"), dc("xu1.m1", Some("Id")));
+        for other in ["V(a)", "Ix(u1:a)", "I(a)=1", "I(:a)", "Ixy(a)", "I()"] {
+            assert_eq!(dev_current(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn glob_match_star_runs() {
+        for (p, n, want) in [
+            ("b*", "b", true),
+            ("b*", "bb2", true),
+            ("b*", "ab", false),
+            ("r*", "rm", true),
+            ("a*b*c", "axxbyyc", true),
+            ("a*b*c", "axxbyy", false),
+            ("a**", "a", true),
+            ("ab", "ab", true),
+            ("ab", "abc", false),
+            ("q*", "q1#", true),
+        ] {
+            assert_eq!(super::glob_match(p, n), want, "{p} {n}");
+        }
+    }
+}

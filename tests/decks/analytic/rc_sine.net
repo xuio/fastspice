@@ -1,0 +1,11 @@
+* rc_sine: RC low-pass at its corner frequency: gain 1/sqrt2, phase -45 deg
+V1 in 0 SIN(0 1 1k)
+R1 in out 1k
+C1 out 0 159.154943n
+.tran 0 10m
+.meas tran vpp PP V(out) FROM=8m
+.meas tran vrms RMS V(out) FROM=8m
+.meas tran tz WHEN V(out)=0.01 RISE=5
+.meas tran vfind FIND V(out) AT=9.3m
+.options plotwinsize=0
+.end

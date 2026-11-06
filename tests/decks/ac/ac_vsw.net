@@ -1,0 +1,16 @@
+* PSpice VSWITCH / ISWITCH in AC, control derivative with DC across the switch
+V1 e 0 2
+R1 e e1 100
+S1 e1 0 c1 0 VS1
+V2 c1 0 0.5 AC 1
+V3 f 0 2
+R3 f f1 100
+W1 f1 0 VC IS1
+VC h 0 0
+I1 0 h 0.5m AC 1u
+R4 h 0 1k
+.model VS1 VSWITCH(Ron=10 Roff=1Meg Von=1 Voff=0)
+.model IS1 ISWITCH(Ron=10 Roff=1Meg Ion=1m Ioff=0)
+.ac list 1
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.end

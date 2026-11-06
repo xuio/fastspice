@@ -1,0 +1,19 @@
+* probe vglob: .print form
+V1 a 0 SINE(0 1 1k) AC 1
+R1 a b 10k
+Q1 c b 0 qn
+Rc vcc c 1k
+V2 vcc 0 5
+M1 d b 0 0 nm
+Rd vcc d 1k
+X1 a mid sb
+.subckt sb p q
+R1 p m 1k
+R2 m q 1k
+.ends
+Rm mid 0 1k
+.model qn npn
+.model nm nmos
+.tran 2m
+.print tran V(b*) V(c)
+.end

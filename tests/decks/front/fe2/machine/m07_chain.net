@@ -1,0 +1,16 @@
+* m07 chained transitions: one per point
+V1 in 0 PWL(0 0 1m 1 2m 0)
+R1 o1 0 1k
+.machine
+.state s0 0
+.state s1 1
+.state s2 2
+.state s3 3
+.rule s0 s1 V(in) > .5
+.rule s1 s2 V(in) > .5
+.rule s2 s3 V(in) > .5
+.output (o1) state
+.endmachine
+.tran 2m
+.options plotwinsize=0
+.end

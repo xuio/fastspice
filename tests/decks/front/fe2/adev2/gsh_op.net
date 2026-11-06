@@ -1,0 +1,22 @@
+* slewing stage: a fixed 1e-12 S shunt where no Rhigh/Rlow/Rout is given (not gmin)
+V1 in 0 1
+* clamped source side (unclamped current 10x Isrc): 0.1/(2 + 1e-12)
+A1 in 0 0 0 0 0 o1 0 BUF Vhigh=1 Vlow=0 Trise=1u Tfall=1u
+R1 o1 0 0.5
+* capacitor-only node: 2/(2 + 1e-12)
+A2 in 0 0 0 0 0 o2 0 BUF Vhigh=1 Vlow=0 Trise=1u Tfall=1u
+C2 o2 0 1p
+* clamped with 0.5 A pulled out of the pin: (0.1 - 0.5)/(1e-3 + 1e-12)
+A3 in 0 0 0 0 0 o3 0 BUF Vhigh=1 Vlow=0 Trise=1u Tfall=1u
+I3 o3 0 0.5
+R3 o3 0 1k
+* pin driving only another A-device input
+A4 in 0 0 0 0 0 o4 0 BUF Vhigh=1 Vlow=0 Trise=1u Tfall=3u
+A5 o4 0 0 0 0 0 o5 0 BUF
+R5 o5 0 1k
+* Rhigh given: its shunt only
+A6 in 0 0 0 0 0 o6 0 BUF Vhigh=1 Vlow=0 Trise=1u Tfall=1u Rhigh=100
+C6 o6 0 1p
+.options numdgt=15
+.op
+.end

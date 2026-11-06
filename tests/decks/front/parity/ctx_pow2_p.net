@@ -1,0 +1,10 @@
+* ctx pow2: (-2)**2 in .param and .meas
+.param p=(-2)**2
+V1 one 0 1
+R1 one 0 1k
+.tran 0 1u 0 0.1u
+.meas tran mp param p
+.meas tran mc param (-2)**2
+.meas tran mf find (-2)**2 at=0.5u
+.options plotwinsize=0 numdgt=15
+.end

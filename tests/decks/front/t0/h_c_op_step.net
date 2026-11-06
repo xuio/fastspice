@@ -1,0 +1,9 @@
+* q6 c_op_step
+V1 s 0 0
+R9 s q 1k
+.param a=0.5
+.step param a list 0.5 0.25
+C9 q 0 1n ic={a}
+.op
+.options plotwinsize=0 numdgt=15
+.end

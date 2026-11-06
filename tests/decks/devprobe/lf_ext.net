@@ -1,0 +1,9 @@
+* Flux= referencing time and another node voltage (k2c)
+I1 0 a 1
+L1 a 0 Flux=1u*x*(1+1e5*time)
+I2 0 b 1
+V3 c 0 SIN(0 1 1Meg)
+L2 b 0 Flux=1u*x*V(c)
+.tran 0 3u 0 2n
+.options plotwinsize=0 numdgt=15
+.end

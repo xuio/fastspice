@@ -1,0 +1,137 @@
+{
+  "deck": "guards/flyback_kick.net",
+  "deck_fnv64": "122a9aae358513ae",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": 0.043,
+    "errors": [],
+    "meas": {
+      "tpk": 0.000200173,
+      "vpk": 318.031
+    },
+    "meas_errors": [],
+    "method": "modified trap",
+    "op": [
+      "Direct Newton iteration for .op point succeeded."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "nocompression"
+    ],
+    "npoints": 1,
+    "nvars": 10,
+    "offset": 0.0,
+    "plotname": "Operating Point",
+    "vars": [
+      [
+        "V(vin)",
+        "voltage"
+      ],
+      [
+        "V(a)",
+        "voltage"
+      ],
+      [
+        "V(d)",
+        "voltage"
+      ],
+      [
+        "V(g)",
+        "voltage"
+      ],
+      [
+        "I(Cs)",
+        "device_current"
+      ],
+      [
+        "I(L1)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(S1)",
+        "device_current"
+      ],
+      [
+        "I(Vin)",
+        "device_current"
+      ],
+      [
+        "I(Vg)",
+        "device_current"
+      ]
+    ]
+  },
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 44037,
+    "nvars": 11,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(vin)",
+        "voltage"
+      ],
+      [
+        "V(a)",
+        "voltage"
+      ],
+      [
+        "V(d)",
+        "voltage"
+      ],
+      [
+        "V(g)",
+        "voltage"
+      ],
+      [
+        "I(Cs)",
+        "device_current"
+      ],
+      [
+        "I(L1)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(S1)",
+        "device_current"
+      ],
+      [
+        "I(Vin)",
+        "device_current"
+      ],
+      [
+        "I(Vg)",
+        "device_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.072
+}

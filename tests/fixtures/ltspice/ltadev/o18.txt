@@ -1,0 +1,10 @@
+# log: LTspice 17.2.4 for MacOS
+# log: Circuit: * ltadev open-item probe o18: Cout with Tau
+# log: Start Time: Thu Oct  8 14:56:45 2026
+# log: solver = Normal
+# log: Maximum thread count: 1
+# log: tnom = 27
+# log: temp = 27
+# log: method = modified trap
+# log: Fatal Error: Please specify only one of Cout and Tau: a1
+noraw

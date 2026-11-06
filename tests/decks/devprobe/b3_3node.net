@@ -1,0 +1,8 @@
+* BSIM3: M card with 3 nodes (no bulk). LTspice 17.2.4: fatal "Unable to find definition of model" (fixture b3_3node.json); we refuse it (syntax:elem:M, e2e_adevform)
+VG g 0 1.5
+VD d 0 2
+M1 d g 0 n3 W=100u L=2u
+.model n3 nmos level=7 version=3.2 tox=2e-8 vth0=0.8 u0=0.05
+.op
+.options plotwinsize=0 numdgt=15
+.end

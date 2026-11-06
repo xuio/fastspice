@@ -1,0 +1,22 @@
+* LTspice ideal diode: negative Ron/Rrev, zero/negative Roff, overlapping knees (-Vrev > Vfwd),
+* negative limits with epsilon. Every diode directly on the swept source.
+V1 a 0 0
+D1 a 0 DX1
+D2 a 0 DX2
+D3 a 0 DX3
+D4 a 0 DX4
+D5 a 0 DX5
+D6 a 0 DX6
+D7 a 0 DX7
+D8 a 0 DX8
+.model DX1 D(Ron=-1 Roff=1k Vfwd=0.5)
+.model DX2 D(Ron=1 Roff=1k Vfwd=0.5 Vrev=2 Rrev=-2)
+.model DX3 D(Ron=1 Roff=0 Vfwd=0.5)
+.model DX4 D(Ron=1 Roff=-5 Vfwd=0.5)
+.model DX5 D(Ron=1 Roff=1k Vfwd=0.5 Vrev=-1)
+.model DX6 D(Ron=1 Roff=1k Vfwd=0.5 epsilon=0.2 Ilimit=-0.3)
+.model DX7 D(Ron=-1 Roff=1k Vfwd=0.5 epsilon=0.2)
+.model DX8 D(Ron=1 Roff=1k Vfwd=0.5 Vrev=2 revepsilon=0.2 Revilimit=-0.3)
+.dc V1 -4 3 5m
+.options plotwinsize=0 numdgt=15
+.end

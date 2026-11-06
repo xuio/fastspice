@@ -1,0 +1,15 @@
+* .print ac with IM/IP/IR/II items
+V1 a 0 AC 1
+R1 a b 1k
+C1 b 0 1u
+Q1 c b 0 qn
+Rc c 0 1k
+.model qn npn
+.param dr=1
+.ac dec 5 1 1k
+.print AC
+* comment
++ I(V1) IM(V1) IP(V1)
++ { ((ir(v1)) - (ii(v1)))/dr }
++ IR(R1) II(R1) IM(Q1) IP(Q1) IDB(V1)
+.end

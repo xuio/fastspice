@@ -1,0 +1,23 @@
+* A-device probe 1: BUF threshold, delay, edge shape, levels, Rout; pin2 subtraction; COM offset
+V1 in 0 PWL(0 0 10u 1 20u 0)
+A1 in 0 0 0 0 nb1 o1 0 BUF Vhigh=5 Vlow=0 Ref=0.5 Td=100n Trise=10n Tfall=20n
+R1 o1 0 1k
+A2 in 0 0 0 0 nb2 o2 0 BUF Vhigh=5 Vlow=0 Ref=0.5 Rout=10
+R2 o2 0 1k
+V3 ref3 0 0.3
+A3 in ref3 0 0 0 nb3 o3 0 BUF Vhigh=5 Vlow=0 Ref=0.5
+R3 o3 0 1k
+V4 com4 0 0.2
+A4 in com4 com4 com4 com4 nb4 o4 com4 BUF Vhigh=5 Vlow=0 Ref=0.5
+R4 o4 0 1k
+A5 in 0 0 0 0 nb5 o5 0 BUF
+R5 o5 0 1k
+* loads so every output node exists in both simulators
+RL_nb1 nb1 0 1Meg
+RL_nb2 nb2 0 1Meg
+RL_nb3 nb3 0 1Meg
+RL_nb4 nb4 0 1Meg
+RL_nb5 nb5 0 1Meg
+.tran 0 20u 0 0.5n
+.options plotwinsize=0
+.end

@@ -1,0 +1,6 @@
+* MODULATOR phase integration: FM ramp, sin (n7) and cos (n6) outputs, no max step
+Vfm fm 0 PWL(0 0 10u 1)
+A1 fm 0 0 0 0 o1c o1 0 MODULATOR space=1Meg mark=3Meg
+.tran 0 10u 0
+.options numdgt=15 plotwinsize=0
+.end

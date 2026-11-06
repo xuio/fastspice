@@ -1,0 +1,7 @@
+* D numeric model name and area
+V1 a 0 0.6
+D1 a 0 300pA 2
+.model 300pA D(Is=1e-14)
+.op
+.meas op x FIND I(V1)
+.end

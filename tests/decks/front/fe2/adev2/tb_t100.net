@@ -1,0 +1,6 @@
+* q1 b_t100_1n (own probe)
+V1 IN 0 PULSE(0 1 0.1u 1u 1u 1.9u 10u)
+A1 IN 0 0 0 0 QB Q 0 BUF Trise=100n Tfall=100n tripdt=1n
+.options plotwinsize=0
+.tran 0 5u 0 50n
+.end

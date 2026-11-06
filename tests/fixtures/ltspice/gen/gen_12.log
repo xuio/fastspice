@@ -1,0 +1,18 @@
+LTspice 17.2.4 for MacOS
+Circuit: * fs-testgen graph circuit
+Start Time: Thu Oct  8 15:17:05 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Direct Newton iteration for .op point succeeded.
+
+m1: v(n7)=4.37305e+09 at 0.0156
+m2: AVG(i(v2))=-1.95907e+08 FROM 0.01 TO 0.02
+m3: MAX(i(v1))=0.0099297 FROM 0 TO 0.02
+m4: MAX(v(n5))=1.15496e+12 FROM 0 TO 0.02
+m5: INTEG(v(n3))=8.97026e+08 FROM 0 TO 0.02
+
+Total elapsed time: 0.005 seconds.
+

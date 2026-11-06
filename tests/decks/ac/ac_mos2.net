@@ -1,0 +1,27 @@
+* MOS level 2 small signal: CS stage, m, overlap/junction caps, TOX intrinsic charges, cutoff (no drain-source gmin), forward body bias (bulk column), reverse mode, pmos with RD/RS
+Vdd vdd 0 5
+Vin in 0 1.5 AC 1
+Rd2 vdd d2 10k
+M2 d2 in 0 0 N2 L=3u W=30u m=2
+Vg5 g5 0 1.6
+Vd5 d5 0 2
+Vb5 b5 0 0.4 AC 1
+M5 d5 g5 0 b5 N2 L=3u W=30u
+Vg6 g6 0 1.6 AC 1
+Vd6 d6 0 2
+Vb6 b6 0 0.4
+M6 d6 g6 0 b6 N2 L=3u W=30u
+Vg7 g7 0 1.2
+Vd7 d7 0 -0.5 AC 1
+M7 d7 g7 0 0 N2 L=3u W=30u
+Vg8 g8 0 -2 AC 1
+Vd8 d8 0 -3
+M8 d8 g8 0 0 P2 L=2u W=40u
+Vg9 g9 0 0
+Vd9 d9 0 3 AC 1
+M9 d9 g9 0 0 N2 L=3u W=30u
+.model N2 nmos(level=2 vto=0.7 kp=50u gamma=0.5 phi=0.6 lambda=0.03 ucrit=1e4 uexp=0.1 tox=30n cgso=0.2n cgdo=0.2n cj=1.5e-4 pb=0.8)
+.model P2 pmos(level=2 vto=-0.9 kp=25u gamma=0.4 lambda=0.05 tox=30n cgso=0.3n cgdo=0.3n rd=15 rs=10)
+.ac dec 3 1 10G
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.end

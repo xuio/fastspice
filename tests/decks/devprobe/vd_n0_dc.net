@@ -1,0 +1,7 @@
+* VDMOS n=0 (single device: may be a fatal error)
+VD d 0 0
+M1 d 0 0 MB
+.model MB VDMOS(Vto=2 Kp=5 Is=1e-14 BV=20 IBV=1m n=0)
+.dc VD -1 25 0.5
+.options plotwinsize=0 numdgt=15
+.end

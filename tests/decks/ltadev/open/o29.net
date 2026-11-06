@@ -1,0 +1,45 @@
+* ltadev open-item probe o29: output at t=0+ of gates whose OP function is high, by type, Td and input source
+Vh h 0 5
+Vz z 0 0
+A0 z 0 0 0 0 nb0 b0 0 BUF Vhigh=5 Ref=2.5
+A1 h z 0 0 0 qn1 q1 0 XOR Vhigh=5 Ref=2.5 Td=10n
+A2 b0 nb0 0 0 0 qn2 q2 0 XOR Vhigh=5 Ref=2.5 Td=10n
+A3 h z 0 0 0 qn3 q3 0 XOR Vhigh=5 Ref=2.5
+A4 b0 nb0 0 0 0 qn4 q4 0 XOR Vhigh=5 Ref=2.5
+A5 nb0 0 0 0 0 qn5 q5 0 BUF Vhigh=5 Ref=2.5 Td=10n
+A6 h 0 0 0 0 qn6 q6 0 BUF Vhigh=5 Ref=2.5 Td=10n
+A7 nb0 h 0 0 0 qn7 q7 0 AND Vhigh=5 Ref=2.5 Td=10n
+A8 b0 nb0 0 0 0 qn8 q8 0 OR Vhigh=5 Ref=2.5 Td=10n
+A9 z h 0 0 0 qn9 q9 0 XOR Vhigh=5 Ref=2.5 Td=10n
+A10 h h z 0 0 qn10 q10 0 XOR Vhigh=5 Ref=2.5 Td=10n
+A11 z 0 0 0 0 qn11 q11 0 XOR Vhigh=5 Ref=2.5 Td=10n
+A12 h 0 0 0 0 qn12 q12 0 XOR Vhigh=5 Ref=2.5 Td=10n
+RL_b0 b0 0 1Meg
+RL_nb0 nb0 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qn1 qn1 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qn2 qn2 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qn3 qn3 0 1Meg
+RL_q4 q4 0 1Meg
+RL_qn4 qn4 0 1Meg
+RL_q5 q5 0 1Meg
+RL_qn5 qn5 0 1Meg
+RL_q6 q6 0 1Meg
+RL_qn6 qn6 0 1Meg
+RL_q7 q7 0 1Meg
+RL_qn7 qn7 0 1Meg
+RL_q8 q8 0 1Meg
+RL_qn8 qn8 0 1Meg
+RL_q9 q9 0 1Meg
+RL_qn9 qn9 0 1Meg
+RL_q10 q10 0 1Meg
+RL_qn10 qn10 0 1Meg
+RL_q11 q11 0 1Meg
+RL_qn11 qn11 0 1Meg
+RL_q12 q12 0 1Meg
+RL_qn12 qn12 0 1Meg
+.tran 0 100n 0 0.1n
+.options plotwinsize=0 numdgt=15
+.end

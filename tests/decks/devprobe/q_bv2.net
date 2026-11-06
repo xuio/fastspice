@@ -1,0 +1,17 @@
+* BJT BVcbo avalanche: which current is multiplied (br, vaf, ikf, isc), which voltage (rc/rb internal nodes), clamp above BVcbo; BVbe with area
+Vb b 0 0
+Vc c 0 0
+Q1 c b 0 QA
+Q2 c b 0 QB
+Q3 c b 0 QC
+Q4 c b 0 QD 2
+Q5 c b 0 QE
+.model QA npn(is=1e-16 bf=50 br=4 vaf=20 bvcbo=6 nbvcbo=3)
+.model QB npn(is=1e-16 bf=50 br=4 ikf=1m isc=1e-14 nc=1.5 bvcbo=6 nbvcbo=3)
+.model QC npn(is=1e-16 bf=50 br=4 rb=100 rc=200 re=10 bvcbo=6 nbvcbo=3)
+.model QD npn(is=1e-16 bf=50 bvcbo=6 nbvcbo=3 bvbe=4 ibvbe=1u nbvbe=2)
+.model QE pnp(is=1e-16 bf=50 br=4 vaf=20 bvcbo=6 nbvcbo=3)
+.dc Vc -1 8 0.05 Vb -1 0.7 0.425
+.options reltol=1e-9 abstol=1e-15 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

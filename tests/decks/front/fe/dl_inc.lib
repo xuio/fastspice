@@ -1,0 +1,8 @@
+* PSpice-style library with $ comments (synthetic)
+.subckt dsub a b
+R1 a m 1k $ series part
+$
+$ R9 a b 1
+E1 m b a b 0 $ gain
+R2 m b 1k	$ tab comment
+.ends dsub

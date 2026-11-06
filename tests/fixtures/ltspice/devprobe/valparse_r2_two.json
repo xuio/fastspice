@@ -1,0 +1,30 @@
+{
+"deck": "valparse_r2_two.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded.",
+"Operating Bias Point Solution:",
+"V(a)                             1   voltage",
+"I(R1)                       0.0005   device_current",
+"I(V1)                      -0.0005   device_current"
+],
+"plot": "Operating Point",
+"flags": "real double",
+"names": [
+"v(a)",
+"i(r1)",
+"i(v1)"
+],
+"rows": [
+[
+1.0,
+0.0005,
+-0.0005
+]
+]
+}

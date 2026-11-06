@@ -1,0 +1,282 @@
+* af_pos: a number right after the A-device type is ignored; a number after a
+* bare table list continues the list (DAC5 d2 = d1). Pairs x1 (without) / x2 (with the number)
+Va a 0 SINE(2.5 2.5 1Meg)
+Vb b 0 SINE(2.5 2.5 0.37Meg)
+Vc clk 0 PULSE(0 5 0.3u 10n 10n 0.5u 1u)
+Abu01 a 0 0 0 0 obbu01 obu01 0 BUF Vhigh=5 Ref=2.5 Rout=100
+Rbu01 obu01 0 10k
+Abu02 a 0 0 0 0 obbu02 obu02 0 BUF 0.37 Vhigh=5 Ref=2.5 Rout=100
+Rbu02 obu02 0 10k
+Aan11 a b 0 0 0 oban11 oan11 0 AND Vhigh=5 Ref=2.5 Trise=10n
+Ran11 oan11 0 10k
+Aan12 a b 0 0 0 oban12 oan12 0 AND 0.37 Vhigh=5 Ref=2.5 Trise=10n
+Ran12 oan12 0 10k
+Asc21 a 0 0 0 0 obsc21 osc21 0 SCHMITT Vt=2.5 Vh=0.5 Vhigh=5
+Rsc21 osc21 0 10k
+Asc22 a 0 0 0 0 obsc22 osc22 0 SCHMITT 0.37 Vt=2.5 Vh=0.5 Vhigh=5
+Rsc22 osc22 0 10k
+Adf31 b 0 clk 0 0 obdf31 odf31 0 DFLOP Vhigh=5 Ref=2.5
+Rdf31 odf31 0 10k
+Adf32 b 0 clk 0 0 obdf32 odf32 0 DFLOP 0.37 Vhigh=5 Ref=2.5
+Rdf32 odf32 0 10k
+Aco41 clk 0 0 0 0 obco41 oco41 0 COUNTER Vhigh=5 Ref=2.5 cycles=3
+Rco41 oco41 0 10k
+Aco42 clk 0 0 0 0 obco42 oco42 0 COUNTER 0.37 Vhigh=5 Ref=2.5 cycles=3
+Rco42 oco42 0 10k
+Asa51 a 0 clk 0 0 0 osa51 0 SAMPLEHOLD ic=1
+Rsa51 osa51 0 10k
+Asa52 a 0 clk 0 0 0 osa52 0 SAMPLEHOLD 0.37 ic=1
+Rsa52 osa52 0 10k
+Amo61 a 0 0 0 0 0 omo61 0 MODULATOR space=1Meg mark=3.4Meg
+Rmo61 omo61 0 10k
+Amo62 a 0 0 0 0 0 omo62 0 MODULATOR 0.37 space=1Meg mark=3.4Meg
+Rmo62 omo62 0 10k
+Rsda71 b oda71 1k
+Ada71 a clk 0 0 0 0 oda71 0 DAC5 table(100 200 0.37)
+Rda71 oda71 0 10k
+Rsda72 b oda72 1k
+Ada72 a clk 0 0 0 0 oda72 0 DAC5 0.5 table(100 200) 0.37
+Rda72 oda72 0 10k
+.options numdgt=15 plotwinsize=0
+.tran 0 6u 0 5n
+.meas tran bu01_0 find V(obu01) at=2.00e-07
+.meas tran bu01_1 find V(obu01) at=6.00e-07
+.meas tran bu01_2 find V(obu01) at=1.00e-06
+.meas tran bu01_3 find V(obu01) at=1.40e-06
+.meas tran bu01_4 find V(obu01) at=1.80e-06
+.meas tran bu01_5 find V(obu01) at=2.20e-06
+.meas tran bu01_6 find V(obu01) at=2.60e-06
+.meas tran bu01_7 find V(obu01) at=3.00e-06
+.meas tran bu01_8 find V(obu01) at=3.40e-06
+.meas tran bu01_9 find V(obu01) at=3.80e-06
+.meas tran bu01_10 find V(obu01) at=4.20e-06
+.meas tran bu01_11 find V(obu01) at=4.60e-06
+.meas tran bu01_12 find V(obu01) at=5.00e-06
+.meas tran bu01_13 find V(obu01) at=5.40e-06
+.meas tran bu01_14 find V(obu01) at=5.80e-06
+.meas tran bu02_0 find V(obu02) at=2.00e-07
+.meas tran bu02_1 find V(obu02) at=6.00e-07
+.meas tran bu02_2 find V(obu02) at=1.00e-06
+.meas tran bu02_3 find V(obu02) at=1.40e-06
+.meas tran bu02_4 find V(obu02) at=1.80e-06
+.meas tran bu02_5 find V(obu02) at=2.20e-06
+.meas tran bu02_6 find V(obu02) at=2.60e-06
+.meas tran bu02_7 find V(obu02) at=3.00e-06
+.meas tran bu02_8 find V(obu02) at=3.40e-06
+.meas tran bu02_9 find V(obu02) at=3.80e-06
+.meas tran bu02_10 find V(obu02) at=4.20e-06
+.meas tran bu02_11 find V(obu02) at=4.60e-06
+.meas tran bu02_12 find V(obu02) at=5.00e-06
+.meas tran bu02_13 find V(obu02) at=5.40e-06
+.meas tran bu02_14 find V(obu02) at=5.80e-06
+.meas tran an11_0 find V(oan11) at=2.00e-07
+.meas tran an11_1 find V(oan11) at=6.00e-07
+.meas tran an11_2 find V(oan11) at=1.00e-06
+.meas tran an11_3 find V(oan11) at=1.40e-06
+.meas tran an11_4 find V(oan11) at=1.80e-06
+.meas tran an11_5 find V(oan11) at=2.20e-06
+.meas tran an11_6 find V(oan11) at=2.60e-06
+.meas tran an11_7 find V(oan11) at=3.00e-06
+.meas tran an11_8 find V(oan11) at=3.40e-06
+.meas tran an11_9 find V(oan11) at=3.80e-06
+.meas tran an11_10 find V(oan11) at=4.20e-06
+.meas tran an11_11 find V(oan11) at=4.60e-06
+.meas tran an11_12 find V(oan11) at=5.00e-06
+.meas tran an11_13 find V(oan11) at=5.40e-06
+.meas tran an11_14 find V(oan11) at=5.80e-06
+.meas tran an12_0 find V(oan12) at=2.00e-07
+.meas tran an12_1 find V(oan12) at=6.00e-07
+.meas tran an12_2 find V(oan12) at=1.00e-06
+.meas tran an12_3 find V(oan12) at=1.40e-06
+.meas tran an12_4 find V(oan12) at=1.80e-06
+.meas tran an12_5 find V(oan12) at=2.20e-06
+.meas tran an12_6 find V(oan12) at=2.60e-06
+.meas tran an12_7 find V(oan12) at=3.00e-06
+.meas tran an12_8 find V(oan12) at=3.40e-06
+.meas tran an12_9 find V(oan12) at=3.80e-06
+.meas tran an12_10 find V(oan12) at=4.20e-06
+.meas tran an12_11 find V(oan12) at=4.60e-06
+.meas tran an12_12 find V(oan12) at=5.00e-06
+.meas tran an12_13 find V(oan12) at=5.40e-06
+.meas tran an12_14 find V(oan12) at=5.80e-06
+.meas tran sc21_0 find V(osc21) at=2.00e-07
+.meas tran sc21_1 find V(osc21) at=6.00e-07
+.meas tran sc21_2 find V(osc21) at=1.00e-06
+.meas tran sc21_3 find V(osc21) at=1.40e-06
+.meas tran sc21_4 find V(osc21) at=1.80e-06
+.meas tran sc21_5 find V(osc21) at=2.20e-06
+.meas tran sc21_6 find V(osc21) at=2.60e-06
+.meas tran sc21_7 find V(osc21) at=3.00e-06
+.meas tran sc21_8 find V(osc21) at=3.40e-06
+.meas tran sc21_9 find V(osc21) at=3.80e-06
+.meas tran sc21_10 find V(osc21) at=4.20e-06
+.meas tran sc21_11 find V(osc21) at=4.60e-06
+.meas tran sc21_12 find V(osc21) at=5.00e-06
+.meas tran sc21_13 find V(osc21) at=5.40e-06
+.meas tran sc21_14 find V(osc21) at=5.80e-06
+.meas tran sc22_0 find V(osc22) at=2.00e-07
+.meas tran sc22_1 find V(osc22) at=6.00e-07
+.meas tran sc22_2 find V(osc22) at=1.00e-06
+.meas tran sc22_3 find V(osc22) at=1.40e-06
+.meas tran sc22_4 find V(osc22) at=1.80e-06
+.meas tran sc22_5 find V(osc22) at=2.20e-06
+.meas tran sc22_6 find V(osc22) at=2.60e-06
+.meas tran sc22_7 find V(osc22) at=3.00e-06
+.meas tran sc22_8 find V(osc22) at=3.40e-06
+.meas tran sc22_9 find V(osc22) at=3.80e-06
+.meas tran sc22_10 find V(osc22) at=4.20e-06
+.meas tran sc22_11 find V(osc22) at=4.60e-06
+.meas tran sc22_12 find V(osc22) at=5.00e-06
+.meas tran sc22_13 find V(osc22) at=5.40e-06
+.meas tran sc22_14 find V(osc22) at=5.80e-06
+.meas tran df31_0 find V(odf31) at=2.00e-07
+.meas tran df31_1 find V(odf31) at=6.00e-07
+.meas tran df31_2 find V(odf31) at=1.00e-06
+.meas tran df31_3 find V(odf31) at=1.40e-06
+.meas tran df31_4 find V(odf31) at=1.80e-06
+.meas tran df31_5 find V(odf31) at=2.20e-06
+.meas tran df31_6 find V(odf31) at=2.60e-06
+.meas tran df31_7 find V(odf31) at=3.00e-06
+.meas tran df31_8 find V(odf31) at=3.40e-06
+.meas tran df31_9 find V(odf31) at=3.80e-06
+.meas tran df31_10 find V(odf31) at=4.20e-06
+.meas tran df31_11 find V(odf31) at=4.60e-06
+.meas tran df31_12 find V(odf31) at=5.00e-06
+.meas tran df31_13 find V(odf31) at=5.40e-06
+.meas tran df31_14 find V(odf31) at=5.80e-06
+.meas tran df32_0 find V(odf32) at=2.00e-07
+.meas tran df32_1 find V(odf32) at=6.00e-07
+.meas tran df32_2 find V(odf32) at=1.00e-06
+.meas tran df32_3 find V(odf32) at=1.40e-06
+.meas tran df32_4 find V(odf32) at=1.80e-06
+.meas tran df32_5 find V(odf32) at=2.20e-06
+.meas tran df32_6 find V(odf32) at=2.60e-06
+.meas tran df32_7 find V(odf32) at=3.00e-06
+.meas tran df32_8 find V(odf32) at=3.40e-06
+.meas tran df32_9 find V(odf32) at=3.80e-06
+.meas tran df32_10 find V(odf32) at=4.20e-06
+.meas tran df32_11 find V(odf32) at=4.60e-06
+.meas tran df32_12 find V(odf32) at=5.00e-06
+.meas tran df32_13 find V(odf32) at=5.40e-06
+.meas tran df32_14 find V(odf32) at=5.80e-06
+.meas tran co41_0 find V(oco41) at=2.00e-07
+.meas tran co41_1 find V(oco41) at=6.00e-07
+.meas tran co41_2 find V(oco41) at=1.00e-06
+.meas tran co41_3 find V(oco41) at=1.40e-06
+.meas tran co41_4 find V(oco41) at=1.80e-06
+.meas tran co41_5 find V(oco41) at=2.20e-06
+.meas tran co41_6 find V(oco41) at=2.60e-06
+.meas tran co41_7 find V(oco41) at=3.00e-06
+.meas tran co41_8 find V(oco41) at=3.40e-06
+.meas tran co41_9 find V(oco41) at=3.80e-06
+.meas tran co41_10 find V(oco41) at=4.20e-06
+.meas tran co41_11 find V(oco41) at=4.60e-06
+.meas tran co41_12 find V(oco41) at=5.00e-06
+.meas tran co41_13 find V(oco41) at=5.40e-06
+.meas tran co41_14 find V(oco41) at=5.80e-06
+.meas tran co42_0 find V(oco42) at=2.00e-07
+.meas tran co42_1 find V(oco42) at=6.00e-07
+.meas tran co42_2 find V(oco42) at=1.00e-06
+.meas tran co42_3 find V(oco42) at=1.40e-06
+.meas tran co42_4 find V(oco42) at=1.80e-06
+.meas tran co42_5 find V(oco42) at=2.20e-06
+.meas tran co42_6 find V(oco42) at=2.60e-06
+.meas tran co42_7 find V(oco42) at=3.00e-06
+.meas tran co42_8 find V(oco42) at=3.40e-06
+.meas tran co42_9 find V(oco42) at=3.80e-06
+.meas tran co42_10 find V(oco42) at=4.20e-06
+.meas tran co42_11 find V(oco42) at=4.60e-06
+.meas tran co42_12 find V(oco42) at=5.00e-06
+.meas tran co42_13 find V(oco42) at=5.40e-06
+.meas tran co42_14 find V(oco42) at=5.80e-06
+.meas tran sa51_0 find V(osa51) at=2.00e-07
+.meas tran sa51_1 find V(osa51) at=6.00e-07
+.meas tran sa51_2 find V(osa51) at=1.00e-06
+.meas tran sa51_3 find V(osa51) at=1.40e-06
+.meas tran sa51_4 find V(osa51) at=1.80e-06
+.meas tran sa51_5 find V(osa51) at=2.20e-06
+.meas tran sa51_6 find V(osa51) at=2.60e-06
+.meas tran sa51_7 find V(osa51) at=3.00e-06
+.meas tran sa51_8 find V(osa51) at=3.40e-06
+.meas tran sa51_9 find V(osa51) at=3.80e-06
+.meas tran sa51_10 find V(osa51) at=4.20e-06
+.meas tran sa51_11 find V(osa51) at=4.60e-06
+.meas tran sa51_12 find V(osa51) at=5.00e-06
+.meas tran sa51_13 find V(osa51) at=5.40e-06
+.meas tran sa51_14 find V(osa51) at=5.80e-06
+.meas tran sa52_0 find V(osa52) at=2.00e-07
+.meas tran sa52_1 find V(osa52) at=6.00e-07
+.meas tran sa52_2 find V(osa52) at=1.00e-06
+.meas tran sa52_3 find V(osa52) at=1.40e-06
+.meas tran sa52_4 find V(osa52) at=1.80e-06
+.meas tran sa52_5 find V(osa52) at=2.20e-06
+.meas tran sa52_6 find V(osa52) at=2.60e-06
+.meas tran sa52_7 find V(osa52) at=3.00e-06
+.meas tran sa52_8 find V(osa52) at=3.40e-06
+.meas tran sa52_9 find V(osa52) at=3.80e-06
+.meas tran sa52_10 find V(osa52) at=4.20e-06
+.meas tran sa52_11 find V(osa52) at=4.60e-06
+.meas tran sa52_12 find V(osa52) at=5.00e-06
+.meas tran sa52_13 find V(osa52) at=5.40e-06
+.meas tran sa52_14 find V(osa52) at=5.80e-06
+.meas tran mo61_0 find V(omo61) at=2.00e-07
+.meas tran mo61_1 find V(omo61) at=6.00e-07
+.meas tran mo61_2 find V(omo61) at=1.00e-06
+.meas tran mo61_3 find V(omo61) at=1.40e-06
+.meas tran mo61_4 find V(omo61) at=1.80e-06
+.meas tran mo61_5 find V(omo61) at=2.20e-06
+.meas tran mo61_6 find V(omo61) at=2.60e-06
+.meas tran mo61_7 find V(omo61) at=3.00e-06
+.meas tran mo61_8 find V(omo61) at=3.40e-06
+.meas tran mo61_9 find V(omo61) at=3.80e-06
+.meas tran mo61_10 find V(omo61) at=4.20e-06
+.meas tran mo61_11 find V(omo61) at=4.60e-06
+.meas tran mo61_12 find V(omo61) at=5.00e-06
+.meas tran mo61_13 find V(omo61) at=5.40e-06
+.meas tran mo61_14 find V(omo61) at=5.80e-06
+.meas tran mo62_0 find V(omo62) at=2.00e-07
+.meas tran mo62_1 find V(omo62) at=6.00e-07
+.meas tran mo62_2 find V(omo62) at=1.00e-06
+.meas tran mo62_3 find V(omo62) at=1.40e-06
+.meas tran mo62_4 find V(omo62) at=1.80e-06
+.meas tran mo62_5 find V(omo62) at=2.20e-06
+.meas tran mo62_6 find V(omo62) at=2.60e-06
+.meas tran mo62_7 find V(omo62) at=3.00e-06
+.meas tran mo62_8 find V(omo62) at=3.40e-06
+.meas tran mo62_9 find V(omo62) at=3.80e-06
+.meas tran mo62_10 find V(omo62) at=4.20e-06
+.meas tran mo62_11 find V(omo62) at=4.60e-06
+.meas tran mo62_12 find V(omo62) at=5.00e-06
+.meas tran mo62_13 find V(omo62) at=5.40e-06
+.meas tran mo62_14 find V(omo62) at=5.80e-06
+.meas tran da71_0 find V(oda71) at=2.00e-07
+.meas tran da71_1 find V(oda71) at=6.00e-07
+.meas tran da71_2 find V(oda71) at=1.00e-06
+.meas tran da71_3 find V(oda71) at=1.40e-06
+.meas tran da71_4 find V(oda71) at=1.80e-06
+.meas tran da71_5 find V(oda71) at=2.20e-06
+.meas tran da71_6 find V(oda71) at=2.60e-06
+.meas tran da71_7 find V(oda71) at=3.00e-06
+.meas tran da71_8 find V(oda71) at=3.40e-06
+.meas tran da71_9 find V(oda71) at=3.80e-06
+.meas tran da71_10 find V(oda71) at=4.20e-06
+.meas tran da71_11 find V(oda71) at=4.60e-06
+.meas tran da71_12 find V(oda71) at=5.00e-06
+.meas tran da71_13 find V(oda71) at=5.40e-06
+.meas tran da71_14 find V(oda71) at=5.80e-06
+.meas tran da72_0 find V(oda72) at=2.00e-07
+.meas tran da72_1 find V(oda72) at=6.00e-07
+.meas tran da72_2 find V(oda72) at=1.00e-06
+.meas tran da72_3 find V(oda72) at=1.40e-06
+.meas tran da72_4 find V(oda72) at=1.80e-06
+.meas tran da72_5 find V(oda72) at=2.20e-06
+.meas tran da72_6 find V(oda72) at=2.60e-06
+.meas tran da72_7 find V(oda72) at=3.00e-06
+.meas tran da72_8 find V(oda72) at=3.40e-06
+.meas tran da72_9 find V(oda72) at=3.80e-06
+.meas tran da72_10 find V(oda72) at=4.20e-06
+.meas tran da72_11 find V(oda72) at=4.60e-06
+.meas tran da72_12 find V(oda72) at=5.00e-06
+.meas tran da72_13 find V(oda72) at=5.40e-06
+.meas tran da72_14 find V(oda72) at=5.80e-06
+.end

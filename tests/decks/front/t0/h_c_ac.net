@@ -1,0 +1,9 @@
+* q6 c_ac
+V1 in 0 0 AC 1
+R9 in q 1k
+D9 q 0 DD
+.model DD D(Is=1e-14)
+C9 q 0 1p ic=0.7
+.ac list 10
+.options plotwinsize=0 numdgt=15
+.end

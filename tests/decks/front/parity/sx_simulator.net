@@ -1,0 +1,10 @@
+* SIMetrix .SIMULATOR blocks
+.SIMULATOR SIMPLIS
+R9 a 0 2k
+.SIMULATOR DEFAULT
+V1 a 0 1
+R1 a 0 1k
+.tran 0 1u 0 0.1u
+.meas tran ma find I(R1) at=0.5u
+.options plotwinsize=0
+.end

@@ -1,0 +1,16 @@
+* OP: a behavioral current 1m/V(e)**0.9 is 1e200 at the zero start vector (V(e) = 0) and drives
+* a node clamped by an N=0.1 diode far forward; LTspice's junction conductance cap makes the
+* overshoot linear and direct Newton converges
+I1 vp ref 2u
+V1 vp 0 5
+R1 ref 0 50k
+E1 e 0 ref 0 1e5
+VS vp g 0
+G1 g x value={1m/(V(e)**0.9)}
+D1 x vp DCL
+C1 x 0 2p
+R2 x 0 50e6
+.model DCL D(is=2e-15 rs=0.1 n=0.1)
+.op
+.options numdgt=15
+.end

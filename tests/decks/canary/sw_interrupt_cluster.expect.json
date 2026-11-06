@@ -1,0 +1,18 @@
+{
+ "deck": "sw_interrupt_cluster.net",
+ "bug": "sw-interrupt-chaos",
+ "class": "A: ideal SW turn-off with inductor current",
+ "description": "a floating cluster struck through ideal SW switches interrupts a 5 nH inductor current. Before the latch rule and the crossing-only switch decision the engine takes ~1e-16 s steps and prints 1e5..1e12 V. Voltages are bounded loosely on purpose (the remaining gap to LTspice was its default inductor Rpar, now implemented). Fixed: no xfail.",
+ "reference": "LTspice 17.2.4: tests/fixtures/ltspice/canary/sw_interrupt_cluster.log",
+ "checks": [
+  {"meas": "vmax_sc1", "max": 1e5, "why": "the 15 kV IC is the largest legitimate voltage"},
+  {"meas": "vmax_sl1", "max": 1e5, "why": "LTspice 903 V, latch + V1 engine 1.9e4 V; pre-latch engine (main 8af12d8, order f5a8629) 3.96e5 V, latch-only (13ff411) 1.32e12 V"},
+  {"meas": "vmax_sr1", "max": 1e5, "why": "bounded"},
+  {"meas": "vmax_ch", "max": 1e5, "why": "bounded"},
+  {"meas": "vmax_au", "max": 1e5, "why": "bounded"},
+  {"meas": "vmax_jl", "max": 1e5, "why": "bounded"},
+  {"meas": "vmax_jr", "max": 1e5, "why": "bounded"},
+  {"meas": "vmax_hl", "max": 1e5, "why": "bounded"},
+  {"meas": "il_12", "expect": 0.805378, "rtol": 0.02, "why": "inductor current just before the turn-off (LTspice 0.805378 A): the deck itself is unchanged and the run reached the event"}
+ ]
+}

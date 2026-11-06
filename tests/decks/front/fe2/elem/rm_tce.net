@@ -1,0 +1,8 @@
+* resistor model / tc: rm_tce
+V1 a 0 1
+R1 a 0 RM 1k
+.model RM RES(TCE=0.5)
+.temp 50
+.op
+.meas op m0 FIND I(V1)
+.end

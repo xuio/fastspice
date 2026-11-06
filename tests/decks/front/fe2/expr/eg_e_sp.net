@@ -1,0 +1,7 @@
+* E ... gain = 3 with spaces
+V1 a 0 1
+E1 o 0 a 0 gain = 3
+R1 o 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

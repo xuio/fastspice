@@ -1,0 +1,10 @@
+* noise: N-JFET common source, gate forward biased by a current into the gate
+VDD vdd 0 12
+RD vdd d 2k
+Ig 0 g 10u
+Vin in 0 DC 0 AC 1
+Rg in g 10k
+J1 d g 0 JN
+.model JN NJF(BETA=1m VTO=-2 LAMBDA=0.01 RD=10 RS=10 KF=1e-16 AF=1 IS=1e-14)
+.noise V(d) Vin dec 2 1 10Meg
+.end

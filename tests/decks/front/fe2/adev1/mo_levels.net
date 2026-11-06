@@ -1,0 +1,18 @@
+* MODULATOR AM, Vlow/Vhigh, com offset, enable equality, FM tied to com
+Vfm fm 0 0
+Vam am 0 2
+Vamn amn 0 -0.5
+Vk k 0 1
+Vfk fk 0 1.5
+Vak ak 0 3
+Veq eq 0 0.5
+A1 fm am 0 0 0 o1c o1 0 MODULATOR space=1Meg mark=3Meg vlow=0 vhigh=1
+A2 fm amn 0 0 0 o2c o2 0 MODULATOR space=1Meg mark=3Meg
+A3 fk ak k k k o3c o3 k MODULATOR space=1Meg mark=3Meg
+A4 fm 0 eq 0 0 o4c o4 0 MODULATOR space=1Meg mark=3Meg
+A5 fm amn eq 0 0 o5c o5 0 MODULATOR space=1Meg mark=3Meg vlow=1 vhigh=3
+A6 0 0 0 0 0 o6c o6 0 MODULATOR space=1Meg mark=3Meg
+A7 fm 0 0 0 0 o7c o7 0 MODULATOR space=1Meg mark=3Meg tripdt=1n
+.tran 0 1u 0 1n
+.options numdgt=15 plotwinsize=0
+.end

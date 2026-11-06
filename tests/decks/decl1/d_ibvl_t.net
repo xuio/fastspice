@@ -1,0 +1,11 @@
+* diode Ibvl/Nbvl at 100 C (Tbv1, no BV, instance n)
+V1 a 0 0
+D1 a 0 DA
+D2 a 0 DB
+D3 a 0 DA n=2
+.model DA D(Is=1e-14 Bv=50 Ibv=1m Ibvl=1u Nbvl=3 Tbv1=1e-3)
+.model DB D(Is=1e-14 Ibvl=1u Nbvl=2)
+.temp 100
+.dc V1 -110 0.5 5m
+.options numdgt=15
+.end

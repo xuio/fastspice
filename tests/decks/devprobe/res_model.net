@@ -1,0 +1,15 @@
+* Resistor with a RES model (TC1/TC2 on the model, instance tc override, R multiplier?), .temp 100, tnom 27 and model TNOM
+V1 a 0 1
+R1 a 0 RT 100
+R2 a 0 RT 100 tc1=0.02
+R3 a 0 RR 100
+R4 a 0 RN 100
+R5 a 0 RT {50*2}
+R6 a 0 RT 100 tc=0.005,1e-5
+.model RT RES (TC1=0.01 TC2=1e-4)
+.model RR RES (R=2 TC1=0.01)
+.model RN RES (TC1=0.01 TNOM=50)
+.temp 100
+.op
+.options numdgt=15
+.end

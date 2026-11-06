@@ -1,0 +1,7 @@
+* .dc with an .op card: which runs?
+V1 a 0 0
+R1 a 0 1k
+.op
+.dc V1 0 1 0.5
+.options plotwinsize=0 numdgt=15
+.end

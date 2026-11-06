@@ -1,0 +1,21 @@
+* save of subcircuit-internal nodes and devices (LTspice spelling u1:n007, and spellings LTspice does not resolve)
+V1 in 0 PULSE(0 1 0 1u 1u 5u 10u)
+XU1 in out stage
+R9 out 0 1k
+.subckt stage a y
+R1 a n007 1k
+C1 n007 0 1n
+X2 n007 y inner
+.ends
+.subckt inner p q
+R2 p mid 2k
+D1 mid q dmod
+.model dmod D
+.ends
+.tran 20u
+.save V(out) V(u1:n007) V(xu1:n007) V(xu1.n007) V(u1:2:mid) V(xu1:x2:mid) I(u1:R1) I(u1:2:D1) I(xu1.r1)
+.meas tran m1 MAX V(u1:n007)
+.meas tran m4 MAX V(u1:2:mid)
+.meas tran m5 MAX I(u1:R1)
+.meas tran m6 MAX I(u1:2:D1)
+.end

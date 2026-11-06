@@ -1,0 +1,27 @@
+* MOS1 intrinsic gate capacitances vs Vgs for vto/gamma/phi variants (vds 0.5, vbs 0; AC on the
+* gate at w = 1e6 rad/s; no overlap or junction caps)
+.param vg=0
+Vgt gt 0 {vg} ac 1
+Vdt dt 0 0.5
+Vbt bt 0 0
+MT dt gt 0 bt M1 L=10u W=10u
+Vgu gu 0 {vg} ac 1
+Vdu du 0 0.5
+Vbu bu 0 0
+MU du gu 0 bu M2 L=10u W=10u
+Vgv gv 0 {vg} ac 1
+Vdv dv 0 0.5
+Vbv bv 0 0
+MV dv gv 0 bv M3 L=10u W=10u
+Vgw gw 0 {vg} ac 1
+Vdw dw 0 0.5
+Vbw bw 0 0
+MW dw gw 0 bw M4 L=10u W=10u
+.model M1 nmos(level=1 vto=1 kp=50u gamma=0.5 phi=0.7 tox=20n)
+.model M2 nmos(level=1 vto=2 kp=50u gamma=0.5 phi=0.7 tox=20n)
+.model M3 nmos(level=1 vto=1 kp=50u gamma=0 phi=0.7 tox=20n)
+.model M4 nmos(level=1 vto=1 kp=50u gamma=0.5 phi=0.4 tox=20n)
+.step param vg -2.5 3 0.02
+.ac list 159154.94309189535
+.options plotwinsize=0 numdgt=15
+.end

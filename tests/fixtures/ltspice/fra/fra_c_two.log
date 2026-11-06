@@ -1,0 +1,29 @@
+LTspice 17.2.4 for MacOS
+Circuit: * probe p3 c_two
+Start Time: Wed Oct 14 19:36:41 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+FRA @1 - Simultaneous frequencies [16000] Hz applied from time 0 to 0.000383125 sec
+FRA @1 - Simultaneous frequencies [8000] Hz applied from time 0.000383125 to 0.000818125 sec
+FRA @1 - Simultaneous frequencies [4000] Hz applied from time 0.000818125 to 0.00138813 sec
+FRA @1 - Simultaneous frequencies [2000] Hz applied from time 0.00138813 to 0.00222813 sec
+FRA @1 - Simultaneous frequencies [1000] Hz applied from time 0.00222813 to 0.00360813 sec
+FRA @2 - Simultaneous frequencies [64000] Hz applied from time 0 to 0.000120781 sec
+FRA @2 - Simultaneous frequencies [45254.8] Hz applied from time 0.000120781 to 0.000244646 sec
+FRA @2 - Simultaneous frequencies [32000] Hz applied from time 0.000244646 to 0.000378396 sec
+FRA @2 - Simultaneous frequencies [22627.4] Hz applied from time 0.000378396 to 0.000526126 sec
+FRA @2 - Simultaneous frequencies [16000] Hz applied from time 0.000526126 to 0.000693626 sec
+FRA @2 - Simultaneous frequencies [11313.7] Hz applied from time 0.000693626 to 0.000889085 sec
+FRA @2 - Simultaneous frequencies [8000] Hz applied from time 0.000889085 to 0.00112409 sec
+FRA @2 - Simultaneous frequencies [5656.85] Hz applied from time 0.00112409 to 0.001415 sec
+FRA @2 - Simultaneous frequencies [4000] Hz applied from time 0.001415 to 0.001785 sec
+FRA @2 - Simultaneous frequencies [2828.43] Hz applied from time 0.001785 to 0.00226684 sec
+FRA @2 - Simultaneous frequencies [2000] Hz applied from time 0.00226684 to 0.00290684 sec
+.OP point found by inspection.
+FRA Instance 2: Phase margin not found (gain does not fall through 0dB).
+FRA Instance 1: Phase margin not found (gain does not fall through 0dB).
+Total elapsed time: 0.008 seconds.
+

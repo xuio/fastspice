@@ -1,0 +1,20 @@
+* VDMOS with a 4th node: where does the body diode connect? Ammeters on every terminal.
+VD d 0 0
+VB b 0 0.3
+VMD1 d d1 0
+VMS1 s1 0 0
+VMB1 b b1 0
+M1 d1 0 s1 b1 MB4
+VMD2 d d2 0
+VMS2 s2 0 0
+M2 d2 0 s2 MB4
+VMD3 d d3 0
+VMS3 s3 0 0
+VMB3 b b3 0
+M3 d3 g3 s3 b3 MB4
+VG3 g3 0 4
+.model MB4 VDMOS(Vto=2 Kp=5 Is=1e-12 N=1.2 Rb=0.2 Rd=0.1 Rs=0.05)
+.dc VD -1 3 0.02
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

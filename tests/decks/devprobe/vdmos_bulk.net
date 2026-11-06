@@ -1,0 +1,28 @@
+* VDMOS with a 4th node equal to the source, read by Is/Id/Ig (top level, pchan, subckt with numeric nodes and temp=27)
+VG g 0 0
+VD d 0 5
+VDN dn 0 -5
+EGN gn 0 g 0 -1
+M1 d g s1 VD
+R1 s1 0 1
+M2 d g s2 s2 VD
+R2 s2 0 1
+M4 dn gn s4 s4 PD
+R4 s4 0 1
+X1 d g s3 sw
+R3 s3 0 1
+B1 o1 0 V=Is(M1)
+B2 o2 0 V=Is(M2)
+B3 o3 0 V=Id(M2)
+B5 o5 0 V=Ig(M2)
+B6 o6 0 V=Is(M4)
+.subckt sw 1 2 6
+M1 1 2 6 6 VD temp=27
+B4 6 0 I=.2*Is(M1)
+.ends sw
+.model VD VDMOS(Vto=2 Kp=5 Rd=10m Rs=5m Rg=3 Is=1p lambda=0.01)
+.model PD VDMOS(pchan Vto=-.2 Kp=22m Rs=20m)
+.dc VG 0 5 0.05
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

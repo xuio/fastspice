@@ -1,0 +1,203 @@
+{
+  "deck": "analytic/ctrl_linear.net",
+  "deck_fnv64": "9fcdb37a8e99e73d",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "errors": [],
+    "meas": {
+      "epp": 3.99982,
+      "fpp": 1.19995,
+      "gpp": 3.99982,
+      "hpp": 1.99991
+    },
+    "meas_errors": [],
+    "method": "modified trap",
+    "op": [
+      ".OP point found by inspection."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "nocompression"
+    ],
+    "npoints": 1,
+    "nvars": 18,
+    "offset": 0.0,
+    "plotname": "Operating Point",
+    "vars": [
+      [
+        "V(in)",
+        "voltage"
+      ],
+      [
+        "V(e)",
+        "voltage"
+      ],
+      [
+        "V(g)",
+        "voltage"
+      ],
+      [
+        "V(s)",
+        "voltage"
+      ],
+      [
+        "V(f)",
+        "voltage"
+      ],
+      [
+        "V(h)",
+        "voltage"
+      ],
+      [
+        "I(F1)",
+        "device_current"
+      ],
+      [
+        "I(H1)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(Re)",
+        "device_current"
+      ],
+      [
+        "I(Rg)",
+        "device_current"
+      ],
+      [
+        "I(Rs)",
+        "device_current"
+      ],
+      [
+        "I(Rf)",
+        "device_current"
+      ],
+      [
+        "I(Rh)",
+        "device_current"
+      ],
+      [
+        "I(G1)",
+        "device_current"
+      ],
+      [
+        "I(E1)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ],
+      [
+        "I(Vs)",
+        "device_current"
+      ]
+    ]
+  },
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 1042,
+    "nvars": 19,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(in)",
+        "voltage"
+      ],
+      [
+        "V(e)",
+        "voltage"
+      ],
+      [
+        "V(g)",
+        "voltage"
+      ],
+      [
+        "V(s)",
+        "voltage"
+      ],
+      [
+        "V(f)",
+        "voltage"
+      ],
+      [
+        "V(h)",
+        "voltage"
+      ],
+      [
+        "I(F1)",
+        "device_current"
+      ],
+      [
+        "I(H1)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(Re)",
+        "device_current"
+      ],
+      [
+        "I(Rg)",
+        "device_current"
+      ],
+      [
+        "I(Rs)",
+        "device_current"
+      ],
+      [
+        "I(Rf)",
+        "device_current"
+      ],
+      [
+        "I(Rh)",
+        "device_current"
+      ],
+      [
+        "I(G1)",
+        "device_current"
+      ],
+      [
+        "I(E1)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ],
+      [
+        "I(Vs)",
+        "device_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.039
+}

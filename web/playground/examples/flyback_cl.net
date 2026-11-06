@@ -1,0 +1,52 @@
+* Flyback converter, 12 V -> 5 V, 100 kHz, closed voltage loop
+* What it is: a flyback with a coupled-inductor transformer (K = 0.98, 1:1), an RCD clamp
+*   for the leakage spike, and voltage-mode control: a transconductance error amplifier with
+*   type-2 compensation and anti-windup clamps, a soft-started reference and a ramp comparator (voltage-controlled
+*   switch). The load steps from 1 A to 1.5 A at 3 ms.
+* What to look at: V(out) rising under soft start and recovering from the load step,
+*   V(sw) with the clamped leakage spike, I(Lp) primary current ramps, V(comp) (duty command).
+Vin vin 0 12
+Lp vin sw 100u Rser=20m
+Ls 0 s2 100u Rser=20m
+K1 Lp Ls 0.98
+S1 sw 0 duty ramp SWM
+Dc sw clamp DSW
+Cc clamp vin 10n
+Rcl clamp vin 1k
+* RC snubbers damp the leakage-inductance ringing
+Rsn sw sn 220
+Csn sn 0 1n
+Rsd s2 sd 47
+Csd sd out 1n
+Do s2 out DSW
+Cout out 0 220u Rser=20m
+Rload out 0 5
+Istep out 0 PULSE(0 0.5 3m 10u 10u 10 20)
+* feedback divider and soft-started 2.5 V reference
+Rf1 out fb 10k
+Rf2 fb 0 10k
+Vref ref 0 PWL(0 0 1m 2.5)
+* OTA error amplifier, type-2 compensation, duty clamp 0..0.6
+Gea 0 comp ref fb 400u
+Rz comp cz 1k
+Cz cz 0 470n
+Cp comp 0 10n
+Ro comp 0 10Meg
+* duty command; the -5 mV offset keeps the switch off at power-on (comp = 0)
+Bduty duty 0 V=limit(V(comp),0,0.6)-5m
+* anti-windup clamps on the error-amplifier output
+Dh comp hc DSW
+Vhc hc 0 0.5
+Dl lc comp DSW
+Vlc lc 0 -0.5
+Vramp ramp 0 PULSE(0 1 0 9.98u 10n 0 10u)
+.model SWM SW(Ron=50m Roff=1Meg Vt=0 Vh=0)
+.model DSW D(Is=10n Rs=20m Cjo=100p N=1.2)
+.tran 0 5m
+.meas tran vout_pre AVG V(out) FROM 2.5m TO 3m
+.meas tran vout_end AVG V(out) FROM 4.5m TO 5m
+.meas tran vripple PP V(out) FROM 4.5m TO 5m
+.meas tran vsw_peak MAX V(sw) FROM 4.5m TO 5m
+.meas tran duty_end AVG V(duty) FROM 4.5m TO 5m
+.meas tran undershoot MIN V(out) FROM 3m TO 4m
+.end

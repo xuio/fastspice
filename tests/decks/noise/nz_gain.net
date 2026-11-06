@@ -1,0 +1,10 @@
+* noise: input source with AC 2 30 (gain normalization), another AC source, noiseless E, load on E
+V1 in 0 AC 2 30
+R1 in a 1k
+R2 a 0 1k
+V2 in2 0 AC 1
+R3 in2 a 1k
+E1 out 0 a 0 10
+Rl out 0 1k
+.noise V(out) V1 dec 1 1 1k
+.end

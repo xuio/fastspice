@@ -1,0 +1,15 @@
+* noise: resistor divider at 27 C (kT, units, raw names, flat .meas)
+V1 in 0 AC 1
+R1 in out 1k
+R2 out 0 3k
+.noise V(out) V1 dec 1 1 1k
+.meas noise n1 INTEG V(onoise)
+.meas noise n2 INTEG V(onoise) FROM 10 TO 100
+.meas noise n3 FIND V(onoise) AT 10
+.meas noise n4 FIND V(inoise) AT 10
+.meas noise n5 MAX V(onoise)
+.meas noise n6 AVG V(onoise)
+.meas noise n7 RMS V(onoise)
+.meas noise n8 INTEG V(inoise)
+.meas noise n9 PARAM n1*2
+.end

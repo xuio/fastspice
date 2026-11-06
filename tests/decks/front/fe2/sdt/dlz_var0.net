@@ -1,0 +1,9 @@
+* variable td crossing zero (20u .. -20u)
+B2 a 0 V=cos(2*pi*1k*time)
+R2 a 0 1k
+V3 td 0 PWL(0 20u 1m -20u)
+B1 y 0 V=delay(V(a), V(td))
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

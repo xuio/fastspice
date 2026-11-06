@@ -1,0 +1,20 @@
+* .save I(ab:mq)
+V1 vdd 0 5
+Vg g 0 2
+R1 vdd d 1k
+M2 d g 0 0 NM L=2u W=20u
+XAb vdd g o SUB
+XU1 vdd g o2 TOP
+.subckt SUB a b y
+Mq y b 0 0 NM L=2u W=20u
+Rq a y 5k
+.ends
+.subckt TOP a b y
+X2 a b y SUB
+Rt a y 7k
+.ends
+.model NM nmos(level=1 vto=0.8 kp=60u)
+.save I(ab:mq)
+.op
+.options plotwinsize=0 numdgt=15
+.end

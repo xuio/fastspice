@@ -1,0 +1,12 @@
+* capacitor xN with ic and an expression value, uic
+.param cv=1u
+VP p 0 0
+R1 p a1 1k
+C1 a1 0 {cv} x2 ic=1
+R2 p a2 1k
+C2 a2 0 {cv*2} ic=1
+R3 p a3 1k
+C3 a3 0 {cv} x2 Rser=100 ic=1
+.tran 0 3m 0 1u uic
+.options plotwinsize=0 numdgt=15
+.end

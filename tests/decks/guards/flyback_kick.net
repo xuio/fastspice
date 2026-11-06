@@ -1,0 +1,13 @@
+* flyback_kick: must not degrade: inductive kick into a 1 nF snubber (series RLC ring)
+Vin vin 0 10
+R1 vin a 10
+L1 a d 100u
+S1 d 0 g 0 SWX
+Cs d 0 1n
+Vg g 0 PULSE(5 0 200u 1n 1n 1 2)
+.model SWX SW(Ron=10m Roff=1g Vt=2.5 Vh=0)
+.tran 0 220u 0 5n
+.meas tran vpk MAX V(d)
+.meas tran tpk WHEN V(d)=164.026 RISE=1
+.options plotwinsize=0
+.end

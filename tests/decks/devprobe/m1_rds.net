@@ -1,0 +1,32 @@
+* MOS1 RDS (drain-source shunt): where it sits (vs RD/RS), M scaling, pmos, on-channel sum
+Vd1 d1 0 1
+Vd2 d2 0 1
+Vd3 d3 0 1
+Vd4 d4 0 1
+Vd5 d5 0 -1
+Vd6 d6 0 1
+Vg g 0 2
+M1 d1 0 0 0 MR L=2u W=20u
+M2 d2 g 0 0 MS L=2u W=20u
+M3 d3 0 0 0 MT L=2u W=20u
+M4 d4 0 0 0 MS L=2u W=20u M=2
+M5 d5 0 0 0 PR L=2u W=20u
+M6 d6 0 0 0 MU L=2u W=20u
+.model MR nmos(level=1 vto=0.8 kp=50u rd=1k rds=1k)
+.model MS nmos(level=1 vto=0.8 kp=50u rds=1k)
+.model MT nmos(level=1 vto=0.8 kp=50u rs=500 rds=1k)
+.model PR pmos(level=1 vto=-0.8 kp=50u rds=2k)
+.model MU nmos(level=1 vto=0.8 kp=50u rsh=100 rds=1k)
+.tran 1u
+.meas tran i1 find I(Vd1) at 1u
+.meas tran i2 find I(Vd2) at 1u
+.meas tran i3 find I(Vd3) at 1u
+.meas tran i4 find I(Vd4) at 1u
+.meas tran i5 find I(Vd5) at 1u
+.meas tran i6 find I(Vd6) at 1u
+.meas tran m1 find Id(M1) at 1u
+.meas tran m2 find Id(M2) at 1u
+.meas tran m4 find Id(M4) at 1u
+.meas tran s1 find Is(M1) at 1u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,7 @@
+* four probe: negative harmonic count (LTspice: fatal error)
+V1 s 0 SIN(0 1 1k)
+R1 s 0 1k
+.tran 0 3m 0 2u
+.four 1k -3 V(s)
+.options plotwinsize=0
+.end

@@ -1,0 +1,12 @@
+* gshunt in the transient
+V1 a 0 PULSE(0 1 10u 1u 1u 50u 100u)
+R1 a b 1meg
+R2 b 0 1meg
+D1 a c dg
+D2 c f dg
+C1 f 0 1n
+.model dg D(Is=1e-14 N=1)
+.options gshunt=1e-6
+.tran 0 200u
+.options plotwinsize=0 numdgt=15
+.end

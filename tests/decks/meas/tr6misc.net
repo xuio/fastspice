@@ -1,0 +1,23 @@
+* misc .meas/log-format probe: name case, spacing, number formats, domain rules (fastspice fs-out)
+.param TSW=0.5m
+V1 in 0 PWL(0 0 1m 1)
+R1 in out 1k
+C1 out 0 10n
+.tran 0 1m 0 1u
+.meas TRAN MixCase FIND V(out) AT={TSW-1u}
+.meas TRAN Sp1 FIND V(out) * 2 AT 0.5m
+.meas TRAN big PARAM 123456789
+.meas TRAN small PARAM 1.5e-20
+.meas TRAN neg PARAM -0.000123456789
+.meas TRAN wsp WHEN V(out) = 0.25
+.meas TRAN ff FIND V(out)
+.meas TRAN ffd PARAM ff+1
+.meas TRAN sqn FIND sqrt(V(out)-1) AT 0.5m
+.meas TRAN lgn FIND log(V(out)-1) AT 0.5m
+.meas TRAN psq PARAM sqrt(-4)
+.meas TRAN plg PARAM log(-4)
+.meas TRAN pdz PARAM 1/0
+.meas TRAN UPPER WHEN V(OUT)=0.3 RISE=1
+.meas TRAN ref2 PARAM upper*2
+.options plotwinsize=0
+.end

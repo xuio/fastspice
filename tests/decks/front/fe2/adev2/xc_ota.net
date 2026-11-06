@@ -1,0 +1,10 @@
+* adev2 probe xc_ota: implicit SCHMITT behind a saturated OTA comparator
+Vr in 0 PWL(0 -10m 100m 10m)
+A1 0 in 0 0 0 0 ota 0 OTA cout=1f rout=10Meg vhigh=2 vlow=0
+A2 ota 0 0 0 0 0 tmr 0 SCHMITT vt=0.1 vh=0.01 trise=20u tfall=100n tripdt=100n
+.tran 200m
+.options plotwinsize=0
+.save V(ota) V(tmr)
+.meas tran tota WHEN V(ota)=1 RISE=1
+.meas tran t50 WHEN V(tmr)=0.5 RISE=1
+.end

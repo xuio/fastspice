@@ -1,0 +1,10 @@
+* probe 2: .meas on a top-level node that .save does not keep
+V1 a 0 PULSE(0 3.3 1u 1n 1n 5u 10u)
+R1 a b 1k
+R2 b 0 1k
+.save V(a)
+.tran 0 50u
+.meas tran ok1 WHEN V(a)=1.65 RISE=1
+.meas tran uns1 WHEN V(b)=0.8 RISE=1
+.meas tran uns2 FIND V(b) AT=10u
+.end

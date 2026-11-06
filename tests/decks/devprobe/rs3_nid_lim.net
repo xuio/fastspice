@@ -1,0 +1,6 @@
+* probe: ideal diode noise, ilimit tanh
+I1 0 a DC 1.5m AC 1
+D1 a 0 DM 
+.model DM D(Ron=10 Roff=1Meg Vfwd=0.5 Ilimit=2m)
+.noise V(a) I1 dec 1 1 1k
+.end

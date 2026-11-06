@@ -1,0 +1,8 @@
+* probe vd dc: KCL i(r1) vs id(m1)
+V1 vs 0 10
+R1 vs x 0.05
+M1 x x 0 vd
+.model vd VDMOS(Vto=2 Kp=20 Lambda=0.01)
+.options numdgt=15
+.dc V1 0 10 0.5
+.end

@@ -1,0 +1,362 @@
+[hidden] { display: none !important; }
+:root {
+  --fg: #1d1f23;
+  --muted: #646a73;
+  --line: #d9dce1;
+  --bg: #ffffff;
+  --bg2: #f5f6f8;
+  --accent: #1f5fbf;
+  --ok: #1d7a3a;
+  --err: #b42318;
+  --grid: rgba(0, 0, 0, 0.08);
+  --cursor: #c2410c;
+  --cursor2: #a21caf;
+  --on-accent: #ffffff;
+  --overlay: rgba(0, 0, 0, 0.35);
+  --select: rgba(31, 95, 191, 0.10);
+  --select-line: #1f5fbf;
+  --crosshair: #6b7280;
+  /* trace palette (plot.ts reads --trace0..9 at draw time); Tableau-10, the light hues darkened
+     to >= 3:1 on --bg (test/contrast.test.ts) */
+  --trace0: #1f77b4; --trace1: #d62728; --trace2: #2ca02c; --trace3: #9467bd; --trace4: #d9650b;
+  --trace5: #0e8a99; --trace6: #8c564b; --trace7: #c9489f; --trace8: #7f7f7f; --trace9: #858611;
+  --shadow: rgba(0, 0, 0, 0.15);
+  /* netlist editor (CodeMirror, src/editor) */
+  /* syntax palette (One Light-like hues, darkened to >= 4.5:1 on --bg; test/contrast.test.ts) */
+  --cm-comment: #636c76; --cm-directive: #a626a4; --cm-keyword: #0170a3; --cm-cont: #c4321f;
+  --cm-el-passive: #2a5fd6; --cm-el-source: #c4321f; --cm-el-semi: #8a5d00; --cm-el-behav: #b5179e;
+  --cm-el-sub: #2f7d32; --cm-element: #383a42; --cm-model: #2f7d32; --cm-node: #0f6b74;
+  --cm-number: #b35000; --cm-unit: #7d6b5d; --cm-param: #6f42c1; --cm-string: #6f42c1;
+  --cm-param-name: #5f6200; --cm-attr: #4d6a8a;
+  --cm-active-line: rgba(31, 95, 191, 0.06); --cm-selection: rgba(31, 95, 191, 0.22);
+  --cm-caret: #0a58ca; --cm-bracket: #1d7a3a; --cm-bracket-bg: rgba(29, 122, 58, 0.16);
+  --cm-bracket-bad-bg: rgba(180, 35, 24, 0.16);
+  --warn: #9a6700;
+  /* one spacing / type / shape scale for all chrome (bars, panes, menus) */
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --radius-sm: 4px; --radius: 6px; --radius-lg: 8px;
+  --fs-xs: 11px; --fs-sm: 12px; --fs: 14px;
+  --chrome-h: 30px;
+  --bg3: #eceef2;
+  --hover: rgba(31, 95, 191, 0.08);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  color: var(--fg);
+  background: var(--bg);
+}
+:root[data-theme="dark"] {
+  --fg: #e3e5e8;
+  --muted: #9aa1ab;
+  --line: #3a3f47;
+  --bg: #17191d;
+  --bg2: #22252b;
+  --accent: #5b9bf0;
+  --ok: #4cc276;
+  --err: #f0706a;
+  --grid: rgba(255, 255, 255, 0.11);
+  --cursor: #ff9a4d;
+  --cursor2: #e879f9;
+  --on-accent: #0d1117;
+  --overlay: rgba(0, 0, 0, 0.6);
+  --select: rgba(91, 155, 240, 0.18);
+  --select-line: #8ab8f5;
+  --crosshair: #9aa1ab;
+  /* Okabe-Ito based, lifted for the dark background: bright, distinct, colour-blind-aware */
+  --trace0: #56b4e9; --trace1: #ff7f50; --trace2: #2fd3a0; --trace3: #f0e442; --trace4: #c792ea;
+  --trace5: #ffb000; --trace6: #ff8fc8; --trace7: #5ce1e6; --trace8: #c0c6cf; --trace9: #a3e04f;
+  --shadow: rgba(0, 0, 0, 0.5);
+  /* syntax palette (One Dark-like hues, >= 4.5:1 on --bg) */
+  --cm-comment: #8b949e; --cm-directive: #c678dd; --cm-keyword: #56b6c2; --cm-cont: #ef6b5e;
+  --cm-el-passive: #61afef; --cm-el-source: #ef6b5e; --cm-el-semi: #e5c07b; --cm-el-behav: #f08bd0;
+  --cm-el-sub: #98c379; --cm-element: #e3e5e8; --cm-model: #98c379; --cm-node: #7fd4c8;
+  --cm-number: #f0a35e; --cm-unit: #b7a08a; --cm-param: #b392f0; --cm-string: #b392f0;
+  --cm-param-name: #cfd96b; --cm-attr: #9fb4cf;
+  --cm-active-line: rgba(255, 255, 255, 0.055); --cm-selection: rgba(91, 155, 240, 0.40);
+  --cm-caret: #ffd23f; --cm-bracket: #5fd35f; --cm-bracket-bg: rgba(95, 211, 95, 0.22);
+  --cm-bracket-bad-bg: rgba(240, 112, 106, 0.25);
+  --warn: #e3b341;
+  --bg3: #2b2f36;
+  --hover: rgba(91, 155, 240, 0.12);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; }
+button, select, input { font: inherit; }
+button {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  border-radius: var(--radius-sm);
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+button:hover { background: var(--hover); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); min-width: 72px; font-weight: 600; }
+button.primary:hover { background: var(--accent); filter: brightness(1.08); }
+button.primary.stop { background: var(--err); border-color: var(--err); }
+select { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 3px 6px; background: var(--bg); color: var(--fg); }
+/* one visible keyboard focus ring for every control */
+:is(button, select, input, summary, a, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* small inline icons (index.html): stroke follows the text colour */
+.ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; }
+
+/* header: never wider than the window. Fixed controls (Run, Theme, ...) keep their size; the
+   status and the run strip shrink with an ellipsis; when even that does not fit, the bar wraps
+   to a second row instead of overflowing (every item is narrower than the bar). */
+.bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-3); min-height: calc(var(--chrome-h) + 2 * var(--space-1));
+  border-bottom: 1px solid var(--line); background: var(--bg2); font-size: var(--fs-sm);
+}
+/* every control in the chrome bars has the same height */
+.bar :is(button, select, summary), .toolbar :is(button, select, summary), .tool-menu > summary {
+  height: calc(var(--chrome-h) - 4px); font-size: var(--fs-sm); line-height: 1; border-radius: var(--radius);
+}
+.bar button, .bar .tool-menu > summary { padding: 0 var(--space-3); }
+.bar .icon-btn, .toolbar .icon-btn { padding: 0; width: calc(var(--chrome-h) - 4px); }
+.bar .bar-group { display: inline-flex; align-items: center; gap: var(--space-1); padding-left: var(--space-2); border-left: 1px solid var(--line); }
+.bar .bar-group > .share-wrap { display: inline-flex; }
+#ui-editor { color: var(--muted); background: transparent; border-color: transparent; }
+#ui-editor:hover { background: var(--hover); color: var(--fg); }
+#ui-editor.on { color: var(--accent); }
+.bar .tool-menu > summary.icon-btn { background: transparent; border-color: transparent; color: var(--muted); font-size: 16px; }
+.bar .tool-menu > summary.icon-btn:hover, .bar .tool-menu[open] > summary.icon-btn { background: var(--hover); color: var(--fg); }
+.tool-menu > summary.icon-btn::after { content: none; }
+.menu-field { justify-content: space-between; padding: var(--space-1) var(--space-2); color: var(--fg); }
+.bar > * { flex-shrink: 0; }
+button { white-space: nowrap; }
+.plot-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar #example { max-width: 16em; }
+.bar .status { flex: 0 1 auto; min-width: 0; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; }
+.bar .runstats { flex: 1 1 0; }
+@media (max-width: 900px) { .bar .runstats { display: none; } }
+.bar h1 { font-size: var(--fs); margin: 0 var(--space-1) 0 0; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
+.bar h1 span { font-weight: 400; color: var(--muted); }
+.field { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.grow { flex: 1; }
+.status { color: var(--muted); font-variant-numeric: tabular-nums; }
+.status.ok { color: var(--ok); }
+.status.err { color: var(--err); }
+/* run status strip (CPU/RAM/throughput): small, tabular, never wider than the bar allows */
+/* run strip: one line, ellipsis when narrow; the tooltip lists every value (runstrip.ts) */
+.runstats { display: inline-block; min-width: 0; max-width: 46ch; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: middle; font-size: 11px; line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums; cursor: help; }
+.runstats[hidden], .runstats .rs-field[hidden] { display: none; }
+.runstats .rs-field { white-space: nowrap; }
+.runstats .rs-field + .rs-field { margin-left: 10px; }
+.status { white-space: nowrap; }
+@media (max-width: 1100px) { .runstats { max-width: 30ch; } }
+
+.layout { flex: 1; display: grid; grid-template-columns: clamp(240px, var(--left-w, 38%), calc(100% - 366px)) 6px minmax(0, 1fr); min-height: 0; }
+.left { display: flex; flex-direction: column; border-right: 1px solid var(--line); min-height: 0; min-width: 0; }
+/* editor column collapsed (B / header button): the right column takes the full width */
+.layout.editor-collapsed { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+.layout.editor-collapsed > :is(.left, .splitter-col) { display: none; }
+#netlist {
+  flex: 1; min-height: 0; resize: none; border: 0; outline: none; padding: 10px 12px; background: var(--bg); color: var(--fg);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; line-height: 1.45;
+  tab-size: 8; white-space: pre; overflow: auto;
+}
+.files { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 0 12px; color: var(--muted); }
+.files:not(:empty) { padding: 6px 12px; border-top: 1px solid var(--line); }
+.chip { border: 1px solid var(--line); border-radius: 12px; padding: 1px 4px 1px 10px; color: var(--fg); }
+.chip button { border: 0; padding: 0 6px; background: none; }
+.chip.unsaved { border-style: dashed; border-color: var(--warn); }
+.files-clear { font-size: 12px; padding: 1px 8px; }
+/* problems panel under the editor (located errors/warnings of the last run) */
+.problems { border-top: 1px solid var(--line); max-height: 28vh; overflow: auto; font-size: 12px; }
+.problems-head { padding: 4px 12px; color: var(--muted); }
+.problems ul { list-style: none; margin: 0; padding: 0 0 4px; }
+.problem { display: flex; align-items: baseline; gap: 8px; padding: 0 12px 0 6px; }
+.problem-jump {
+  flex: 1; min-width: 0; display: flex; gap: 8px; align-items: baseline; text-align: left;
+  border: 0; background: none; padding: 2px 6px; color: var(--fg); font: inherit; cursor: pointer;
+}
+.problem-jump:hover:not(:disabled), .problem-jump:focus-visible { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.problem-jump:disabled { cursor: default; color: var(--fg); }
+.problem-src { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.problem-sev { font-weight: 600; flex: none; }
+.problem.error .problem-sev { color: var(--err); }
+.problem.warning .problem-sev { color: var(--warn); }
+.problem.info .problem-sev { color: var(--muted); }
+.problem-loc { flex: none; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--muted); }
+.problem-msg { min-width: 0; overflow-wrap: anywhere; }
+.problem-fix { flex: none; font-size: 12px; padding: 1px 8px; }
+.problem-fix.done { color: var(--muted); }
+/* results of the previous run while a new one goes; a plot that is not this run's */
+.panel.stale, .downloads.stale { opacity: 0.55; }
+.plot-stale { font-size: 11px; padding: 0 6px; border: 1px solid var(--warn); border-radius: 8px; color: var(--warn); cursor: help; white-space: nowrap; }
+
+.right { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; }
+.plot-head { display: flex; align-items: center; gap: var(--space-3); padding: 2px var(--space-3); min-height: var(--chrome-h); border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.plot-head select { height: calc(var(--chrome-h) - 6px); font-size: var(--fs-sm); padding: 0 var(--space-1); }
+.plot-title { color: var(--muted); }
+/* The plot comes first: it keeps a usable height; run picker, panels and tabs scroll below it. */
+/* The plot area takes all the height the column has left (basis 0: the canvas size never feeds
+   back into the layout); max(320px, 45vh) is only a floor. The charts follow it (fitChart). */
+.plot-area { flex: 1 1 0; display: flex; min-height: max(320px, 45vh); }
+/* a user-sized panel: the plot area may shrink to its own minimum instead */
+.right.panel-sized .plot-area { min-height: 200px; }
+/* splitters (src/splitters.ts): 6 px bars, accent on hover/focus/drag */
+.splitter { flex: 0 0 6px; background: var(--bg2); touch-action: none; user-select: none; }
+.splitter-col { cursor: col-resize; min-height: 0; }
+.splitter-row { cursor: row-resize; height: 6px; }
+.splitter:hover, .splitter.active, .splitter:focus-visible { background: var(--accent); outline: none; }
+.embed:not(.embed-editable) .splitter { display: none; }
+.trace-pick { width: 190px; display: flex; flex-direction: column; border-right: 1px solid var(--line); min-height: 0; background: var(--bg); }
+.trace-pick input { min-width: 0; padding: 0 var(--space-2); height: calc(var(--chrome-h) - 6px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--fg); font-size: var(--fs-sm); }
+.trace-pick #trace-filter { margin: var(--space-2); background: var(--bg2); }
+.trace-pick input:hover { border-color: var(--muted); }
+.traces {
+  flex: 1; overflow: auto; padding: 0 var(--space-2);
+  font-family: var(--mono); font-size: var(--fs-sm);
+}
+.traces label { border-radius: var(--radius-sm); padding: 1px var(--space-1); }
+.traces label:hover { background: var(--hover); }
+/* the expression input is a command line: prompt glyph, monospace, docked at the bottom */
+.trace-pick .expr { position: relative; margin: 0; padding: var(--space-2); border-top: 1px solid var(--line); background: var(--bg2); }
+.trace-pick .expr::before { content: "\203A"; position: absolute; left: calc(var(--space-2) + 7px); top: 50%; transform: translateY(-52%); color: var(--accent); font: 600 15px var(--mono); pointer-events: none; }
+.trace-pick .expr input { width: 100%; padding-left: 20px; font-family: var(--mono); font-size: var(--fs-xs); background: var(--bg); }
+.expr-error { color: var(--err); font-size: var(--fs-xs); padding: 0 var(--space-2) var(--space-2); background: var(--bg2); }
+.expr-error:empty { display: none; }
+.plot-col { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+/* overview strip: fixed height under the plot; hidden with the plot (viewer views) and in embeds */
+.overview { flex: 0 0 56px; height: 56px; width: 100%; display: block; border-top: 1px solid var(--line); touch-action: none; cursor: pointer; }
+.overview[hidden], .plot[hidden] + .overview, .embed .overview { display: none; }
+/* LTspice-style cursor readout: a floating box over the plot (cursorbox.ts) */
+.cursorbox { position: absolute; top: 8px; right: 8px; z-index: 5; min-width: 15em; max-width: min(24em, 90%); max-height: calc(100% - 16px); overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 2px 10px var(--shadow); font-size: 12px; font-variant-numeric: tabular-nums; }
+.cursorbox[hidden] { display: none; }
+.cursorbox .cb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 2px 8px; background: var(--bg2); border-bottom: 1px solid var(--line); cursor: move; user-select: none; touch-action: none; font-weight: 600; }
+.cursorbox .cb-close { border: 0; background: none; color: var(--fg); font-size: 15px; line-height: 1; padding: 2px 6px; cursor: pointer; }
+.cursorbox section { padding: 3px 8px 4px; border-left: 3px solid transparent; }
+.cursorbox section + section { border-top: 1px solid var(--line); }
+.cursorbox .cb-c1 { border-left-color: var(--cursor); }
+.cursorbox .cb-c2 { border-left-color: var(--cursor2); }
+.cursorbox .cb-c1.active, .cursorbox .cb-c2.active { background: var(--bg2); }
+.cursorbox .cb-title { display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 1px; }
+.cursorbox .cb-c1 .cb-title > span { color: var(--cursor); }
+.cursorbox .cb-c2 .cb-title > span { color: var(--cursor2); }
+.cursorbox select { flex: 1; min-width: 0; max-width: 14em; font-size: 12px; }
+.cursorbox table { border-collapse: collapse; }
+.cursorbox th { text-align: left; font-weight: normal; color: var(--muted); padding: 0 10px 0 0; white-space: nowrap; }
+.cursorbox td { white-space: nowrap; }
+/* the plot toolbar in clusters (View | Display | Measure | viewer items | Export | ⋯),
+   thin separators between them; the cluster labels show only where the toolbar has room */
+.toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) 0;
+  padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--line); background: var(--bg);
+  container-type: inline-size; font-size: var(--fs-sm);
+}
+.toolbar button { padding: 0 var(--space-2); display: inline-flex; align-items: center; gap: var(--space-1); border-color: transparent; background: transparent; }
+.toolbar button:hover { background: var(--hover); border-color: var(--line); }
+.toolbar button.on, .toolbar button[aria-pressed="true"] { background: var(--hover); border-color: var(--accent); color: var(--accent); }
+.toolbar .tool-group { display: inline-flex; align-items: center; gap: 2px; padding: 0 6px; }
+.toolbar .tool-group + .tool-group, .toolbar .tool-group + .tool-menu { border-left: 1px solid var(--line); }
+.toolbar > .tool-menu { margin-left: var(--space-1); }
+.toolbar .tool-group:empty, .toolbar .tool-viewer:not(:has(> :not([hidden]))) { display: none; }
+.tool-label { display: none; margin-right: var(--space-1); font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; user-select: none; }
+@container (min-width: 1000px) { .tool-label { display: inline; } }
+.toolbar .tool-viewer .field { gap: var(--space-1); font-size: var(--fs-sm); }
+.toolbar .tool-viewer select { padding: 0 var(--space-1); }
+#tool-help { color: var(--muted); font-weight: 600; }
+.overlay { position: fixed; inset: 0; background: var(--overlay); display: flex; align-items: center; justify-content: center; z-index: 10; }
+.overlay-box { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 12px 18px; max-height: 80vh; overflow: auto; }
+.overlay-box h2 { font-size: 15px; margin: 0 0 8px; }
+.overlay-box td { padding: 2px 16px 2px 0; }
+.overlay-box td:first-child { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: nowrap; }
+.traces label { display: block; white-space: nowrap; cursor: pointer; }
+/* uPlot defaults (black 7 % box, slate crosshair, 30 % hidden legend rows) vanish on the dark
+   background: every chart (main plot and viewer charts) uses the theme instead. */
+.uplot .u-select { background: var(--select); outline: 1px solid var(--select-line); }
+.uplot .u-cursor-x { border-right-color: var(--crosshair); }
+.uplot .u-cursor-y { border-bottom-color: var(--crosshair); }
+.uplot .u-legend { color: var(--fg); }
+.uplot .u-legend .u-off > * { opacity: 0.55; }
+.uplot .u-legend .u-off .u-label { text-decoration: line-through; }
+.uplot .u-legend tr.u-series:hover { background: var(--select); }
+.plot .u-legend { color: var(--fg); }
+.plot .u-legend.fs-legend-many { display: block; max-height: 3.2em; overflow-y: auto; }
+.plot .u-legend.fs-legend-many.fs-legend-open { max-height: 30vh; }
+.fs-legend-bar { padding: 2px 0 0 8px; font-size: 12px; }
+.fs-legend-bar button { padding: 0 8px; font-size: 12px; }
+.plot { flex: 1; min-width: 0; min-height: 0; padding: 6px 8px 0 0; overflow: hidden; touch-action: none; }
+
+.tabs { display: flex; align-items: center; gap: 2px; padding: 0 var(--space-2); min-height: var(--chrome-h); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--bg2); font-size: var(--fs-sm); }
+.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 0 var(--space-3); height: calc(var(--chrome-h) - 1px); color: var(--muted); }
+.tabs button:hover { color: var(--fg); background: var(--hover); }
+.tabs button.active { color: var(--fg); border-bottom-color: var(--accent); }
+.tabs .tabs-toggle { width: calc(var(--chrome-h) - 4px); height: calc(var(--chrome-h) - 4px); padding: 0; margin-left: var(--space-2); border-radius: var(--radius); border-bottom: 0; }
+.tabs .tabs-toggle .chev { transition: transform 0.15s; }
+/* bottom panel collapsed to its tab bar (J, chevron, or the open tab again) */
+.right.bottom-collapsed > :is(.panel, .splitter-row) { display: none; }
+.right.bottom-collapsed .tabs { border-bottom: 0; }
+.right.bottom-collapsed .tabs button.active { border-bottom-color: transparent; }
+.right.bottom-collapsed .tabs-toggle .chev { transform: rotate(180deg); }
+.right.bottom-collapsed .plot-area { min-height: 200px; }
+.downloads { display: flex; gap: var(--space-3); font-size: var(--fs-sm); }
+.downloads a { color: var(--accent); text-decoration: none; }
+.downloads a:hover { text-decoration: underline; }
+
+.panel { flex: 0 0 auto; height: var(--panel-h, clamp(120px, 26vh, 320px)); overflow: auto; margin: 0; padding: 8px 12px; }
+pre.panel { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; line-height: 1.4; white-space: pre-wrap; }
+.panel table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.panel th, .panel td { text-align: left; padding: 3px 14px 3px 0; border-bottom: 1px solid var(--bg2); }
+.panel thead th { color: var(--muted); font-weight: 500; }
+.panel tbody th { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-weight: 500; }
+.panel td.fail { color: var(--err); }
+.panel td.nan { color: var(--muted, #646a73); font-style: italic; }
+#panel-emc { user-select: text; }
+#panel-emc .fsv-final-verdict { white-space: normal; margin: 0 0 4px; }
+
+@media (max-width: 800px) {
+  .layout { grid-template-columns: 1fr; grid-template-rows: 40vh auto; overflow-y: auto; }
+  .splitter-col { display: none; }
+  .left { border-right: 0; border-bottom: 1px solid var(--line); }
+  .right { overflow-y: visible; }
+  .trace-pick { width: 140px; }
+  .bar { flex-wrap: wrap; }
+}
+
+/* from 900 px on the bar is one row: the status/run strip shrink (ellipsis) instead
+   of wrapping (with wrap, the status's content width decided the line break, so Run went to a 2nd
+   row at 1280 px). Below 1100 px the secondary labels go, the example select gets narrower. */
+@media (min-width: 900px) { .bar { flex-wrap: nowrap; } .bar .status { min-width: 6em; } .bar .runstats { flex-grow: 100; } }
+@media (min-width: 801px) and (max-width: 1100px) {
+  .bar h1 span, .bar .field-label { display: none; }
+  .bar #example { max-width: 12em; }
+  .layout { grid-template-columns: clamp(240px, var(--left-w, 32%), calc(100% - 366px)) 6px minmax(0, 1fr); }
+  .trace-pick { width: 150px; }
+  .toolbar .tool-group { padding: 0 var(--space-1); }
+  .toolbar button { padding: 0 6px; }
+  .plot-head { gap: 6px; padding: 2px 8px; }
+}
+
+/* toolbar menus (Export) */
+.tool-menu { position: relative; }
+.tool-menu > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-2); font-size: var(--fs-sm); border: 1px solid transparent; border-radius: var(--radius); background: transparent; color: var(--fg); white-space: nowrap; user-select: none; }
+.tool-menu > summary:hover { background: var(--hover); border-color: var(--line); }
+.tool-menu > summary::-webkit-details-marker { display: none; }
+.tool-menu > summary::after { content: "\25BE"; color: var(--muted); font-size: 10px; }
+.tool-menu[open] > summary { border-color: var(--accent); color: var(--accent); }
+.toolbar .tool-more > summary { font-size: 16px; color: var(--muted); }
+.tool-menu-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; display: flex; flex-direction: column; gap: 1px; padding: var(--space-1); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: 0 6px 20px var(--shadow); min-width: 11em; font-size: var(--fs-sm); }
+.tool-more > .tool-menu-list, .tool-menu-list.flip-left { left: auto; right: 0; }
+.tool-menu-list.flip-right { left: 0; right: auto; }
+.tool-menu-list button { text-align: left; border: 0; background: transparent; height: calc(var(--chrome-h) - 4px); padding: 0 var(--space-2); border-radius: var(--radius-sm); justify-content: flex-start; width: 100%; }
+.tool-menu-list button:hover { background: var(--hover); }
+.tool-menu-list button[aria-pressed="true"] { color: var(--accent); }
+
+/* .meas panel extras (D4/D5) */
+.measx-bar { display: flex; gap: 0.4em; align-items: center; margin: 0 0 0.4em; }
+.measx-plot svg { max-width: 100%; height: auto; }
+.measx-line { fill: none; stroke: var(--accent, #4a8); stroke-width: 1.5; }
+.measx-dot { fill: var(--accent, #4a8); }
+.measx-label { font-size: 10px; fill: var(--muted, #888); }
+.measx-four-table { margin-top: 0.8em; }
+.measx-four-table caption { text-align: left; font-weight: 600; padding: 0.2em 0; }
+.measx-empty { color: var(--muted, #888); margin: 0.4em 0; }

@@ -1,0 +1,10 @@
+# log: LTspice 17.2.4 for MacOS
+# log: Circuit: * ltadev open-item probe o23: COUNTER without cycles
+# log: Start Time: Thu Oct  8 14:40:11 2026
+# log: solver = Normal
+# log: Maximum thread count: 1
+# log: tnom = 27
+# log: temp = 27
+# log: method = modified trap
+# log: Fatal Error: a1: Missing value of cycles
+noraw

@@ -1,0 +1,27 @@
+* VARISTOR vt boundary (|u| < vt gives Vbr = 0)
+V1 c 0 0
+Vp p 0 20
+Vn n 0 -20
+Vmp0 p op0 0
+Ap0 c 0 0 0 0 0 op0 0 VARISTOR vt=1.5
+Vmn0 n on0 0
+An0 c 0 0 0 0 0 on0 0 VARISTOR vt=1.5
+Vmp1 p op1 0
+Ap1 c 0 0 0 0 0 op1 0 VARISTOR vt=1.5 ref=-.5
+Vmn1 n on1 0
+An1 c 0 0 0 0 0 on1 0 VARISTOR vt=1.5 ref=-.5
+Vmp2 p op2 0
+Ap2 c 0 0 0 0 0 op2 0 VARISTOR vt=1.5 ref=.25
+Vmn2 n on2 0
+An2 c 0 0 0 0 0 on2 0 VARISTOR vt=1.5 ref=.25
+Vmp3 p op3 0
+Ap3 c 0 0 0 0 0 op3 0 VARISTOR vt=1.5 g=2
+Vmn3 n on3 0
+An3 c 0 0 0 0 0 on3 0 VARISTOR vt=1.5 g=2
+Vmp4 p op4 0
+Ap4 c 0 0 0 0 0 op4 0 VARISTOR vt=0
+Vmn4 n on4 0
+An4 c 0 0 0 0 0 on4 0 VARISTOR vt=0
+.dc V1 list -2 -1.5000001 -1.5 -1.4999999 -1 0 1 1.4999999 1.5 1.5000001 2
+.options numdgt=15 plotwinsize=0
+.end

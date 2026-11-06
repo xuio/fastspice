@@ -1,0 +1,47 @@
+* LTspice ideal diode DC I-V outside fastspice's former value range: Ron = Roff,
+* Ron > Roff, Rrev >= Roff, negative epsilon/revepsilon, zero Ron/Rrev, zero/negative limits.
+* Every diode sits directly on the swept source (diode voltage = v(a)).
+V1 a 0 0
+D1 a 0 DV1
+D2 a 0 DV2
+D3 a 0 DV3
+D4 a 0 DV4
+D5 a 0 DV5
+D6 a 0 DV6
+D7 a 0 DV7
+D8 a 0 DV8
+D9 a 0 DV9
+D10 a 0 DV10
+D11 a 0 DV11
+D12 a 0 DV12
+D13 a 0 DV13
+D14 a 0 DV14
+D15 a 0 DV15
+D16 a 0 DV16
+D17 a 0 DV17
+D18 a 0 DV18
+D19 a 0 DV19
+D20 a 0 DV20
+.model DV1 D(Ron=2 Roff=2 Ilimit=0.5)
+.model DV2 D(Ron=2 Roff=2 Vfwd=0.5 Vrev=3 Ilimit=0.5 Revilimit=0.3)
+.model DV3 D(Ron=10 Roff=1 Vfwd=0.5 epsilon=0.2)
+.model DV4 D(Ron=20 Roff=5 Vfwd=0.5 Vrev=2 epsilon=0.1 revepsilon=0.3)
+.model DV5 D(Ron=2 Roff=2 Vfwd=0.3 epsilon=0.2 Ilimit=0.4)
+.model DV6 D(Ron=10 Roff=1 Vfwd=0.3 epsilon=0.2 Ilimit=0.4)
+.model DV7 D(Ron=0.1 Roff=1k Vfwd=0.5 epsilon=-0.1)
+.model DV8 D(Ron=0.1 Roff=1k Vfwd=0.5 Vrev=2 revepsilon=-0.2)
+.model DV9 D(Ron=0 Roff=1k Vfwd=0.5)
+.model DV10 D(Ron=0 Roff=1k Vfwd=0.5 epsilon=0.1)
+.model DV11 D(Ron=1 Roff=1k Vfwd=0.5 Vrev=2 Rrev=0)
+.model DV12 D(Ron=1 Roff=1k Vfwd=0.5 Ilimit=0)
+.model DV13 D(Ron=1 Roff=1k Vfwd=0.5 Ilimit=-0.3)
+.model DV14 D(Ron=5 Roff=1 Vfwd=0.5 Ilimit=0.3)
+.model DV15 D(Ron=2 Roff=2 Vfwd=0.5 epsilon=0.3)
+.model DV16 D(Ron=0.5 Roff=1k Vfwd=0.5 Vrev=1 Rrev=2k)
+.model DV17 D(Ron=2 Roff=2 Vrev=1 Revilimit=0.2)
+.model DV18 D(Ron=0.1 Roff=1k Vfwd=0.5 Vrev=2 Revilimit=0)
+.model DV19 D(Ron=0.1 Roff=1k Vfwd=0.5 epsilon=-0.1 Ilimit=1)
+.model DV20 D(Ron=5 Roff=1 Vfwd=0.3 Vrev=1 epsilon=0.2 Ilimit=0.4 revepsilon=0.1 Revilimit=0.2)
+.dc V1 -8 3 5m
+.options plotwinsize=0 numdgt=15
+.end

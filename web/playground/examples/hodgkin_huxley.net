@@ -1,0 +1,36 @@
+* Hodgkin-Huxley neuron: a spike train under a current step
+* What it is: the 1952 Hodgkin-Huxley model of the squid giant axon, built from B-sources:
+*   the membrane (1 uF/cm^2) with sodium, potassium and leak conductances, and three gating
+*   variables m, h, n as capacitor voltages. Units are scaled so that 1 V = 1 mV and
+*   1 A = 1 uA/cm^2 (C = 1 mF gives 1 ms per ms). At t = 10 ms a 10 uA/cm^2 current step
+*   is injected.
+* What to look at: V(vm): resting at -65 mV, then action potentials up to about +40 mV,
+*   about every 14 ms. V(m), V(h), V(n) show the sodium gate opening fast, the sodium
+*   inactivation and the slow potassium gate that ends each spike.
+*   The XY view V(n) against V(vm) shows the spike as a closed loop (a limit cycle).
+* Try this: lower the step to 5 (the PULSE second value): one spike, then rest. Raise it to
+*   50: faster firing, about every 9 ms.
+.func am(v) {if(abs(v+40)<1u, 1, 0.1*(v+40)/(1-exp(-(v+40)/10)))}
+.func bm(v) {4*exp(-(v+65)/18)}
+.func ah(v) {0.07*exp(-(v+65)/20)}
+.func bh(v) {1/(1+exp(-(v+35)/10))}
+.func an(v) {if(abs(v+55)<1u, 0.1, 0.01*(v+55)/(1-exp(-(v+55)/10)))}
+.func bn(v) {0.125*exp(-(v+65)/80)}
+* membrane: C dV/dt = Iin - INa - IK - IL
+Cv vm 0 1m
+Bion vm 0 I=120*V(m)**3*V(h)*(V(vm)-50) + 36*V(n)**4*(V(vm)+77) + 0.3*(V(vm)+54.387)
+Iin 0 vm PULSE(0 10 10m 10u 10u 1 2)
+* gating variables: dx/dt = a(V)*(1-x) - b(V)*x
+Bm 0 m I=am(V(vm))*(1-V(m)) - bm(V(vm))*V(m)
+Bh 0 h I=ah(V(vm))*(1-V(h)) - bh(V(vm))*V(h)
+Bn 0 n I=an(V(vm))*(1-V(n)) - bn(V(vm))*V(n)
+Cm m 0 1m
+Ch h 0 1m
+Cn n 0 1m
+.ic V(vm)=-65 V(m)=0.0529 V(h)=0.596 V(n)=0.3177
+.tran 0 100m 0 20u
+.meas tran vpeak MAX V(vm) FROM=10m
+.meas tran t1 WHEN V(vm)=0 RISE=1
+.meas tran t3 WHEN V(vm)=0 RISE=3
+.meas tran period PARAM (t3-t1)/2
+.end

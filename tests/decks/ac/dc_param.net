@@ -1,0 +1,8 @@
+* .dc param sweep
+.param RX=1k
+V1 a 0 1
+R1 a b {RX}
+R2 b 0 1k
+.dc param RX 1k 5k 1k
+.options plotwinsize=0 numdgt=15
+.end

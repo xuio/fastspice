@@ -1,0 +1,13 @@
+* .step with .op + .tran
+V1 a 0 SINE(0 1 1k)
+R1 a b {rr}
+C1 b 0 100n
+.step param rr list 1k 2k
+.op
+.tran 2m
+.meas tran vmax MAX V(a)
+.meas tran tend MAX time
+.meas ac gmax MAX mag(V(b))
+.meas dc vdc FIND V(b) AT=1
+.meas op vop FIND V(b)
+.end

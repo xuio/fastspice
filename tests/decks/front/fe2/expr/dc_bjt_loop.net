@@ -1,0 +1,11 @@
+* B source feeding back a collector current (Ic in a Newton loop)
+V1 c 0 5
+I1 0 b 10u
+Q1 c b 0 QN
+Rb b 0 100k
+B1 b 0 I=1m*tanh(Ic(Q1)/1m)*0.001
+.model QN NPN(IS=1e-15 BF=100 BR=3 VAF=50 CJE=1p CJC=1p TF=1n)
+.model QP PNP(IS=1e-15 BF=80 BR=2 VAF=40)
+.op
+.options plotwinsize=0 numdgt=15
+.end

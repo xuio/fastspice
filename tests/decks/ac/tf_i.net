@@ -1,0 +1,8 @@
+* .tf current output
+V1 a 0 2
+R1 a b 1k
+R2 b 0 1k
+VS b c 0
+R3 c 0 3k
+.tf I(VS) V1
+.end

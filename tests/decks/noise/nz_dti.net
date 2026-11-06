@@ -1,0 +1,9 @@
+* noise: TI-style diode noise generator (KF only, default AF), temperature 50
+I1 0 a 10m
+D1 a 0 DVN
+.model DVN D KF={pwr(10,0.5)/1E11} IS=1.0E-16
+V1 b 0 AC 1
+Rb b a 1Meg
+.temp 50
+.noise V(a) V1 dec 2 1 100k
+.end

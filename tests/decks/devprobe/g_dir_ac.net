@@ -1,0 +1,18 @@
+* linear G with vto= / dir= in AC (backlog C11/C13): small-signal transconductance at
+* a bias above (c1, 0.5 V) and below (c2, -0.5 V) the threshold vto=0.2, dir=1 and dir=-1, and
+* vto alone (G5).
+V1 c1 0 0.5 AC 1
+V2 c2 0 -0.5 AC 1
+G1 0 o1 c1 0 2m dir=1 vto=0.2
+G2 0 o2 c2 0 2m dir=1 vto=0.2
+G3 0 o3 c1 0 2m dir=-1 vto=0.2
+G4 0 o4 c2 0 2m dir=-1 vto=0.2
+G5 0 o5 c2 0 2m vto=0.2
+R1 o1 0 1k
+R2 o2 0 1k
+R3 o3 0 1k
+R4 o4 0 1k
+R5 o5 0 1k
+.ac dec 1 1k 10k
+.options plotwinsize=0 numdgt=15
+.end

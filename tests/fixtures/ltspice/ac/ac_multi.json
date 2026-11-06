@@ -1,0 +1,7 @@
+{
+"deck": "ac_multi.net",
+"returncode": 255,
+"log": [
+"Fatal Error: Previous analysis already found: .tran 2m"
+]
+}

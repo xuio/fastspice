@@ -1,0 +1,17 @@
+* probe: quoted and unknown-function .meas expressions
+vac1 1 0 sin(0 1 1k)
+vac2 2 0 sin(0 1.2 0.9k)
+r1 1 0 1k
+r2 2 0 1k
+.tran 10u 5m
+.options plotwinsize=0
+.meas tran a1 FIND v(2) WHEN v(1)=par('0.9*v(2)')
+.meas tran a2 FIND v(2) WHEN v(1)=par(0.9*v(2))
+.meas tran a3 FIND v(2) WHEN v(1)=foo(0.9*v(2))
+.meas tran a4 FIND v(2) WHEN v(1)=(0.9*v(2))
+.meas tran a5 FIND v(2) WHEN v(1)='0.9*v(2)'
+.meas tran a6 FIND v(2) WHEN v(1)={0.9*v(2)}
+.meas tran a7 param 'a4*2'
+.meas tran a8 param bar(a4)
+.meas tran a9 FIND v(2) AT=1m
+.end

@@ -1,0 +1,9 @@
+* switch model Vh=-.0.01
+V1 c 0 PWL(0 -0.2 1m 0.2 2m -0.2)
+V2 a 0 1
+R1 a o 1k
+S1 o 0 c 0 SWX
+.tran 2m
+.options plotwinsize=0 numdgt=15
+.model SWX SW(Ron=1 Roff=1Meg Vt=0 Vh=-.0.01)
+.end

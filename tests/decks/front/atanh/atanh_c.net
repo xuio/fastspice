@@ -1,0 +1,18 @@
+* atanh law probe C: the switch point 1-exp(-15) of the LT linear branch, both signs, both sides
+V9 s 0 0
+R9 s 0 1
+B1 y 0 V=atanh(1-exp(-15)*0.999999)
+R1 y 0 1
+.dc V9 0 1 1
+.meas dc m1 param atanh(1-exp(-15))
+.meas dc m2 param atanh(1-exp(-15)*1.000001)
+.meas dc m3 param atanh(1-exp(-15)*0.999999)
+.meas dc m4 param atanh(0.9999997)
+.meas dc m5 param atanh(0.9999996)
+.meas dc m6 param atanh(-1+exp(-15)*0.999999)
+.meas dc m7 param atanh(-(1-exp(-15)))
+.meas dc m8 param atanh(-1+exp(-15)*1.000001)
+.meas dc m9 param 1-exp(-15)
+.meas dc mb find V(y) at 0
+.options numdgt=15 measdgt=15
+.end

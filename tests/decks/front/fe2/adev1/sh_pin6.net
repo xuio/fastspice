@@ -1,0 +1,6 @@
+* SAMPLEHOLD n6 connected (unmeasured output; fastspice refuses)
+Vh h 0 1
+A1 0 0 h 0 0 o6 o 0 SAMPLEHOLD ic=3
+.op
+.options numdgt=15 plotwinsize=0
+.end

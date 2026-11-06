@@ -1,0 +1,26 @@
+* MOS1 small-signal at the OP: Vg ac -> I(Vd) = gm (+ j w Cgd), I(Vg) = j w Cg; Vd ac -> gds; Vb ac -> gmbs
+* biases: saturation, linear, reverse mode, cutoff; Meyer + overlap + junction caps
+Vd1 d1 0 4
+Vg1 g1 0 2 ac 1
+Vb1 b1 0 -1
+M1 d1 g1 0 b1 MT L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vd2 d2 0 0.3
+Vg2 g2 0 2.5 ac 1
+M2 d2 g2 0 b1 MT L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vd3 d3 0 3 ac 1
+Vg3 g3 0 2
+M3 d3 g3 0 b1 MT L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vd4 d4 0 -0.4
+Vg4 g4 0 1.8 ac 1
+M4 d4 g4 0 b1 MT L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vd5 d5 0 2
+Vg5 g5 0 0.2 ac 1
+M5 d5 g5 0 b1 MT L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vd6 d6 0 2
+Vg6 g6 0 2
+Vb6 b6 0 -1 ac 1
+M6 d6 g6 0 b6 MT L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+.model MT nmos(level=1 vto=0.8 kp=60u gamma=0.4 phi=0.65 lambda=0.03 tox=25n cgso=0.3n cgdo=0.3n cgbo=0.1n cj=2e-4 cjsw=1e-9 mj=0.45 mjsw=0.3 pb=0.75)
+.ac list 1 1e6
+.options plotwinsize=0 numdgt=15
+.end

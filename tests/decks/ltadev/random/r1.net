@@ -1,0 +1,38 @@
+* ltadev random gate network r1 (gen_random.py, seed 1)
+V0 s0 0 PULSE(0 5 1.8e-07 1n 1n 8e-08 2.8e-07)
+V1 s1 0 PULSE(0 5 3e-07 1n 1n 2e-07 2.6e-07)
+V2 s2 0 PULSE(0 5 1.4e-07 1n 1n 3e-07 5e-07)
+V3 s3 0 PULSE(0 5 2e-08 1n 1n 2e-07 2.6e-07)
+A0 s2 0 0 0 s3 qn0 q0 0 AND Vhigh=5 Vlow=0 Ref=2.5 Td=0 Rout=1
+A1 s3 0 0 0 qn0 qn1 q1 0 AND Vhigh=5 Vlow=0 Ref=2.5 Td=0
+A2 0 s3 0 qn0 s3 qn2 q2 0 AND Vhigh=5 Vlow=0 Ref=2.5 Td=0 Rout=10 Cout=50p
+A3 q0 s1 qn0 0 0 qn3 q3 0 AND Vhigh=5 Vlow=0 Ref=2.5 Td=30n Rout=50
+A4 q0 0 0 0 0 qn4 q4 0 SCHMITT Vhigh=5 Vlow=0 Vt=2.5 Vh=0.5 Td=30n Rout=10 Cout=50p
+A5 0 q1 0 q3 0 qn5 q5 0 AND Vhigh=5 Vlow=0 Ref=2.5 Td=0 Trise=5n Tfall=5n
+A6 qn3 0 0 qn5 q4 qn6 q6 0 OR Vhigh=5 Vlow=0 Ref=2.5 Td=0 Trise=2n Tfall=2n
+A7 q4 qn0 0 0 0 qn7 q7 0 SRFLOP Vhigh=5 Vlow=0 Ref=2.5 Td=0 Rout=1
+A8 0 qn3 qn3 q7 0 qn8 q8 0 XOR Vhigh=5 Vlow=0 Ref=2.5 Td=30n
+A9 q6 0 q6 q0 0 qn9 q9 0 XOR Vhigh=5 Vlow=0 Ref=2.5 Td=0 Trise=1n Tfall=2n
+RL_q0 q0 0 1Meg
+RL_qn0 qn0 0 1Meg
+RL_q1 q1 0 100
+RL_qn1 qn1 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qn2 qn2 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qn3 qn3 0 1Meg
+RL_q4 q4 0 100
+RL_qn4 qn4 0 1Meg
+RL_q5 q5 0 1Meg
+RL_qn5 qn5 0 1Meg
+RL_q6 q6 0 100
+RL_qn6 qn6 0 1Meg
+RL_q7 q7 0 1Meg
+RL_qn7 qn7 0 1Meg
+RL_q8 q8 0 100
+RL_qn8 qn8 0 1Meg
+RL_q9 q9 0 100
+RL_qn9 qn9 0 1Meg
+.tran 0 3u 0 0.5n
+.options plotwinsize=0 numdgt=15
+.end

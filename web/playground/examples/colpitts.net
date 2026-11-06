@@ -1,0 +1,26 @@
+* Colpitts oscillator start-up, about 10 MHz
+* What it is: a common-base BJT Colpitts oscillator (L = 1 uH, C1 = C2 = 470 pF), started
+*   by switching on the supply. The oscillation grows from the power-on kick until the
+*   transistor limits it.
+* What to look at: V(out) (buffered by the coupling capacitor into 1 k) growing to its steady
+*   amplitude, the envelope build-up time and the frequency in .meas (compare with
+*   1/(2*pi*sqrt(L*C1*C2/(C1+C2))) = 10.4 MHz).
+Vcc vcc 0 PWL(0 0 100n 9)
+Rb1 vcc b 22k
+Rb2 b 0 10k
+Cb b 0 10n
+L1 vcc c 1u Rser=0.5
+C1 c e 470p
+C2 e 0 470p
+Re e 0 1k
+Q1 c b e QN
+Cout c out 100p
+Rl out 0 1k
+.model QN NPN(Is=1e-15 Bf=150 Vaf=80 Cje=8p Cjc=3p Tf=0.3n Rb=20)
+.tran 0 40u 0 2n
+.meas tran amp_5u PP V(out) FROM 4u TO 5u
+.meas tran amp_end PP V(out) FROM 39u TO 40u
+.meas tran t1 WHEN V(out)=0 TD=30u RISE=1
+.meas tran t2 WHEN V(out)=0 TD=30u RISE=51
+.meas tran freq PARAM 50/(t2-t1)
+.end

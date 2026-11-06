@@ -1,0 +1,13 @@
+* VDMOS small signal in saturation and triode, body diode reverse
+Vd d 0 10
+Vg g 0 4 AC 1
+M1 d g 0 VX
+Vd2 d2 0 0.2 AC 1
+Vg2 g2 0 6
+M2 d2 g2 0 VX
+Vd3 d3 0 -0.5 AC 1
+M3 d3 0 0 VX
+.model VX VDMOS(Vto=3 Kp=2 Lambda=0.01 Rd=10m Rs=5m Rg=2 Cgdmax=500p Cgdmin=50p a=0.5 Cgs=800p Cjo=300p Is=1e-12 Rb=20m)
+.ac list 1 1k 1Meg
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.end

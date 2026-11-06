@@ -1,0 +1,9 @@
+* charge-defined capacitor and flux-defined inductor in AC
+V1 a 0 2 AC 1
+R1 a b 1k
+C1 b 0 Q=1u*x+0.2u*x*x
+V2 c 0 AC 1
+R2 c e 10
+L1 e 0 Flux=1m*x
+.ac list 1 1k 100k
+.end

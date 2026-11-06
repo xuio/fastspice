@@ -1,0 +1,14 @@
+* level 2 oneway flag, sweep V
+V1 a 0 0
+Vc1 c1 0 1
+S1 a 0 c1 0 M1
+.model M1 SW(level=2 Ron=10 Roff=1Meg Vt=0.5 Vh=-0.2 oneway)
+Vc2 c2 0 1
+S2 a 0 c2 0 M2
+.model M2 SW(level=2 Ron=10 Roff=1Meg Vt=0.5 Vh=-0.2 oneway Ilimit=12m)
+Vc3 c3 0 1
+S3 a 0 c3 0 M3
+.model M3 SW(level=2 Ron=10 Roff=1Meg Vt=0.5 Vh=-0.2 oneway Vser=0.3)
+.dc V1 -2 2 0.01
+.options numdgt=15 plotwinsize=0
+.end

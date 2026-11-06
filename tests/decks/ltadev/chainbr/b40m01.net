@@ -1,0 +1,19 @@
+* chained implicit slewing stages (fs_chainbr): BUF 40n -> SRFLOP 10n -> AND 20n/30n -> switch pair; maxstep 0.1n (converged reference)
+Vp p 0 PULSE(0 1 100n 1n 1n 1u 2u)
+A0 p 0 0 0 0 s r 0 BUF Trise=40n Tfall=40n
+A27 s r 0 0 0 qn q 0 SRFLOP Trise=10n
+A26 qn 0 0 0 0 0 ga 0 AND Trise=20n
+A31 q 0 0 0 0 0 gb 0 AND Trise=30n
+Vaux aux 0 3
+S6 aux x ga 0 SYN
+S5 x xg gb 0 NS1
+Vg xg 0 0
+Cx x 0 10p
+Rx x 0 1k
+.model SYN SW(Ron=.5 Roff=1G Vt=.5 Vh=-.1)
+.model NS1 SW(Ron=.5 Roff=.1G Vt=.5 Vh=-.1)
+.tran 0 10u 0 0.1n
+.options plotwinsize=0
+.save V(ga) V(gb) V(x) I(Vg) V(q) V(qn) V(r) V(s)
+.meas tran ipk MAX I(Vg)
+.end

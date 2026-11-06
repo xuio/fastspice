@@ -1,0 +1,31 @@
+* r3i_oplo: the same stages at .op, input 0
+Vin in 0 0
+Vinb inb 0 1
+A1 in 0 0 0 0 qb1 q1 0 BUF Isrc=1m Isink=2m Cout=1p
+R1a qb1 0 1k
+R1b q1 0 2k
+A2 in 0 0 0 0 qb2 q2 0 BUF Isrc=1m Isink=2m
+R2a qb2 0 1k
+R2b q2 0 2k
+A3 in 0 0 0 0 qb3 q3 0 BUF Isrc=1m Isink=2m Rout=100
+R3a qb3 0 1k
+R3b q3 0 2k
+A4 in 0 0 0 0 qb4 q4 0 BUF Isrc=1m
+R4a qb4 0 1k
+R4b q4 0 2k
+A5 in 0 0 0 0 qb5 q5 0 BUF Isink=2m
+R5a qb5 0 1k
+R5b q5 0 2k
+A6 in 0 0 0 0 qb6 q6 0 BUF Isrc=1m Isink=2m Cout=1p
+R6a qb6 0 10k
+R6b q6 0 10k
+A7 in 0 0 0 0 qb7 q7 0 BUF Isrc=1m Isink=2m Vhigh=5
+R7a qb7 0 1k
+R7b q7 0 2k
+A8 inb 0 0 0 0 qb8 q8 0 BUF Isrc=1m Isink=2m Cout=1p
+R8a qb8 0 1k
+R8b q8 0 2k
+A9 in 0 0 0 0 0 q9 0 BUF Isrc=1m Isink=2m
+R9b q9 0 2k
+.op
+.end

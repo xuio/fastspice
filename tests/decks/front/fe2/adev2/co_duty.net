@@ -1,0 +1,66 @@
+* adev2 probe co_duty: COUNTER duty: width of both phases, rounding of duty*cycles, limits
+Vc c 0 PULSE(0 1 1u 1n 1n 0.5u 1u)
+A1 c 0 0 0 0 qb1 q1 0 COUNTER cycles=4
+A2 c 0 0 0 0 qb2 q2 0 COUNTER cycles=4 duty=.25
+A3 c 0 0 0 0 qb3 q3 0 COUNTER cycles=4 duty=.3
+A4 c 0 0 0 0 qb4 q4 0 COUNTER cycles=4 duty=.4
+A5 c 0 0 0 0 qb5 q5 0 COUNTER cycles=4 duty=.5
+A6 c 0 0 0 0 qb6 q6 0 COUNTER cycles=4 duty=.6
+A7 c 0 0 0 0 qb7 q7 0 COUNTER cycles=4 duty=.7
+A8 c 0 0 0 0 qb8 q8 0 COUNTER cycles=4 duty=.75
+A9 c 0 0 0 0 qb9 q9 0 COUNTER cycles=4 duty=1
+A10 c 0 0 0 0 qb10 q10 0 COUNTER cycles=4 duty=0
+A11 c 0 0 0 0 qb11 q11 0 COUNTER cycles=5 duty=.5
+A12 c 0 0 0 0 qb12 q12 0 COUNTER cycles=5
+A13 c 0 0 0 0 qb13 q13 0 COUNTER cycles=12 duty={11/12}
+A14 c 0 0 0 0 qb14 q14 0 COUNTER cycles=4 duty=.1
+A15 c 0 0 0 0 qb15 q15 0 COUNTER cycles=4 duty=-0.1
+A16 c 0 0 0 0 qb16 q16 0 COUNTER cycles=4 duty=1.5
+A17 c 0 0 0 0 qb17 q17 0 COUNTER cycles=5 duty=.7
+A18 c 0 0 0 0 qb18 q18 0 COUNTER cycles=5 duty=.9
+A19 c 0 0 0 0 qb19 q19 0 COUNTER cycles=4 duty=.375
+A20 c 0 0 0 0 qb20 q20 0 COUNTER cycles=8 duty=.0625
+RL_qb1 qb1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qb2 qb2 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qb3 qb3 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qb4 qb4 0 1Meg
+RL_q4 q4 0 1Meg
+RL_qb5 qb5 0 1Meg
+RL_q5 q5 0 1Meg
+RL_qb6 qb6 0 1Meg
+RL_q6 q6 0 1Meg
+RL_qb7 qb7 0 1Meg
+RL_q7 q7 0 1Meg
+RL_qb8 qb8 0 1Meg
+RL_q8 q8 0 1Meg
+RL_qb9 qb9 0 1Meg
+RL_q9 q9 0 1Meg
+RL_qb10 qb10 0 1Meg
+RL_q10 q10 0 1Meg
+RL_qb11 qb11 0 1Meg
+RL_q11 q11 0 1Meg
+RL_qb12 qb12 0 1Meg
+RL_q12 q12 0 1Meg
+RL_qb13 qb13 0 1Meg
+RL_q13 q13 0 1Meg
+RL_qb14 qb14 0 1Meg
+RL_q14 q14 0 1Meg
+RL_qb15 qb15 0 1Meg
+RL_q15 q15 0 1Meg
+RL_qb16 qb16 0 1Meg
+RL_q16 q16 0 1Meg
+RL_qb17 qb17 0 1Meg
+RL_q17 q17 0 1Meg
+RL_qb18 qb18 0 1Meg
+RL_q18 q18 0 1Meg
+RL_qb19 qb19 0 1Meg
+RL_q19 q19 0 1Meg
+RL_qb20 qb20 0 1Meg
+RL_q20 q20 0 1Meg
+.tran 0 26u 0 20n
+.options plotwinsize=0
+.save V(qb1) V(q1) V(qb2) V(q2) V(qb3) V(q3) V(qb4) V(q4) V(qb5) V(q5) V(qb6) V(q6) V(qb7) V(q7) V(qb8) V(q8) V(qb9) V(q9) V(qb10) V(q10) V(qb11) V(q11) V(qb12) V(q12) V(qb13) V(q13) V(qb14) V(q14) V(qb15) V(q15) V(qb16) V(q16) V(qb17) V(q17) V(qb18) V(q18) V(qb19) V(q19) V(qb20) V(q20)
+.end

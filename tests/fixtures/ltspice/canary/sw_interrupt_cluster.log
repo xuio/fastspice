@@ -1,0 +1,22 @@
+LTspice 17.2.4 for MacOS
+Circuit: * canary A (sw-interrupt-chaos): floating cluster struck through ideal SW switches, interrupted inductor current (deck sc_nodz)
+Start Time: Fri Oct  9 21:16:29 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Per .tran options, skipping operating point for transient analysis.
+
+vmax_sc1: MAX(abs(v(sc1)))=14972.6 FROM 0 TO 1.5e-06
+vmax_sl1: MAX(abs(v(sl1)))=902.866 FROM 0 TO 1.5e-06
+vmax_sr1: MAX(abs(v(sr1)))=902.866 FROM 0 TO 1.5e-06
+vmax_ch: MAX(abs(v(ch)))=2965.23 FROM 0 TO 1.5e-06
+vmax_au: MAX(abs(v(au)))=2965.18 FROM 0 TO 1.5e-06
+vmax_jl: MAX(abs(v(jl)))=1847.62 FROM 0 TO 1.5e-06
+vmax_jr: MAX(abs(v(jr)))=1847.62 FROM 0 TO 1.5e-06
+vmax_hl: MAX(abs(v(hl)))=2965.18 FROM 0 TO 1.5e-06
+il_12: i(lch)=0.805378 at 1.2e-06
+
+Total elapsed time: 0.013 seconds.
+

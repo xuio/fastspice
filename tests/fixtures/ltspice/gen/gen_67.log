@@ -1,0 +1,18 @@
+LTspice 17.2.4 for MacOS
+Circuit: * fs-testgen behavioral circuit
+Start Time: Thu Oct  8 16:28:33 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+.OP point found by inspection.
+
+m1: INTEG(v(f14))=0.000865453 FROM 0 TO 0.021
+m2: INTEG(v(b4))=1.19755 FROM 0 TO 0.021
+m3: MIN(i(v1))=0 FROM 0 TO 0.021
+m4: RMS(v(s1))=0 FROM 0.009 TO 0.021
+m5: INTEG(i(v1))=0 FROM 0 TO 0.021
+
+Total elapsed time: 0.016 seconds.
+

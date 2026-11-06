@@ -1,0 +1,18 @@
+* noise: RC low pass, shaped density (.meas integration and interpolation rules)
+V1 in 0 AC 1
+R1 in out 10k
+C1 out 0 10n
+.noise V(out) V1 dec 5 10 1Meg
+.meas noise a1 INTEG V(onoise)
+.meas noise a2 INTEG V(onoise) FROM 100 TO 30k
+.meas noise a3 INTEG V(inoise)
+.meas noise a4 FIND V(onoise) AT 1234
+.meas noise a5 MAX V(onoise)
+.meas noise a6 MIN V(onoise)
+.meas noise a7 AVG V(onoise)
+.meas noise a8 RMS V(onoise)
+.meas noise a9 WHEN V(onoise)=1e-8
+.meas noise a10 MAX V(inoise)
+.meas noise a11 INTEG V(onoise) FROM 1 TO 2Meg
+.meas noise a12 PP V(onoise)
+.end

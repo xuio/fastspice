@@ -1,0 +1,49 @@
+* BJT quasi-saturation small-signal (QCO epi charges, RCO/GAMMA/VO, RC/RB, pnp): AC on b or c
+Vba1b ba1b 0 0.75 ac 1
+Vca1b ca1b 0 3
+Qa1b ca1b ba1b 0 QA
+Vba1c ba1c 0 0.75
+Vca1c ca1c 0 3 ac 1
+Qa1c ca1c ba1c 0 QA
+Vba2b ba2b 0 0.8 ac 1
+Vca2b ca2b 0 0.3
+Qa2b ca2b ba2b 0 QA
+Vba2c ba2c 0 0.8
+Vca2c ca2c 0 0.3 ac 1
+Qa2c ca2c ba2c 0 QA
+Vba3b ba3b 0 0.75 ac 1
+Vca3b ca3b 0 -0.2
+Qa3b ca3b ba3b 0 QA
+Vba3c ba3c 0 0.75
+Vca3c ca3c 0 -0.2 ac 1
+Qa3c ca3c ba3c 0 QA
+Vbb1b bb1b 0 0.8 ac 1
+Vcb1b cb1b 0 0.5
+Qb1b cb1b bb1b 0 QB
+Vbb1c bb1c 0 0.8
+Vcb1c cb1c 0 0.5 ac 1
+Qb1c cb1c bb1c 0 QB
+Vbb2b bb2b 0 0.75 ac 1
+Vcb2b cb2b 0 4
+Qb2b cb2b bb2b 0 QB
+Vbb2c bb2c 0 0.75
+Vcb2c cb2c 0 4 ac 1
+Qb2c cb2c bb2c 0 QB
+Vbc1b bc1b 0 -0.8 ac 1
+Vcc1b cc1b 0 -0.4
+Qc1b cc1b bc1b 0 QC
+Vbc1c bc1c 0 -0.8
+Vcc1c cc1c 0 -0.4 ac 1
+Qc1c cc1c bc1c 0 QC
+Vbc2b bc2b 0 -0.75 ac 1
+Vcc2b cc2b 0 -3
+Qc2b cc2b bc2b 0 QC
+Vbc2c bc2c 0 -0.75
+Vcc2c cc2c 0 -3 ac 1
+Qc2c cc2c bc2c 0 QC
+.model QA npn(is=1e-15 bf=100 vaf=50 rco=50 qco=1e-11 cje=1p cjc=0.5p tf=0.3n)
+.model QB npn(is=1e-15 bf=100 rco=20 gamma=1e-10 vo=5 qco=2e-11 rc=2 rb=20)
+.model QC pnp(is=1e-15 bf=60 rco=30 gamma=1e-9 vo=3 qco=1e-11)
+.ac list 1 1e6
+.options plotwinsize=0 numdgt=15
+.end

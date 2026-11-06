@@ -1,0 +1,11 @@
+* coupled inductors: transient with the default Rser
+V1 a 0 PULSE(0 1 0 1u 1u 1 2)
+R1 a b 10
+L1 b 0 1m
+L2 c 0 4m
+R2 c 0 50
+K1 L1 L2 0.9
+.tran 0 2m 0 1u
+.meas tran ib FIND I(L1) AT 2m
+.options numdgt=15
+.end

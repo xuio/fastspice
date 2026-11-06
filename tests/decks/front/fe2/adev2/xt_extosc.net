@@ -1,0 +1,9 @@
+* adev2 probe xt_extosc: EXTOSC in a plain netlist
+A1 ct 0 0 0 0 qb1 q1 0 EXTOSC Icharge=5u duty=.9 Vtcap=.5 Vhcap=.5
+Ct ct 0 100p
+RL_qb1 qb1 0 1Meg
+RL_q1 q1 0 1Meg
+.tran 0 10u
+.options plotwinsize=0
+.save V(qb1) V(q1)
+.end

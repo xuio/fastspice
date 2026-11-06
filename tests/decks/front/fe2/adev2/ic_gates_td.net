@@ -1,0 +1,64 @@
+* adev2 probe ic_gates_td: gates with ic and Td = 100n
+Vz z 0 0
+Vh h 0 5
+Vm m 0 2.5
+Vn n 0 -3
+
+A1 z 0 0 0 0 qb1 q1 0 AND ic=1 Td=100n
+A2 h 0 0 0 0 qb2 q2 0 AND ic=0 Td=100n
+A3 z 0 0 0 0 qb3 q3 0 OR ic=1 Td=100n
+A4 h 0 0 0 0 qb4 q4 0 BUF ic=0 Td=100n
+A5 z 0 0 0 0 qb5 q5 0 XOR ic=1 Td=100n
+A6 h z 0 0 0 qb6 q6 0 XOR ic=0 Td=100n
+A7 z 0 0 0 0 qb7 q7 0 BUF Vhigh=5 Ref=0.5 ic=1 Td=100n
+A8 z 0 0 0 0 qb8 q8 0 BUF Vhigh=5 ic=5 Td=100n
+A9 z 0 0 0 0 qb9 q9 0 BUF Vhigh=5 Ref=1 ic=5 Td=100n
+A10 n 0 0 0 0 qb10 q10 0 BUF Vlow=-3 ic=-2 Td=100n
+A11 n 0 0 0 0 qb11 q11 0 BUF Vlow=-3 ic=0 Td=100n
+A12 n 0 0 0 0 qb12 q12 0 OR Vhigh=1.5 Vlow=-1 ic=0.3 Td=100n
+A13 h 0 0 0 0 qb13 q13 0 AND ic=1 Td=100n
+A14 h z 0 0 0 qb14 q14 0 XOR ic=1 Td=100n
+A15 z 0 0 0 0 qb15 q15 0 BUF Vhigh=5 Ref=0.99 ic=0.995 Td=100n
+A16 z 0 0 0 0 qb16 q16 0 BUF Ref=0.3 ic=0.3 Td=100n
+A17 n 0 0 0 0 qb17 q17 0 BUF Vlow=-1 ic=-0.5 Td=100n
+A18 n 0 0 0 0 qb18 q18 0 BUF Vlow=-1 Ref=-0.01 ic=-0.5 Td=100n
+RL_qb1 qb1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qb2 qb2 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qb3 qb3 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qb4 qb4 0 1Meg
+RL_q4 q4 0 1Meg
+RL_qb5 qb5 0 1Meg
+RL_q5 q5 0 1Meg
+RL_qb6 qb6 0 1Meg
+RL_q6 q6 0 1Meg
+RL_qb7 qb7 0 1Meg
+RL_q7 q7 0 1Meg
+RL_qb8 qb8 0 1Meg
+RL_q8 q8 0 1Meg
+RL_qb9 qb9 0 1Meg
+RL_q9 q9 0 1Meg
+RL_qb10 qb10 0 1Meg
+RL_q10 q10 0 1Meg
+RL_qb11 qb11 0 1Meg
+RL_q11 q11 0 1Meg
+RL_qb12 qb12 0 1Meg
+RL_q12 q12 0 1Meg
+RL_qb13 qb13 0 1Meg
+RL_q13 q13 0 1Meg
+RL_qb14 qb14 0 1Meg
+RL_q14 q14 0 1Meg
+RL_qb15 qb15 0 1Meg
+RL_q15 q15 0 1Meg
+RL_qb16 qb16 0 1Meg
+RL_q16 q16 0 1Meg
+RL_qb17 qb17 0 1Meg
+RL_q17 q17 0 1Meg
+RL_qb18 qb18 0 1Meg
+RL_q18 q18 0 1Meg
+.tran 0 2u 0 10n
+.options plotwinsize=0
+.save V(qb1) V(q1) V(qb2) V(q2) V(qb3) V(q3) V(qb4) V(q4) V(qb5) V(q5) V(qb6) V(q6) V(qb7) V(q7) V(qb8) V(q8) V(qb9) V(q9) V(qb10) V(q10) V(qb11) V(q11) V(qb12) V(q12) V(qb13) V(q13) V(qb14) V(q14) V(qb15) V(q15) V(qb16) V(q16) V(qb17) V(q17) V(qb18) V(q18)
+.end

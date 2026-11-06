@@ -1,0 +1,12 @@
+* first steps, no output smoothing (gear), tight: idt(1e3, 0.5) and idt(1e9*time)
+B1 y 0 V=idt(1e3, 0.5)
+R1 y 0 1k
+B2 z 0 V=idt(1e9*time)
+R2 z 0 1k
+B3 w 0 V=ddt(1e9*time*time)
+R3 w 0 1k
+.tran 1m
+.options method=gear
+.options reltol=1e-6 vntol=1e-12 abstol=1e-15
+.options plotwinsize=0 numdgt=15
+.end

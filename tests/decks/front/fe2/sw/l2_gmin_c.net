@@ -1,0 +1,12 @@
+* level 2 defaults and gmin with gmin = 1e-10 (level 1 default Roff for comparison)
+Vc c 0 0
+V1 a1 0 1m
+S1 a1 0 c 0 M1
+.model M1 SW(level=2 Vt=0.5 Vh=-0.2)
+V2 a2 0 1m
+S2 a2 0 c 0 M2
+.model M2 SW(Vt=0.5 Vh=-0.2 Ron=10)
+.options gmin=1e-10
+.dc Vc -2 3 0.05
+.options numdgt=15 plotwinsize=0
+.end

@@ -1,0 +1,48 @@
+* SRFLOP, PHASEDET, COUNTER, SCHMITT OP, gates OP, swing scaling of the slewing stage
+Vs s 0 PWL(0 0 1u 0 1.0001u 5 1.2u 5 1.2001u 0 3u 0 3.0001u 5 3.2u 5 3.2001u 0)
+Vr r 0 PWL(0 0 2u 0 2.0001u 5 2.2u 5 2.2001u 0 3u 0 3.0001u 5 3.4u 5 3.4001u 0)
+A1 s r 0 0 0 qn1 q1 0 SRFLOP Vhigh=5 Ref=2.5
+A2 s r 0 0 0 qn2 q2 0 SRFLOP Vhigh=5 Ref=2.5 Td=50n
+Vck ck 0 PULSE(0 5 0.5u 1n 1n 0.1u 0.2u)
+A3 ck 0 0 0 0 qn3 q3 0 COUNTER Vhigh=5 Ref=2.5 cycles=2
+A4 ck 0 0 0 0 qn4 q4 0 COUNTER Vhigh=5 Ref=2.5 cycles=4
+Vpa pa 0 PULSE(0 5 0.5u 1n 1n 0.1u 0.2u)
+Vpb pb 0 PULSE(0 5 0.55u 1n 1n 0.1u 0.2u)
+A5 pa pb 0 0 0 qn5 q5 0 PHASEDET Vhigh=5 Ref=2.5
+Vmid mid 0 2.5
+A6 mid 0 0 0 0 qn6 q6 0 SCHMITT Vhigh=5 Vt=2.5 Vh=0.5
+Vlo lo 0 0.3
+A7 lo 0 0 0 0 qn7 q7 0 SCHMITT Vhigh=5 Vt=0.5 Vh=0.4
+A8 mid 0 0 0 0 qn8 q8 0 SRFLOP Vhigh=5 Ref=2.5
+A9 lo 0 0 0 0 qn9 q9 0 SRFLOP Vhigh=5 Ref=2.5 ic=1
+Vt t 0 PWL(0 0 5u 0 5.0001u 1)
+A10 t 0 0 0 0 qn10 q10 0 BUF Vhigh=1 Vlow=0 Trise=300n
+A11 t 0 0 0 0 qn11 q11 0 BUF Vhigh=10 Vlow=0 Trise=300n
+A12 t 0 0 0 0 qn12 q12 0 BUF Vhigh=3 Vlow=1 Trise=300n
+R10 q10 0 100
+R11 q11 0 100
+R12 q12 0 100
+RL_qn1 qn1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qn2 qn2 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qn3 qn3 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qn4 qn4 0 1Meg
+RL_q4 q4 0 1Meg
+RL_qn5 qn5 0 1Meg
+RL_q5 q5 0 1Meg
+RL_qn6 qn6 0 1Meg
+RL_q6 q6 0 1Meg
+RL_qn7 qn7 0 1Meg
+RL_q7 q7 0 1Meg
+RL_qn8 qn8 0 1Meg
+RL_q8 q8 0 1Meg
+RL_qn9 qn9 0 1Meg
+RL_q9 q9 0 1Meg
+RL_qn10 qn10 0 1Meg
+RL_qn11 qn11 0 1Meg
+RL_qn12 qn12 0 1Meg
+.tran 0 6u 0 1n
+.options plotwinsize=0 numdgt=15
+.end

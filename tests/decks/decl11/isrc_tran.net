@@ -1,0 +1,15 @@
+* Isrc/Isink stage in a transient: Cout, 1 MOhm loads, a SCHMITT reader (spec 6.4)
+V1 in 0 PULSE(0 1 0 1n 1n 0.5m 1m)
+A1 in 0 0 0 0 0 o1 0 BUF Vlow=0 Vhigh=2 Isrc=10u Isink=70m Rlow=10 Rhigh=10Meg Cout=1n Ref=.5
+RL1 o1 0 1Meg
+A2 in 0 0 0 0 0 o2 0 BUF Vhigh=2 Isrc=10u Isink=0 Rout=1Meg Cout=1n Ref=.5
+RL2 o2 0 1Meg
+A3 in 0 0 0 0 0 o3 0 BUF Vhigh=1.2 Isrc=1m Isink=0 Vlow=-.1 Ref=.5
+RL3 o3 0 1Meg
+A4 in 0 0 0 0 0 o4 0 BUF Vhigh=2 Isrc=10u Rhigh=1Meg Rlow=1k Cout=1n Ref=.5
+RL4 o4 0 1Meg
+A9 o2 0 0 0 0 0 r 0 SCHMITT Vt=1 Vh=.2
+RL9 r 0 1k
+.options numdgt=15
+.tran 0 2m 0 2u
+.end

@@ -1,0 +1,16 @@
+* B5: AC base admittance (BE, BC and lateral substrate gmin) of lateral vs vertical pnp, m=1/2/4 and area 2, reverse substrate, gmin-only junctions, no CJS
+Vb b 0 0 AC 1
+Vc c 0 -2
+Vs s 0 -2
+Q1 c b 0 s QL
+Q2 c b 0 s QL m=2
+Q3 c b 0 s QL m=4
+Q4 c b 0 s QL 2
+Q5 c b 0 s QV
+Q6 c b 0 s QV m=2
+Q7 c b 0 s QV m=4
+.model QL lpnp(is=1e-30 bf=40 iss=1e-30)
+.model QV pnp(is=1e-30 bf=80 iss=1e-30)
+.ac list 1
+.options plotwinsize=0 numdgt=15 gmin=1e-9
+.end

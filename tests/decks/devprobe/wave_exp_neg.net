@@ -1,0 +1,5 @@
+* EXP with a negative Tau2: used as written (grows)
+V1 e 0 EXP(0 1 100u 50u 400u -100u)
+.tran 5u 1m
+.options plotwinsize=0 numdgt=15
+.end

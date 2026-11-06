@@ -1,0 +1,9 @@
+* F6: B source run-time domain rule: sqrt(V(n))/V(z)
+Vn n 0 -1
+Vz z 0 0
+Vp p 0 1
+B1 b 0 V=sqrt(V(n))/V(z)
+R1 b 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

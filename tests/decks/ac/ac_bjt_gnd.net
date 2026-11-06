@@ -1,0 +1,41 @@
+* BJT (and JFET D+S) small signal with TWO current-carrying terminals on node 0: each
+* grounded terminal must report its own current, not the KCL remainder of the element.
+* QR with RB/RBM/IRB, RC, RE (internal nodes), QZ without; QS with a substrate junction (CJS,
+* ISS) whose 3-terminal form has the substrate on 0; QP with excess phase (PTF).
+* C+E on 0, base driven (both junctions forward)
+Vb1 b1 0 0.72 AC 1
+Q1 0 b1 0 QR
+Q2 0 b1 0 QZ
+* B+E on 0, collector driven
+Vc2 c2 0 5 AC 1
+Q3 c2 0 0 QR
+Q4 c2 0 0 QZ
+* C+B on 0, emitter driven (diode-connected)
+Ve3 e3 0 -0.7 AC 1
+Q5 0 0 e3 QR
+Q6 0 0 e3 QZ
+* CE stage with a substrate junction: 3-terminal (substrate on 0) and 4-terminal S=0, E on 0
+Vc4 c4 0 5 AC 1
+Vb4 b4 0 0.68 AC 1
+Q7 c4 b4 0 QS
+Q8 c4 b4 0 0 QS
+* emitter driven, substrate and collector on 0
+Ve5 e5 0 -0.69 AC 1
+Vb5 b5 0 0
+Q9 0 b5 e5 0 QS
+* excess phase, B+E on 0 and C+E on 0
+Q10 c2 0 0 QP
+Q11 0 b1 0 QP
+* JFET D+S on 0, gate driven
+Vgj gj 0 -0.5 AC 1
+J1 0 gj 0 JR
+J2 0 gj 0 JZ
+.model QR npn(is=1e-15 bf=120 br=3 vaf=60 var=20 rb=50 rbm=10 irb=1m rc=5 re=1 cje=2p cjc=1p tf=0.3n tr=10n)
+.model QZ npn(is=1e-15 bf=120 br=3 vaf=60 var=20 cje=2p cjc=1p tf=0.3n tr=10n)
+.model QS npn(is=1e-15 bf=150 vaf=60 cje=2p cjc=1p cjs=3p iss=1e-16 tf=0.3n)
+.model QP npn(is=1e-15 bf=120 vaf=60 cje=2p cjc=1p tf=0.3n ptf=30)
+.model JR njf(vto=-2.2 beta=1.2m lambda=0.02 rd=12 rs=8 cgs=4p cgd=1.5p pb=0.9 fc=0.6 m=0.38 is=1e-14 n=1.1 b=0.9)
+.model JZ njf(vto=-2.2 beta=1.2m lambda=0.02 cgs=4p cgd=1.5p pb=0.9 fc=0.6 m=0.38 is=1e-14 n=1.1 b=0.9)
+.ac dec 3 1 10G
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.end

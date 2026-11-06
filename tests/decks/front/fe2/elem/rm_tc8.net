@@ -1,0 +1,7 @@
+* resistor model / tc: rm_tc8
+V1 a 0 1
+R1 a 0 1k tc=1e-3,0,0,0,0,0,0,1e-12
+.temp 50
+.op
+.meas op m0 FIND I(V1)
+.end

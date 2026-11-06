@@ -1,0 +1,11 @@
+* noise: PSpice ISWITCH on side of the transition, and with ION<IOFF
+V1 in 0 AC 1
+R1 in a 10k
+W1 a 0 Vc SWI
+W2 a 0 Vc SWJ
+Vc c 0 0
+Ic 0 c 0.7m
+.model SWI ISWITCH(RON=1k ROFF=100k ION=1m IOFF=0)
+.model SWJ ISWITCH(RON=2k ROFF=50k ION=0 IOFF=1m)
+.noise V(a) V1 dec 1 1 1k
+.end

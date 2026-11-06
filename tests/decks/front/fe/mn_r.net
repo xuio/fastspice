@@ -1,0 +1,7 @@
+* R value that is also a model name
+V1 a 0 1
+R1 a 0 1k
+.model 1k RES(R=3)
+.op
+.meas op x FIND I(V1)
+.end

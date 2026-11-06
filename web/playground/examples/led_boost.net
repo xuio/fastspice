@@ -1,0 +1,65 @@
+* LED boost driver: 12 V -> eight white LEDs at 100 mA, current-regulated, PWM dimming
+* What it is: the backlight / LED-lamp driver. A 300 kHz boost converter (47 uH, switch,
+*   Schottky diode, 4.7 uF) lifts 12 V to about 25 V for a string of eight white LEDs
+*   (about 3.1 V each). It regulates the LED CURRENT, not a voltage: a 2 ohm sense
+*   resistor under the string gives 0.2 V at 100 mA, a transconductance error amplifier
+*   with type-2 compensation sets the duty cycle via a ramp comparator. Dimming: a 1 kHz,
+*   40 % PWM signal turns the string on and off with a series switch; while it is off the
+*   converter stops switching and the amplifier holds its state, so each light burst starts
+*   at full current at once (the usual way LED drivers dim without colour shift).
+* What to look at: I(D1) (the LED current, the first LED of the string): square bursts of
+*   about 100 mA (the first one includes the start-up of the empty output capacitor); V(out), the string voltage, held between bursts; zoom into V(sw), the switch
+*   node, inside a burst.
+* Try this: change the dimming duty to 10 % (Vdim ... 0.1m 1m): the bursts get short but
+*   their height stays 100 mA.
+Vin vin 0 12
+* dimming signal (1 = LEDs on), 1 kHz, 40 %
+Vdim dim 0 PULSE(0 1 0.2m 1u 1u 0.4m 1m)
+* power stage
+L1 vin sw 47u Rser=50m
+* S1: on while comp > ramp (300 kHz ramp comparator); Sen: switching only while dim is high
+S1 sw x comp ramp SWP
+Sen x 0 dim 0 SWD
+Ds sw out DSCH
+Cout out 0 4.7u Rser=10m
+* LED string, dimming switch, sense resistor
+D1 out l1 WLED
+D2 l1 l2 WLED
+D3 l2 l3 WLED
+D4 l3 l4 WLED
+D5 l4 l5 WLED
+D6 l5 l6 WLED
+D7 l6 l7 WLED
+D8 l7 ls WLED
+* 1 Meg across each LED (leakage / ESD path): keeps the string nodes defined while it is off
+R1 out l1 1Meg
+R2 l1 l2 1Meg
+R3 l2 l3 1Meg
+R4 l3 l4 1Meg
+R5 l4 l5 1Meg
+R6 l5 l6 1Meg
+R7 l6 l7 1Meg
+R8 l7 ls 1Meg
+Sdim ls cs dim 0 SWD
+Rcs cs 0 2
+* control: 0.2 V reference, OTA error amplifier (enabled by dim), type-2 network, clamps
+Vref ref 0 0.2
+Bea 0 comp I=V(dim)*1m*(V(ref)-V(cs))
+Rc comp cz 20k
+Cc cz 0 10n
+Cp comp 0 100p
+Dhi comp hi DCL
+Vhi hi 0 0.35
+Dlo lo comp DCL
+Vlo lo 0 -0.6
+Vramp ramp 0 PULSE(0 1 0 3.31u 10n 0 3.333u)
+.model SWP SW(Ron=30m Roff=1Meg Vt=0 Vh=0)
+.model SWD SW(Ron=30m Roff=10Meg Vt=0.5 Vh=0)
+.model DSCH D(Is=5u N=1.05 Rs=50m Cjo=100p)
+.model WLED D(Is=1e-18 N=3 Rs=0.5 Cjo=50p)
+.model DCL D(Is=1e-14 N=1)
+.tran 0 2.1m 0 100n
+.meas tran iled AVG I(D1) FROM=1.45m TO=1.6m
+.meas tran vout AVG V(out) FROM=1.45m TO=1.6m
+.meas tran iled_off AVG I(D1) FROM=1.7m TO=2.1m
+.end

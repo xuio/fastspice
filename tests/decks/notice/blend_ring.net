@@ -1,0 +1,18 @@
+* counter probe (stats.json blend_alt_*, no WARNING): copy of the probe tests/decks/devprobe/f879/ring_tanh.net.
+* probe (no decision anywhere: tanh drive and tanh gate): trap ringing on a stiff buffer node
+* (R 1 ohm || C 4.5 nF, tau 4.5 ns << maxstep 150 us). The gate passes 55 uA into a large RC
+* (1 uF || 100 k) when V(ctl) > 30 uV, none at V(ctl) = 0. The buffer switches off at t = 0.15 s;
+* afterwards V(nr) must decay with tau 0.1 s. A ringing ctl (+-a every step, a > 30 uV) keeps
+* the gate at 55 uA / 0 alternately: about 27.5 uA net, V(nr) stuck near 2.75 V.
+Vin in 0 PWL(0 1 0.3 0)
+Gb 0 ctl VALUE={0.5*(1+tanh(1e5*(V(in)-0.5)))}
+Rb ctl 0 1
+Cb ctl 0 4.5n
+Gl 0 nr VALUE={27.5u*(1+tanh((V(ctl)-30u)/3u))}
+Cnr nr 0 1u
+Rnr nr 0 100k
+.tran 0 0.6 0 150u
+.meas tran vnr_flip find V(nr) at=0.15
+.meas tran vnr_end find V(nr) at=0.6
+.meas tran vnr_avg avg V(nr) from=0.3 to=0.6
+.end

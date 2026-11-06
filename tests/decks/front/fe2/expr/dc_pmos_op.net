@@ -1,0 +1,14 @@
+* Id Is Ib of a PMOS
+V1 d 0 -5
+V2 g 0 -2.5
+V3 b 0 1
+M1 d g s b PM
+R1 s 0 1k
+B1 o1 0 V=Id(M1)
+B3 o3 0 V=Is(M1)
+B4 o4 0 V=Ib(M1)
+.model NM NMOS(Kp=1m Vto=1 Lambda=0.01 IS=1u)
+.model PM PMOS(Kp=1m Vto=-1 Lambda=0.01 IS=1u)
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,11 @@
+* startup probe: a ramped top-level I source with a nonzero .ic (the OP is solved,
+* not found by inspection): its t = 0 row current
+V1 a 0 3
+R1 a c 1k
+C1 c 0 10n
+I1 0 b 2m
+R2 b 0 1k
+.ic V(c)=1
+.tran 0 30u startup
+.options plotwinsize=0 numdgt=15 maxstep=0.25u
+.end

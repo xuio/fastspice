@@ -1,0 +1,13 @@
+* G6 Newton-limited crawl probe: a high-gain tanh current loop
+* (gain 1e3 S on 1 fF) enabled for 10 ns tracks a set point; Newton converges only at steps
+* near 1e-15 s and fails at larger ones, so the step crawls below the floor. The LT-compat path
+* rescues each 64 Newton failures below the floor with a Def Con raise (g6_ncrawl_raises);
+* the loop is still Zeno-like, so the run ends at the crawl bound either way.
+Vs s 0 PWL(0 0.5 1u 0.5 1.2u 0.3)
+Ven en 0 PULSE(0 1 1u 10p 10p 10n)
+B1 0 a I=0.001*tanh((V(s)-V(a))/1u)*V(en)
+C1 a 0 1f
+R1 a 0 1G
+.ic V(a)=0.2
+.tran 0 2u 0 10n uic
+.end

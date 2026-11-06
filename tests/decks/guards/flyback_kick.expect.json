@@ -1,0 +1,19 @@
+{
+ "deck": "flyback_kick.net",
+ "description": "must not degrade: inductive kick into a 1 nF snubber (series RLC ring)",
+ "checks": [
+  {
+   "meas": "vpk",
+   "expect": 318.052796259,
+   "rtol": 0.01,
+   "atol": 1e-09,
+   "formula": "series R-L-C ring from i=I0 (closed form, max)"
+  },
+  {
+   "meas": "tpk",
+   "why": "kick within a quarter period of the opening",
+   "min": 0.0002,
+   "max": 0.000201
+  }
+ ]
+}

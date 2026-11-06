@@ -1,0 +1,12 @@
+* BSIM4 probe (pmos Id/Ig/Is/Ib vs Vgs and Vds); synthetic card
+VG g 0 0
+VD d 0 0
+VB b 0 0
+m1 d g 0 b p W=1u L=45n AS=1.1e-13 AD=1.2e-13 PS=2.4u PD=2.5u
+m2 d g 0 b p W=0.5u L=0.1u
+.model p pmos level=54 version=4.6.1 binunit=1 paramchk=1 mobmod=0 capmod=2 igcmod=1 igbmod=1 geomod=1 diomod=1 rdsmod=0 rbodymod=1 rgatemod=1 permod=1 tnom=27 toxe=1.45e-9 toxp=1.12e-9 toxm=1.45e-9 dtox=3e-10 epsrox=3.9 wint=5e-9 lint=3.5e-9 toxref=1.45e-9 xl=-15e-9 vth0=-0.45 k1=0.41 k2=-0.01 w0=2.4e-6 dvt0=1 dvt1=2 dvt2=-0.02 dsub=0.1 minv=0.05 dvtp0=1e-11 dvtp1=0.05 xj=1.5e-8 ngate=1e23 ndep=2.5e18 nsd=2e20 voff=-0.13 nfactor=2.0 eta0=0.0055 etab=0 vfb=0.55 u0=0.018 ua=2e-9 ub=5e-19 uc=0 vsat=72000 a0=1 ags=1e-20 a1=0 a2=1 keta=-0.047 pclm=0.12 pdiblc1=0.001 pdiblc2=0.0012 pdiblcb=3e-3 drout=0.56 pvag=1e-20 delta=0.01 pscbe1=8.1e8 pscbe2=9.5e-8 fprout=0.2 pdits=0.1 pditsd=0.23 pditsl=2.3e6 rsh=5 rdsw=160 rsw=80 rdw=80 wr=1 alpha0=0.074 alpha1=0.005 beta0=30 agidl=2e-4 bgidl=2.1e9 cgidl=2e-4 egidl=0.8 aigbacc=0.012 bigbacc=0.0028 cigbacc=0.002 nigbacc=1 aigbinv=0.014 bigbinv=0.004 cigbinv=0.004 eigbinv=1.1 nigbinv=3 aigc=0.011 bigc=0.0012 cigc=0.0008 aigsd=0.011 bigsd=0.0012 cigsd=0.0008 nigc=1 poxedge=1 pigcd=1 ntox=1 xrcrg1=12 xrcrg2=5 cgso=1.1e-10 cgdo=1.1e-10 cgbo=2.5e-11 cgdl=2.6e-10 cgsl=2.6e-10 ckappas=0.03 ckappad=0.03 acde=1 moin=15 noff=0.9 voffcv=0.02 kt1=-0.11 kt2=0.022 ute=-1.5 ua1=4.3e-9 ub1=7.6e-18 uc1=-5.6e-11 at=33000 jss=1e-4 jsws=1e-11 jswgs=1e-10 njs=1 ijthsfwd=0.01 ijthsrev=0.001 bvs=10 xjbvs=1 jsd=1e-4 jswd=1e-11 jswgd=1e-10 njd=1 ijthdfwd=0.01 ijthdrev=0.001 bvd=10 xjbvd=1 pbs=1 cjs=5e-4 mjs=0.5 pbsws=1 cjsws=5e-10 mjsws=0.33 pbswgs=1 cjswgs=3e-10 mjswgs=0.33 pbd=1 cjd=5e-4 mjd=0.5 pbswd=1 cjswd=5e-10 mjswd=0.33 pbswgd=1 cjswgd=5e-10 mjswgd=0.33 tpb=0.005 tcj=0.001 tpbsw=0.005 tcjsw=0.001 tpbswg=0.005 tcjswg=0.001 xtis=3 xtid=3 rshg=0.4 gbmin=1e-10 rbpb=5 rbpd=15 rbps=15 rbdb=15 rbsb=15 ngcon=1
+.save V(g) V(d) V(b) Id(m1) Ig(m1) Is(m1) Ib(m1) Id(m2) Ig(m2) Is(m2) Ib(m2)
+.dc VG 0.3 -1.5 -0.02 VD -0.05 -1.25 -0.3
+.step VB list 0 0.5 -0.2
+.options plotwinsize=0 numdgt=15
+.end

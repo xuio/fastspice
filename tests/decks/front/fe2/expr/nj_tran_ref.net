@@ -1,0 +1,10 @@
+* nonlinear loop in a transient
+V1 a 0 SINE(0 2 1k)
+R1 a x 1k
+C1 x 0 100n
+B1 x 0 I=10m*V(x)**3
+B2 0 y I=2*I(R1)
+R2 y 0 1k
+.tran 3m
+.options plotwinsize=0 numdgt=15
+.end

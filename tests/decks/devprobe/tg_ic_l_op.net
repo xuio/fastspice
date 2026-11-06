@@ -1,0 +1,18 @@
+* .ic I(L) without uic: LTspice holds each inductor current in the transient OP (the
+* inductor acts as a current source there), then releases it: Rser, Rpar, Rser=0, driven
+* through R10 (OP V(n) from the held current), next to a node .ic on a plain C
+L1 e 0 1m Rser=1
+R6 e 0 1k
+L2 f 0 1m Rpar=10k
+R7 f 0 1k
+L4 k 0 1m Rser=0
+R9 k 0 1k
+V1 s 0 1
+R10 s n 100
+L5 n 0 10u
+C1 h 0 1u
+R5 h 0 1k
+.ic I(L1)=1m I(L2)=1m I(L4)=1m I(L5)=2m V(h)=1
+.tran 0.1u 20u
+.options plotwinsize=0 numdgt=15
+.end

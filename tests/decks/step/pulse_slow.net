@@ -1,0 +1,6 @@
+* PULSE with edges longer than maxstep
+V1 a 0 PULSE(0 1 0 2u 3u 5u 20u)
+R1 a 0 1k
+.tran 0 60u
+.options plotwinsize=0 numdgt=15
+.end

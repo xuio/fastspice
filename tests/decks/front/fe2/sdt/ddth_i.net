@@ -1,0 +1,8 @@
+* ddt in a B I= source
+B2 a 0 V=cos(2*pi*1k*time)
+R2 a 0 1k
+B1 0 y I=ddt(V(a))
+R1 y 0 1k
+.tran 0 1m 0 1m
+.options plotwinsize=0 numdgt=15
+.end

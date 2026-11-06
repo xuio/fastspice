@@ -1,0 +1,8 @@
+* startup probe: long run (tstop 1m, tstart 10u): is the ramp time fixed at 20u?
+V1 a 0 3
+R1 a 0 1k
+I1 0 b 2m
+R2 b 0 1k
+.tran 0 1m 10u startup
+.options plotwinsize=0 numdgt=15 maxstep=1u
+.end

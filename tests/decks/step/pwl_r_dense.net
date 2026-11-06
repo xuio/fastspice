@@ -1,0 +1,6 @@
+* PWL with corners 1u apart
+V1 a 0 PWL(0 0 1u 1 2u 0 3u 1 4u 0 5u 1 6u 0)
+R1 a 0 1k
+.tran 0 20m
+.options plotwinsize=0 numdgt=15
+.end

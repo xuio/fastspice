@@ -1,0 +1,9 @@
+* floating group joined by an inductor: b - L1 - c, both only capacitively tied
+V1 a 0 PULSE(1 2 1m 1u 1u 1m 4m)
+R1 a 0 1k
+C1 a b 1u
+L1 b c 1m
+C2 c 0 3u
+.tran 0 3m
+.options plotwinsize=0 numdgt=15
+.end

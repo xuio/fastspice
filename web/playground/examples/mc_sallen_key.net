@@ -1,0 +1,24 @@
+* Monte Carlo: 2nd-order Sallen-Key low-pass, 1 kHz, 100 runs
+* What it is: a unity-gain Sallen-Key Butterworth low-pass (op-amp as a single-pole
+*   behavioural amplifier, A0 = 100 dB, GBW = 10 MHz). Resistors have a 1 % and capacitors a
+*   5 % tolerance: mc(nominal, tol) draws a new value (uniform within the tolerance) for every
+*   one of the 100 runs of .step param run.
+* What to look at: the 100 overlaid responses of V(out) (one curve per run) and the .meas table:
+*   the -3 dB frequency, the peaking and the gain at 2 kHz per run (Meas tab, one column per run).
+.param tolR=0.01 tolC=0.05
+.step param run 1 100 1
+Vin in 0 AC 1
+R1 in a {mc(11.25k,tolR)}
+R2 a b {mc(11.25k,tolR)}
+C1 a out {mc(20n,tolC)}
+C2 b 0 {mc(10n,tolC)}
+* op-amp: single pole at 100 Hz, gain 1e5, buffer connection
+Gop 0 p b out 1m
+Rp p 0 100Meg
+Cp p 0 15.9p
+Eo out 0 p 0 1
+.ac dec 40 10 100k
+.meas AC f3db WHEN mag(V(out))=0.7071 FALL=1
+.meas AC peak MAX mag(V(out))
+.meas AC g2k FIND V(out) AT 2k
+.end

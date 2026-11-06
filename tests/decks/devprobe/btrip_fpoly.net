@@ -1,0 +1,9 @@
+* probe F POLY(1) (output current 100 A amplitude)
+Vs s 0 SIN(0 1 1k)
+Vm s m 0
+Rs m 0 1
+F1 0 a POLY(1) Vm 0 100
+R1 a 0 1
+.tran 0 0.3m 0 0.3m
+.options plotwinsize=0 numdgt=15
+.end

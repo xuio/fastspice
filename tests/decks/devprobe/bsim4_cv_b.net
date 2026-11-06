@@ -1,0 +1,32 @@
+* BSIM4 C-V probe (capmod 1, rgatemod 2, card b): AC at w = 1e6 rad/s, imag(I)/w = C; stepped gate bias; synthetic cards
+.param vg=0
+Vg1 g1 0 {vg} ac 1
+Vd1 d1 0 0.05
+Vb1 b1 0 -0.3
+m1 d1 g1 0 b1 b W=10u L=0.2u
+Vg2 g2 0 {vg}
+Vd2 d2 0 0.05 ac 1
+Vb2 b2 0 -0.3
+m2 d2 g2 0 b2 b W=10u L=0.2u
+Vg3 g3 0 {vg}
+Vd3 d3 0 0.05
+Vb3 b3 0 -0.3 ac 1
+m3 d3 g3 0 b3 b W=10u L=0.2u
+Vg4 g4 0 {vg} ac 1
+Vd4 d4 0 1
+Vb4 b4 0 -0.3
+m4 d4 g4 0 b4 b W=10u L=0.2u
+Vg5 g5 0 {vg}
+Vd5 d5 0 1 ac 1
+Vb5 b5 0 -0.3
+m5 d5 g5 0 b5 b W=10u L=0.2u
+Vg6 g6 0 {vg}
+Vd6 d6 0 1
+Vb6 b6 0 -0.3 ac 1
+m6 d6 g6 0 b6 b W=10u L=0.2u
+.model b nmos level=54 mobmod=1 capmod=1 igcmod=0 igbmod=0 geomod=0 diomod=0 rbodymod=0 rgatemod=2 permod=1 tnom=25 toxe=2.3e-9 toxp=1.9e-9 toxm=2.3e-9 epsrox=3.9 wint=1e-8 lint=1.2e-8 vth0=0.36 k1=0.5 k2=0.02 k3=20 k3b=1 w0=1e-6 dvt0=2.2 dvt1=0.55 dvt2=-0.03 dsub=0.6 minv=0 dvtp0=5e-8 dvtp1=0.04 lpe0=6e-8 lpeb=2e-10 xj=3e-8 ngate=4e20 ndep=1.7e18 nsd=1e20 phin=0.02 cdsc=2.4e-4 cdscb=-1e-4 cdscd=1e-4 cit=1e-5 voff=-0.1 nfactor=1.3 eta0=0.08 etab=-0.06 u0=0.034 ua=1.2e-10 ub=2.1e-18 uc=-4e-11 vsat=105000 a0=1.6 ags=0.15 a1=0.01 a2=0.9 b0=1e-8 b1=1e-8 keta=-0.03 dwg=-2e-9 dwb=1e-9 pclm=0.7 pdiblc1=0.03 pdiblc2=0.02 pdiblcb=-0.02 drout=0.5 pvag=0.2 delta=0.01 pscbe1=7e8 pscbe2=6e-8 fprout=0.3 pdits=0.15 pditsd=0.2 pditsl=1e6 rdsw=120 rdswmin=20 prwg=0.1 prwb=-0.05 wr=1 alpha0=1e-5 alpha1=0.3 beta0=18 agidl=1e-8 bgidl=1.8e9 cgidl=0.4 egidl=0.6 xrcrg1=10 xrcrg2=3 rshg=8 cgso=3e-10 cgdo=3.2e-10 cgbo=1e-11 cgdl=1.5e-10 cgsl=1.4e-10 ckappas=0.5 ckappad=0.55 cf=8e-11 clc=1e-7 cle=0.6 dlc=8e-9 dwc=5e-9 vfbcv=-1 acde=0.6 moin=12 noff=1.1 voffcv=-0.03 kt1=-0.3 kt1l=1e-9 kt2=0.01 ute=-1.6 ua1=1.1e-9 ub1=-2e-18 uc1=-3e-11 prt=20 at=30000 jss=2e-6 jsws=1e-12 jswgs=2e-12 njs=1.05 ijthsfwd=0.05 cjs=1e-3 mjs=0.42 pbs=0.85 cjsws=2e-10 mjsws=0.3 pbsws=0.8 cjswgs=3e-10 mjswgs=0.25 pbswgs=0.75 tcj=8e-4 tpb=0.0016 xtis=3
+.save Id(m1) Ig(m1) Ib(m1) Id(m2) Ig(m2) Ib(m2) Id(m3) Ig(m3) Ib(m3) Id(m4) Ig(m4) Ib(m4) Id(m5) Ig(m5) Ib(m5) Id(m6) Ig(m6) Ib(m6)
+.step param vg -1 1.5 0.05
+.ac list 159154.94309189535
+.options plotwinsize=0 numdgt=15
+.end

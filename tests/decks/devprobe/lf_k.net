@@ -1,0 +1,10 @@
+* K coupling to a Flux= inductor (k2c)
+V1 in 0 PULSE(0 1 0.1u 10n 10n 2u 4u)
+R1 in a 1
+L1 a 0 Flux=1u*tanh(x/2)
+L2 b 0 1u
+R2 b 0 1
+K1 L1 L2 0.9
+.tran 0 4u 0 2n
+.options plotwinsize=0 numdgt=15
+.end

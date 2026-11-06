@@ -1,0 +1,6 @@
+* ctx ln30: log(1e-30) as a B-source constant (.op)
+B1 b 0 V=log(1e-30)
+R1 b 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

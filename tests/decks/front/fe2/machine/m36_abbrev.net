@@ -1,0 +1,24 @@
+* m36 keyword abbreviations: .mach/.endmach in a subcircuit, .machx 10n/.endmachin at top level
+V1 in 0 PWL(0 0 1m 1 2m 0)
+X1 in o1 0 sub1
+Rb o2 0 1k
+.subckt sub1 i o g
+R1 o g 1k
+.mach
+.state s0 0
+.state s1 1
+.rule s0 s1 V(i,g) > .5
+.rule s1 s0 V(i) < .3
+.output (o) state
+.endmach
+.ends
+.machx 10n
+.state s0 0
+.state s1 1
+.rule s0 s1 V(in) > .6
+.rule s1 s0 V(in) < .2
+.output (o2) state
+.endmachin
+.tran 2m
+.options plotwinsize=0
+.end

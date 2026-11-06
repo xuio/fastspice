@@ -1,0 +1,9 @@
+* B reading the current through a series R in its own branch
+V1 a 0 PULSE(0 1 0.1m 1u 1u 0.5m 1m)
+R1 a x 1k
+C1 x 0 100n
+Rs x s 10
+B1 s 0 I=V(x)>0.5 ? 2*I(Rs)+1m : 0
+.tran 3m
+.options plotwinsize=0 numdgt=15
+.end

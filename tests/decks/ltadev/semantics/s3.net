@@ -1,0 +1,14 @@
+* ltadev synthetic s3: COUNTER cycles=5 and 6, inertial clock-to-Q
+Vck ck 0 PULSE(0 5 0.5u 1n 1n 0.1u 0.2u)
+A1 ck 0 0 0 0 qn1 q1 0 COUNTER Vhigh=5 Ref=2.5 cycles=5
+A2 ck 0 0 0 0 qn2 q2 0 COUNTER Vhigh=5 Ref=2.5 cycles=6
+A3 ck 0 0 0 0 qn3 q3 0 COUNTER Vhigh=5 Ref=2.5 cycles=5 Td=30n
+RL_qn1 qn1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qn2 qn2 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qn3 qn3 0 1Meg
+RL_q3 q3 0 1Meg
+.tran 0 4u 0 1n
+.options plotwinsize=0 numdgt=15
+.end

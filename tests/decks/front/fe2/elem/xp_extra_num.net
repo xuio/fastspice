@@ -1,0 +1,13 @@
+* X with an extra node, numeric port names and an internal node 3
+V1 a 0 1
+R3 a c 1k
+R4 c 0 3k
+X1 a 0 c twon
+.subckt twon 1 2
+R1 1 3 1k
+R2 3 2 1k
+.ends twon
+.op
+.meas op m0 FIND I(V1)
+.meas op m1 FIND V(c)
+.end

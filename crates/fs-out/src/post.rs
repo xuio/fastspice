@@ -1,0 +1,1529 @@
+//! The output pipeline of one job: accepted rows from the core ->
+//! modified-trap smoothing (LTspice default method) -> plots on LTspice's axis (`time -
+//! tstart`) -> `.meas` per `.step` point -> `.raw` and `.log` files.
+//!
+//! Data path ([`finish_job_owned`], the CLI's): the core's rows stay row-major in a
+//! [`RowStore`] per analysis, smoothed while streaming and stored as float32 when every output
+//! is float32 (else modified trap runs in place on it here); the `.raw` streams from it in
+//! fixed-size chunks; `.meas` plots (column-major, float32-rounded when `.meas` sees float32)
+//! are built only when the deck has `.meas` specs, and only with the columns the specs can
+//! reference ([`meas_columns`]). [`finish_job`] (borrowed steps, column-major [`Waveforms`])
+//! converts and runs the same path.
+
+use std::path::Path;
+
+use fs_ir::output::Waveforms;
+use fs_ir::{MeasCard, Method};
+
+use crate::log::{LogInfo, encode_utf16le, log_text};
+use crate::meas::{
+    FailReason, MeasEnv, MeasResult, MeasSpec, ParamDef, Plots, Stop, evaluate, parse_meas,
+};
+use crate::plot::{AnalysisKind, Column, Plot};
+use crate::raw::{RawHeader, RowsPart, var_type, write_raw};
+use crate::rows::RowStore;
+
+/// A problem with a `.meas` card, with its feature key (the front end/CLI reports it as a
+/// decline or warning).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeasDiag {
+    /// `meas:syntax` (card or expression does not parse; also in the log), `meas:novector`
+    /// (FAILed on a vector not in the data; stderr only, the log as LTspice's).
+    pub key: &'static str,
+    pub card: String,
+    pub message: String,
+}
+
+/// Parse the deck's `.meas` cards after LTspice's `{...}` substitution with the last `.step`
+/// point's parameters (`last_step`). Cards that do not parse are reported and skipped (LTspice
+/// reports them and runs the rest). Returns the specs, the diagnostics and LTspice's brace
+/// warnings (log preamble lines).
+pub fn parse_cards(
+    cards: &[MeasCard],
+    default_analysis: AnalysisKind,
+    last_step: &MeasEnv,
+) -> (Vec<MeasSpec>, Vec<MeasDiag>, Vec<String>) {
+    let mut specs = Vec::new();
+    let mut diags = Vec::new();
+    let mut warnings = Vec::new();
+    for c in cards {
+        let (text, w) = crate::meas::braces::substitute(&c.text, last_step);
+        warnings.extend(w);
+        match parse_meas(&text, default_analysis).and_then(|s| s.check().map(|_| s)) {
+            Ok(s) => specs.push(s),
+            Err(e) => diags.push(MeasDiag {
+                key: "meas:syntax",
+                card: c.text.clone(),
+                message: e,
+            }),
+        }
+    }
+    (specs, diags, warnings)
+}
+
+/// Is the output smoothed? (LTspice's default method is modified trap)
+///
+/// `.options method=trap` is LTspice's modified trap as well: LTspice 17.2.4 logs `method =
+/// modified trap` for it and writes a bit-identical raw payload (fixtures meas/modtrap_rows
+/// vs modtrap_rows_trap, modtrap_cols vs modtrap_cols_trap).
+pub fn uses_modtrap(method: Option<Method>) -> bool {
+    matches!(method, None | Some(Method::ModTrap) | Some(Method::Trap))
+}
+
+/// LTspice's `method = ...` log text (`trap` is logged as modified trap, see [`uses_modtrap`]).
+pub fn method_name(method: Option<Method>) -> &'static str {
+    match method {
+        None | Some(Method::ModTrap) | Some(Method::Trap) => "modified trap",
+        Some(Method::Gear) => "Gear",
+    }
+}
+
+/// One analysis of one `.step` point as the core delivered it (double, unsmoothed).
+#[derive(Clone, Debug, Default)]
+pub struct AnalysisData {
+    pub kind: AnalysisKind,
+    /// Column-major rows (used when `rows` is `None`).
+    pub waves: Waveforms,
+    /// Row-major rows (the CLI's sink); when set, `waves` is ignored.
+    pub rows: Option<RowStore>,
+    /// `.tran` tstart (0 otherwise).
+    pub tstart: f64,
+    /// Terminal nodes of independent voltage sources (their `V()` columns stay unsmoothed).
+    pub vsource_nodes: Vec<String>,
+    /// Rows accepted at a breakpoint (left unsmoothed); empty if the core does not report them.
+    pub breakpoint_rows: Vec<usize>,
+    /// The axis variable's name and raw type when it is not the kind's default (`.dc`: the
+    /// swept source `v1` / `voltage`).
+    pub axis: Option<(String, String)>,
+    /// Raw flags of the sweep: `log`, `linear`, `reverse`.
+    pub axis_log: bool,
+    pub axis_linear: bool,
+    pub reverse: bool,
+    /// Extra raw header lines after `Plotname:` (`.noise`: `Output: out`, `Output Reference:
+    /// ref`).
+    pub raw_extra: Vec<String>,
+    /// Raw variable types that the name alone does not give (`.noise` with a current-source
+    /// input: `gain` is an `impedance`).
+    pub var_types: Vec<(String, String)>,
+}
+
+/// Precision of the values `.meas` sees (LTspice parity, [`numdgt_double`]
+/// picks it per deck).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MeasPrecision {
+    /// In-memory doubles (`numdgt >= 7`, or an explicit override).
+    #[default]
+    Double,
+    /// Values rounded to float32 like LTspice's default raw storage (LTspice measures what it
+    /// stores: probe f32meas/f32meas_dbl); the axis stays double. LTspice's default.
+    Float32,
+}
+
+/// LTspice writes a double-precision raw, and `.meas` sees double values, iff the deck sets
+/// `.options numdgt` >= 7 (LTspice 17.2.4, probes `tests/decks/front/parity/ndg_*`: 6, 6.5, 6.9,
+/// 0, 1, -7 and none are float32; 7, 8, 15, 16, 20, 100 double; i.e. `trunc(numdgt) > 6`).
+pub fn numdgt_double(numdgt: Option<f64>) -> bool {
+    numdgt.is_some_and(|v| v >= 7.0)
+}
+
+/// Smooth (if the method says so, with LTspice's column/row rule) and convert to a plot on
+/// LTspice's axis. A float32 store (LTspice's default output, [`RowStore::stream_output`])
+/// gives the stored float32 values.
+pub fn to_plot(d: &AnalysisData, method: Option<Method>) -> Result<Plot, String> {
+    to_plot_as(d, method, crate::modtrap::Smoothing::Lt)
+}
+
+/// [`to_plot`] with the given smoothing ([`JobSpec::smoothing`]).
+pub fn to_plot_as(
+    d: &AnalysisData,
+    method: Option<Method>,
+    smoothing: crate::modtrap::Smoothing,
+) -> Result<Plot, String> {
+    let s = prepare(d, d.rows.clone(), method, smoothing)?;
+    store_plot(d, &s, false, None)
+}
+
+/// Is an analysis of this kind smoothed under `method`? (Transients only)
+pub fn smooths(kind: AnalysisKind, method: Option<Method>) -> bool {
+    kind == AnalysisKind::Tran && uses_modtrap(method)
+}
+
+/// The analysis' rows, row-major (`rows`, else converted from `d.waves`), checked complete and
+/// rectangular, and smoothed in place when the method says so (LTspice's column/row rule)
+/// unless the store already smoothed them while streaming ([`RowStore::stream_output`], the
+/// same values). A store smoothed under another method is an error, never a second pass.
+/// `smoothing` ([`JobSpec::smoothing`]) picks the rule; `Off` never smooths, and only `Lt`
+/// may arrive already smoothed (streaming).
+fn prepare(
+    d: &AnalysisData,
+    rows: Option<RowStore>,
+    method: Option<Method>,
+    smoothing: crate::modtrap::Smoothing,
+) -> Result<RowStore, String> {
+    use crate::modtrap::Smoothing;
+    let mut s = match rows {
+        Some(s) => s,
+        None => RowStore::from_waveforms(&d.waves, d.kind != AnalysisKind::Op)?,
+    };
+    s.finish();
+    s.check()?;
+    let want = smoothing != Smoothing::Off && smooths(d.kind, method);
+    if s.smoothed() && !(want && smoothing == Smoothing::Lt) {
+        return Err(
+            "output: rows were smoothed, but the method is not modified trap (or smoothing is off)"
+                .into(),
+        );
+    }
+    if want && !s.smoothed() {
+        let cols = crate::modtrap::plain_columns(s.columns(), &d.vsource_nodes);
+        let mut rows = vec![false; s.len()];
+        for &k in &d.breakpoint_rows {
+            if let Some(r) = rows.get_mut(k) {
+                *r = true;
+            }
+        }
+        if smoothing == Smoothing::Ringing {
+            crate::modtrap::apply_ringing_rows(&mut s, &cols, &rows)?;
+        } else {
+            crate::modtrap::apply_lt_rows(&mut s, &cols, &rows)?;
+        }
+    }
+    Ok(s)
+}
+
+fn axis_name(kind: AnalysisKind) -> &'static str {
+    match kind {
+        AnalysisKind::Tran => "time",
+        AnalysisKind::Ac | AnalysisKind::Noise => "frequency",
+        _ => "sweep",
+    }
+}
+
+/// LTspice's axis: none for the operating point, else the scale minus `tstart` (`.tran`) or 0.
+fn axis_offset(kind: AnalysisKind, tstart: f64) -> Option<f64> {
+    match kind {
+        AnalysisKind::Op | AnalysisKind::Tf => None,
+        AnalysisKind::Tran => Some(tstart),
+        _ => Some(0.0),
+    }
+}
+
+/// The step column of a stepped run without an axis (`.op`, `.tf`): LTspice writes
+/// the swept value of the FIRST `.step` card (the innermost, fastest-varying sweep; `values`
+/// lists it last) as the first variable: `<param> param`, for `.step temp` `temperature
+/// temperature` (probes `devprobe/m1_op`, `front/step_oct_*`, `devprobe/tg_step_tf`,
+/// `devprobe/of1_step_*`). Returns (name, raw type, value); `None` without values.
+fn step_column(values: &[(String, f64)]) -> Option<(String, &'static str, f64)> {
+    values.last().map(|(n, v)| {
+        if n == "temp" {
+            ("temperature".to_string(), "temperature", *v)
+        } else {
+            (n.clone(), "param", *v)
+        }
+    })
+}
+
+/// A plot of (smoothed) rows on LTspice's axis, as [`Plot::from_waveforms`] builds it: the
+/// data columns rounded to float32 when `f32` (the axis stays double), only the columns with
+/// `keep[c]` when given.
+fn store_plot(
+    d: &AnalysisData,
+    s: &RowStore,
+    f32: bool,
+    keep: Option<&[bool]>,
+) -> Result<Plot, String> {
+    let (kind, tstart) = (d.kind, d.tstart);
+    let mut names = Vec::new();
+    let mut cols = Vec::new();
+    let axis = axis_offset(kind, tstart).map(|off| {
+        names.push(match &d.axis {
+            Some((n, _)) => n.clone(),
+            None => axis_name(kind).to_string(),
+        });
+        cols.push(Column::Real(if off != 0.0 {
+            s.scale().iter().map(|t| t - off).collect()
+        } else {
+            s.scale().to_vec()
+        }));
+        0
+    });
+    let idx: Vec<usize> = (0..s.ncols())
+        .filter(|&c| keep.is_none_or(|k| k.get(c).copied().unwrap_or(true)))
+        .collect();
+    if s.is_complex() {
+        // `.ac`: LTspice stores complex values as doubles (no float32 rounding)
+        for (&c, v) in idx.iter().zip(s.complex_columns(&idx)?) {
+            names.push(s.columns()[c].clone());
+            cols.push(Column::Complex(v));
+        }
+        return Plot::new(kind, axis, names, cols);
+    }
+    let data = if f32 {
+        s.columns_mapped(&idx, |x| x as f32 as f64)?
+    } else {
+        s.columns_mapped(&idx, |x| x)?
+    };
+    for (&c, v) in idx.iter().zip(data) {
+        names.push(s.columns()[c].clone());
+        cols.push(Column::Real(v));
+    }
+    Plot::new(kind, axis, names, cols)
+}
+
+/// The columns `.meas` can look up: a conservative superset from the text of every spec (each
+/// expression, condition and the card line), every `.func` body, `.param` text and probe alias.
+///
+/// The evaluator reaches data only through `Plot::column(key)` with `key` = the probe's
+/// lower-cased `v(inner)`/`i(inner)` (inner = a whitespace-free piece of one of those texts),
+/// its LTspice spelling (`v(u1:n007)`, fs-out `lt_probe`), its flattened spelling (path
+/// segments get an `x` prefix, the last segment is kept) or a
+/// probe alias. So a column whose last name segment (after `.`, `:`, `,`) does not occur in the
+/// lower-cased, whitespace-free texts can never be looked up. [`finish_job_owned`] still
+/// re-measures a step with every column when any result is an error (a missing column shows
+/// up as one), so a gap in this argument costs time, not results.
+pub fn meas_columns(specs: &[MeasSpec], envs: &[MeasEnv], columns: &[String]) -> Vec<bool> {
+    meas_keep(&meas_text(specs, envs), columns)
+}
+
+/// The lower-cased, whitespace-free texts [`meas_columns`] searches, NUL separated.
+fn meas_text(specs: &[MeasSpec], envs: &[MeasEnv]) -> String {
+    let mut text = String::new();
+    let mut add = |s: &str| {
+        text.extend(s.to_lowercase().chars().filter(|c| !c.is_whitespace()));
+        text.push('\u{0}');
+    };
+    for s in specs {
+        add(&s.name);
+        add(&s.line);
+        for t in [&s.expr, &s.at, &s.from, &s.to].into_iter().flatten() {
+            add(t);
+        }
+        for c in [&s.when, &s.trig, &s.targ].into_iter().flatten() {
+            for t in [&c.lhs, &c.rhs, &c.at, &c.td, &c.count]
+                .into_iter()
+                .flatten()
+            {
+                add(t);
+            }
+        }
+    }
+    for e in envs {
+        for (_, p) in &e.params {
+            if let ParamDef::Text(t) = p {
+                add(t);
+            }
+        }
+        for (_, args, body) in &e.funcs {
+            for a in args {
+                add(a);
+            }
+            add(body);
+        }
+        for (a, b) in &e.probe_map {
+            add(a);
+            add(b);
+        }
+    }
+    text
+}
+
+/// Per column: its last name segment occurs in `text` (see [`meas_columns`]).
+fn meas_keep(text: &str, columns: &[String]) -> Vec<bool> {
+    columns
+        .iter()
+        .map(|name| {
+            let low: String = name
+                .to_lowercase()
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let inner = match (low.find('('), low.rfind(')')) {
+                (Some(a), Some(b)) if a < b => &low[a + 1..b],
+                _ => low.as_str(),
+            };
+            let leaf = inner.rsplit([',', '.', ':']).next().unwrap_or("");
+            leaf.is_empty() || text.contains(leaf)
+        })
+        .collect()
+}
+
+/// Evaluate the measurements for every step. `envs[k]` holds step k's parameters.
+pub fn measure_steps(
+    specs: &[MeasSpec],
+    steps: &[Vec<Plot>],
+    envs: &[MeasEnv],
+) -> Vec<Vec<MeasResult>> {
+    steps
+        .iter()
+        .zip(envs)
+        .map(|(plots, env)| {
+            let mut p = Plots::default();
+            for pl in plots {
+                p.set(pl);
+            }
+            evaluate(specs, p, env)
+        })
+        .collect()
+}
+
+/// Write the `.raw` file for one analysis over all steps (stepped flag when more than one).
+/// Values are written as float32 unless `double`; the axis as double.
+pub fn write_raw_file(
+    path: &Path,
+    title: &str,
+    date: &str,
+    plots: &[&Plot],
+    offset: f64,
+    double: bool,
+) -> std::io::Result<()> {
+    let Some(first) = plots.first() else {
+        return Ok(());
+    };
+    let vars: Vec<(String, String)> = first
+        .names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let t = if Some(i) == first.axis {
+                match first.kind {
+                    AnalysisKind::Tran => "time".to_string(),
+                    AnalysisKind::Ac | AnalysisKind::Noise => "frequency".to_string(),
+                    _ => "voltage".to_string(),
+                }
+            } else {
+                var_type(n).to_string()
+            };
+            (n.clone(), t)
+        })
+        .collect();
+    let mut h = RawHeader::for_kind(first.kind, title, date, vars);
+    h.stepped = plots.len() > 1;
+    h.double = double;
+    h.offset = offset;
+    let cols: Vec<Column> = (0..first.cols.len())
+        .map(|i| match &first.cols[i] {
+            Column::Real(_) => Column::Real(
+                plots
+                    .iter()
+                    .flat_map(|p| match &p.cols[i] {
+                        Column::Real(v) => v.clone(),
+                        Column::Complex(v) => v.iter().map(|z| z.re).collect(),
+                    })
+                    .collect(),
+            ),
+            Column::Complex(_) => Column::Complex(
+                plots
+                    .iter()
+                    .flat_map(|p| match &p.cols[i] {
+                        Column::Complex(v) => v.clone(),
+                        Column::Real(v) => v.iter().map(|&x| crate::plot::C64::real(x)).collect(),
+                    })
+                    .collect(),
+            ),
+        })
+        .collect();
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
+    write_raw(&mut f, &h, &cols)?;
+    std::io::Write::flush(&mut f)
+}
+
+/// The `.raw` variables of an analysis: the axis (none for the operating point) and the
+/// columns, with LTspice's types.
+fn raw_vars(d: &AnalysisData, columns: &[String]) -> Vec<(String, String)> {
+    let kind = d.kind;
+    let mut vars = Vec::with_capacity(columns.len() + 1);
+    if let Some(a) = &d.axis {
+        vars.push(a.clone());
+    } else if !matches!(kind, AnalysisKind::Op | AnalysisKind::Tf) {
+        let t = match kind {
+            AnalysisKind::Tran => "time",
+            AnalysisKind::Ac | AnalysisKind::Noise => "frequency",
+            _ => "voltage",
+        };
+        vars.push((axis_name(kind).to_string(), t.to_string()));
+    }
+    vars.extend(columns.iter().map(|n| {
+        let t = d
+            .var_types
+            .iter()
+            .find(|(v, _)| v == n)
+            .map_or_else(|| var_type(n).to_string(), |(_, t)| t.clone());
+        (n.clone(), t)
+    }));
+    vars
+}
+
+/// One step point's rows for [`write_raw_rows_file`]: analysis, rows, swept values.
+type RowsStep<'a> = (&'a AnalysisData, &'a RowStore, &'a [(String, f64)]);
+
+/// [`write_raw_file`] from row-major analyses (one per `.step` point, streamed in order):
+/// the same bytes for the same values. `parts` carry their step point's swept values.
+/// The `.raw` header of a run from its first point (analysis, columns, swept values), and
+/// whether the points get a lead variable (stepped `.op`/`.tf`). The file writer and
+/// the raw stream ([`stream_begin`]) both take it from here.
+fn raw_header(
+    job: &JobSpec,
+    first: &AnalysisData,
+    columns: &[String],
+    first_values: &[(String, f64)],
+    stepped: bool,
+    offset: f64,
+) -> (RawHeader, bool) {
+    let (title, date, double) = (&job.title, &job.date, job.raw_double);
+    let mut vars = raw_vars(first, columns);
+    // a stepped run without an axis (`.op`, `.tf`) gets the step value as its first variable
+    let lead = (stepped && axis_offset(first.kind, 0.0).is_none())
+        .then(|| step_column(first_values))
+        .flatten();
+    if let Some((name, ty, _)) = &lead {
+        vars.insert(0, (name.clone(), ty.to_string()));
+    }
+    let mut h = RawHeader::for_kind(first.kind, title, date, vars);
+    h.extra = first.raw_extra.clone();
+    h.log = first.axis_log;
+    h.linear = first.axis_linear;
+    h.reverse = first.reverse;
+    h.stepped = stepped;
+    h.double = double;
+    h.nocompression |= job.plotwinsize0;
+    h.offset = offset;
+    (h, lead.is_some())
+}
+
+/// A raw stream point's begin ([`crate::fsrs::PointBegin`]) before its first row: its record
+/// shape and, for point 0, the run's header, exactly as the file writer derives them.
+/// `d` is the point's analysis without rows (kind, tstart, axis, flags, extra header lines,
+/// variable types).
+#[allow(clippy::too_many_arguments)]
+pub fn stream_begin(
+    job: &JobSpec,
+    d: &AnalysisData,
+    columns: &[String],
+    complex_rows: bool,
+    values: &[(String, f64)],
+    stepped: bool,
+    first_point: bool,
+) -> crate::fsrs::PointBegin {
+    let offset = if d.kind == AnalysisKind::Tran {
+        d.tstart
+    } else {
+        0.0
+    };
+    let (h, lead) = raw_header(job, d, columns, values, stepped, offset);
+    let shape = crate::fsrs::RecordShape {
+        double: h.double,
+        complex: h.complex,
+        nvars: h.vars.len(),
+        axis_offset: axis_offset(d.kind, d.tstart),
+        lead: lead.then(|| step_column(values).map_or(fs_spec::NAN, |(_, _, v)| v)),
+        complex_rows,
+    };
+    crate::fsrs::PointBegin {
+        shape,
+        header: first_point.then_some(h),
+    }
+}
+
+fn write_raw_rows_file(
+    path: &Path,
+    job: &JobSpec,
+    parts: &[RowsStep<'_>],
+    offset: f64,
+    threads: usize,
+) -> std::io::Result<()> {
+    let Some(&(first, first_rows, first_values)) = parts.first() else {
+        return Ok(());
+    };
+    let stepped = parts.len() > 1;
+    let (h, lead) = raw_header(
+        job,
+        first,
+        first_rows.columns(),
+        first_values,
+        stepped,
+        offset,
+    );
+    let lead = lead.then_some(());
+    let rp: Vec<RowsPart> = parts
+        .iter()
+        .map(|&(d, rows, values)| RowsPart {
+            rows,
+            axis_offset: axis_offset(d.kind, d.tstart),
+            // every step point lists the same sweeps in the same order
+            lead: lead
+                .as_ref()
+                .map(|_| step_column(values).map_or(fs_spec::NAN, |(_, _, v)| v)),
+        })
+        .collect();
+    let mut f = std::fs::File::create(path)?;
+    crate::raw::write_raw_rows_file_par(&f, &h, &rp, threads)?;
+    std::io::Write::flush(&mut f)
+}
+
+/// `.meas` per step on the smoothed rows. No plot is built when there are no specs; otherwise
+/// one plot per analysis with the values `.meas` sees (float32-rounded unless double) and only
+/// the [`meas_columns`]. A step with an error result is measured again with every column, so
+/// the column selection cannot change a result.
+fn measure_stores(
+    job: &JobSpec,
+    specs: &[MeasSpec],
+    steps: &[StepOutput],
+    stores: &[Vec<RowStore>],
+    envs: &[MeasEnv],
+) -> Result<Vec<Vec<MeasResult>>, String> {
+    let f32 = job.meas_precision == MeasPrecision::Float32;
+    let text = if specs.is_empty() {
+        String::new()
+    } else {
+        meas_text(specs, envs)
+    };
+    // the selection per distinct column list (the same for every step of a sweep)
+    let mut keeps: Vec<(&[String], Vec<bool>)> = Vec::new();
+    for r in stores.iter().flatten() {
+        if !specs.is_empty() && !keeps.iter().any(|(c, _)| *c == r.columns()) {
+            keeps.push((r.columns(), meas_keep(&text, r.columns())));
+        }
+    }
+    let keep_of = |r: &RowStore| -> Option<&[bool]> {
+        keeps
+            .iter()
+            .find(|(c, _)| *c == r.columns())
+            .map(|(_, k)| k.as_slice())
+    };
+    let build = |s: &StepOutput, v: &[RowStore], keep: bool| -> Result<Vec<Plot>, String> {
+        s.data
+            .iter()
+            .zip(v)
+            .map(|(d, r)| {
+                let k = if keep { keep_of(r) } else { None };
+                store_plot(d, r, f32, k)
+            })
+            .collect()
+    };
+    let measure = |plots: &[Plot], env: &MeasEnv| {
+        let mut p = Plots::default();
+        for pl in plots {
+            p.set(pl);
+        }
+        evaluate(specs, p, env)
+    };
+    let mut out = Vec::with_capacity(steps.len());
+    for ((s, v), env) in steps.iter().zip(stores).zip(envs) {
+        if specs.is_empty() {
+            out.push(evaluate(specs, Plots::default(), env));
+            continue;
+        }
+        let mut r = measure(&build(s, v, true)?, env);
+        // an error, or a vector missing from the selected columns
+        if r.iter().any(|m| {
+            matches!(
+                m.value,
+                Err(Stop::Error(_)) | Err(Stop::Fail(FailReason::NoVector(_)))
+            )
+        }) {
+            r = measure(&build(s, v, false)?, env);
+        }
+        out.push(r);
+    }
+    Ok(out)
+}
+
+/// Write the `.log` file (UTF-16LE like LTspice).
+pub fn write_log_file(
+    path: &Path,
+    info: &LogInfo,
+    specs: &[MeasSpec],
+    results: &[Vec<MeasResult>],
+) -> std::io::Result<()> {
+    std::fs::write(path, encode_utf16le(&log_text(info, specs, results)))
+}
+
+/// The `.log` of a run that failed after it started ("Outputs of a failed
+/// run"; [`crate::log::failed_log_text`]): the job's header and option lines, then, stepped,
+/// the `.step` line and messages of every finished point and the failing point's `.step` line
+/// (`failing`), else the messages directly; then the failing point's `lines` and `fatal`.
+pub fn write_failed_log(
+    path: &Path,
+    job: &JobSpec,
+    finished: &[StepOutput],
+    failing: Option<&[(String, f64)]>,
+    lines: Vec<String>,
+    fatal: &[String],
+) -> std::io::Result<()> {
+    let mut info = LogInfo {
+        program: job.program.clone(),
+        title: job.title.clone(),
+        start_time: job.date.clone(),
+        tnom: job.tnom,
+        temp: job.temp,
+        method: method_name(job.method).to_string(),
+        option_lines: job.option_lines.clone(),
+        ..LogInfo::default()
+    };
+    match failing {
+        Some(values) => {
+            info.steps = finished
+                .iter()
+                .map(|s| crate::log::StepInfo {
+                    values: s.values.clone(),
+                    messages: s.messages.clone(),
+                })
+                .chain(std::iter::once(crate::log::StepInfo {
+                    values: values.to_vec(),
+                    messages: lines,
+                }))
+                .collect();
+        }
+        None => info.messages = lines,
+    }
+    std::fs::write(
+        path,
+        encode_utf16le(&crate::log::failed_log_text(&info, fatal)),
+    )
+}
+
+/// Per-job settings for [`finish_job`].
+#[derive(Clone, Debug)]
+pub struct JobSpec {
+    pub title: String,
+    pub meas: Vec<MeasCard>,
+    /// Analysis a `.meas` without an analysis keyword refers to (the deck's first analysis).
+    pub default_analysis: AnalysisKind,
+    pub method: Option<Method>,
+    pub tnom: f64,
+    pub temp: f64,
+    /// Write `.raw` values as f64 (`numdgt > 6` in LTspice).
+    pub raw_double: bool,
+    /// The deck sets `.options plotwinsize=0`: LTspice then flags `.op`/`.tf` raws
+    /// `nocompression` too (probe devprobe/of3_opflag).
+    pub plotwinsize0: bool,
+    pub date: String,
+    /// First log line.
+    pub program: String,
+    pub option_lines: Vec<String>,
+    pub meas_precision: MeasPrecision,
+    /// `.options meascplxfmt`.
+    pub cplx_fmt: crate::log::CplxFmt,
+    /// `.options measdgt`.
+    pub meas_digits: crate::log::MeasDigits,
+    /// Which smoothing the transient rows get when the method smooths ([`smooths`]): LTspice's
+    /// rule, or fast mode's (LTspice's blend is an O(h²) error the step control
+    /// cannot see, applied there only where the points ring).
+    pub smoothing: crate::modtrap::Smoothing,
+    /// Send the `.raw` as a raw stream (FSRS-1, [`crate::fsrs`], `fastspice --raw-stream`)
+    /// instead of writing the raw path given to [`finish_job`]. `None`: the file (default).
+    pub raw_stream: Option<RawStream>,
+}
+
+/// A run's raw stream target ([`JobSpec::raw_stream`]).
+#[derive(Clone, Debug)]
+pub struct RawStream {
+    pub hub: std::sync::Arc<crate::fsrs::Hub>,
+    /// The points' rows went out during the run (their stores' taps); else the output stage
+    /// sends them, point by point.
+    pub live: bool,
+}
+
+/// One `.step` point's data (one entry when the deck is not stepped).
+#[derive(Clone, Debug, Default)]
+pub struct StepOutput {
+    /// Swept names and values (empty when not stepped).
+    pub values: Vec<(String, f64)>,
+    pub data: Vec<AnalysisData>,
+    /// Names visible to `.meas` (parameters incl. the swept ones, `.func`s).
+    pub env: MeasEnv,
+    /// Run messages of this point (OP status, Def Con lines, warnings).
+    pub messages: Vec<String>,
+    /// G6 Def Con intervals of the point's transient (every one up to `G6_NOTICE_KEEP`; the
+    /// log lists the first 16), their count and the final time: the Def Con notice
+    /// ([`crate::log::defcon_notice`], G6).
+    pub defcon: Vec<(f64, f64)>,
+    pub defcon_count: u64,
+    pub defcon_final: f64,
+    /// switch-peak notice (output only): the accepted times of switch state jumps into a
+    /// capacitance-free node group and those groups' nodes (name, anchor component;
+    /// [`crate::log::swpeak_hits`]).
+    pub sw_jumps: Vec<f64>,
+    pub sw_free: Vec<(String, u32)>,
+    /// `.four` cards of this point (the circuit's `fours`; [`crate::four`]).
+    pub fours: Vec<fs_ir::FourCard>,
+    /// `@` FRA devices of a `.fra` analysis (the circuit's `fras`; [`crate::fra`]).
+    pub fras: Vec<fs_ir::FraDev>,
+}
+
+/// What [`finish_job`] produced.
+#[derive(Clone, Debug)]
+pub struct JobResult {
+    pub specs: Vec<MeasSpec>,
+    /// `results[k][i]`: step k, measurement i.
+    pub results: Vec<Vec<MeasResult>>,
+    pub diags: Vec<MeasDiag>,
+    /// `notices[k]`: step k's G6 Def Con notice ([`crate::log::defcon_notice`]; also in the
+    /// `.log`), for the caller's stderr.
+    pub notices: Vec<Option<String>>,
+}
+
+/// Smooth, measure and write one job's outputs. The `.raw` holds the first analysis of every
+/// step (stepped flag when there are several); the `.log` the run messages and `.meas` results.
+pub fn finish_job(
+    job: &JobSpec,
+    steps: &[StepOutput],
+    raw_path: Option<&Path>,
+    log_path: Option<&Path>,
+    elapsed_s: f64,
+) -> std::io::Result<JobResult> {
+    let rows = steps
+        .iter()
+        .map(|s| s.data.iter().map(|d| d.rows.clone()).collect())
+        .collect();
+    finish_impl(job, steps, rows, raw_path, log_path, elapsed_s, 1)
+}
+
+/// [`finish_job`] taking the steps by value: the row stores are smoothed in place and dropped
+/// as soon as the outputs are written (the CLI's path; no copy of the data).
+pub fn finish_job_owned(
+    job: &JobSpec,
+    steps: Vec<StepOutput>,
+    raw_path: Option<&Path>,
+    log_path: Option<&Path>,
+    elapsed_s: f64,
+) -> std::io::Result<JobResult> {
+    finish_job_owned_par(job, steps, raw_path, log_path, elapsed_s, 1)
+}
+
+/// [`finish_job_owned`] writing the `.raw` of a stepped run with up to `threads` threads (the
+/// steps' records at their offsets in parallel; the same bytes).
+pub fn finish_job_owned_par(
+    job: &JobSpec,
+    mut steps: Vec<StepOutput>,
+    raw_path: Option<&Path>,
+    log_path: Option<&Path>,
+    elapsed_s: f64,
+    threads: usize,
+) -> std::io::Result<JobResult> {
+    let rows = steps
+        .iter_mut()
+        .map(|s| s.data.iter_mut().map(|d| d.rows.take()).collect())
+        .collect();
+    finish_impl(job, &steps, rows, raw_path, log_path, elapsed_s, threads)
+}
+
+/// The `FASTSPICE_SWPEAK_TRACE` lines of a job (diagnostic; write errors are ignored:
+/// the trace never changes a result).
+fn swpeak_trace(
+    path: &std::ffi::OsStr,
+    log_path: Option<&Path>,
+    steps: &[StepOutput],
+    stores: &[Vec<RowStore>],
+    specs: &[MeasSpec],
+    results: &[Vec<crate::meas::MeasResult>],
+) {
+    use std::io::Write;
+    let mut lines = String::new();
+    let deck = log_path.map_or_else(String::new, |p| p.display().to_string());
+    for (k, ((s, v), r)) in steps.iter().zip(stores).zip(results).enumerate() {
+        let Some(tran) = s
+            .data
+            .iter()
+            .zip(v)
+            .find(|(d, _)| d.kind == AnalysisKind::Tran)
+            .map(|(_, r)| r)
+        else {
+            continue;
+        };
+        let hits = crate::log::swpeak_hits(&s.sw_jumps, &s.sw_free, tran.scale(), specs, r);
+        lines.push_str(&format!(
+            "SWPEAK-STEP\t{deck}\t{k}\tjumps={}\tfree={}\thits={}\n",
+            s.sw_jumps.len(),
+            s.sw_free.len(),
+            hits.len()
+        ));
+        for h in hits {
+            lines.push_str(&format!(
+                "SWPEAK\t{deck}\t{k}\t{}\t{:?}\tx={:e}\ttf={:e}\tsamples={}\tnodes={}\tanchor_pair={}\tvalue={:?}\n",
+                r[h.meas].name,
+                specs[h.meas].op,
+                h.x,
+                h.t_jump,
+                h.samples,
+                h.nodes.join(","),
+                h.anchor_pair,
+                r[h.meas].value
+            ));
+        }
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = f.write_all(lines.as_bytes());
+    }
+}
+
+fn invalid(e: String) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, e)
+}
+
+/// The output pipeline; `rows[k][a]` is step k's analysis a in row-major form if the caller
+/// has it (else converted from the analysis' `waves`).
+fn finish_impl(
+    job: &JobSpec,
+    steps: &[StepOutput],
+    rows: Vec<Vec<Option<RowStore>>>,
+    raw_path: Option<&Path>,
+    log_path: Option<&Path>,
+    elapsed_s: f64,
+    threads: usize,
+) -> std::io::Result<JobResult> {
+    // `FASTSPICE_PHASES=1` (diagnostic, stderr only): the walls of the output steps
+    let mut ph = Phases::new();
+    let last_env = steps.last().map(|s| s.env.clone()).unwrap_or_default();
+    let (specs, diags, brace_warnings) = parse_cards(&job.meas, job.default_analysis, &last_env);
+    // every analysis checked and smoothed before anything is written (an error leaves no file)
+    let mut stores: Vec<Vec<RowStore>> = Vec::with_capacity(steps.len());
+    for (s, r) in steps.iter().zip(rows) {
+        let mut v = Vec::with_capacity(s.data.len());
+        for (d, r) in s.data.iter().zip(r) {
+            // rows streamed during the run are final: the output stage must not change them
+            // (the CLI streams live only where the smoothing is streamed or none applies)
+            if job.raw_stream.as_ref().is_some_and(|s| s.live) {
+                let want =
+                    job.smoothing != crate::modtrap::Smoothing::Off && smooths(d.kind, job.method);
+                if want && !r.as_ref().is_some_and(RowStore::smoothed) {
+                    return Err(invalid(
+                        "raw stream: rows went out before the output smoothing".into(),
+                    ));
+                }
+            }
+            let p = prepare(d, r, job.method, job.smoothing).map_err(invalid)?;
+            // float32 rows only where every consumer stores or measures float32
+            if p.is_f32() && (job.raw_double || job.meas_precision == MeasPrecision::Double) {
+                return Err(invalid(
+                    "output: float32 rows, but the .raw or .meas needs double values".into(),
+                ));
+            }
+            v.push(p);
+        }
+        stores.push(v);
+    }
+    ph.mark("prepare");
+    let envs: Vec<MeasEnv> = steps.iter().map(|s| s.env.clone()).collect();
+    let results = measure_stores(job, &specs, steps, &stores, &envs).map_err(invalid)?;
+    // G6 Def Con notice: text only, after the point's run messages
+    let notices: Vec<Option<String>> = steps
+        .iter()
+        .zip(&results)
+        .map(|(s, r)| {
+            crate::log::defcon_notice(&s.defcon, s.defcon_count, s.defcon_final, &specs, r)
+        })
+        .collect();
+    // switch-peak candidates (output only): `FASTSPICE_SWPEAK_TRACE=<file>` appends one
+    // line per candidate (diagnostic counter; nothing else reads them yet)
+    if let Some(path) = std::env::var_os("FASTSPICE_SWPEAK_TRACE") {
+        swpeak_trace(&path, log_path, steps, &stores, &specs, &results);
+    }
+    ph.mark("meas");
+    // `.four` sees the stored values (float32 unless numdgt > 6), all columns of the transient
+    let f32 = job.meas_precision == MeasPrecision::Float32;
+    let mut fourier: Vec<Vec<String>> = Vec::with_capacity(steps.len());
+    for (s, v) in steps.iter().zip(&stores) {
+        if s.fours.is_empty() {
+            fourier.push(Vec::new());
+            continue;
+        }
+        let tran = s
+            .data
+            .iter()
+            .zip(v)
+            .find(|(d, _)| d.kind == AnalysisKind::Tran)
+            .map(|(d, r)| store_plot(d, r, f32, None))
+            .transpose()
+            .map_err(invalid)?;
+        fourier.push(crate::four::log_lines(&s.fours, tran.as_ref()));
+    }
+    // `.fra`: the DFT over the doubles of the transient (never stepped: declined)
+    let mut fra_head = Vec::new();
+    let mut fra_tail = Vec::new();
+    if let Some((s, v)) = steps
+        .first()
+        .zip(stores.first())
+        .filter(|(s, _)| !s.fras.is_empty())
+    {
+        let tran = s
+            .data
+            .iter()
+            .zip(v)
+            .find(|(d, _)| d.kind == AnalysisKind::Tran);
+        let t0 = tran.map_or(0.0, |(d, _)| d.tstart);
+        let plot = tran
+            .map(|(d, r)| store_plot(d, r, false, None))
+            .transpose()
+            .map_err(invalid)?;
+        fra_head = crate::fra::head_lines(&s.fras);
+        let (outs, tail) = crate::fra::analyze(&s.fras, plot.as_ref(), t0);
+        fra_tail = tail;
+        // a raw stream's target (`-`, a FIFO) names no file to put the `.fra` raws next to
+        // (the live `.raw` file does)
+        let raw_stem = raw_path.filter(|_| job.raw_stream.as_ref().is_none_or(|s| s.hub.is_file()));
+        if let Some(stem) = raw_stem.or(log_path).map(|p| p.with_extension("")) {
+            crate::fra::write_raws(&stem, &outs, &job.title, &job.date)?;
+        }
+    }
+    if let (Some(rs), Some(_)) = (&job.raw_stream, raw_path) {
+        ph.mark("four");
+        if !rs.live {
+            // output phase: each point's rows in step order (the hub checks the order)
+            let stepped = steps.len() > 1;
+            for (k, (s, v)) in steps.iter().zip(&stores).enumerate() {
+                let Some((d, r)) = s.data.first().zip(v.first()) else {
+                    continue;
+                };
+                let b = stream_begin(
+                    job,
+                    d,
+                    r.columns(),
+                    r.is_complex(),
+                    &s.values,
+                    stepped,
+                    k == 0,
+                );
+                let mut tap = crate::fsrs::PointTap::new(std::sync::Arc::clone(&rs.hub), k);
+                tap.begin(b);
+                let scale = r.scale();
+                let mut i = 0usize;
+                r.for_each_row(|row| {
+                    tap.row_any(scale[i], row);
+                    i += 1;
+                })
+                .map_err(invalid)?;
+                tap.finish();
+            }
+        }
+        if let Some(e) = rs.hub.error() {
+            return Err(std::io::Error::other(e));
+        }
+    } else if let Some(p) = raw_path {
+        let first: Vec<RowsStep<'_>> = steps
+            .iter()
+            .zip(&stores)
+            .filter_map(|(s, v)| {
+                let (d, r) = s.data.first().zip(v.first())?;
+                Some((d, r, &s.values[..]))
+            })
+            .collect();
+        let offset = steps
+            .first()
+            .and_then(|s| s.data.first())
+            .filter(|d| d.kind == AnalysisKind::Tran)
+            .map_or(0.0, |d| d.tstart);
+        ph.mark("four");
+        write_raw_rows_file(p, job, &first, offset, threads)?;
+    }
+    ph.mark("raw");
+    if let Some(p) = log_path {
+        let stepped = steps.len() > 1;
+        let mut info = LogInfo {
+            program: job.program.clone(),
+            title: job.title.clone(),
+            start_time: job.date.clone(),
+            tnom: job.tnom,
+            temp: job.temp,
+            method: method_name(job.method).to_string(),
+            option_lines: job.option_lines.clone(),
+            preamble: brace_warnings,
+            elapsed_s,
+            cplx_fmt: job.cplx_fmt,
+            meas_digits: job.meas_digits,
+            ..LogInfo::default()
+        };
+        for l in &diags {
+            info.messages
+                .push(format!("{}\n  Error: {}", l.card.to_lowercase(), l.message));
+        }
+        if stepped {
+            let last = steps.len() - 1;
+            info.steps = steps
+                .iter()
+                .zip(&fourier)
+                .enumerate()
+                .map(|(k, (s, f))| {
+                    let mut messages = s.messages.clone();
+                    messages.extend(notices[k].iter().cloned());
+                    messages.extend(f.iter().cloned());
+                    // LTspice ends the last step's Fourier output one blank line earlier
+                    // (probes four_l3, four_l7)
+                    if k == last && !f.is_empty() && messages.last().is_some_and(String::is_empty) {
+                        messages.pop();
+                    }
+                    crate::log::StepInfo {
+                        values: s.values.clone(),
+                        messages,
+                    }
+                })
+                .collect();
+        } else if let Some(s) = steps.first() {
+            info.messages.extend(fra_head);
+            info.messages.extend(s.messages.iter().cloned());
+            info.messages.extend(notices[0].iter().cloned());
+            info.fourier = fourier.first().cloned().unwrap_or_default();
+            info.fra_tail = fra_tail;
+            // `.op` decks print the operating point table (the last row, double)
+            if let Some(op) = s
+                .data
+                .iter()
+                .zip(&stores[0])
+                .find_map(|(d, r)| (d.kind == AnalysisKind::Op).then_some(r))
+            {
+                info.op_table = Some(match op.len().checked_sub(1) {
+                    Some(last) => op
+                        .columns()
+                        .iter()
+                        .zip(op.values(last).to_f64())
+                        .map(|(n, x)| (n.clone(), x, var_type(n).to_string()))
+                        .collect(),
+                    None => Vec::new(),
+                });
+            }
+        }
+        write_log_file(p, &info, &specs, &results)?;
+    }
+    ph.mark("log");
+    ph.print();
+    // A measurement FAILed on a vector not in the data (as LTspice, whose log says only
+    // FAIL'ed) is named on stderr, once per card (the first step that misses it)
+    let mut diags = diags;
+    for (i, spec) in specs.iter().enumerate() {
+        let missing = results
+            .iter()
+            .find_map(|r| match r.get(i).map(|m| &m.value) {
+                Some(Err(Stop::Fail(FailReason::NoVector(v)))) => Some(v.clone()),
+                _ => None,
+            });
+        if let Some(v) = missing {
+            diags.push(MeasDiag {
+                key: "meas:novector",
+                card: spec.line.clone(),
+                message: format!("vector {v} not in the data: the measurement FAILs (as LTspice)"),
+            });
+        }
+    }
+    Ok(JobResult {
+        specs,
+        results,
+        diags,
+        notices,
+    })
+}
+
+/// Output step walls for `FASTSPICE_PHASES=1` (diagnostic only: stderr, never the outputs).
+struct Phases {
+    on: bool,
+    t: std::time::Instant,
+    marks: Vec<(&'static str, f64)>,
+}
+
+impl Phases {
+    fn new() -> Phases {
+        Phases {
+            on: std::env::var_os("FASTSPICE_PHASES").is_some(),
+            t: std::time::Instant::now(),
+            marks: Vec::new(),
+        }
+    }
+
+    fn mark(&mut self, name: &'static str) {
+        if self.on {
+            let now = std::time::Instant::now();
+            self.marks
+                .push((name, now.duration_since(self.t).as_secs_f64()));
+            self.t = now;
+        }
+    }
+
+    fn print(&self) {
+        if self.on {
+            let parts: Vec<String> = self
+                .marks
+                .iter()
+                .map(|(n, s)| format!("{n} {s:.6}"))
+                .collect();
+            eprintln!("fastspice: phases output: {}", parts.join(" "));
+        }
+    }
+}
+
+/// `ctime`-style UTC time (`Thu Oct  8 14:31:51 2026`), without a libc dependency.
+pub fn ctime_utc(t: std::time::SystemTime) -> String {
+    let secs = t
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs()) as i64;
+    let days = secs.div_euclid(86400);
+    let sod = secs.rem_euclid(86400);
+    // civil from days (H. Hinnant)
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    const WD: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    const MON: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    format!(
+        "{} {} {:>2} {:02}:{:02}:{:02} {}",
+        WD[days.rem_euclid(7) as usize],
+        MON[(m - 1) as usize],
+        d,
+        sod / 3600,
+        sod % 3600 / 60,
+        sod % 60,
+        y
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::log::{LogValue, decode_log, parse_log};
+    use crate::meas::{Num, ParamDef};
+
+    fn rc_waves(r: f64, tstart: f64) -> Waveforms {
+        // exact RC step response sampled unevenly: v = 1 - exp(-t/(r*1e-7))
+        let mut w = Waveforms {
+            analysis: "tran".into(),
+            columns: vec!["V(in)".into(), "V(out)".into()],
+            ..Waveforms::default()
+        };
+        w.data = vec![vec![], vec![]];
+        let mut t = 0.0;
+        let mut h = 1e-7;
+        while t <= 2e-3 + 1e-12 {
+            if t >= tstart {
+                w.scale.push(t);
+                w.data[0].push(1.0);
+                w.data[1].push(1.0 - fs_libm::exp(-t / (r * 1e-7)));
+            }
+            t += h;
+            h = fs_spec::fmin(h * 1.3, 2e-6);
+        }
+        w
+    }
+
+    /// A `.meas` on a vector that is not in the data FAILs as in LTspice 17.2.4 (public
+    /// probe tests/decks/meas/novec.net: `miss1`, `miss2` and the TRIG/TARG `dep`
+    /// print `Measurement "x" FAIL'ed`, the others their values, no error text in the log);
+    /// stderr names the vector once per card (`meas:novector`).
+    #[test]
+    fn missing_vector_fails_as_ltspice() {
+        let dir = std::env::temp_dir().join(format!("fs-out-novec-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cards = [
+            ".meas TRAN ok1 WHEN V(out)=0.5 RISE=1",
+            ".meas TRAN miss1 WHEN V(clk)=0.5 TD=24u RISE=1",
+            ".meas TRAN miss2 FIND V(nonode) AT 1m",
+            ".meas TRAN dep TRIG V(clk) VAL=0.5 RISE=1 TARG V(out) VAL=0.6 RISE=1",
+            ".meas TRAN ok2 PARAM ok1*2",
+        ];
+        let job = JobSpec {
+            title: "* novec".into(),
+            meas: (cards.iter())
+                .map(|t| MeasCard {
+                    text: t.to_string(),
+                    loc: None,
+                })
+                .collect(),
+            default_analysis: AnalysisKind::Tran,
+            method: None,
+            tnom: 27.0,
+            temp: 27.0,
+            raw_double: false,
+            plotwinsize0: false,
+            date: "Thu Oct 15 23:05:17 2026".into(),
+            program: "fastspice test".into(),
+            option_lines: vec![],
+            meas_precision: MeasPrecision::Double,
+            cplx_fmt: Default::default(),
+            meas_digits: Default::default(),
+            smoothing: Default::default(),
+            raw_stream: None,
+        };
+        let steps = vec![StepOutput {
+            data: vec![AnalysisData {
+                kind: AnalysisKind::Tran,
+                waves: rc_waves(1e3, 0.0),
+                tstart: 0.0,
+                ..AnalysisData::default()
+            }],
+            ..StepOutput::default()
+        }];
+        let log = dir.join("novec.log");
+        let res = finish_job(&job, &steps, None, Some(&log), 0.5).unwrap();
+        let text = decode_log(&std::fs::read(&log).unwrap());
+        std::fs::remove_dir_all(&dir).ok();
+        for m in ["miss1", "miss2", "dep"] {
+            assert!(
+                text.contains(&format!("Measurement \"{m}\" FAIL'ed")),
+                "{m}: {text}"
+            );
+        }
+        assert!(text.contains("ok1: v(out)=0.5 AT "), "{text}");
+        assert!(text.contains("ok2: ok1*2="), "{text}");
+        assert!(!text.contains("Error:"), "{text}");
+        let nv: Vec<&str> = (res.diags.iter())
+            .filter(|d| d.key == "meas:novector")
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(nv.len(), 3, "{:?}", res.diags);
+        assert!(nv[0].starts_with("vector v(clk) not in the data"), "{nv:?}");
+        assert!(
+            nv[1].starts_with("vector v(nonode) not in the data"),
+            "{nv:?}"
+        );
+    }
+
+    #[test]
+    fn job_outputs_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("fs-out-job-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cards = [
+            ".meas TRAN tau WHEN V(out)=0.632120558828558 RISE=1",
+            ".meas TRAN v1 FIND V(out) AT 1m",
+            ".meas TRAN fl WHEN V(out)=2",
+            ".meas TRAN rel PARAM tau/(R*100n)",
+        ];
+        let job = JobSpec {
+            title: "* rc".into(),
+            meas: cards
+                .iter()
+                .map(|t| MeasCard {
+                    text: t.to_string(),
+                    loc: None,
+                })
+                .collect(),
+            default_analysis: AnalysisKind::Tran,
+            method: None,
+            tnom: 27.0,
+            temp: 27.0,
+            raw_double: false,
+            plotwinsize0: false,
+            date: "Thu Oct  8 14:31:51 2026".into(),
+            program: "fastspice test".into(),
+            option_lines: vec![],
+            meas_precision: MeasPrecision::Double,
+            cplx_fmt: Default::default(),
+            meas_digits: Default::default(),
+            smoothing: Default::default(),
+            raw_stream: None,
+        };
+        for (stepped, rs) in [(false, vec![1e3]), (true, vec![1e3, 2e3])] {
+            let steps: Vec<StepOutput> = rs
+                .iter()
+                .map(|&r| StepOutput {
+                    values: if stepped {
+                        vec![("R".into(), r)]
+                    } else {
+                        vec![]
+                    },
+                    data: vec![AnalysisData {
+                        kind: AnalysisKind::Tran,
+                        waves: rc_waves(r, 0.0),
+                        tstart: 0.0,
+                        ..AnalysisData::default()
+                    }],
+                    env: MeasEnv {
+                        params: vec![("r".into(), ParamDef::Value(r))],
+                        ..MeasEnv::default()
+                    },
+                    messages: vec!["Direct Newton iteration for .op point succeeded.".into()],
+                    fours: vec![],
+                    fras: vec![],
+                    ..StepOutput::default()
+                })
+                .collect();
+            let raw = dir.join("rc.raw");
+            let log = dir.join("rc.log");
+            let res = finish_job(&job, &steps, Some(&raw), Some(&log), 0.5).unwrap();
+            assert!(res.diags.is_empty());
+            // tau within the sampling error of the exact value r*C
+            for (k, &r) in rs.iter().enumerate() {
+                let Ok(Num::R(tau)) = res.results[k][0].value else {
+                    panic!()
+                };
+                assert!((tau / (r * 1e-7) - 1.0).abs() < 1e-3, "{tau}");
+            }
+            let text = decode_log(&std::fs::read(&log).unwrap());
+            let lt = parse_log(&text);
+            if stepped {
+                assert!(
+                    text.contains(".step r=1000\n.step r=2000\n")
+                        || text.contains(".step r=1000\nDirect")
+                );
+                let LogValue::Steps(v) = &lt["v1"] else {
+                    panic!("{text}")
+                };
+                assert_eq!(v.len(), 2);
+                assert!(text.contains("Measurement \"fl\" FAIL'ed"));
+            } else {
+                assert!(matches!(lt["v1"], LogValue::Single(Some(_))), "{text}");
+                assert_eq!(lt["fl"], LogValue::Single(None));
+            }
+            let rf = crate::raw::read_raw(&std::fs::read(&raw).unwrap()).unwrap();
+            assert_eq!(rf.plots.len(), rs.len());
+            assert_eq!(rf.header.stepped, stepped);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn cards(texts: &[&str]) -> Vec<MeasCard> {
+        texts
+            .iter()
+            .map(|t| MeasCard {
+                text: t.to_string(),
+                loc: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn meas_columns_keep_every_reachable_column() {
+        let env = MeasEnv {
+            funcs: vec![("f".into(), vec!["a".into()], "a*V( FB )".into())],
+            probe_map: vec![("v(alias)".into(), "V(Real)".into())],
+            ..MeasEnv::default()
+        };
+        let (specs, diags, _) = parse_cards(
+            &cards(&[
+                ".meas TRAN a FIND V( Out ) AT 1m",
+                ".meas TRAN b AVG V(x1:mid, n2)",
+                ".meas TRAN c MAX I(R1) FROM 0 TO 1m",
+                ".meas TRAN d PARAM f(1)+V(alias)",
+            ]),
+            AnalysisKind::Tran,
+            &env,
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        let cols: Vec<String> = [
+            "V(out)",
+            "V(x1.mid)",
+            "V(n2)",
+            "I(R1)",
+            "V(fb)",
+            "V(real)",
+            "V(unused)",
+            "I(R2)",
+            "V(n3)",
+            "V(xa.n3)",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let keep = meas_columns(&specs, &[env], &cols);
+        let kept: Vec<&str> = cols
+            .iter()
+            .zip(&keep)
+            .filter(|(_, k)| **k)
+            .map(|(c, _)| c.as_str())
+            .collect();
+        assert_eq!(
+            kept,
+            ["V(out)", "V(x1.mid)", "V(n2)", "I(R1)", "V(fb)", "V(real)"]
+        );
+    }
+
+    /// The pipeline's `.meas` (selected columns, float32 or double, fallback on errors) equals
+    /// measuring every column of the smoothed plots.
+    #[test]
+    fn meas_on_selected_columns_equals_all_columns() {
+        let texts = [
+            ".meas TRAN tau WHEN V(out)=0.632120558828558 RISE=1",
+            ".meas TRAN v1 FIND V(out) AT 1m",
+            ".meas TRAN e1 FIND V(nothere) AT 1m",
+            ".meas TRAN p1 PARAM tau*2",
+            ".meas TRAN a1 AVG V(w3) FROM 0.1m TO 1.5m",
+        ];
+        for prec in [MeasPrecision::Float32, MeasPrecision::Double] {
+            for with_error in [false, true] {
+                let mut w = rc_waves(1e3, 0.0);
+                for c in 0..6 {
+                    w.columns.push(format!("V(w{c})"));
+                    let col: Vec<f64> = w
+                        .scale
+                        .iter()
+                        .map(|t| fs_libm::sin(t * 1e4 + c as f64))
+                        .collect();
+                    w.data.push(col);
+                }
+                let d = AnalysisData {
+                    kind: AnalysisKind::Tran,
+                    waves: w,
+                    vsource_nodes: vec!["in".into()],
+                    breakpoint_rows: vec![0, 5, 17],
+                    ..AnalysisData::default()
+                };
+                let job = JobSpec {
+                    title: "* t".into(),
+                    meas: cards(&texts[..if with_error { 5 } else { 2 }]),
+                    default_analysis: AnalysisKind::Tran,
+                    method: None,
+                    tnom: 27.0,
+                    temp: 27.0,
+                    raw_double: false,
+                    plotwinsize0: false,
+                    date: "d".into(),
+                    program: "p".into(),
+                    option_lines: vec![],
+                    meas_precision: prec,
+                    cplx_fmt: Default::default(),
+                    meas_digits: Default::default(),
+                    smoothing: Default::default(),
+                    raw_stream: None,
+                };
+                let step = StepOutput {
+                    data: vec![d.clone()],
+                    ..StepOutput::default()
+                };
+                let res = finish_job(&job, std::slice::from_ref(&step), None, None, 0.0).unwrap();
+                // reference: all columns, column-major smoothing
+                let mut p = to_plot(&d, None).unwrap();
+                if prec == MeasPrecision::Float32 {
+                    for c in p.cols.iter_mut().skip(1) {
+                        if let Column::Real(v) = c {
+                            v.iter_mut().for_each(|x| *x = *x as f32 as f64);
+                        }
+                    }
+                    p = Plot::new(p.kind, p.axis, p.names.clone(), p.cols.clone()).unwrap();
+                }
+                let want = measure_steps(&res.specs, &[vec![p]], std::slice::from_ref(&step.env));
+                assert_eq!(res.results, want);
+                // The missing vector FAILs (NoVector) and triggers the fallback as an error
+                assert_eq!(
+                    res.results[0].iter().any(|r| matches!(
+                        r.value,
+                        Err(Stop::Error(_)) | Err(Stop::Fail(FailReason::NoVector(_)))
+                    )),
+                    with_error
+                );
+                // and the owned (CLI) path with a row store
+                let mut owned = step.clone();
+                owned.data[0].rows = Some(RowStore::from_waveforms(&d.waves, true).unwrap());
+                owned.data[0].waves = Waveforms::default();
+                let res2 = finish_job_owned(&job, vec![owned], None, None, 0.0).unwrap();
+                assert_eq!(res2.results, want);
+            }
+        }
+    }
+
+    #[test]
+    fn ctime() {
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_791_470_000);
+        // 2026-10-08 14:33:20 UTC is a Thursday
+        assert_eq!(ctime_utc(t), "Thu Oct  8 14:33:20 2026");
+        assert_eq!(ctime_utc(std::time::UNIX_EPOCH), "Thu Jan  1 00:00:00 1970");
+    }
+}

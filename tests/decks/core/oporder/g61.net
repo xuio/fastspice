@@ -1,0 +1,6 @@
+* OP method order: B1 I=V(x)**61 from 10 V through 1 Ohm; the direct Newton needs ~2.3p iterations (> 49)
+V1 vs 0 10
+R1 vs x 1
+B1 x 0 I=V(x)**61
+.op
+.end

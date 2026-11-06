@@ -1,0 +1,10 @@
+* noise: Laplace E source and a lossless T-line in the noise path
+V1 in 0 AC 1
+R1 in a 1k
+R2 a 0 1k
+E1 b 0 a 0 Laplace=1/(1+s/1e4)
+R3 b c 1k
+T1 c 0 d 0 Td=1u Z0=1k
+R4 d 0 1k
+.noise V(d) V1 dec 1 1 1k
+.end

@@ -1,0 +1,6 @@
+* af_pos_late: a number after a named parameter is LTspice-fatal (Unknown parameter)
+Va a 0 SINE(2.5 2.5 1Meg)
+A1 a 0 0 0 0 ob o 0 BUF Vhigh=5 0.37
+R1 o 0 10k
+.tran 0 2u
+.end

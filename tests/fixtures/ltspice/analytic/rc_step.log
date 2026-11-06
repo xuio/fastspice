@@ -1,0 +1,19 @@
+LTspice 17.2.4 for MacOS
+Circuit: * rc_step: RC low-pass step response (tau = 1 ms)
+Start Time: Thu Oct  8 15:17:05 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+.OP point found by inspection.
+
+v1tau: v(out)=0.632118 at 0.00101
+v3tau: v(out)=0.950213 at 0.00301
+t50: v(out)=0.5 AT 0.000703154
+trise=0.00219722 FROM 0.00011537 TO 0.00231259
+vavg: AVG(v(out))=0.68326 FROM 1e-05 TO 0.00301
+ic1: i(c1)=0.000367882 at 0.00101
+
+Total elapsed time: 0.002 seconds.
+

@@ -1,0 +1,7 @@
+* idt(V(one), 0.5), V(one) = 1 from a source
+V2 one 0 1
+B1 y 0 V=idt(V(one), 0.5)
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,79 @@
+* af_ota_tbl: OTA current tables
+Va a 0 PWL(0 -2 1m 98)
+Vm4 0 o4 0
+A4 0 a 0 0 0 0 o4 0 OTA tbl=(0 4u 0.5 4u 80 262u)
+Vm5 0 o5 0
+A5 0 a 0 0 0 0 o5 0 OTA G=table(0 4u 0.5 4u 80 262u)
+Vm6 0 o6 0
+A6 0 a 0 0 0 0 o6 0 OTA table (-1.25 -62.5u 0 0)
+Vm7 0 o7 0
+A7 0 a 0 0 0 0 o7 0 OTA table(-1.25 -62.5u 0 0)
+Vm8 0 o8 0
+A8 0 a 0 0 0 0 o8 0 OTA TBL=(-1.414,-1400u -1.295,-73u -1.025,320u)
+.tran 0 1m 0 2u
+.meas tran b4_0 find I(Vm4) at=5e-06
+.meas tran b4_1 find I(Vm4) at=7e-06
+.meas tran b4_2 find I(Vm4) at=9e-06
+.meas tran b4_3 find I(Vm4) at=1e-05
+.meas tran b4_4 find I(Vm4) at=1.5e-05
+.meas tran b4_5 find I(Vm4) at=2e-05
+.meas tran b4_6 find I(Vm4) at=2.25e-05
+.meas tran b4_7 find I(Vm4) at=2.5e-05
+.meas tran b4_8 find I(Vm4) at=3e-05
+.meas tran b4_9 find I(Vm4) at=0.00012
+.meas tran b4_10 find I(Vm4) at=0.00042
+.meas tran b4_11 find I(Vm4) at=0.00082
+.meas tran b4_12 find I(Vm4) at=0.00092
+.meas tran b5_0 find I(Vm5) at=5e-06
+.meas tran b5_1 find I(Vm5) at=7e-06
+.meas tran b5_2 find I(Vm5) at=9e-06
+.meas tran b5_3 find I(Vm5) at=1e-05
+.meas tran b5_4 find I(Vm5) at=1.5e-05
+.meas tran b5_5 find I(Vm5) at=2e-05
+.meas tran b5_6 find I(Vm5) at=2.25e-05
+.meas tran b5_7 find I(Vm5) at=2.5e-05
+.meas tran b5_8 find I(Vm5) at=3e-05
+.meas tran b5_9 find I(Vm5) at=0.00012
+.meas tran b5_10 find I(Vm5) at=0.00042
+.meas tran b5_11 find I(Vm5) at=0.00082
+.meas tran b5_12 find I(Vm5) at=0.00092
+.meas tran b6_0 find I(Vm6) at=5e-06
+.meas tran b6_1 find I(Vm6) at=7e-06
+.meas tran b6_2 find I(Vm6) at=9e-06
+.meas tran b6_3 find I(Vm6) at=1e-05
+.meas tran b6_4 find I(Vm6) at=1.5e-05
+.meas tran b6_5 find I(Vm6) at=2e-05
+.meas tran b6_6 find I(Vm6) at=2.25e-05
+.meas tran b6_7 find I(Vm6) at=2.5e-05
+.meas tran b6_8 find I(Vm6) at=3e-05
+.meas tran b6_9 find I(Vm6) at=0.00012
+.meas tran b6_10 find I(Vm6) at=0.00042
+.meas tran b6_11 find I(Vm6) at=0.00082
+.meas tran b6_12 find I(Vm6) at=0.00092
+.meas tran b7_0 find I(Vm7) at=5e-06
+.meas tran b7_1 find I(Vm7) at=7e-06
+.meas tran b7_2 find I(Vm7) at=9e-06
+.meas tran b7_3 find I(Vm7) at=1e-05
+.meas tran b7_4 find I(Vm7) at=1.5e-05
+.meas tran b7_5 find I(Vm7) at=2e-05
+.meas tran b7_6 find I(Vm7) at=2.25e-05
+.meas tran b7_7 find I(Vm7) at=2.5e-05
+.meas tran b7_8 find I(Vm7) at=3e-05
+.meas tran b7_9 find I(Vm7) at=0.00012
+.meas tran b7_10 find I(Vm7) at=0.00042
+.meas tran b7_11 find I(Vm7) at=0.00082
+.meas tran b7_12 find I(Vm7) at=0.00092
+.meas tran b8_0 find I(Vm8) at=5e-06
+.meas tran b8_1 find I(Vm8) at=7e-06
+.meas tran b8_2 find I(Vm8) at=9e-06
+.meas tran b8_3 find I(Vm8) at=1e-05
+.meas tran b8_4 find I(Vm8) at=1.5e-05
+.meas tran b8_5 find I(Vm8) at=2e-05
+.meas tran b8_6 find I(Vm8) at=2.25e-05
+.meas tran b8_7 find I(Vm8) at=2.5e-05
+.meas tran b8_8 find I(Vm8) at=3e-05
+.meas tran b8_9 find I(Vm8) at=0.00012
+.meas tran b8_10 find I(Vm8) at=0.00042
+.meas tran b8_11 find I(Vm8) at=0.00082
+.meas tran b8_12 find I(Vm8) at=0.00092
+.end

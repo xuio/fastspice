@@ -1,0 +1,23 @@
+* ltadev synthetic s1: simultaneous input edges in one step; Td -1 % / +1 % pulses
+Va a 0 PWL(0 0 1u 0 1.0001u 5 2u 5 2.0001u 0)
+Vb b 0 PWL(0 5 1u 5 1.0001u 0 2u 0 2.0001u 5)
+A1 a b 0 0 0 qn1 q1 0 XOR Vhigh=5 Ref=2.5
+A2 a b 0 0 0 qn2 q2 0 AND Vhigh=5 Ref=2.5
+A3 a b 0 0 0 qn3 q3 0 OR Vhigh=5 Ref=2.5 Td=50n
+Vp p 0 PULSE(0 5 3u 0.1n 0.1n 49.4n 1u 3)
+Vp2 p2 0 PULSE(0 5 3u 0.1n 0.1n 50.4n 1u 3)
+A4 p 0 0 0 0 qn4 q4 0 BUF Vhigh=5 Ref=2.5 Td=50n
+A5 p2 0 0 0 0 qn5 q5 0 BUF Vhigh=5 Ref=2.5 Td=50n
+RL_qn1 qn1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qn2 qn2 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qn3 qn3 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qn4 qn4 0 1Meg
+RL_q4 q4 0 1Meg
+RL_qn5 qn5 0 1Meg
+RL_q5 q5 0 1Meg
+.tran 0 6u 0 0.1n
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,20 @@
+* tempco sign-change warning: subckt naming, nesting, floating node order
+V1 a 0 1
+xu2 a sub1
+XOuter a sub2
+RTOP a b RX 1k
+R2 b 0 10k
+C1 fl 0 1n
+.subckt sub1 n
+RQ n m Rx 1k
+RW m 0 10k
+.ends
+.subckt sub2 n
+XInner n sub1
+RZ n p 1k tc=-0.2
+RY p 0 10k
+.ends
+.model Rx r(TC1=-0.1, TC2=0, TNOM=9)
+.temp 37
+.op
+.end

@@ -1,0 +1,10 @@
+* F3: EXP defaults
+V1 e1 0 EXP(0 1)
+V2 e2 0 EXP(0 1 100u)
+V3 e3 0 EXP(0 1 100u 50u)
+V4 e4 0 EXP(0 1 100u 50u 400u)
+V5 e5 0 EXP(0 1 100u 50u 400u 100u)
+V6 e6 0 EXP(1 -2 0 20u 300u 80u)
+.tran 5u 1m
+.options plotwinsize=0 numdgt=15
+.end

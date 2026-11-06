@@ -1,0 +1,36 @@
+* device currents: LTspice's I() name, sign and value for the native two-terminal kinds
+V1 in 0 PULSE(0 2 1u 1u 1u 4u 10u)
+R1 in a 1k
+C1 a 0 1n
+D1 a k DX
+R2 k 0 500
+L1 in l 10u
+R3 l 0 100
+S1 in s c 0 SWX
+Vc c 0 PWL(0 0 3u 2 6u 0)
+R4 s 0 1k
+Iw 0 wc PULSE(0 2m 2u 1u 1u 3u 10u)
+Vw wc 0 0
+W1 in w Vw CSWX
+R5 w 0 1k
+B1 b1 0 I=V(in)*1m
+R6 b1 0 1k
+B2 in b2 R=1k+V(in)*100
+R7 b2 0 1k
+E1 e1 0 in 0 2
+R8 e1 0 2k
+G1 0 g1 in 0 1m
+R9 g1 0 1k
+F1 0 f1 V1 0.5
+R10 f1 0 100
+H1 h1 0 V1 100
+R11 h1 0 1k
+I1 0 i1 PULSE(0 1m 2u 1u 1u 3u 10u)
+R12 i1 0 1k
+C2 i1 0 100p ic=0.5
+.model DX D(Is=1e-14 Cjo=10p)
+.model SWX SW(Ron=10 Roff=1Meg Vt=1 Vh=0.2)
+.model CSWX CSW(Ron=10 Roff=1Meg It=1m Ih=0.2m)
+.tran 0 10u 0 20n
+.options plotwinsize=0 numdgt=15
+.end

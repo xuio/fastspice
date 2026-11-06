@@ -1,0 +1,488 @@
+* MOS level 3 small-signal capacitances (AC on g, d, s, b): TOX intrinsic charges, overlap, junctions
+Vgcaag gcaag 0 0.3 ac 1
+Vdcaag dcaag 0 2
+Vscaag scaag 0 0
+Vbcaag bcaag 0 0
+Mcaag dcaag gcaag scaag bcaag CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcaad gcaad 0 0.3
+Vdcaad dcaad 0 2 ac 1
+Vscaad scaad 0 0
+Vbcaad bcaad 0 0
+Mcaad dcaad gcaad scaad bcaad CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcaas gcaas 0 0.3
+Vdcaas dcaas 0 2
+Vscaas scaas 0 0 ac 1
+Vbcaas bcaas 0 0
+Mcaas dcaas gcaas scaas bcaas CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcaab gcaab 0 0.3
+Vdcaab dcaab 0 2
+Vscaab scaab 0 0
+Vbcaab bcaab 0 0 ac 1
+Mcaab dcaab gcaab scaab bcaab CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcabg gcabg 0 2 ac 1
+Vdcabg dcabg 0 4
+Vscabg scabg 0 0
+Vbcabg bcabg 0 0
+Mcabg dcabg gcabg scabg bcabg CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcabd gcabd 0 2
+Vdcabd dcabd 0 4 ac 1
+Vscabd scabd 0 0
+Vbcabd bcabd 0 0
+Mcabd dcabd gcabd scabd bcabd CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcabs gcabs 0 2
+Vdcabs dcabs 0 4
+Vscabs scabs 0 0 ac 1
+Vbcabs bcabs 0 0
+Mcabs dcabs gcabs scabs bcabs CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcabb gcabb 0 2
+Vdcabb dcabb 0 4
+Vscabb scabb 0 0
+Vbcabb bcabb 0 0 ac 1
+Mcabb dcabb gcabb scabb bcabb CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcacg gcacg 0 2.5 ac 1
+Vdcacg dcacg 0 0.3
+Vscacg scacg 0 0
+Vbcacg bcacg 0 0
+Mcacg dcacg gcacg scacg bcacg CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcacd gcacd 0 2.5
+Vdcacd dcacd 0 0.3 ac 1
+Vscacd scacd 0 0
+Vbcacd bcacd 0 0
+Mcacd dcacd gcacd scacd bcacd CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcacs gcacs 0 2.5
+Vdcacs dcacs 0 0.3
+Vscacs scacs 0 0 ac 1
+Vbcacs bcacs 0 0
+Mcacs dcacs gcacs scacs bcacs CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcacb gcacb 0 2.5
+Vdcacb dcacb 0 0.3
+Vscacb scacb 0 0
+Vbcacb bcacb 0 0 ac 1
+Mcacb dcacb gcacb scacb bcacb CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcadg gcadg 0 -2 ac 1
+Vdcadg dcadg 0 1
+Vscadg scadg 0 0
+Vbcadg bcadg 0 0
+Mcadg dcadg gcadg scadg bcadg CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcadd gcadd 0 -2
+Vdcadd dcadd 0 1 ac 1
+Vscadd scadd 0 0
+Vbcadd bcadd 0 0
+Mcadd dcadd gcadd scadd bcadd CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcads gcads 0 -2
+Vdcads dcads 0 1
+Vscads scads 0 0 ac 1
+Vbcads bcads 0 0
+Mcads dcads gcads scads bcads CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcadb gcadb 0 -2
+Vdcadb dcadb 0 1
+Vscadb scadb 0 0
+Vbcadb bcadb 0 0 ac 1
+Mcadb dcadb gcadb scadb bcadb CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcaeg gcaeg 0 1.5 ac 1
+Vdcaeg dcaeg 0 3
+Vscaeg scaeg 0 0
+Vbcaeg bcaeg 0 -1
+Mcaeg dcaeg gcaeg scaeg bcaeg CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcaed gcaed 0 1.5
+Vdcaed dcaed 0 3 ac 1
+Vscaed scaed 0 0
+Vbcaed bcaed 0 -1
+Mcaed dcaed gcaed scaed bcaed CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcaes gcaes 0 1.5
+Vdcaes dcaes 0 3
+Vscaes scaes 0 0 ac 1
+Vbcaes bcaes 0 -1
+Mcaes dcaes gcaes scaes bcaes CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcaeb gcaeb 0 1.5
+Vdcaeb dcaeb 0 3
+Vscaeb scaeb 0 0
+Vbcaeb bcaeb 0 -1 ac 1
+Mcaeb dcaeb gcaeb scaeb bcaeb CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcafg gcafg 0 1.8 ac 1
+Vdcafg dcafg 0 -0.4
+Vscafg scafg 0 0
+Vbcafg bcafg 0 0
+Mcafg dcafg gcafg scafg bcafg CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcafd gcafd 0 1.8
+Vdcafd dcafd 0 -0.4 ac 1
+Vscafd scafd 0 0
+Vbcafd bcafd 0 0
+Mcafd dcafd gcafd scafd bcafd CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcafs gcafs 0 1.8
+Vdcafs dcafs 0 -0.4
+Vscafs scafs 0 0 ac 1
+Vbcafs bcafs 0 0
+Mcafs dcafs gcafs scafs bcafs CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcafb gcafb 0 1.8
+Vdcafb dcafb 0 -0.4
+Vscafb scafb 0 0
+Vbcafb bcafb 0 0 ac 1
+Mcafb dcafb gcafb scafb bcafb CA L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbag gcbag 0 0.3 ac 1
+Vdcbag dcbag 0 2
+Vscbag scbag 0 0
+Vbcbag bcbag 0 0
+Mcbag dcbag gcbag scbag bcbag CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbad gcbad 0 0.3
+Vdcbad dcbad 0 2 ac 1
+Vscbad scbad 0 0
+Vbcbad bcbad 0 0
+Mcbad dcbad gcbad scbad bcbad CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbas gcbas 0 0.3
+Vdcbas dcbas 0 2
+Vscbas scbas 0 0 ac 1
+Vbcbas bcbas 0 0
+Mcbas dcbas gcbas scbas bcbas CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbab gcbab 0 0.3
+Vdcbab dcbab 0 2
+Vscbab scbab 0 0
+Vbcbab bcbab 0 0 ac 1
+Mcbab dcbab gcbab scbab bcbab CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbbg gcbbg 0 2 ac 1
+Vdcbbg dcbbg 0 4
+Vscbbg scbbg 0 0
+Vbcbbg bcbbg 0 0
+Mcbbg dcbbg gcbbg scbbg bcbbg CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbbd gcbbd 0 2
+Vdcbbd dcbbd 0 4 ac 1
+Vscbbd scbbd 0 0
+Vbcbbd bcbbd 0 0
+Mcbbd dcbbd gcbbd scbbd bcbbd CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbbs gcbbs 0 2
+Vdcbbs dcbbs 0 4
+Vscbbs scbbs 0 0 ac 1
+Vbcbbs bcbbs 0 0
+Mcbbs dcbbs gcbbs scbbs bcbbs CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbbb gcbbb 0 2
+Vdcbbb dcbbb 0 4
+Vscbbb scbbb 0 0
+Vbcbbb bcbbb 0 0 ac 1
+Mcbbb dcbbb gcbbb scbbb bcbbb CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbcg gcbcg 0 2.5 ac 1
+Vdcbcg dcbcg 0 0.3
+Vscbcg scbcg 0 0
+Vbcbcg bcbcg 0 0
+Mcbcg dcbcg gcbcg scbcg bcbcg CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbcd gcbcd 0 2.5
+Vdcbcd dcbcd 0 0.3 ac 1
+Vscbcd scbcd 0 0
+Vbcbcd bcbcd 0 0
+Mcbcd dcbcd gcbcd scbcd bcbcd CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbcs gcbcs 0 2.5
+Vdcbcs dcbcs 0 0.3
+Vscbcs scbcs 0 0 ac 1
+Vbcbcs bcbcs 0 0
+Mcbcs dcbcs gcbcs scbcs bcbcs CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbcb gcbcb 0 2.5
+Vdcbcb dcbcb 0 0.3
+Vscbcb scbcb 0 0
+Vbcbcb bcbcb 0 0 ac 1
+Mcbcb dcbcb gcbcb scbcb bcbcb CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbdg gcbdg 0 -2 ac 1
+Vdcbdg dcbdg 0 1
+Vscbdg scbdg 0 0
+Vbcbdg bcbdg 0 0
+Mcbdg dcbdg gcbdg scbdg bcbdg CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbdd gcbdd 0 -2
+Vdcbdd dcbdd 0 1 ac 1
+Vscbdd scbdd 0 0
+Vbcbdd bcbdd 0 0
+Mcbdd dcbdd gcbdd scbdd bcbdd CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbds gcbds 0 -2
+Vdcbds dcbds 0 1
+Vscbds scbds 0 0 ac 1
+Vbcbds bcbds 0 0
+Mcbds dcbds gcbds scbds bcbds CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbdb gcbdb 0 -2
+Vdcbdb dcbdb 0 1
+Vscbdb scbdb 0 0
+Vbcbdb bcbdb 0 0 ac 1
+Mcbdb dcbdb gcbdb scbdb bcbdb CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbeg gcbeg 0 1.5 ac 1
+Vdcbeg dcbeg 0 3
+Vscbeg scbeg 0 0
+Vbcbeg bcbeg 0 -1
+Mcbeg dcbeg gcbeg scbeg bcbeg CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbed gcbed 0 1.5
+Vdcbed dcbed 0 3 ac 1
+Vscbed scbed 0 0
+Vbcbed bcbed 0 -1
+Mcbed dcbed gcbed scbed bcbed CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbes gcbes 0 1.5
+Vdcbes dcbes 0 3
+Vscbes scbes 0 0 ac 1
+Vbcbes bcbes 0 -1
+Mcbes dcbes gcbes scbes bcbes CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbeb gcbeb 0 1.5
+Vdcbeb dcbeb 0 3
+Vscbeb scbeb 0 0
+Vbcbeb bcbeb 0 -1 ac 1
+Mcbeb dcbeb gcbeb scbeb bcbeb CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbfg gcbfg 0 1.8 ac 1
+Vdcbfg dcbfg 0 -0.4
+Vscbfg scbfg 0 0
+Vbcbfg bcbfg 0 0
+Mcbfg dcbfg gcbfg scbfg bcbfg CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbfd gcbfd 0 1.8
+Vdcbfd dcbfd 0 -0.4 ac 1
+Vscbfd scbfd 0 0
+Vbcbfd bcbfd 0 0
+Mcbfd dcbfd gcbfd scbfd bcbfd CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbfs gcbfs 0 1.8
+Vdcbfs dcbfs 0 -0.4
+Vscbfs scbfs 0 0 ac 1
+Vbcbfs bcbfs 0 0
+Mcbfs dcbfs gcbfs scbfs bcbfs CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcbfb gcbfb 0 1.8
+Vdcbfb dcbfb 0 -0.4
+Vscbfb scbfb 0 0
+Vbcbfb bcbfb 0 0 ac 1
+Mcbfb dcbfb gcbfb scbfb bcbfb CB L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccag gccag 0 -0.3 ac 1
+Vdccag dccag 0 -2
+Vsccag sccag 0 0
+Vbccag bccag 0 0
+Mccag dccag gccag sccag bccag CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccad gccad 0 -0.3
+Vdccad dccad 0 -2 ac 1
+Vsccad sccad 0 0
+Vbccad bccad 0 0
+Mccad dccad gccad sccad bccad CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccas gccas 0 -0.3
+Vdccas dccas 0 -2
+Vsccas sccas 0 0 ac 1
+Vbccas bccas 0 0
+Mccas dccas gccas sccas bccas CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccab gccab 0 -0.3
+Vdccab dccab 0 -2
+Vsccab sccab 0 0
+Vbccab bccab 0 0 ac 1
+Mccab dccab gccab sccab bccab CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccbg gccbg 0 -2 ac 1
+Vdccbg dccbg 0 -4
+Vsccbg sccbg 0 0
+Vbccbg bccbg 0 0
+Mccbg dccbg gccbg sccbg bccbg CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccbd gccbd 0 -2
+Vdccbd dccbd 0 -4 ac 1
+Vsccbd sccbd 0 0
+Vbccbd bccbd 0 0
+Mccbd dccbd gccbd sccbd bccbd CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccbs gccbs 0 -2
+Vdccbs dccbs 0 -4
+Vsccbs sccbs 0 0 ac 1
+Vbccbs bccbs 0 0
+Mccbs dccbs gccbs sccbs bccbs CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccbb gccbb 0 -2
+Vdccbb dccbb 0 -4
+Vsccbb sccbb 0 0
+Vbccbb bccbb 0 0 ac 1
+Mccbb dccbb gccbb sccbb bccbb CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcccg gcccg 0 -2.5 ac 1
+Vdcccg dcccg 0 -0.3
+Vscccg scccg 0 0
+Vbcccg bcccg 0 0
+Mcccg dcccg gcccg scccg bcccg CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcccd gcccd 0 -2.5
+Vdcccd dcccd 0 -0.3 ac 1
+Vscccd scccd 0 0
+Vbcccd bcccd 0 0
+Mcccd dcccd gcccd scccd bcccd CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcccs gcccs 0 -2.5
+Vdcccs dcccs 0 -0.3
+Vscccs scccs 0 0 ac 1
+Vbcccs bcccs 0 0
+Mcccs dcccs gcccs scccs bcccs CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcccb gcccb 0 -2.5
+Vdcccb dcccb 0 -0.3
+Vscccb scccb 0 0
+Vbcccb bcccb 0 0 ac 1
+Mcccb dcccb gcccb scccb bcccb CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccdg gccdg 0 2 ac 1
+Vdccdg dccdg 0 -1
+Vsccdg sccdg 0 0
+Vbccdg bccdg 0 0
+Mccdg dccdg gccdg sccdg bccdg CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccdd gccdd 0 2
+Vdccdd dccdd 0 -1 ac 1
+Vsccdd sccdd 0 0
+Vbccdd bccdd 0 0
+Mccdd dccdd gccdd sccdd bccdd CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccds gccds 0 2
+Vdccds dccds 0 -1
+Vsccds sccds 0 0 ac 1
+Vbccds bccds 0 0
+Mccds dccds gccds sccds bccds CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccdb gccdb 0 2
+Vdccdb dccdb 0 -1
+Vsccdb sccdb 0 0
+Vbccdb bccdb 0 0 ac 1
+Mccdb dccdb gccdb sccdb bccdb CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcceg gcceg 0 -1.5 ac 1
+Vdcceg dcceg 0 -3
+Vscceg scceg 0 0
+Vbcceg bcceg 0 1
+Mcceg dcceg gcceg scceg bcceg CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcced gcced 0 -1.5
+Vdcced dcced 0 -3 ac 1
+Vscced scced 0 0
+Vbcced bcced 0 1
+Mcced dcced gcced scced bcced CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcces gcces 0 -1.5
+Vdcces dcces 0 -3
+Vscces scces 0 0 ac 1
+Vbcces bcces 0 1
+Mcces dcces gcces scces bcces CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcceb gcceb 0 -1.5
+Vdcceb dcceb 0 -3
+Vscceb scceb 0 0
+Vbcceb bcceb 0 1 ac 1
+Mcceb dcceb gcceb scceb bcceb CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccfg gccfg 0 -1.8 ac 1
+Vdccfg dccfg 0 0.4
+Vsccfg sccfg 0 0
+Vbccfg bccfg 0 0
+Mccfg dccfg gccfg sccfg bccfg CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccfd gccfd 0 -1.8
+Vdccfd dccfd 0 0.4 ac 1
+Vsccfd sccfd 0 0
+Vbccfd bccfd 0 0
+Mccfd dccfd gccfd sccfd bccfd CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccfs gccfs 0 -1.8
+Vdccfs dccfs 0 0.4
+Vsccfs sccfs 0 0 ac 1
+Vbccfs bccfs 0 0
+Mccfs dccfs gccfs sccfs bccfs CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgccfb gccfb 0 -1.8
+Vdccfb dccfb 0 0.4
+Vsccfb sccfb 0 0
+Vbccfb bccfb 0 0 ac 1
+Mccfb dccfb gccfb sccfb bccfb CC L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdag gcdag 0 0.3 ac 1
+Vdcdag dcdag 0 2
+Vscdag scdag 0 0
+Vbcdag bcdag 0 0
+Mcdag dcdag gcdag scdag bcdag CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdad gcdad 0 0.3
+Vdcdad dcdad 0 2 ac 1
+Vscdad scdad 0 0
+Vbcdad bcdad 0 0
+Mcdad dcdad gcdad scdad bcdad CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdas gcdas 0 0.3
+Vdcdas dcdas 0 2
+Vscdas scdas 0 0 ac 1
+Vbcdas bcdas 0 0
+Mcdas dcdas gcdas scdas bcdas CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdab gcdab 0 0.3
+Vdcdab dcdab 0 2
+Vscdab scdab 0 0
+Vbcdab bcdab 0 0 ac 1
+Mcdab dcdab gcdab scdab bcdab CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdbg gcdbg 0 2 ac 1
+Vdcdbg dcdbg 0 4
+Vscdbg scdbg 0 0
+Vbcdbg bcdbg 0 0
+Mcdbg dcdbg gcdbg scdbg bcdbg CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdbd gcdbd 0 2
+Vdcdbd dcdbd 0 4 ac 1
+Vscdbd scdbd 0 0
+Vbcdbd bcdbd 0 0
+Mcdbd dcdbd gcdbd scdbd bcdbd CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdbs gcdbs 0 2
+Vdcdbs dcdbs 0 4
+Vscdbs scdbs 0 0 ac 1
+Vbcdbs bcdbs 0 0
+Mcdbs dcdbs gcdbs scdbs bcdbs CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdbb gcdbb 0 2
+Vdcdbb dcdbb 0 4
+Vscdbb scdbb 0 0
+Vbcdbb bcdbb 0 0 ac 1
+Mcdbb dcdbb gcdbb scdbb bcdbb CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdcg gcdcg 0 2.5 ac 1
+Vdcdcg dcdcg 0 0.3
+Vscdcg scdcg 0 0
+Vbcdcg bcdcg 0 0
+Mcdcg dcdcg gcdcg scdcg bcdcg CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdcd gcdcd 0 2.5
+Vdcdcd dcdcd 0 0.3 ac 1
+Vscdcd scdcd 0 0
+Vbcdcd bcdcd 0 0
+Mcdcd dcdcd gcdcd scdcd bcdcd CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdcs gcdcs 0 2.5
+Vdcdcs dcdcs 0 0.3
+Vscdcs scdcs 0 0 ac 1
+Vbcdcs bcdcs 0 0
+Mcdcs dcdcs gcdcs scdcs bcdcs CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdcb gcdcb 0 2.5
+Vdcdcb dcdcb 0 0.3
+Vscdcb scdcb 0 0
+Vbcdcb bcdcb 0 0 ac 1
+Mcdcb dcdcb gcdcb scdcb bcdcb CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcddg gcddg 0 -2 ac 1
+Vdcddg dcddg 0 1
+Vscddg scddg 0 0
+Vbcddg bcddg 0 0
+Mcddg dcddg gcddg scddg bcddg CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcddd gcddd 0 -2
+Vdcddd dcddd 0 1 ac 1
+Vscddd scddd 0 0
+Vbcddd bcddd 0 0
+Mcddd dcddd gcddd scddd bcddd CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdds gcdds 0 -2
+Vdcdds dcdds 0 1
+Vscdds scdds 0 0 ac 1
+Vbcdds bcdds 0 0
+Mcdds dcdds gcdds scdds bcdds CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcddb gcddb 0 -2
+Vdcddb dcddb 0 1
+Vscddb scddb 0 0
+Vbcddb bcddb 0 0 ac 1
+Mcddb dcddb gcddb scddb bcddb CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdeg gcdeg 0 1.5 ac 1
+Vdcdeg dcdeg 0 3
+Vscdeg scdeg 0 0
+Vbcdeg bcdeg 0 -1
+Mcdeg dcdeg gcdeg scdeg bcdeg CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcded gcded 0 1.5
+Vdcded dcded 0 3 ac 1
+Vscded scded 0 0
+Vbcded bcded 0 -1
+Mcded dcded gcded scded bcded CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdes gcdes 0 1.5
+Vdcdes dcdes 0 3
+Vscdes scdes 0 0 ac 1
+Vbcdes bcdes 0 -1
+Mcdes dcdes gcdes scdes bcdes CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdeb gcdeb 0 1.5
+Vdcdeb dcdeb 0 3
+Vscdeb scdeb 0 0
+Vbcdeb bcdeb 0 -1 ac 1
+Mcdeb dcdeb gcdeb scdeb bcdeb CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdfg gcdfg 0 1.8 ac 1
+Vdcdfg dcdfg 0 -0.4
+Vscdfg scdfg 0 0
+Vbcdfg bcdfg 0 0
+Mcdfg dcdfg gcdfg scdfg bcdfg CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdfd gcdfd 0 1.8
+Vdcdfd dcdfd 0 -0.4 ac 1
+Vscdfd scdfd 0 0
+Vbcdfd bcdfd 0 0
+Mcdfd dcdfd gcdfd scdfd bcdfd CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdfs gcdfs 0 1.8
+Vdcdfs dcdfs 0 -0.4
+Vscdfs scdfs 0 0 ac 1
+Vbcdfs bcdfs 0 0
+Mcdfs dcdfs gcdfs scdfs bcdfs CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+Vgcdfb gcdfb 0 1.8
+Vdcdfb dcdfb 0 -0.4
+Vscdfb scdfb 0 0
+Vbcdfb bcdfb 0 0 ac 1
+Mcdfb dcdfb gcdfb scdfb bcdfb CD L=2u W=50u AD=100p AS=100p PD=60u PS=60u
+.model CA nmos(level=3 kp=60u vto=0.8 tox=25n cgso=0.3n cgdo=0.3n cgbo=0.1n cj=2e-4 mj=0.45 pb=0.75)
+.model CB nmos(level=3 kp=60u vto=0.8)
+.model CC pmos(level=3 kp=25u vto=-0.9 tox=30n gamma=0.4)
+.model CD nmos(level=3 tox=20n nsub=1e16 uo=500 ld=0.2u)
+.ac list 1 1e6
+.options plotwinsize=0 numdgt=15
+.end

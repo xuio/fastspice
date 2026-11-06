@@ -1,0 +1,18 @@
+* ac with .save of a subcircuit-internal node
+V1 in 0 AC 1
+XU1 in out stage
+R9 out 0 1k
+.subckt stage a y
+R1 a n007 1k
+C1 n007 0 1n
+X2 n007 y inner
+.ends
+.subckt inner p q
+R2 p mid 2k
+D1 mid q dmod
+.model dmod D
+.ends
+.ac dec 2 1k 1meg
+.save V(out) V(u1:n007)
+.meas ac g1 MAX mag(V(u1:n007))
+.end

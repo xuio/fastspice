@@ -1,0 +1,9 @@
+* OTA probe s_pin6: n6 not tied to com carries a second, constant current (refused)
+VA a 0 0.3
+V6 n6 0 1
+VO o 0 0.5
+A1 a 0 0 0 0 n6 o 0 OTA g=1m linear
+A2 a 0 0 0 0 n6 o 0 OTA g=1m
+.op
+.options numdgt=15
+.end

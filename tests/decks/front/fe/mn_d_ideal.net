@@ -1,0 +1,8 @@
+* ideal-diode model with a numeric name (ADI style)
+V1 a 0 5
+R1 a b 1k
+D1 b 0 6.5uA
+.model 6.5uA D(Ron=30K Vfwd=1 epsilon=1 Ilimit=6.5u)
+.op
+.meas op x FIND I(V1)
+.end

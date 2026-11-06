@@ -1,0 +1,8 @@
+* syntax in .param: 0.3>0.5?2:3+10
+.param pq=0.3>0.5?2:3+10
+V1 a 0 1
+R1 a 0 1k
+.tran 0 1u 0 0.1u
+.meas tran mq param pq
+.options plotwinsize=0 numdgt=15
+.end

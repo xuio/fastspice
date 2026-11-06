@@ -1,0 +1,12 @@
+* p1 b3tt_tran: tt charge in a transient
+VG g 0 1
+VD x 0 PULSE(-0.7 0.5 10n 1n 1n 40n 100n)
+R1 x d 1k
+m0 d g 0 0 q0 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+m1 d1 g 0 0 q1 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+R2 x d1 1k
+.model q0 nmos level=8 tox=1e-8 vth0=0.5 u0=0.04 js=1e-4 cj=1e-3 cjsw=1e-9 mj=0.5 mjsw=0.33 pb=0.8
+.model q1 nmos level=8 tox=1e-8 vth0=0.5 u0=0.04 js=1e-4 cj=1e-3 cjsw=1e-9 mj=0.5 mjsw=0.33 pb=0.8 tt=1e-7
+.tran 0 100n 0 0.1n
+.options plotwinsize=0 numdgt=15
+.end

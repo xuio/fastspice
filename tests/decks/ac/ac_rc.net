@@ -1,0 +1,11 @@
+* AC basics: RC low pass, RL with the default inductor Rser, output names and order
+V1 in 0 AC 1
+R1 in out 1k
+C1 out 0 100n
+R2 out 0 10k
+V2 in2 0 AC 1
+R3 in2 l 10
+L1 l 0 1m
+L2 l 0 2m Rser=0
+.ac dec 10 1 1Meg
+.end

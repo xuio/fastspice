@@ -1,0 +1,40 @@
+* fs-testgen behavioral circuit
+* fs-testgen v1 seed=66 cfg=b57474c0f62c6287 topology=behavioral attempt=0
+.param p1=90
+V1 s1 0 SIN(1.826 2.2 2.7meg)
+R1 s1 0 10
+V2 s2 0 PULSE(-56 56 410n 60n 100n)
+R2 s2 0 100
+B1 b3 0 V=limit(ceil(!sin(2*pi*time/82u)),-70,70)
+R3 b3 f11 12
+C1 f11 0 22n
+B2 b4 0 V=limit(pwrs(abs(limit(limit(sin(2*pi*time/5.6u),pi,V(b6))&tanh(76m)^p1,-100,100))+800m,limit(6.8,-3,3)),-10,10)
+R4 b4 f12 2.7k
+C2 f12 0 4.7n
+B3 0 b5 I=limit(round(-V(b3,b6)),-65,65)/270
+R5 b5 0 1.5k
+R6 b5 f13 150
+C3 f13 0 1.8n
+B4 b6 0 V=limit(p1/(abs(cosh(limit(V(b3),-20,20)))+1),-45,45)
+R7 b6 f14 2.2k
+C4 f14 0 4.7n
+B5 b7 0 V=limit(inv(V(f13)+hypot(V(b3),V(f12,b9))),-75,75)
+R8 b7 f15 10
+C5 f15 0 820n
+B6 b8 0 V=limit(sin(2*pi*time/1u)>V(b6),-80,80)
+R9 b8 f16 120
+C6 f16 0 10n
+B7 b9 0 V=limit(-table(5.3m,-4,-100m),-75,75)
+R10 b9 f17 56
+C7 f17 0 470n
+B8 0 b10 I=limit(sin(2*pi*time/27u),-90,90)/120
+R11 b10 0 15
+R12 b10 f18 8.2k
+C8 f18 0 15n
+.options plotwinsize=0
+.tran 30n 30u
+.meas tran m1 MIN V(b6)
+.meas tran m2 FIND V(f12) AT=15.3u
+.meas tran m3 AVG V(f18) FROM=15u
+.meas tran m4 AVG I(V2) FROM=15u
+.end

@@ -1,0 +1,13 @@
+* relax_osc: must not degrade: relaxation oscillator with LTspice SW hysteresis (Vt=5, Vh=2), uic
+Vcc vcc 0 10
+R1 vcc c 10k
+C1 c 0 10n
+S1 c 0 c 0 SWH
+.model SWH SW(Ron=1k Roff=1g Vt=5 Vh=2)
+.ic V(c)=0
+.tran 0 2m 0 100n uic
+.meas tran per TRIG V(c) VAL=6 RISE=5 TARG V(c) VAL=6 RISE=6
+.meas tran vmax MAX V(c) FROM=0.5m
+.meas tran vmin MIN V(c) FROM=0.5m
+.options plotwinsize=0
+.end

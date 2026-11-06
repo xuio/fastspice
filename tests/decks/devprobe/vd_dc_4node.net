@@ -1,0 +1,16 @@
+* VDMOS with a 4th node. LTspice 17.2.4 rejects a 4th node different from the source ("the
+* Vertical DMOS FET requires the source and bulk to be the same node"); with bulk = source the
+* 4-node form must equal the 3-node form. Ammeters on every terminal.
+VD d 0 0
+VMD1 d d1 0
+VMS1 s1 0 0
+M1 d1 g s1 s1 MB4
+VMD2 d d2 0
+VMS2 s2 0 0
+M2 d2 g s2 MB4
+VG g 0 4
+.model MB4 VDMOS(Vto=2 Kp=5 Is=1e-12 N=1.2 Rb=0.2 Rd=0.1 Rs=0.05)
+.dc VD -1 3 0.02
+.options reltol=1e-9 abstol=1e-15 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

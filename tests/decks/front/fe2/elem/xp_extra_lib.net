@@ -1,0 +1,10 @@
+* X with an extra node, subcircuit from a .lib file
+V1 a 0 1
+R3 a c 1k
+R4 c 0 3k
+X1 a 0 c twol
+.lib xp.lib
+.op
+.meas op m0 FIND I(V1)
+.meas op m1 FIND V(c)
+.end

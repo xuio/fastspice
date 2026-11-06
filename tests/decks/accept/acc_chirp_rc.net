@@ -1,0 +1,8 @@
+* LTE acceptance: an RC low pass driven by a sine chirp; the LTE estimate shrinks
+* smoothly, so LTspice's rule newh > 0.9 h (not 0.5 h) decides the point count (LTspice 17.2.4: 1041 points)
+B1 src 0 V=sin(2*pi*(1k*time+0.5*1e9*time*time))
+R1 src c 1k
+C1 c 0 10n
+.tran 0 0.4m 0 1m
+.options plotwinsize=0
+.end

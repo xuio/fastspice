@@ -1,0 +1,20 @@
+[package]
+name = "fs-analysis"
+description = "Post-processing analyses of finished runs (fastspice analyze): settled state, whole-cycle windows, later distortion / noise / power / loop / statistics (shared by the CLI, fs-py and the wasm build)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs-dsp.workspace = true
+fs-libm.workspace = true
+
+[dev-dependencies]
+fs-libm.workspace = true
+fs-spec.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

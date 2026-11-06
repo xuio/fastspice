@@ -1,0 +1,9 @@
+* probe vi_bsim3: .print V(*) internal nodes: BSIM3 (level 8) with Rsh and NRD/NRS
+V1 a 0 SINE(0 1 1k)
+R1 a b 1k
+M5 d5 b 0 0 B3 L=1u W=10u NRD=1 NRS=1
+Rd5 d5 a 1k
+.model B3 NMOS(Level=8 Rsh=10)
+.tran 2m
+.print tran V(*)
+.end

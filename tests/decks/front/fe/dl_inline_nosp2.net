@@ -1,0 +1,7 @@
+* $ directly after a node
+V1 a 0 1
+R1 a 0$x 1k
+R2 0$x 0 1k
+.op
+.meas op x FIND I(V1)
+.end

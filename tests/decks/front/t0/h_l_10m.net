@@ -1,0 +1,7 @@
+* q7 l_10m
+V1 s 0 0
+R9 s q 1k
+L9 q 0 10m ic=1m
+.op
+.options plotwinsize=0 numdgt=15
+.end

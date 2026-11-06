@@ -1,0 +1,9 @@
+* MOS1 in AC: drain-source gmin, gm, gds, caps with a resistive load
+Vdd vdd 0 5
+Vg g 0 1.5 AC 1
+Rd vdd d 10k
+M1 d g 0 0 MT L=2u W=20u
+.model MT nmos(level=1 vto=0.8 kp=60u gamma=0.4 phi=0.65 lambda=0.03 tox=25n cgso=0.3n cgdo=0.3n cj=2e-4 mj=0.45 pb=0.75)
+.ac dec 2 1 1G
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.end

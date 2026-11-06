@@ -1,0 +1,6 @@
+* ctx exp1k: exp(1000) as a B-source constant (.op)
+B1 b 0 V=exp(1000)
+R1 b 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,13 @@
+* which current-output elements tie an island to ground for LTspice's floating check:
+* {x,y} by a VCCS controlled elsewhere, {w,z} by a constant B current, {p,q} by a CCCS
+V1 a 0 1
+R1 a 0 1k
+R2 x y 1k
+G1 y 0 a 0 1m
+R3 w z 1k
+B1 z 0 I=1u
+R4 p q 1k
+F1 q 0 V1 1m
+.tran 0 1m
+.options plotwinsize=0 numdgt=15
+.end

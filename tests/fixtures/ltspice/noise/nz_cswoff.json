@@ -1,0 +1,75 @@
+{
+"deck": "nz_cswoff.net",
+"returncode": 0,
+"log": [
+"Error on line 9 : .model swn csw(ron=1k roff=10meg it=0.05m noiseless)",
+"\t* Unrecognized parameter \"noiseless\" -- ignored",
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded."
+],
+"plot": "Noise Spectral Density - (V/Hz\u00bd or A/Hz\u00bd)",
+"flags": "real forward log",
+"header": [
+"Output: a"
+],
+"names": [
+"frequency",
+"gain",
+"v(w1)",
+"v(w2)",
+"v(r1)",
+"v(onoise)",
+"v(inoise)"
+],
+"types": [
+"frequency",
+"gain",
+"voltage",
+"voltage",
+"voltage",
+"voltage",
+"voltage"
+],
+"rows": [
+[
+1.0,
+0.0009980039903894067,
+1.2849117603241922e-10,
+4.06324751622833e-09,
+1.2849117603241922e-10,
+4.067308712052409e-09,
+4.075443484907737e-06
+],
+[
+10.000000000000002,
+0.0009980039903894067,
+1.2849117603241922e-10,
+4.06324751622833e-09,
+1.2849117603241922e-10,
+4.067308712052409e-09,
+4.075443484907737e-06
+],
+[
+100.00000000000004,
+0.0009980039903894067,
+1.2849117603241922e-10,
+4.06324751622833e-09,
+1.2849117603241922e-10,
+4.067308712052409e-09,
+4.075443484907737e-06
+],
+[
+1000.0,
+0.0009980039903894067,
+1.2849117603241922e-10,
+4.06324751622833e-09,
+1.2849117603241922e-10,
+4.067308712052409e-09,
+4.075443484907737e-06
+]
+]
+}

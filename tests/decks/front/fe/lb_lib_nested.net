@@ -1,0 +1,7 @@
+* element in a file included by a .lib file
+V1 a 0 1
+R1 a 0 1k
+.lib lbn.lib
+.op
+.meas op x FIND I(V1)
+.end

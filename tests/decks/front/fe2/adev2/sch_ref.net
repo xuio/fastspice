@@ -1,0 +1,11 @@
+* SCHMITT trip points with Ref: without Vt the centre is Ref (A1, A4, A5),
+* Vt given wins over Ref (A2), neither: (Vhigh+Vlow)/2 (A3); trips at centre +- Vh
+V1 in 0 PWL(0 0 10u 5 20u 0)
+A1 in 0 0 0 0 nb1 s1 0 SCHMITT Ref=3 Vh=0.2
+A2 in 0 0 0 0 nb2 s2 0 SCHMITT Ref=3 Vt=1 Vh=0.2
+A3 in 0 0 0 0 nb3 s3 0 SCHMITT Vh=0.2
+A4 in 0 0 0 0 nb4 s4 0 SCHMITT Vhigh=1.2 Vlow=0 ref=4.2 Vh=0.4
+A5 in 0 0 0 0 nb5 s5 0 SCHMITT Vhigh=1 Vlow=0 ref=1.125 Vh=625m
+.tran 0 20u 0 40n
+.options plotwinsize=0 numdgt=15
+.end

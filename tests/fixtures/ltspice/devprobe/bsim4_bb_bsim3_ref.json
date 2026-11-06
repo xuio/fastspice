@@ -1,0 +1,38 @@
+{
+"deck": "bsim4_bb_bsim3_ref.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Warning: Pd = 0 is less than W.",
+"Warning: Ps = 0 is less than W.",
+"Warning: Pd = 0 is less than W.",
+"Warning: Ps = 0 is less than W.",
+"Warning: Pd = 0 is less than W.",
+"Warning: Ps = 0 is less than W.",
+"Warning: Pd = 0 is less than W.",
+"Warning: Ps = 0 is less than W.",
+".dc: Increment so large that there's only one step."
+],
+"plot": "DC transfer characteristic",
+"flags": "real double forward nocompression",
+"names": [
+"vd",
+"id(m1)",
+"id(m4)",
+"id(m2)",
+"id(m3)"
+],
+"rows": [
+[
+1.0,
+8.090147604319406e-06,
+1.2492495176926472e-06,
+3.073212693620058e-06,
+2.316358913812129e-05
+]
+]
+}

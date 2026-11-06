@@ -1,0 +1,17 @@
+LTspice 17.2.4 for MacOS
+Circuit: * fs-testgen ladder circuit
+Start Time: Thu Oct  8 16:23:32 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = Gear
+Per .tran options, skipping operating point for transient analysis.
+
+m1: PP(v(n6))=0.00454687 FROM 4e-05 TO 8e-05
+m2: v(n7)=0.00250052 at 6.08e-05
+m3: MAX(v(n8))=0.00454951 FROM 0 TO 8e-05
+m4: MAX(v(n4))=0.170385 FROM 0 TO 8e-05
+
+Total elapsed time: 0.005 seconds.
+

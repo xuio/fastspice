@@ -1,0 +1,10 @@
+* highq_lc: must not degrade: series RLC Q=50 driven at 0.99 f0 (settling tau 1.59 ms)
+V1 in 0 SIN(0 1 9900)
+R1 in a 1.25563706
+L1 a b 1m
+C1 b 0 253.302959n
+.tran 0 30m 0 0.25u
+.meas tran vpp PP V(b) FROM=28m
+.meas tran ipp PP I(L1) FROM=28m
+.options plotwinsize=0
+.end

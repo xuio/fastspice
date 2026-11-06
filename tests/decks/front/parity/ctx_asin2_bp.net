@@ -1,0 +1,8 @@
+* ctx asin2: B source reading .param p=asin(2) (.tran)
+.param p=asin(2)
+B1 b 0 V=p
+R1 b 0 1k
+.tran 0 1u 0 0.1u
+.meas tran mb find V(b) at=0.5u
+.options plotwinsize=0 numdgt=15
+.end

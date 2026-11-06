@@ -1,0 +1,8 @@
+* switch Vser at V=2, control 0
+Vc c 0 0
+V1 a 0 2
+S1 a 0 c 0 S
+.model S SW(Ron=10 Roff=1k Vt=0.5 Vh=0 Vser=0.3)
+.op
+.meas op m0 FIND I(V1)
+.end

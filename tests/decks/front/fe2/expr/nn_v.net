@@ -1,0 +1,6 @@
+* B reads a node nothing else connects
+B1 o 0 V=V(zz)+1
+R1 o 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

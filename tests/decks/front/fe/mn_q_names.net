@@ -1,0 +1,9 @@
+* Q: tokens 4 and 5 both model names
+V1 c 0 2
+Vb b 0 0.65
+Q1 c b 0 qa qb
+.model qa NPN(BF=50 Is=1e-15)
+.model qb NPN(BF=200 Is=3e-15)
+.op
+.meas op x FIND I(V1)
+.end

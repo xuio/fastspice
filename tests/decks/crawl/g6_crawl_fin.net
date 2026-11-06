@@ -1,0 +1,26 @@
+* fs-testgen graph circuit
+* Def Con crawl that finishes (a fuzz deck, tstop cut from 2m to 1m)
+* fs-testgen v1 seed=5686005 cfg=b57474c0f62c6287 topology=graph attempt=0
+V1 0 n1 EXP(0 3.3 320u 100u)
+V2 0 n2 PULSE(0 3.3 506u 220u 198u)
+H1 n3 n1 V1 3.9k
+B1 n2 n4 V=limit(-limit(V(n7),sqrt(abs(V(n1))+300m),(V(n3)-I(V1))*V(n6)),-50,50)
+B2 n5 n3 V=limit(sqrt(abs(table(sin(2*pi*time/820u),-4,-1.1)<=pi)+400m),-55,55)
+H2 n6 n1 V2 4.7k
+S1 n7 0 n4 n5 SM1
+B3 n7 n8 V=limit(V(n5),-60,60)
+V3 n9 n6 PULSE(0 15 5.6u 28u 33.6u)
+C1 0 n1 3.3u
+C2 n4 n1 2.7u
+I1 n8 n4 PULSE(0 68m 377.2u 41u 8.2u)
+C3 n5 0 3.9u
+F1 n7 n3 V3 -1.7
+C4 n6 n2 56n
+C5 n8 n3 1.8u
+R1 n9 n7 82k
+.model SM1 SW(Ron=180m Roff=2.2meg Vt=2.2 Vh=0)
+.options plotwinsize=0
+.tran 0 1m 0 14u
+.meas tran m1 INTEG V(n5)
+.meas tran m2 MAX V(n1)
+.end

@@ -1,0 +1,8 @@
+* noise: level-2 SW, small current (linear part of tanh)
+V1 in 0 AC 1
+R1 in a 1k
+S1 a 0 c 0 SWM
+Vc c 0 0.6
+.model SWM SW(level=2 Ron=1k Roff=1Meg Vt=0.5 Vh=0.2)
+.noise V(a) V1 dec 1 1 1k
+.end

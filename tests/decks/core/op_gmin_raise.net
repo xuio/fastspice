@@ -1,0 +1,13 @@
+* synthetic (no LTspice fixture; LTspice 17.2.4 probe the same circuit
+* with .op): a 1 mA source into a chain of saturating table() "ideal diodes" (1 A beyond 10 uV)
+* ending on a node whose only other DC path is 1G. Direct Newton fails; LTspice raises the
+* initial diagonal gmin 10 -> 1e5 ("Increasing initial diagonal Gmin to ...") and gmin stepping
+* then succeeds. -A.
+VIN vin 0 5
+I1 0 x 1m
+B1 x y I=table(v(x)-v(y),-5.5,-1n,0,0,10u,1)
+B2 y 0 I=table(v(y)-v(0),-5.5,-1n,0,0,10u,1)
+B3 y z I=table(v(y)-v(z),-5.5,-1n,0,0,10u,1)
+RM z 0 1G
+.tran 1u 10u
+.end

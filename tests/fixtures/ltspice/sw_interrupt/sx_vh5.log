@@ -1,0 +1,11 @@
+LTspice 17.2.4 for MacOS
+Circuit: * sx_vh5: switch interrupts a load current (probe)
+Start Time: Fri Oct  9 19:37:49 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Per .tran options, skipping operating point for transient analysis.
+Total elapsed time: 0.004 seconds.
+

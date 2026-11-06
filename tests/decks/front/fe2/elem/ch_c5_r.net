@@ -1,0 +1,7 @@
+* c5 card with resistor-like fields in the deck
+V1 a 0 1
+R1 a 0 1k
+Å1 a 0 1k
+.op
+.meas op m0 FIND I(V1)
+.end

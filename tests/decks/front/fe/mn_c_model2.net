@@ -1,0 +1,8 @@
+* PSpice C model value
+V1 a 0 1
+R1 a b 1k
+C1 b 0 CM 1n
+.model CM CAP(C=2)
+.tran 5u
+.meas tran x FIND V(b) AT=1u
+.end

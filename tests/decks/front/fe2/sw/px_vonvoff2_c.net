@@ -1,0 +1,23 @@
+* SW with Von/Voff mixed with Vt/Vh, sweep Vc
+Vc c 0 0
+V1 a1 0 1
+S1 a1 0 c 0 M1
+.model M1 SW(Ron=10 Roff=1k Vt=0.2 Vh=0.1 Von=0.7 Voff=0.3)
+V2 a2 0 1
+S2 a2 0 c 0 M2
+.model M2 SW(Ron=10 Roff=1k Voff=0.3)
+V3 a3 0 1
+S3 a3 0 c 0 M3
+.model M3 SW(Ron=10 Roff=1k Von=0.5 Voff=0.5)
+V4 a4 0 1
+S4 a4 0 c 0 M4
+.model M4 SW(Ron=10 Roff=1k Von=0.7 Vt=0.2)
+V5 a5 0 1
+S5 a5 0 c 0 M5
+.model M5 SW(Ron=10 Roff=1k Von=0.7 Voff=0.3 Vh=0.1)
+V6 a6 0 1
+S6 a6 0 c 0 M6
+.model M6 SW(Ron=10 Roff=1k Von=0.7 Voff=0.3 Ilimit=12m)
+.dc Vc 0 1 0.005
+.options numdgt=15 plotwinsize=0
+.end

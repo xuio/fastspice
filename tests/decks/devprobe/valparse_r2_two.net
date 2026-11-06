@@ -1,0 +1,6 @@
+* probe 2: two plain values
+V1 a 0 1
+R1 a 0 1k 2k
+.op
+.options numdgt=15
+.end

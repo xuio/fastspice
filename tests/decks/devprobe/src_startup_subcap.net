@@ -1,0 +1,14 @@
+* startup with a source and a capacitor inside a subcircuit: the t = 0 row and the
+* capacitor's initial state. src_startup_sub shows LTspice ramps only top-level sources.
+V1 a 0 3
+R1 a 0 1k
+X1 o SUB1
+R2 o 0 1k
+.subckt SUB1 out
+Vi n 0 2
+Ri n out 1k
+Ci out 0 10n
+.ends
+.tran 1u 60u startup
+.options plotwinsize=0 numdgt=15
+.end

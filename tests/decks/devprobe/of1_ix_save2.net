@@ -1,0 +1,24 @@
+* Ix naming/order/sign (save2): ground port, nested X, MOS, C and D inside
+V1 vdd 0 5
+XU1 vdd o 0 amp
+Xfoo o q 0 Load
+R1 q 0 2k
+.subckt amp VDD Out GND
+R1 VDD Out 1k
+M1 Out g GND GND nm
+R2 VDD g 10k
+R3 g GND 10k
+C1 Out GND 1n
+X2 Out mid GND Load
+R4 mid GND 1k
+.model nm nmos vto=1 kp=1m
+.ends
+.subckt Load A B GND
+R1 A B 3k
+D1 B GND dx
+.model dx d
+.ends
+.save V(o) Ix(XU1:Out)
+.op
+.options plotwinsize=0 numdgt=15
+.end

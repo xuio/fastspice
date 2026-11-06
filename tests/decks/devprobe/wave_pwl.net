@@ -1,0 +1,8 @@
+* PWL: interior points, value before the first and after the last point; current source
+V1 w1 0 PWL(0 0 100u 1 200u 1 300u -1)
+V2 w2 0 PWL(50u 0.5 100u 1 400u -2)
+I1 0 iw PWL(0 0 300u 2m 600u -1m)
+R1 iw 0 1k
+.tran 5u 1m
+.options plotwinsize=0 numdgt=15
+.end

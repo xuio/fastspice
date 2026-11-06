@@ -1,0 +1,37 @@
+* fs-testgen behavioral circuit
+* fs-testgen v1 seed=6 cfg=b57474c0f62c6287 topology=behavioral attempt=0
+.param p1=8.1
+.param p2=220m
+.param p3=2.1
+V1 s1 0 PULSE(-15 15 2.34u 3.9u 1.95u)
+R1 s1 0 68
+V2 s2 0 PWL(300n -3.264 7.4u -4.76)
+R2 s2 0 820
+B1 b3 0 V=limit(sin(V(b7))==(abs(limit(sin(2*pi*time/3.3u),-100,100))+200m)**limit(I(V2),-3,3),-40,40)
+R3 b3 f8 8.2k
+C1 f8 0 2.2n
+B2 0 b4 I=limit(!(p1>=V(s1)),-80,80)/180
+R4 b4 0 2.2k
+R5 b4 f9 82
+C2 f9 0 470n
+B3 0 b5 I=limit(V(s2)*I(V2)<I(V1),-85,85)/100
+R6 b5 0 33
+R7 b5 f10 56
+C3 f10 0 22n
+B4 0 b6 I=limit(9<=ln(abs(table(V(s2,b4),-2,-3.8,-1,-4.7,0,2.6,2,-4.6))+700m),-45,45)/100
+R8 b6 0 3.3k
+R9 b6 f11 120
+C4 f11 0 4.7n
+B5 0 b7 I=limit((abs(limit(1,-100,100))+600m)**limit(V(s1)+(I(V1)&p3),-3,3),-25,25)/120
+R10 b7 0 15
+R11 b7 f12 1.2k
+C5 f12 0 6.8n
+.options method=gear
+.options plotwinsize=0
+.tran 80n 80u
+.meas tran m1 INTEG I(V2)
+.meas tran m2 PP V(b3) FROM=40u
+.meas tran m3 RMS V(f9) FROM=40u
+.meas tran m4 MAX V(b7)
+.meas tran m5 RMS V(f8) FROM=40u
+.end

@@ -1,0 +1,862 @@
+* VDMOS subthres alone, dense k(v), 27 C
+VG g 0 0
+VD d 0 5
+* M1 v0.0050
+M1 d g 0 M1m
+.model M1m VDMOS(Vto=1 Kp=1 subthres=1.25e-05)
+* M2 v0.0100
+M2 d g 0 M2m
+.model M2m VDMOS(Vto=1 Kp=1 subthres=5e-05)
+* M3 v0.0150
+M3 d g 0 M3m
+.model M3m VDMOS(Vto=1 Kp=1 subthres=0.0001125)
+* M4 v0.0200
+M4 d g 0 M4m
+.model M4m VDMOS(Vto=1 Kp=1 subthres=0.0002)
+* M5 v0.0250
+M5 d g 0 M5m
+.model M5m VDMOS(Vto=1 Kp=1 subthres=0.0003125)
+* M6 v0.0300
+M6 d g 0 M6m
+.model M6m VDMOS(Vto=1 Kp=1 subthres=0.00045)
+* M7 v0.0350
+M7 d g 0 M7m
+.model M7m VDMOS(Vto=1 Kp=1 subthres=0.0006125)
+* M8 v0.0400
+M8 d g 0 M8m
+.model M8m VDMOS(Vto=1 Kp=1 subthres=0.0008)
+* M9 v0.0450
+M9 d g 0 M9m
+.model M9m VDMOS(Vto=1 Kp=1 subthres=0.0010125)
+* M10 v0.0500
+M10 d g 0 M10m
+.model M10m VDMOS(Vto=1 Kp=1 subthres=0.00125)
+* M11 v0.0550
+M11 d g 0 M11m
+.model M11m VDMOS(Vto=1 Kp=1 subthres=0.0015125)
+* M12 v0.0600
+M12 d g 0 M12m
+.model M12m VDMOS(Vto=1 Kp=1 subthres=0.0018)
+* M13 v0.0650
+M13 d g 0 M13m
+.model M13m VDMOS(Vto=1 Kp=1 subthres=0.0021125)
+* M14 v0.0700
+M14 d g 0 M14m
+.model M14m VDMOS(Vto=1 Kp=1 subthres=0.00245)
+* M15 v0.0750
+M15 d g 0 M15m
+.model M15m VDMOS(Vto=1 Kp=1 subthres=0.0028125)
+* M16 v0.0800
+M16 d g 0 M16m
+.model M16m VDMOS(Vto=1 Kp=1 subthres=0.0032)
+* M17 v0.0850
+M17 d g 0 M17m
+.model M17m VDMOS(Vto=1 Kp=1 subthres=0.0036125)
+* M18 v0.0900
+M18 d g 0 M18m
+.model M18m VDMOS(Vto=1 Kp=1 subthres=0.00405)
+* M19 v0.0950
+M19 d g 0 M19m
+.model M19m VDMOS(Vto=1 Kp=1 subthres=0.0045125)
+* M20 v0.1000
+M20 d g 0 M20m
+.model M20m VDMOS(Vto=1 Kp=1 subthres=0.005)
+* M21 v0.1050
+M21 d g 0 M21m
+.model M21m VDMOS(Vto=1 Kp=1 subthres=0.0055125)
+* M22 v0.1100
+M22 d g 0 M22m
+.model M22m VDMOS(Vto=1 Kp=1 subthres=0.00605)
+* M23 v0.1150
+M23 d g 0 M23m
+.model M23m VDMOS(Vto=1 Kp=1 subthres=0.0066125)
+* M24 v0.1200
+M24 d g 0 M24m
+.model M24m VDMOS(Vto=1 Kp=1 subthres=0.0072)
+* M25 v0.1250
+M25 d g 0 M25m
+.model M25m VDMOS(Vto=1 Kp=1 subthres=0.0078125)
+* M26 v0.1300
+M26 d g 0 M26m
+.model M26m VDMOS(Vto=1 Kp=1 subthres=0.00845)
+* M27 v0.1350
+M27 d g 0 M27m
+.model M27m VDMOS(Vto=1 Kp=1 subthres=0.0091125)
+* M28 v0.1400
+M28 d g 0 M28m
+.model M28m VDMOS(Vto=1 Kp=1 subthres=0.0098)
+* M29 v0.1450
+M29 d g 0 M29m
+.model M29m VDMOS(Vto=1 Kp=1 subthres=0.0105125)
+* M30 v0.1500
+M30 d g 0 M30m
+.model M30m VDMOS(Vto=1 Kp=1 subthres=0.01125)
+* M31 v0.1550
+M31 d g 0 M31m
+.model M31m VDMOS(Vto=1 Kp=1 subthres=0.0120125)
+* M32 v0.1600
+M32 d g 0 M32m
+.model M32m VDMOS(Vto=1 Kp=1 subthres=0.0128)
+* M33 v0.1650
+M33 d g 0 M33m
+.model M33m VDMOS(Vto=1 Kp=1 subthres=0.0136125)
+* M34 v0.1700
+M34 d g 0 M34m
+.model M34m VDMOS(Vto=1 Kp=1 subthres=0.01445)
+* M35 v0.1750
+M35 d g 0 M35m
+.model M35m VDMOS(Vto=1 Kp=1 subthres=0.0153125)
+* M36 v0.1800
+M36 d g 0 M36m
+.model M36m VDMOS(Vto=1 Kp=1 subthres=0.0162)
+* M37 v0.1850
+M37 d g 0 M37m
+.model M37m VDMOS(Vto=1 Kp=1 subthres=0.0171125)
+* M38 v0.1900
+M38 d g 0 M38m
+.model M38m VDMOS(Vto=1 Kp=1 subthres=0.01805)
+* M39 v0.1950
+M39 d g 0 M39m
+.model M39m VDMOS(Vto=1 Kp=1 subthres=0.0190125)
+* M40 v0.2000
+M40 d g 0 M40m
+.model M40m VDMOS(Vto=1 Kp=1 subthres=0.02)
+* M41 v0.2050
+M41 d g 0 M41m
+.model M41m VDMOS(Vto=1 Kp=1 subthres=0.0210125)
+* M42 v0.2100
+M42 d g 0 M42m
+.model M42m VDMOS(Vto=1 Kp=1 subthres=0.02205)
+* M43 v0.2150
+M43 d g 0 M43m
+.model M43m VDMOS(Vto=1 Kp=1 subthres=0.0231125)
+* M44 v0.2200
+M44 d g 0 M44m
+.model M44m VDMOS(Vto=1 Kp=1 subthres=0.0242)
+* M45 v0.2250
+M45 d g 0 M45m
+.model M45m VDMOS(Vto=1 Kp=1 subthres=0.0253125)
+* M46 v0.2300
+M46 d g 0 M46m
+.model M46m VDMOS(Vto=1 Kp=1 subthres=0.02645)
+* M47 v0.2350
+M47 d g 0 M47m
+.model M47m VDMOS(Vto=1 Kp=1 subthres=0.0276125)
+* M48 v0.2400
+M48 d g 0 M48m
+.model M48m VDMOS(Vto=1 Kp=1 subthres=0.0288)
+* M49 v0.2450
+M49 d g 0 M49m
+.model M49m VDMOS(Vto=1 Kp=1 subthres=0.0300125)
+* M50 v0.2500
+M50 d g 0 M50m
+.model M50m VDMOS(Vto=1 Kp=1 subthres=0.03125)
+* M51 v0.2550
+M51 d g 0 M51m
+.model M51m VDMOS(Vto=1 Kp=1 subthres=0.0325125)
+* M52 v0.2600
+M52 d g 0 M52m
+.model M52m VDMOS(Vto=1 Kp=1 subthres=0.0338)
+* M53 v0.2650
+M53 d g 0 M53m
+.model M53m VDMOS(Vto=1 Kp=1 subthres=0.0351125)
+* M54 v0.2700
+M54 d g 0 M54m
+.model M54m VDMOS(Vto=1 Kp=1 subthres=0.03645)
+* M55 v0.2750
+M55 d g 0 M55m
+.model M55m VDMOS(Vto=1 Kp=1 subthres=0.0378125)
+* M56 v0.2800
+M56 d g 0 M56m
+.model M56m VDMOS(Vto=1 Kp=1 subthres=0.0392)
+* M57 v0.2850
+M57 d g 0 M57m
+.model M57m VDMOS(Vto=1 Kp=1 subthres=0.0406125)
+* M58 v0.2900
+M58 d g 0 M58m
+.model M58m VDMOS(Vto=1 Kp=1 subthres=0.04205)
+* M59 v0.2950
+M59 d g 0 M59m
+.model M59m VDMOS(Vto=1 Kp=1 subthres=0.0435125)
+* M60 v0.3000
+M60 d g 0 M60m
+.model M60m VDMOS(Vto=1 Kp=1 subthres=0.045)
+* M61 v0.3050
+M61 d g 0 M61m
+.model M61m VDMOS(Vto=1 Kp=1 subthres=0.0465125)
+* M62 v0.3100
+M62 d g 0 M62m
+.model M62m VDMOS(Vto=1 Kp=1 subthres=0.04805)
+* M63 v0.3150
+M63 d g 0 M63m
+.model M63m VDMOS(Vto=1 Kp=1 subthres=0.0496125)
+* M64 v0.3200
+M64 d g 0 M64m
+.model M64m VDMOS(Vto=1 Kp=1 subthres=0.0512)
+* M65 v0.3250
+M65 d g 0 M65m
+.model M65m VDMOS(Vto=1 Kp=1 subthres=0.0528125)
+* M66 v0.3300
+M66 d g 0 M66m
+.model M66m VDMOS(Vto=1 Kp=1 subthres=0.05445)
+* M67 v0.3350
+M67 d g 0 M67m
+.model M67m VDMOS(Vto=1 Kp=1 subthres=0.0561125)
+* M68 v0.3400
+M68 d g 0 M68m
+.model M68m VDMOS(Vto=1 Kp=1 subthres=0.0578)
+* M69 v0.3450
+M69 d g 0 M69m
+.model M69m VDMOS(Vto=1 Kp=1 subthres=0.0595125)
+* M70 v0.3500
+M70 d g 0 M70m
+.model M70m VDMOS(Vto=1 Kp=1 subthres=0.06125)
+* M71 v0.3550
+M71 d g 0 M71m
+.model M71m VDMOS(Vto=1 Kp=1 subthres=0.0630125)
+* M72 v0.3600
+M72 d g 0 M72m
+.model M72m VDMOS(Vto=1 Kp=1 subthres=0.0648)
+* M73 v0.3650
+M73 d g 0 M73m
+.model M73m VDMOS(Vto=1 Kp=1 subthres=0.0666125)
+* M74 v0.3700
+M74 d g 0 M74m
+.model M74m VDMOS(Vto=1 Kp=1 subthres=0.06845)
+* M75 v0.3750
+M75 d g 0 M75m
+.model M75m VDMOS(Vto=1 Kp=1 subthres=0.0703125)
+* M76 v0.3800
+M76 d g 0 M76m
+.model M76m VDMOS(Vto=1 Kp=1 subthres=0.0722)
+* M77 v0.3850
+M77 d g 0 M77m
+.model M77m VDMOS(Vto=1 Kp=1 subthres=0.0741125)
+* M78 v0.3900
+M78 d g 0 M78m
+.model M78m VDMOS(Vto=1 Kp=1 subthres=0.07605)
+* M79 v0.3950
+M79 d g 0 M79m
+.model M79m VDMOS(Vto=1 Kp=1 subthres=0.0780125)
+* M80 v0.4000
+M80 d g 0 M80m
+.model M80m VDMOS(Vto=1 Kp=1 subthres=0.08)
+* M81 v0.4050
+M81 d g 0 M81m
+.model M81m VDMOS(Vto=1 Kp=1 subthres=0.0820125)
+* M82 v0.4100
+M82 d g 0 M82m
+.model M82m VDMOS(Vto=1 Kp=1 subthres=0.08405)
+* M83 v0.4150
+M83 d g 0 M83m
+.model M83m VDMOS(Vto=1 Kp=1 subthres=0.0861125)
+* M84 v0.4200
+M84 d g 0 M84m
+.model M84m VDMOS(Vto=1 Kp=1 subthres=0.0882)
+* M85 v0.4250
+M85 d g 0 M85m
+.model M85m VDMOS(Vto=1 Kp=1 subthres=0.0903125)
+* M86 v0.4300
+M86 d g 0 M86m
+.model M86m VDMOS(Vto=1 Kp=1 subthres=0.09245)
+* M87 v0.4350
+M87 d g 0 M87m
+.model M87m VDMOS(Vto=1 Kp=1 subthres=0.0946125)
+* M88 v0.4400
+M88 d g 0 M88m
+.model M88m VDMOS(Vto=1 Kp=1 subthres=0.0968)
+* M89 v0.4450
+M89 d g 0 M89m
+.model M89m VDMOS(Vto=1 Kp=1 subthres=0.0990125)
+* M90 v0.4500
+M90 d g 0 M90m
+.model M90m VDMOS(Vto=1 Kp=1 subthres=0.10125)
+* M91 v0.4550
+M91 d g 0 M91m
+.model M91m VDMOS(Vto=1 Kp=1 subthres=0.1035125)
+* M92 v0.4600
+M92 d g 0 M92m
+.model M92m VDMOS(Vto=1 Kp=1 subthres=0.1058)
+* M93 v0.4650
+M93 d g 0 M93m
+.model M93m VDMOS(Vto=1 Kp=1 subthres=0.1081125)
+* M94 v0.4700
+M94 d g 0 M94m
+.model M94m VDMOS(Vto=1 Kp=1 subthres=0.11045)
+* M95 v0.4750
+M95 d g 0 M95m
+.model M95m VDMOS(Vto=1 Kp=1 subthres=0.1128125)
+* M96 v0.4800
+M96 d g 0 M96m
+.model M96m VDMOS(Vto=1 Kp=1 subthres=0.1152)
+* M97 v0.4850
+M97 d g 0 M97m
+.model M97m VDMOS(Vto=1 Kp=1 subthres=0.1176125)
+* M98 v0.4900
+M98 d g 0 M98m
+.model M98m VDMOS(Vto=1 Kp=1 subthres=0.12005)
+* M99 v0.4950
+M99 d g 0 M99m
+.model M99m VDMOS(Vto=1 Kp=1 subthres=0.1225125)
+* M100 v0.5000
+M100 d g 0 M100m
+.model M100m VDMOS(Vto=1 Kp=1 subthres=0.125)
+* M101 v0.5050
+M101 d g 0 M101m
+.model M101m VDMOS(Vto=1 Kp=1 subthres=0.1275125)
+* M102 v0.5100
+M102 d g 0 M102m
+.model M102m VDMOS(Vto=1 Kp=1 subthres=0.13005)
+* M103 v0.5150
+M103 d g 0 M103m
+.model M103m VDMOS(Vto=1 Kp=1 subthres=0.1326125)
+* M104 v0.5200
+M104 d g 0 M104m
+.model M104m VDMOS(Vto=1 Kp=1 subthres=0.1352)
+* M105 v0.5250
+M105 d g 0 M105m
+.model M105m VDMOS(Vto=1 Kp=1 subthres=0.1378125)
+* M106 v0.5300
+M106 d g 0 M106m
+.model M106m VDMOS(Vto=1 Kp=1 subthres=0.14045)
+* M107 v0.5350
+M107 d g 0 M107m
+.model M107m VDMOS(Vto=1 Kp=1 subthres=0.1431125)
+* M108 v0.5400
+M108 d g 0 M108m
+.model M108m VDMOS(Vto=1 Kp=1 subthres=0.1458)
+* M109 v0.5450
+M109 d g 0 M109m
+.model M109m VDMOS(Vto=1 Kp=1 subthres=0.1485125)
+* M110 v0.5500
+M110 d g 0 M110m
+.model M110m VDMOS(Vto=1 Kp=1 subthres=0.15125)
+* M111 v0.5550
+M111 d g 0 M111m
+.model M111m VDMOS(Vto=1 Kp=1 subthres=0.1540125)
+* M112 v0.5600
+M112 d g 0 M112m
+.model M112m VDMOS(Vto=1 Kp=1 subthres=0.1568)
+* M113 v0.5650
+M113 d g 0 M113m
+.model M113m VDMOS(Vto=1 Kp=1 subthres=0.1596125)
+* M114 v0.5700
+M114 d g 0 M114m
+.model M114m VDMOS(Vto=1 Kp=1 subthres=0.16245)
+* M115 v0.5750
+M115 d g 0 M115m
+.model M115m VDMOS(Vto=1 Kp=1 subthres=0.1653125)
+* M116 v0.5800
+M116 d g 0 M116m
+.model M116m VDMOS(Vto=1 Kp=1 subthres=0.1682)
+* M117 v0.5850
+M117 d g 0 M117m
+.model M117m VDMOS(Vto=1 Kp=1 subthres=0.1711125)
+* M118 v0.5900
+M118 d g 0 M118m
+.model M118m VDMOS(Vto=1 Kp=1 subthres=0.17405)
+* M119 v0.5950
+M119 d g 0 M119m
+.model M119m VDMOS(Vto=1 Kp=1 subthres=0.1770125)
+* M120 v0.6000
+M120 d g 0 M120m
+.model M120m VDMOS(Vto=1 Kp=1 subthres=0.18)
+* M121 v0.6050
+M121 d g 0 M121m
+.model M121m VDMOS(Vto=1 Kp=1 subthres=0.1830125)
+* M122 v0.6100
+M122 d g 0 M122m
+.model M122m VDMOS(Vto=1 Kp=1 subthres=0.18605)
+* M123 v0.6150
+M123 d g 0 M123m
+.model M123m VDMOS(Vto=1 Kp=1 subthres=0.1891125)
+* M124 v0.6200
+M124 d g 0 M124m
+.model M124m VDMOS(Vto=1 Kp=1 subthres=0.1922)
+* M125 v0.6250
+M125 d g 0 M125m
+.model M125m VDMOS(Vto=1 Kp=1 subthres=0.1953125)
+* M126 v0.6300
+M126 d g 0 M126m
+.model M126m VDMOS(Vto=1 Kp=1 subthres=0.19845)
+* M127 v0.6350
+M127 d g 0 M127m
+.model M127m VDMOS(Vto=1 Kp=1 subthres=0.2016125)
+* M128 v0.6400
+M128 d g 0 M128m
+.model M128m VDMOS(Vto=1 Kp=1 subthres=0.2048)
+* M129 v0.6450
+M129 d g 0 M129m
+.model M129m VDMOS(Vto=1 Kp=1 subthres=0.2080125)
+* M130 v0.6500
+M130 d g 0 M130m
+.model M130m VDMOS(Vto=1 Kp=1 subthres=0.21125)
+* M131 v0.6550
+M131 d g 0 M131m
+.model M131m VDMOS(Vto=1 Kp=1 subthres=0.2145125)
+* M132 v0.6600
+M132 d g 0 M132m
+.model M132m VDMOS(Vto=1 Kp=1 subthres=0.2178)
+* M133 v0.6650
+M133 d g 0 M133m
+.model M133m VDMOS(Vto=1 Kp=1 subthres=0.2211125)
+* M134 v0.6700
+M134 d g 0 M134m
+.model M134m VDMOS(Vto=1 Kp=1 subthres=0.22445)
+* M135 v0.6750
+M135 d g 0 M135m
+.model M135m VDMOS(Vto=1 Kp=1 subthres=0.2278125)
+* M136 v0.6800
+M136 d g 0 M136m
+.model M136m VDMOS(Vto=1 Kp=1 subthres=0.2312)
+* M137 v0.6850
+M137 d g 0 M137m
+.model M137m VDMOS(Vto=1 Kp=1 subthres=0.2346125)
+* M138 v0.6900
+M138 d g 0 M138m
+.model M138m VDMOS(Vto=1 Kp=1 subthres=0.23805)
+* M139 v0.6950
+M139 d g 0 M139m
+.model M139m VDMOS(Vto=1 Kp=1 subthres=0.2415125)
+* M140 v0.7000
+M140 d g 0 M140m
+.model M140m VDMOS(Vto=1 Kp=1 subthres=0.245)
+* M141 v0.7050
+M141 d g 0 M141m
+.model M141m VDMOS(Vto=1 Kp=1 subthres=0.2485125)
+* M142 v0.7100
+M142 d g 0 M142m
+.model M142m VDMOS(Vto=1 Kp=1 subthres=0.25205)
+* M143 v0.7150
+M143 d g 0 M143m
+.model M143m VDMOS(Vto=1 Kp=1 subthres=0.2556125)
+* M144 v0.7200
+M144 d g 0 M144m
+.model M144m VDMOS(Vto=1 Kp=1 subthres=0.2592)
+* M145 v0.7250
+M145 d g 0 M145m
+.model M145m VDMOS(Vto=1 Kp=1 subthres=0.2628125)
+* M146 v0.7300
+M146 d g 0 M146m
+.model M146m VDMOS(Vto=1 Kp=1 subthres=0.26645)
+* M147 v0.7350
+M147 d g 0 M147m
+.model M147m VDMOS(Vto=1 Kp=1 subthres=0.2701125)
+* M148 v0.7400
+M148 d g 0 M148m
+.model M148m VDMOS(Vto=1 Kp=1 subthres=0.2738)
+* M149 v0.7450
+M149 d g 0 M149m
+.model M149m VDMOS(Vto=1 Kp=1 subthres=0.2775125)
+* M150 v0.7500
+M150 d g 0 M150m
+.model M150m VDMOS(Vto=1 Kp=1 subthres=0.28125)
+* M151 v0.7550
+M151 d g 0 M151m
+.model M151m VDMOS(Vto=1 Kp=1 subthres=0.2850125)
+* M152 v0.7600
+M152 d g 0 M152m
+.model M152m VDMOS(Vto=1 Kp=1 subthres=0.2888)
+* M153 v0.7650
+M153 d g 0 M153m
+.model M153m VDMOS(Vto=1 Kp=1 subthres=0.2926125)
+* M154 v0.7700
+M154 d g 0 M154m
+.model M154m VDMOS(Vto=1 Kp=1 subthres=0.29645)
+* M155 v0.7750
+M155 d g 0 M155m
+.model M155m VDMOS(Vto=1 Kp=1 subthres=0.3003125)
+* M156 v0.7800
+M156 d g 0 M156m
+.model M156m VDMOS(Vto=1 Kp=1 subthres=0.3042)
+* M157 v0.7850
+M157 d g 0 M157m
+.model M157m VDMOS(Vto=1 Kp=1 subthres=0.3081125)
+* M158 v0.7900
+M158 d g 0 M158m
+.model M158m VDMOS(Vto=1 Kp=1 subthres=0.31205)
+* M159 v0.7950
+M159 d g 0 M159m
+.model M159m VDMOS(Vto=1 Kp=1 subthres=0.3160125)
+* M160 v0.8000
+M160 d g 0 M160m
+.model M160m VDMOS(Vto=1 Kp=1 subthres=0.32)
+* M161 v0.8050
+M161 d g 0 M161m
+.model M161m VDMOS(Vto=1 Kp=1 subthres=0.3240125)
+* M162 v0.8100
+M162 d g 0 M162m
+.model M162m VDMOS(Vto=1 Kp=1 subthres=0.32805)
+* M163 v0.8150
+M163 d g 0 M163m
+.model M163m VDMOS(Vto=1 Kp=1 subthres=0.3321125)
+* M164 v0.8200
+M164 d g 0 M164m
+.model M164m VDMOS(Vto=1 Kp=1 subthres=0.3362)
+* M165 v0.8250
+M165 d g 0 M165m
+.model M165m VDMOS(Vto=1 Kp=1 subthres=0.3403125)
+* M166 v0.8300
+M166 d g 0 M166m
+.model M166m VDMOS(Vto=1 Kp=1 subthres=0.34445)
+* M167 v0.8350
+M167 d g 0 M167m
+.model M167m VDMOS(Vto=1 Kp=1 subthres=0.3486125)
+* M168 v0.8400
+M168 d g 0 M168m
+.model M168m VDMOS(Vto=1 Kp=1 subthres=0.3528)
+* M169 v0.8450
+M169 d g 0 M169m
+.model M169m VDMOS(Vto=1 Kp=1 subthres=0.3570125)
+* M170 v0.8500
+M170 d g 0 M170m
+.model M170m VDMOS(Vto=1 Kp=1 subthres=0.36125)
+* M171 v0.8550
+M171 d g 0 M171m
+.model M171m VDMOS(Vto=1 Kp=1 subthres=0.3655125)
+* M172 v0.8600
+M172 d g 0 M172m
+.model M172m VDMOS(Vto=1 Kp=1 subthres=0.3698)
+* M173 v0.8650
+M173 d g 0 M173m
+.model M173m VDMOS(Vto=1 Kp=1 subthres=0.3741125)
+* M174 v0.8700
+M174 d g 0 M174m
+.model M174m VDMOS(Vto=1 Kp=1 subthres=0.37845)
+* M175 v0.8750
+M175 d g 0 M175m
+.model M175m VDMOS(Vto=1 Kp=1 subthres=0.3828125)
+* M176 v0.8800
+M176 d g 0 M176m
+.model M176m VDMOS(Vto=1 Kp=1 subthres=0.3872)
+* M177 v0.8850
+M177 d g 0 M177m
+.model M177m VDMOS(Vto=1 Kp=1 subthres=0.3916125)
+* M178 v0.8900
+M178 d g 0 M178m
+.model M178m VDMOS(Vto=1 Kp=1 subthres=0.39605)
+* M179 v0.8950
+M179 d g 0 M179m
+.model M179m VDMOS(Vto=1 Kp=1 subthres=0.4005125)
+* M180 v0.9000
+M180 d g 0 M180m
+.model M180m VDMOS(Vto=1 Kp=1 subthres=0.405)
+* M181 v0.9050
+M181 d g 0 M181m
+.model M181m VDMOS(Vto=1 Kp=1 subthres=0.4095125)
+* M182 v0.9100
+M182 d g 0 M182m
+.model M182m VDMOS(Vto=1 Kp=1 subthres=0.41405)
+* M183 v0.9150
+M183 d g 0 M183m
+.model M183m VDMOS(Vto=1 Kp=1 subthres=0.4186125)
+* M184 v0.9200
+M184 d g 0 M184m
+.model M184m VDMOS(Vto=1 Kp=1 subthres=0.4232)
+* M185 v0.9250
+M185 d g 0 M185m
+.model M185m VDMOS(Vto=1 Kp=1 subthres=0.4278125)
+* M186 v0.9300
+M186 d g 0 M186m
+.model M186m VDMOS(Vto=1 Kp=1 subthres=0.43245)
+* M187 v0.9350
+M187 d g 0 M187m
+.model M187m VDMOS(Vto=1 Kp=1 subthres=0.4371125)
+* M188 v0.9400
+M188 d g 0 M188m
+.model M188m VDMOS(Vto=1 Kp=1 subthres=0.4418)
+* M189 v0.9450
+M189 d g 0 M189m
+.model M189m VDMOS(Vto=1 Kp=1 subthres=0.4465125)
+* M190 v0.9500
+M190 d g 0 M190m
+.model M190m VDMOS(Vto=1 Kp=1 subthres=0.45125)
+* M191 v0.9550
+M191 d g 0 M191m
+.model M191m VDMOS(Vto=1 Kp=1 subthres=0.4560125)
+* M192 v0.9600
+M192 d g 0 M192m
+.model M192m VDMOS(Vto=1 Kp=1 subthres=0.4608)
+* M193 v0.9650
+M193 d g 0 M193m
+.model M193m VDMOS(Vto=1 Kp=1 subthres=0.4656125)
+* M194 v0.9700
+M194 d g 0 M194m
+.model M194m VDMOS(Vto=1 Kp=1 subthres=0.47045)
+* M195 v0.9750
+M195 d g 0 M195m
+.model M195m VDMOS(Vto=1 Kp=1 subthres=0.4753125)
+* M196 v0.9800
+M196 d g 0 M196m
+.model M196m VDMOS(Vto=1 Kp=1 subthres=0.4802)
+* M197 v0.9850
+M197 d g 0 M197m
+.model M197m VDMOS(Vto=1 Kp=1 subthres=0.4851125)
+* M198 v0.9900
+M198 d g 0 M198m
+.model M198m VDMOS(Vto=1 Kp=1 subthres=0.49005)
+* M199 v0.9950
+M199 d g 0 M199m
+.model M199m VDMOS(Vto=1 Kp=1 subthres=0.4950125)
+* M200 v1.0000
+M200 d g 0 M200m
+.model M200m VDMOS(Vto=1 Kp=1 subthres=0.5)
+* M201 v1.0050
+M201 d g 0 M201m
+.model M201m VDMOS(Vto=1 Kp=1 subthres=0.5050125)
+* M202 v1.0100
+M202 d g 0 M202m
+.model M202m VDMOS(Vto=1 Kp=1 subthres=0.51005)
+* M203 v1.0150
+M203 d g 0 M203m
+.model M203m VDMOS(Vto=1 Kp=1 subthres=0.5151125)
+* M204 v1.0200
+M204 d g 0 M204m
+.model M204m VDMOS(Vto=1 Kp=1 subthres=0.5202)
+* M205 v1.0250
+M205 d g 0 M205m
+.model M205m VDMOS(Vto=1 Kp=1 subthres=0.5253125)
+* M206 v1.0300
+M206 d g 0 M206m
+.model M206m VDMOS(Vto=1 Kp=1 subthres=0.53045)
+* M207 v1.0350
+M207 d g 0 M207m
+.model M207m VDMOS(Vto=1 Kp=1 subthres=0.5356125)
+* M208 v1.0400
+M208 d g 0 M208m
+.model M208m VDMOS(Vto=1 Kp=1 subthres=0.5408)
+* M209 v1.0450
+M209 d g 0 M209m
+.model M209m VDMOS(Vto=1 Kp=1 subthres=0.5460125)
+* M210 v1.0500
+M210 d g 0 M210m
+.model M210m VDMOS(Vto=1 Kp=1 subthres=0.55125)
+* M211 v1.0550
+M211 d g 0 M211m
+.model M211m VDMOS(Vto=1 Kp=1 subthres=0.5565125)
+* M212 v1.0600
+M212 d g 0 M212m
+.model M212m VDMOS(Vto=1 Kp=1 subthres=0.5618)
+* M213 v1.0650
+M213 d g 0 M213m
+.model M213m VDMOS(Vto=1 Kp=1 subthres=0.5671125)
+* M214 v1.0700
+M214 d g 0 M214m
+.model M214m VDMOS(Vto=1 Kp=1 subthres=0.57245)
+* M215 v1.0750
+M215 d g 0 M215m
+.model M215m VDMOS(Vto=1 Kp=1 subthres=0.5778125)
+* M216 v1.0800
+M216 d g 0 M216m
+.model M216m VDMOS(Vto=1 Kp=1 subthres=0.5832)
+* M217 v1.0850
+M217 d g 0 M217m
+.model M217m VDMOS(Vto=1 Kp=1 subthres=0.5886125)
+* M218 v1.0900
+M218 d g 0 M218m
+.model M218m VDMOS(Vto=1 Kp=1 subthres=0.59405)
+* M219 v1.0950
+M219 d g 0 M219m
+.model M219m VDMOS(Vto=1 Kp=1 subthres=0.5995125)
+* M220 v1.1000
+M220 d g 0 M220m
+.model M220m VDMOS(Vto=1 Kp=1 subthres=0.605)
+* M221 v1.1050
+M221 d g 0 M221m
+.model M221m VDMOS(Vto=1 Kp=1 subthres=0.6105125)
+* M222 v1.1100
+M222 d g 0 M222m
+.model M222m VDMOS(Vto=1 Kp=1 subthres=0.61605)
+* M223 v1.1150
+M223 d g 0 M223m
+.model M223m VDMOS(Vto=1 Kp=1 subthres=0.6216125)
+* M224 v1.1200
+M224 d g 0 M224m
+.model M224m VDMOS(Vto=1 Kp=1 subthres=0.6272)
+* M225 v1.1250
+M225 d g 0 M225m
+.model M225m VDMOS(Vto=1 Kp=1 subthres=0.6328125)
+* M226 v1.1300
+M226 d g 0 M226m
+.model M226m VDMOS(Vto=1 Kp=1 subthres=0.63845)
+* M227 v1.1350
+M227 d g 0 M227m
+.model M227m VDMOS(Vto=1 Kp=1 subthres=0.6441125)
+* M228 v1.1400
+M228 d g 0 M228m
+.model M228m VDMOS(Vto=1 Kp=1 subthres=0.6498)
+* M229 v1.1450
+M229 d g 0 M229m
+.model M229m VDMOS(Vto=1 Kp=1 subthres=0.6555125)
+* M230 v1.1500
+M230 d g 0 M230m
+.model M230m VDMOS(Vto=1 Kp=1 subthres=0.66125)
+* M231 v1.1550
+M231 d g 0 M231m
+.model M231m VDMOS(Vto=1 Kp=1 subthres=0.6670125)
+* M232 v1.1600
+M232 d g 0 M232m
+.model M232m VDMOS(Vto=1 Kp=1 subthres=0.6728)
+* M233 v1.1650
+M233 d g 0 M233m
+.model M233m VDMOS(Vto=1 Kp=1 subthres=0.6786125)
+* M234 v1.1700
+M234 d g 0 M234m
+.model M234m VDMOS(Vto=1 Kp=1 subthres=0.68445)
+* M235 v1.1750
+M235 d g 0 M235m
+.model M235m VDMOS(Vto=1 Kp=1 subthres=0.6903125)
+* M236 v1.1800
+M236 d g 0 M236m
+.model M236m VDMOS(Vto=1 Kp=1 subthres=0.6962)
+* M237 v1.1850
+M237 d g 0 M237m
+.model M237m VDMOS(Vto=1 Kp=1 subthres=0.7021125)
+* M238 v1.1900
+M238 d g 0 M238m
+.model M238m VDMOS(Vto=1 Kp=1 subthres=0.70805)
+* M239 v1.1950
+M239 d g 0 M239m
+.model M239m VDMOS(Vto=1 Kp=1 subthres=0.7140125)
+* M240 v1.2000
+M240 d g 0 M240m
+.model M240m VDMOS(Vto=1 Kp=1 subthres=0.72)
+* M241 e0.0260
+M241 d g 0 M241m
+.model M241m VDMOS(Vto=1 Kp=1 subthres=0.000338)
+* M242 e0.0262
+M242 d g 0 M242m
+.model M242m VDMOS(Vto=1 Kp=1 subthres=0.00034322)
+* M243 e0.0264
+M243 d g 0 M243m
+.model M243m VDMOS(Vto=1 Kp=1 subthres=0.00034848)
+* M244 e0.0266
+M244 d g 0 M244m
+.model M244m VDMOS(Vto=1 Kp=1 subthres=0.00035378)
+* M245 e0.0268
+M245 d g 0 M245m
+.model M245m VDMOS(Vto=1 Kp=1 subthres=0.00035912)
+* M246 e0.0270
+M246 d g 0 M246m
+.model M246m VDMOS(Vto=1 Kp=1 subthres=0.0003645)
+* M247 e0.0272
+M247 d g 0 M247m
+.model M247m VDMOS(Vto=1 Kp=1 subthres=0.00036992)
+* M248 e0.0274
+M248 d g 0 M248m
+.model M248m VDMOS(Vto=1 Kp=1 subthres=0.00037538)
+* M249 e0.0276
+M249 d g 0 M249m
+.model M249m VDMOS(Vto=1 Kp=1 subthres=0.00038088)
+* M250 e0.0278
+M250 d g 0 M250m
+.model M250m VDMOS(Vto=1 Kp=1 subthres=0.00038642)
+* M251 e0.0280
+M251 d g 0 M251m
+.model M251m VDMOS(Vto=1 Kp=1 subthres=0.000392)
+* M252 e0.0282
+M252 d g 0 M252m
+.model M252m VDMOS(Vto=1 Kp=1 subthres=0.00039762)
+* M253 e0.0284
+M253 d g 0 M253m
+.model M253m VDMOS(Vto=1 Kp=1 subthres=0.00040328)
+* M254 e0.0286
+M254 d g 0 M254m
+.model M254m VDMOS(Vto=1 Kp=1 subthres=0.00040898)
+* M255 e0.0288
+M255 d g 0 M255m
+.model M255m VDMOS(Vto=1 Kp=1 subthres=0.00041472)
+* M256 e0.0290
+M256 d g 0 M256m
+.model M256m VDMOS(Vto=1 Kp=1 subthres=0.0004205)
+* M257 e0.0292
+M257 d g 0 M257m
+.model M257m VDMOS(Vto=1 Kp=1 subthres=0.00042632)
+* M258 e0.0294
+M258 d g 0 M258m
+.model M258m VDMOS(Vto=1 Kp=1 subthres=0.00043218)
+* M259 e0.0296
+M259 d g 0 M259m
+.model M259m VDMOS(Vto=1 Kp=1 subthres=0.00043808)
+* M260 e0.0298
+M260 d g 0 M260m
+.model M260m VDMOS(Vto=1 Kp=1 subthres=0.00044402)
+* M261 e0.0300
+M261 d g 0 M261m
+.model M261m VDMOS(Vto=1 Kp=1 subthres=0.00045)
+* M262 e0.0302
+M262 d g 0 M262m
+.model M262m VDMOS(Vto=1 Kp=1 subthres=0.00045602)
+* M263 e0.0304
+M263 d g 0 M263m
+.model M263m VDMOS(Vto=1 Kp=1 subthres=0.00046208)
+* M264 e0.0306
+M264 d g 0 M264m
+.model M264m VDMOS(Vto=1 Kp=1 subthres=0.00046818)
+* M265 e0.0308
+M265 d g 0 M265m
+.model M265m VDMOS(Vto=1 Kp=1 subthres=0.00047432)
+* M266 e0.0310
+M266 d g 0 M266m
+.model M266m VDMOS(Vto=1 Kp=1 subthres=0.0004805)
+* M267 e0.0312
+M267 d g 0 M267m
+.model M267m VDMOS(Vto=1 Kp=1 subthres=0.00048672)
+* M268 e0.0314
+M268 d g 0 M268m
+.model M268m VDMOS(Vto=1 Kp=1 subthres=0.00049298)
+* M269 e0.0316
+M269 d g 0 M269m
+.model M269m VDMOS(Vto=1 Kp=1 subthres=0.00049928)
+* M270 e0.0318
+M270 d g 0 M270m
+.model M270m VDMOS(Vto=1 Kp=1 subthres=0.00050562)
+* M271 e0.0320
+M271 d g 0 M271m
+.model M271m VDMOS(Vto=1 Kp=1 subthres=0.000512)
+* M272 c3.000e-06
+M272 d g 0 M272m
+.model M272m VDMOS(Vto=1 Kp=1 subthres=3e-06)
+* M273 c3.100e-06
+M273 d g 0 M273m
+.model M273m VDMOS(Vto=1 Kp=1 subthres=3.1e-06)
+* M274 c3.200e-06
+M274 d g 0 M274m
+.model M274m VDMOS(Vto=1 Kp=1 subthres=3.2e-06)
+* M275 c3.300e-06
+M275 d g 0 M275m
+.model M275m VDMOS(Vto=1 Kp=1 subthres=3.3e-06)
+* M276 c3.400e-06
+M276 d g 0 M276m
+.model M276m VDMOS(Vto=1 Kp=1 subthres=3.4e-06)
+* M277 c3.500e-06
+M277 d g 0 M277m
+.model M277m VDMOS(Vto=1 Kp=1 subthres=3.5e-06)
+* M278 c3.600e-06
+M278 d g 0 M278m
+.model M278m VDMOS(Vto=1 Kp=1 subthres=3.6e-06)
+* M279 c3.700e-06
+M279 d g 0 M279m
+.model M279m VDMOS(Vto=1 Kp=1 subthres=3.7e-06)
+* M280 c3.800e-06
+M280 d g 0 M280m
+.model M280m VDMOS(Vto=1 Kp=1 subthres=3.8e-06)
+* M281 c3.900e-06
+M281 d g 0 M281m
+.model M281m VDMOS(Vto=1 Kp=1 subthres=3.9e-06)
+* M282 c4.000e-06
+M282 d g 0 M282m
+.model M282m VDMOS(Vto=1 Kp=1 subthres=4e-06)
+* M283 ckp1e-09
+M283 d g 0 M283m
+.model M283m VDMOS(Vto=1 Kp=0.000285714285714 subthres=1e-09)
+* M284 ckp1e-07
+M284 d g 0 M284m
+.model M284m VDMOS(Vto=1 Kp=0.0285714285714 subthres=1e-07)
+* M285 ckp1e-05
+M285 d g 0 M285m
+.model M285m VDMOS(Vto=1 Kp=2.85714285714 subthres=1e-05)
+.dc VG 0 2 0.05
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

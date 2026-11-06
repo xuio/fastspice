@@ -1,0 +1,51 @@
+* B-source boolean probes: param (make_exprbool.py)
+Vc0 c0 0 0
+Vc1 c1 0 1
+Vc2 c2 0 2
+Vc3 c3 0 3
+Vch ch 0 0.5
+Vc03 c03 0 0.3
+Vc07 c07 0 0.7
+Vcm1 cm1 0 -1
+.param qxand=1^1&0
+Bqxand pqxand 0 V={qxand}
+Rqxand pqxand 0 1k
+.param qxor=1|1^1
+Bqxor pqxor 0 V={qxor}
+Rqxor pqxor 0 1k
+.param qxeq=0^3==3
+Bqxeq pqxeq 0 V={qxeq}
+Rqxeq pqxeq 0 1k
+.param qx23=2^3
+Bqx23 pqx23 0 V={qx23}
+Rqx23 pqx23 0 1k
+.param qxpow=2^2**0
+Bqxpow pqxpow 0 V={qxpow}
+Rqxpow pqxpow 0 1k
+.param qxmul=2^0*3
+Bqxmul pqxmul 0 V={qxmul}
+Rqxmul pqxmul 0 1k
+.param qaeq=2&3==3
+Bqaeq pqaeq 0 V={qaeq}
+Rqaeq pqaeq 0 1k
+.param qaor=0&0|1
+Bqaor pqaor 0 V={qaor}
+Rqaor pqaor 0 1k
+.param qoa=1|0&0
+Bqoa pqoa 0 V={qoa}
+Rqoa pqoa 0 1k
+.param qxa=1^0&0
+Bqxa pqxa 0 V={qxa}
+Rqxa pqxa 0 1k
+.param qech=3==3==1
+Bqech pqech 0 V={qech}
+Rqech pqech 0 1k
+.param qx03=0.3^0
+Bqx03 pqx03 0 V={qx03}
+Rqx03 pqx03 0 1k
+.param qa03=0.3&1
+Bqa03 pqa03 0 V={qa03}
+Rqa03 pqa03 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

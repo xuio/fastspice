@@ -1,0 +1,9 @@
+* flux-L island with a charge-form C, closed only by R=V(rg) (0 at the first iterate)
+V1 a 0 1
+B7 0 rg I=101m Rpar=1k
+L1 n42 n43 Flux=x*1u
+R58 n43 a R=V(rg)
+C23 n42 0 Q=x*1p
+.op
+.options plotwinsize=0 numdgt=15
+.end

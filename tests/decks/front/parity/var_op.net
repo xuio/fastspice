@@ -1,0 +1,12 @@
+* variable divisors, .op
+Vz z 0 0
+Vn n 0 -1
+B1 b1 0 V=1/V(z)
+B2 b2 0 V=V(n)/V(z)
+B3 b3 0 V=V(z)/V(z)
+R1 b1 0 1k
+R2 b2 0 1k
+R3 b3 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

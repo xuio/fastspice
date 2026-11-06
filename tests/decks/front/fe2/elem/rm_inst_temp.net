@@ -1,0 +1,6 @@
+* resistor model / tc: rm_inst_temp
+V1 a 0 1
+R1 a 0 1k tc1=0.01 temp=50
+.op
+.meas op m0 FIND I(V1)
+.end

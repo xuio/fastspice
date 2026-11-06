@@ -1,0 +1,6 @@
+* .op in a .lib file, no analysis in the deck
+V1 a 0 1
+R1 a b 1k
+R2 b 0 1k
+.lib lbd_op.lib
+.end

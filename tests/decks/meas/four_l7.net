@@ -1,0 +1,11 @@
+* four layout probe: stepped, no .meas
+.param rl=1k
+V1 s 0 SIN(0 1 1k)
+R1 s b {rl}
+D1 b 0 dmod
+.model dmod D
+.tran 0 3m 0 2u
+.step param rl list 1k 2k
+.four 1k 2 V(b)
+.options plotwinsize=0
+.end

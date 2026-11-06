@@ -1,0 +1,9 @@
+* noise: CSW smooth (Ih<0) mid transition
+V1 in 0 AC 1
+R1 in a 10k
+W1 a 0 Vc SWI
+Vc c 0 0
+Ic 0 c 1m
+.model SWI CSW(Ron=1k Roff=100k It=1m Ih=-0.5m)
+.noise V(a) V1 dec 1 1 1k
+.end

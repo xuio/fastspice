@@ -1,0 +1,6 @@
+* noise: voltage source Rser, current source in the circuit
+V1 in 0 AC 1 Rser=1k
+R1 in 0 3k
+I2 0 in 1m
+.noise V(in) V1 dec 1 1 1k
+.end

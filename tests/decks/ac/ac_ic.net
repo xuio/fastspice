@@ -1,0 +1,12 @@
+* AC ignores .ic / IC= holds and uses the DC OP; .nodeset
+V1 a 0 1 AC 1
+R1 a b 1k
+C1 b 0 1u IC=3
+R2 b 0 1k
+V2 c 0 AC 1
+R3 c d 10
+L1 d 0 1m IC=1
+.ic V(b)=2
+.nodeset V(d)=0.5
+.ac list 1 159.155
+.end

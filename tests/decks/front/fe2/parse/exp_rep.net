@@ -1,0 +1,40 @@
+* EXP with a 7th coefficient: repetition period with superposition (ISO 7637-2 form)
+V1 a 0 EXP(1 3 1u 1u 2u 1u 4u)
+R1 a 0 1k
+V2 b 0 EXP(1 3 1u 1u 2u 1u 0)
+R2 b 0 1k
+V3 c 0 EXP(0 -2 0 0.3u 0.5u 2u 3u)
+R3 c 0 1k
+.options plotwinsize=0
+.tran 0 20u 0 5n
+.meas tran a0 FIND V(a) AT=0.5u
+.meas tran b0 FIND V(b) AT=0.5u
+.meas tran c0 FIND V(c) AT=0.5u
+.meas tran a1 FIND V(a) AT=1.5u
+.meas tran b1 FIND V(b) AT=1.5u
+.meas tran c1 FIND V(c) AT=1.5u
+.meas tran a2 FIND V(a) AT=2.5u
+.meas tran b2 FIND V(b) AT=2.5u
+.meas tran c2 FIND V(c) AT=2.5u
+.meas tran a3 FIND V(a) AT=3.9u
+.meas tran b3 FIND V(b) AT=3.9u
+.meas tran c3 FIND V(c) AT=3.9u
+.meas tran a4 FIND V(a) AT=4.5u
+.meas tran b4 FIND V(b) AT=4.5u
+.meas tran c4 FIND V(c) AT=4.5u
+.meas tran a5 FIND V(a) AT=5.5u
+.meas tran b5 FIND V(b) AT=5.5u
+.meas tran c5 FIND V(c) AT=5.5u
+.meas tran a6 FIND V(a) AT=6.5u
+.meas tran b6 FIND V(b) AT=6.5u
+.meas tran c6 FIND V(c) AT=6.5u
+.meas tran a7 FIND V(a) AT=9.1u
+.meas tran b7 FIND V(b) AT=9.1u
+.meas tran c7 FIND V(c) AT=9.1u
+.meas tran a8 FIND V(a) AT=13.7u
+.meas tran b8 FIND V(b) AT=13.7u
+.meas tran c8 FIND V(c) AT=13.7u
+.meas tran a9 FIND V(a) AT=19u
+.meas tran b9 FIND V(b) AT=19u
+.meas tran c9 FIND V(c) AT=19u
+.end

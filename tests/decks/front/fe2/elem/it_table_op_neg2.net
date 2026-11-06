@@ -1,0 +1,6 @@
+* I source table, negative voltage, negative current
+V1 a 0 -2
+I1 a 0 table(-3 -3m -1 1m)
+.op
+.meas op m0 FIND I(V1)
+.end

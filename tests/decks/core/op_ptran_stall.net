@@ -1,0 +1,10 @@
+* synthetic (no LTspice fixture): a relaxation oscillator without a DC operating point for the
+* pseudo-transient stall exit (op.rs, 6.): a source charges C1 through R1 and a
+* hysteretic switch discharges it (off: a = 5 V turns it on; on: a = 5 mV turns it off)
+.model SWX SW(Ron=1 Roff=1e9 Vt=2.5 Vh=1)
+V1 in 0 5
+R1 in a 1k
+C1 a 0 1u
+S1 a 0 a 0 SWX
+.tran 1u 10u
+.end

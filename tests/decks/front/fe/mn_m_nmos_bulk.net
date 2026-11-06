@@ -1,0 +1,10 @@
+* M: bulk node named like a model
+V1 d 0 2
+Vg g 0 2
+M1 d g 0 mb ma
+Rb mb 0 1
+.model ma NMOS(Kp=1m Vto=1)
+.model mb NMOS(Kp=3m Vto=0.5)
+.op
+.meas op x FIND I(V1)
+.end

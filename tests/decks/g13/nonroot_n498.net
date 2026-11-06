@@ -1,0 +1,19 @@
+* G13 non-root verification: OTA + VDMOS follower at its reverse-mode threshold.
+* From this .nodeset, direct Newton converges in 4 iterations to v(g)=0.498201 with a step ratio of 0.0014
+* but a KCL residual ratio of 0.16 (the Jacobian jumped at the VDMOS threshold kink): a minimum of |f|, no
+* root (3 iterations later Newton blows up). LTspice 17.2.4 fails every OP method on this deck. fastspice
+* must never accept 0.4982 silently.
+V3 d 0 -1.8m
+V7 m 0 0
+M4 d g s s SMP
+A5 s m 0 0 0 0 g 0 OTA Rout=10Meg G=.1m Iout=5u Cout=.1p
+R2 s fb 50G
+R6 s 0 50G
+C7 s 0 10p Rser=5k
+C9 fb 0 20p
+.model SMP VDMOS(Vto=0.5 Kp=0.1 Is=1p Rb=0.1)
+.meas tran vg FIND v(g) AT=0
+.meas tran vs FIND v(s) AT=0
+.nodeset V(g)=0.498205 V(s)=-0.498222m
+.tran 1u
+.end

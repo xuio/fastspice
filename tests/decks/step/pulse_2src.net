@@ -1,0 +1,8 @@
+* two PULSE sources
+V1 a 0 PULSE(0 1 0 1n 1n 5u 10u)
+R1 a 0 1k
+V2 b 0 PULSE(0 1 3u 10n 10n 2u 7u)
+R2 b 0 1k
+.tran 0 30u
+.options plotwinsize=0 numdgt=15
+.end

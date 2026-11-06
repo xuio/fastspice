@@ -1,0 +1,8 @@
+* minimum Cpar with Lser in the transient
+V1 a 0 PULSE(0 1 0 1n 1n 1u 2u)
+R1 a b 1
+C1 b 0 100n Lser=1n
+.tran 0 4u 0 1n
+.meas tran vb FIND V(b) AT 1.0005u
+.options numdgt=15
+.end

@@ -1,0 +1,6 @@
+* .dc end rule with a stop just above a grid point
+V1 a 0 0
+R1 a 0 1k
+.dc V1 0 1.0000001 0.1
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,44 @@
+* fs-testgen ladder circuit
+* fs-testgen v1 seed=53 cfg=b57474c0f62c6287 topology=ladder attempt=0
+.param p1=0.71
+.param p2=8.9
+V1 n1 0 PWL(0.0007 -33.37 0.0062 2.82 0.0104 -35.72 0.01055 6.58)
+L1 n1 n2 0.1
+C1 n2 0 0.0000056
+L2 n2 n3 0.39
+C2 n3 0 0.000022
+R1 n3 n4 10
+C3 n4 0 0.00015
+R2 n4 n5 2700
+R3 n5 0 8200
+R4 n5 n6 1000
+L3 n6 n7 1
+C4 n7 0 0.00039
+R5 n6 n8 3300
+C5 n8 0 0.0000068
+R6 n8 0 820
+R7 n8 n9 220
+L4 n9 n10 0.33
+C6 n10 0 0.000056
+R8 n9 n12 270
+L5 n12 n11 0.022
+R9 n11 0 1800
+R10 n11 n13 220
+L6 n13 n14 0.056
+C7 n14 0 0.0001
+L7 n13 n15 1.2
+C8 n15 0 0.000015
+R11 n15 0 39
+R12 n15 n16 2700
+R13 n16 0 120
+R14 n16 n17 27
+C9 n17 0 0.0000056
+R15 n17 0 220
+.options plotwinsize=0
+.tran 0 0.02
+.meas tran m1 PP V(n8) FROM=0.01
+.meas tran m2 MAX V(n16)
+.meas tran m3 MAX V(n7)
+.meas tran m4 RMS V(n10) FROM=0.01
+.meas tran m5 MAX V(n14)
+.end

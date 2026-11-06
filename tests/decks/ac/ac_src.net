@@ -1,0 +1,21 @@
+* AC source syntax: AC mag phase, DC + AC, waveform + AC, bare AC, I source, Rser, Cpar
+V1 a 0 AC 2 45
+R1 a 0 1k
+V2 b 0 DC 1 AC 1
+R2 b 0 1k
+V3 c 0 SINE(0 1 1k) AC 1 30
+R3 c 0 1k
+I1 0 d AC 1m 90
+R4 d 0 1k
+V4 e 0 AC
+R5 e 0 1k
+V5 f 0 1 AC 1 Rser=10
+R6 f 0 100
+V6 g 0 AC 1 Cpar=1u
+R7 g 0 100
+I2 0 h 1m AC 2m -30
+R8 h 0 1k
+V7 k 0 PULSE(0 1 0 1n 1n 1u 2u) AC 0.5 180
+R9 k 0 1k
+.ac list 1 1k 1Meg
+.end

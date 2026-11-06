@@ -1,0 +1,31 @@
+* e2e: PSpice VSWITCH/ISWITCH and LTspice CSW in transients (smooth, inverted, hysteresis)
+Vc c 0 PWL(0 0 1m 1 2m 0)
+Va a 0 1
+S1 a o1 c 0 SWA
+R1 o1 0 1
+S2 a o2 c 0 SWB
+R2 o2 0 100
+C2 o2 0 1u
+S3 a o3 c 0 SWC
+R3 o3 0 1
+I1 0 x PWL(0 0 1m 1m 2m 0)
+Vs x 0 0
+W1 a o4 Vs CWP
+R4 o4 0 1
+W2 a o5 Vs IWA
+R5 o5 0 1
+.model SWA VSWITCH(Ron=1 Roff=1e6 Von=0.8 Voff=0.2)
+.model SWB VSWITCH(Ron=0.1 Roff=1e9 Von=0.6 Voff=0.5)
+.model SWC VSWITCH(Ron=1 Roff=1e6 Von=0.2 Voff=0.8)
+.model CWP CSW(Ron=1 Roff=1meg It=0.5m Ih=0.2m)
+.model IWA ISWITCH(Ron=1 Roff=1e6 Ion=0.8m Ioff=0.2m)
+.tran 0 2m 0 1u
+.meas tran t1on WHEN V(o1)=0.25 RISE=1
+.meas tran t1off WHEN V(o1)=0.25 FALL=1
+.meas tran t3on WHEN V(o3)=0.25 RISE=1
+.meas tran t4on WHEN V(o4)=0.25 RISE=1
+.meas tran t4off WHEN V(o4)=0.25 FALL=1
+.meas tran t5on WHEN V(o5)=0.25 RISE=1
+.meas tran v2max MAX V(o2)
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,6 @@
+* PSPICE library header: simulator pspice (synthetic)
+.subckt dsubp a b
+R1 a m 1k $ series part
+$
+R2 m b 1k	$ tab comment
+.ends dsubp

@@ -1,0 +1,22 @@
+* probe: instance n= on an ideal (Ron/Roff/Vfwd) diode and on a standard diode; vs explicit series
+V1 a 0 1
+R1 a k1 100
+R2 a k2 100
+R3 a k3 100
+R4 a k4 100
+R5 a k5 100
+R6 a k6 100
+R7 a k7 100
+D1 k1 0 DI
+D2 k2 0 DI n=3
+D3a k3 m3a DI
+D3b m3a m3b DI
+D3c m3b 0 DI
+D4 k4 0 DI n=3 m=2
+D5 k5 0 DS
+D6 k6 0 DS n=3
+D7 k7 0 DI n=2.5
+.model DI D(Ron=1 Roff=1Meg Vfwd=0.5)
+.model DS D(IS=1e-14)
+.dc V1 0 3 0.25
+.end

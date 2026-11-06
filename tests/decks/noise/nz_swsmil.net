@@ -1,0 +1,8 @@
+* noise: smooth level-1 SW mid transition in its current limit
+V1 in 0 DC 5 AC 1
+R1 in a 1k
+S1 a 0 c 0 SWM
+Vc c 0 0.55
+.model SWM SW(Ron=10 Roff=1Meg Vt=0.5 Vh=-0.2 Ilimit=1m)
+.noise V(a) V1 dec 1 1 1k
+.end

@@ -1,0 +1,22 @@
+* BJT small signal: CE stage (RB/RBM/IRB, RC, RE, VAF/IKF, ISE/ISC, TF/XTF/VTF/ITF, TR, XCJC, CJS 3-terminal), pnp follower with vertical substrate, lateral pnp, area/m
+Vcc vcc 0 10
+Vin in 0 0 AC 1
+Cin in b1 1u
+R1 vcc b1 47k
+R2 b1 0 10k
+Rc vcc c1 2.2k
+Re e1 0 470
+Q1 c1 b1 e1 QN
+Re2 vcc e2 3.3k
+Q2 0 c1 e2 vsub QP 2
+Vsub vsub 0 12
+Cb3 e2 b3 1u
+Rb3 b3 0 1Meg
+Rl3 c3 0 10k
+Q3 c3 b3 vcc vcc QL m=2
+.model QN npn(is=2e-16 bf=150 vaf=60 ikf=20m ise=1e-14 ne=1.6 br=3 isc=1e-15 nc=1.8 rb=120 rbm=15 irb=1m re=1.5 rc=8 cje=1.2p vje=0.8 mje=0.35 tf=0.25n xtf=4 vtf=3 itf=10m cjc=0.6p vjc=0.65 mjc=0.4 xcjc=0.6 tr=4n cjs=0.5p mjs=0.3)
+.model QP pnp(is=1e-16 bf=80 vaf=40 tf=0.4n cje=0.8p cjc=0.5p tr=6n cjs=0.7p vjs=0.6 mjs=0.4 iss=1e-17)
+.model QL lpnp(is=5e-17 bf=40 vaf=30 tf=2n cje=0.3p cjc=0.4p cjs=0.6p rb=300)
+.ac dec 4 1 10G
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.end

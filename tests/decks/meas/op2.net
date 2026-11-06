@@ -1,0 +1,16 @@
+* .op log table layout probe: long names, magnitudes, signs (fastspice fs-out)
+I1 0 a 2m
+R1 a 0 1k
+Rx a averyveryverylongnodename_abcdefghij 1Meg
+R2 averyveryverylongnodename_abcdefghij 0 1e-3
+V1 n 0 -12.3456789
+Rbig n 0 1e15
+L1 a 0 1
+X1 a sub1
+.subckt sub1 p
+R9 p q 1k
+R10 q 0 1k
+.ends
+.op
+.meas op mm PARAM V(n)*2
+.end

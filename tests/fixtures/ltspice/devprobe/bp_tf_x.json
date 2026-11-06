@@ -1,0 +1,26 @@
+{
+"deck": "bp_tf_x.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded."
+],
+"plot": "Transfer Function",
+"flags": "real double nocompression",
+"names": [
+"transfer_function",
+"v1#input_impedance",
+"output_impedance_at_v(x)"
+],
+"rows": [
+[
+NaN,
+2000.0,
+NaN
+]
+]
+}

@@ -1,0 +1,8 @@
+* notice probe (synthetic): a behavioral node that jumps to 4x its
+* value every 1 us (1e4 V .. 1.6e8 V, below the G12 limit 1e10 V). Each jump is beyond twice the
+* node's history, so G2 fires and confirms it; once its G2_MAX_FIRE = 8 firings are spent the
+* later jumps are accepted unguarded: the G2 exhaustion WARNING names V(n).
+B1 n 0 V={1e4*pow(4, floor(time/1u))}
+R1 n 0 1k
+.tran 0 8u 0 0.1u
+.end

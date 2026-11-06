@@ -1,0 +1,17 @@
+LTspice 17.2.4 for MacOS
+Circuit: * rc_sine: RC low-pass at its corner frequency: gain 1/sqrt2, phase -45 deg
+Start Time: Thu Oct  8 15:17:05 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+.OP point found by inspection.
+
+vpp: PP(v(out))=1.41253 FROM 0.008 TO 0.01
+vrms: RMS(v(out))=0.499296 FROM 0.008 TO 0.01
+tz: v(out)=0.01 AT 0.00412728
+vfind: v(out)=0.629284 at 0.0093
+
+Total elapsed time: 0.002 seconds.
+

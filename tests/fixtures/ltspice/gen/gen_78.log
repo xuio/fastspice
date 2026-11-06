@@ -1,0 +1,18 @@
+LTspice 17.2.4 for MacOS
+Circuit: * fs-testgen ladder circuit
+Start Time: Thu Oct  8 16:28:34 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Direct Newton iteration for .op point succeeded.
+
+m1: INTEG(v(n10))=0.000480791 FROM 0 TO 0.02
+m2: AVG(v(n1))=6.2505 FROM 0.01 TO 0.02
+m3: PP(v(n10))=0.00945075 FROM 0.01 TO 0.02
+m4: PP(v(n1))=13.9579 FROM 0.01 TO 0.02
+m5: AVG(v(n14))=5.92628e-05 FROM 0.01 TO 0.02
+
+Total elapsed time: 0.006 seconds.
+

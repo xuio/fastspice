@@ -1,0 +1,16 @@
+* noise: per-device column names inside subcircuits (nested)
+V1 in 0 AC 1
+X1 in out half
+R9 out 0 10k
+.subckt half a b
+R1 a b 1k
+D1 b 0 DX
+X2 b 0 inner
+.ends
+.subckt inner p n
+R2 p n 100k
+.ends
+I1 0 out 10u
+.model DX D(IS=1e-14 KF=1e-14)
+.noise V(out) V1 dec 1 1 1k
+.end

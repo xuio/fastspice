@@ -1,0 +1,17 @@
+* f32meas with numdgt=15 (double-precision raw): does .meas change? (fastspice fs-out)
+V1 x 0 SINE(1000 1u 1k)
+R1 x 0 1k
+R2 x d 1k
+R3 d 0 1k
+B1 y 0 V=1e200+V(x)
+R4 y 0 1k
+.tran 0 2m 0 1u
+.meas TRAN pp PP V(x)
+.meas TRAN f1 FIND V(x)-1000 AT 0.25m
+.meas TRAN av AVG V(x)-1000
+.meas TRAN ppd PP V(d)
+.meas TRAN fd FIND V(d)-500 AT 0.25m
+.meas TRAN big FIND V(y)*1e-200 AT 1m
+.meas TRAN bigp PARAM V(y)*1e-200
+.options plotwinsize=0 numdgt=15
+.end

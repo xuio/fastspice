@@ -1,0 +1,26 @@
+* diode IKF (forward knee current, high injection; backlog C12): forward/reverse DC
+* sweep of IKF variants. D1 plain reference, D2 IKF=1m, D3 IKF=1m N=2, D4 IKF=1m area=3,
+* D5 IKF=1m RS=10, D6 IKF=0, D7 IKF=1m BV=5, D8 IK=1m (alias?), D9 IKF=1u, D10 IKF=1m m=2.
+V1 a 0 0
+D1 a 0 MA
+D2 a 0 MB
+D3 a 0 MC
+D4 a 0 MB 3
+D5 a 0 MD
+D6 a 0 ME
+D7 a 0 MF
+D8 a 0 MG
+D9 a 0 MH
+D10 a 0 MB m=2
+.model MA D(Is=1e-14)
+.model MB D(Is=1e-14 Ikf=1m)
+.model MC D(Is=1e-14 N=2 Ikf=1m)
+.model MD D(Is=1e-14 Ikf=1m Rs=10)
+.model ME D(Is=1e-14 Ikf=0)
+.model MF D(Is=1e-14 Ikf=1m BV=5 IBV=1u)
+.model MG D(Is=1e-14 Ik=1m)
+.model MH D(Is=1e-14 Ikf=1u)
+.dc V1 -6 1.2 0.01
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

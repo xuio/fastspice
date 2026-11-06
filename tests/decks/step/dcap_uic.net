@@ -1,0 +1,10 @@
+* repro: DC source into antiparallel clamp diodes, uic start; the junction-charge current peak at t=0+
+V1 in 0 0.5
+R1 in p 1k
+D1 p 0 DCL
+D2 0 p DCL
+.model DCL D(Is=1n Rs=2 N=1.2 Cjo=3p)
+.tran 2u 20m 0 1u uic
+.meas TRAN ipk MAX abs(I(D1))
+.options plotwinsize=0
+.end

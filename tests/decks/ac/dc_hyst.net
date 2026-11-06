@@ -1,0 +1,9 @@
+* .dc continuation through a hysteretic switch, up then down sweeps nested
+V1 a 0 0
+S1 b 0 a 0 SWH
+R1 v b 1k
+V2 v 0 1
+.model SWH SW(Ron=1 Roff=1Meg Vt=1 Vh=0.3)
+.dc V1 0 2 0.1
+.options plotwinsize=0 numdgt=15
+.end

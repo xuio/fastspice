@@ -1,0 +1,17 @@
+* level 2 conductance law, sweep Vc at V = 1 (Vh -0.2, +0.2, Ilimit 1k, 12m)
+Vc c 0 0
+V1 a1 0 1
+S1 a1 0 c 0 M1
+.model M1 SW(level=2 Ron=10 Roff=1Meg Vt=0.5 Vh=-0.2)
+V2 a2 0 1
+S2 a2 0 c 0 M2
+.model M2 SW(level=2 Ron=10 Roff=1Meg Vt=0.5 Vh=0.2)
+V3 a3 0 1
+S3 a3 0 c 0 M3
+.model M3 SW(level=2 Ron=10 Roff=1Meg Vt=0.5 Vh=-0.2 Ilimit=1k)
+V4 a4 0 1
+S4 a4 0 c 0 M4
+.model M4 SW(level=2 Ron=10 Roff=1Meg Vt=0.5 Vh=-0.2 Ilimit=12m)
+.dc Vc -1 2 0.01
+.options numdgt=15 plotwinsize=0
+.end

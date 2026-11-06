@@ -1,0 +1,7 @@
+* probe 2: part-number token naming a RES model, no value
+V1 a 0 1
+R1 a 0 2N3904
+.model 2N3904 RES(R=2)
+.op
+.options numdgt=15
+.end

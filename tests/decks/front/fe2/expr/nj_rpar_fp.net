@@ -1,0 +1,5 @@
+* NoJacob + Rpar, contraction 0.5
+B1 0 o I=1m+0.5m*V(o) NoJacob Rpar=1K
+.op
+.options plotwinsize=0 numdgt=15
+.end

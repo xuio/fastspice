@@ -1,0 +1,351 @@
+LTspice 17.2.4 for MacOS
+Circuit: * fs-testgen graph circuit
+Start Time: Thu Oct  8 16:28:35 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = Gear
+Direct Newton iteration failed to find .op point.  (Use ".option noopiter" to skip.)
+Starting Gmin stepping
+Gmin = 10
+Gmin = 1.07374
+Gmin = 0.115292
+Gmin = 0.0123794
+Gmin = 0.00132923
+Gmin = 0.000142725
+Gmin = 1.5325e-05
+Gmin = 1.6455e-06
+Gmin = 1.76685e-07
+Gmin = 1.89714e-08
+Gmin = 2.03704e-09
+Gmin = 2.18725e-10
+Gmin = 2.34854e-11
+Gmin = 2.52173e-12
+Gmin = 2.70769e-13
+Gmin = 0
+Gmin stepping succeeded in finding the operating point.
+
+Changing Tseed to 4.88281e-12
+Changing Tseed to 4.88281e-14
+Heightened Def Con from 4.88281e-14 to 2.00005e-09
+Heightened Def Con from 9.06104e-06 to 9.06104e-06
+Heightened Def Con from 9.06104e-06 to 9.06104e-06
+Heightened Def Con from 9.06104e-06 to 9.06104e-06
+Heightened Def Con from 9.06104e-06 to 9.06104e-06
+Heightened Def Con from 9.06104e-06 +to 9.06104e-06
+Heightened Def Con from 9.06104e-06 ++to 9.06104e-06
+Heightened Def Con from 9.06104e-06 +to 9.06104e-06
+Heightened Def Con from 9.06104e-06 +to 9.06104e-06
+Heightened Def Con from 9.06104e-06 ++to 9.06104e-06
+Heightened Def Con from 9.06104e-06 to 9.06104e-06
+Heightened Def Con from 9.06104e-06 ++++++++++++++++++++to 9.06404e-06
+Heightened Def Con from 9.17178e-06 ++++++++++++++++++++to 9.17478e-06
+Heightened Def Con from 9.25311e-06 +to 9.25311e-06
+Heightened Def Con from 9.25311e-06 to 9.25311e-06
+Heightened Def Con from 9.25311e-06 +to 9.25311e-06
+Heightened Def Con from 9.25311e-06 ++to 9.25311e-06
+Heightened Def Con from 9.25311e-06 to 9.25311e-06
+Heightened Def Con from 9.25311e-06 to 9.25311e-06
+Heightened Def Con from 9.25311e-06 +to 9.25311e-06
+Heightened Def Con from 9.25311e-06 to 9.25311e-06
+Heightened Def Con from 9.25311e-06 to 9.25311e-06
+Heightened Def Con from 9.25311e-06 to 9.25311e-06
+Heightened Def Con from 9.25311e-06 +to 9.25311e-06
+Heightened Def Con from 9.25311e-06 to 9.25311e-06
+Heightened Def Con from 9.25311e-06 to 9.25311e-06
+Heightened Def Con from 9.25311e-06 to 9.25311e-06
+Heightened Def Con from 9.25311e-06 ++to 9.25311e-06
+Heightened Def Con from 9.25311e-06 to 9.25311e-06
+Heightened Def Con from 9.25311e-06 to 9.25311e-06
+Heightened Def Con from 9.25311e-06 to 9.25311e-06
+Heightened Def Con from 9.25311e-06 ++++++++++++++++++++to 9.25611e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 +to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 +to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 ++to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 ++to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 +to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 +to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 +to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 +to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 +to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 to 9.31181e-06
+Heightened Def Con from 9.31181e-06 +++++++++++++++++++to 9.31231e-06
+Heightened Def Con from 9.32193e-06 to 9.32193e-06
+Heightened Def Con from 9.32193e-06 to 9.32193e-06
+Heightened Def Con from 9.32193e-06 +to 9.32193e-06
+Heightened Def Con from 9.32193e-06 +++++++to 9.32193e-06
+Heightened Def Con from 9.32193e-06 +to 9.32193e-06
+Heightened Def Con from 9.32193e-06 +++++++++++++++++++to 9.32243e-06
+Heightened Def Con from 9.33169e-06 +++to 9.33169e-06
+Heightened Def Con from 9.33169e-06 to 9.33169e-06
+Heightened Def Con from 9.33169e-06 +++++++++++++++++++to 9.33219e-06
+Heightened Def Con from 9.34111e-06 +++++++++++++++++++to 9.34511e-06
+Heightened Def Con from 9.38921e-06 +to 9.38921e-06
+Heightened Def Con from 9.38921e-06 +++++++++++++++++++to 9.39221e-06
+Heightened Def Con from 9.423e-06 to 9.423e-06
+Heightened Def Con from 9.423e-06 +to 9.423e-06
+Heightened Def Con from 9.423e-06 ++to 9.423e-06
+Heightened Def Con from 9.423e-06 to 9.423e-06
+Heightened Def Con from 9.423e-06 +++++++++++++++++++to 9.425e-06
+Heightened Def Con from 9.44184e-06 +to 9.44184e-06
+Heightened Def Con from 9.44184e-06 +to 9.44184e-06
+Heightened Def Con from 9.44184e-06 to 9.44184e-06
+Heightened Def Con from 9.44184e-06 to 9.44184e-06
+Heightened Def Con from 9.44184e-06 to 9.44184e-06
+Heightened Def Con from 9.44184e-06 to 9.44184e-06
+Heightened Def Con from 9.44184e-06 +to 9.44184e-06
+Heightened Def Con from 9.44184e-06 to 9.44184e-06
+Heightened Def Con from 9.44184e-06 to 9.44184e-06
+Heightened Def Con from 9.44184e-06 +++++++++++++++++++to 9.44384e-06
+Heightened Def Con from 9.46247e-06 +++++++++++++++++++to 9.46547e-06
+Heightened Def Con from 9.48395e-06 +to 9.48395e-06
+Heightened Def Con from 9.48395e-06 ++++++++++++++++++to 9.48433e-06
+Heightened Def Con from 9.48676e-06 +to 9.48676e-06
+Heightened Def Con from 9.48676e-06 ++++++++++++++++++to 9.48714e-06
+Heightened Def Con from 9.48952e-06 ++++++++++++++++++to 9.4899e-06
+Heightened Def Con from 9.49225e-06 to 9.49225e-06
+Heightened Def Con from 9.49225e-06 to 9.49225e-06
+Heightened Def Con from 9.49225e-06 +to 9.49225e-06
+Heightened Def Con from 9.49225e-06 to 9.49225e-06
+Heightened Def Con from 9.49225e-06 to 9.49225e-06
+Heightened Def Con from 9.49225e-06 to 9.49225e-06
+Heightened Def Con from 9.49225e-06 to 9.49225e-06
+Heightened Def Con from 9.49225e-06 to 9.49225e-06
+Heightened Def Con from 9.49225e-06 to 9.49225e-06
+Heightened Def Con from 9.49225e-06 ++to 9.49225e-06
+Heightened Def Con from 9.49225e-06 to 9.49225e-06
+Heightened Def Con from 9.49225e-06 to 9.49225e-06
+Heightened Def Con from 9.49225e-06 to 9.49225e-06
+Heightened Def Con from 9.49225e-06 to 9.49225e-06
+Heightened Def Con from 9.49225e-06 +to 9.49225e-06
+Heightened Def Con from 9.49225e-06 ++++++++++++++++++to 9.49625e-06
+Heightened Def Con from 9.51529e-06 to 9.51529e-06
+Heightened Def Con from 9.51529e-06 to 9.51529e-06
+Heightened Def Con from 9.51529e-06 to 9.51529e-06
+Heightened Def Con from 9.51529e-06 ++++++++++++++++++to 9.51829e-06
+Heightened Def Con from 9.53083e-06 +++++++to 9.53083e-06
+Heightened Def Con from 9.53083e-06 ++++++++++++++++++to 9.53183e-06
+Heightened Def Con from 9.53586e-06 ++++++++++++++++++to 9.53786e-06
+Heightened Def Con from 9.54512e-06 to 9.54512e-06
+Heightened Def Con from 9.54512e-06 to 9.54512e-06
+Heightened Def Con from 9.54512e-06 ++++++++++++++++++to 9.54612e-06
+Heightened Def Con from 9.54959e-06 to 9.54959e-06
+Heightened Def Con from 9.54959e-06 to 9.54959e-06
+Heightened Def Con from 9.54959e-06 ++++++++++++++++++to 9.55059e-06
+Heightened Def Con from 9.55388e-06 ++++++++++++++++++to 9.55688e-06
+Heightened Def Con from 9.56536e-06 ++++++++++++++++++to 9.56836e-06
+Heightened Def Con from 9.5757e-06 to 9.5757e-06
+Heightened Def Con from 9.5757e-06 to 9.5757e-06
+Heightened Def Con from 9.5757e-06 to 9.5757e-06
+Heightened Def Con from 9.5757e-06 +++++++++++++++++to 9.57575e-06
+Heightened Def Con from 9.57587e-06 +++++++++++++++++to 9.57592e-06
+Heightened Def Con from 9.57604e-06 to 9.57604e-06
+Heightened Def Con from 9.57604e-06 to 9.57604e-06
+Heightened Def Con from 9.57604e-06 +++to 9.57604e-06
+Heightened Def Con from 9.57604e-06 +++++++++++++++++to 9.57609e-06
+Heightened Def Con from 9.57622e-06 ++to 9.57622e-06
+Heightened Def Con from 9.57622e-06 +++++++++++++++++to 9.57626e-06
+Heightened Def Con from 9.57639e-06 to 9.57639e-06
+Heightened Def Con from 9.57639e-06 +++++++++++++++++to 9.57644e-06
+Heightened Def Con from 9.57656e-06 +++++++++++++++++to 9.57661e-06
+Heightened Def Con from 9.57673e-06 +++++to 9.57673e-06
+Heightened Def Con from 9.57673e-06 ++to 9.57673e-06
+Heightened Def Con from 9.57673e-06 +++++++++++++++++to 9.57678e-06
+Heightened Def Con from 9.5769e-06 +++++++++++++++++to 9.57695e-06
+Heightened Def Con from 9.57707e-06 +++++++++++++++++to 9.57712e-06
+Heightened Def Con from 9.57724e-06 +++++++++++++++++to 9.57729e-06
+Heightened Def Con from 9.57741e-06 +++++++++++++++++to 9.57746e-06
+Heightened Def Con from 9.57758e-06 +++++++++++++++++to 9.57763e-06
+Heightened Def Con from 9.57775e-06 to 9.57775e-06
+Heightened Def Con from 9.57775e-06 +to 9.57775e-06
+Heightened Def Con from 9.57775e-06 +++++++++++++++++to 9.5778e-06
+Heightened Def Con from 9.57792e-06 +++++++++++++++++to 9.57797e-06
+Heightened Def Con from 9.57809e-06 ++to 9.57809e-06
+Heightened Def Con from 9.57809e-06 to 9.57809e-06
+Heightened Def Con from 9.57809e-06 +++++++++++++++++to 9.57814e-06
+Heightened Def Con from 9.57826e-06 +++++++++++++++++to 9.57831e-06
+Heightened Def Con from 9.57843e-06 +++++++++++++++++to 9.57848e-06
+Heightened Def Con from 9.5786e-06 +++++++++++++++++to 9.57864e-06
+Heightened Def Con from 9.57876e-06 to 9.57876e-06
+Heightened Def Con from 9.57876e-06 to 9.57876e-06
+Heightened Def Con from 9.57876e-06 +++++++++++++++++to 9.57881e-06
+Heightened Def Con from 9.57893e-06 +++++++++++++++++to 9.57898e-06
+Heightened Def Con from 9.5791e-06 +++++++++++++++++to 9.57914e-06
+Heightened Def Con from 9.57926e-06 to 9.57926e-06
+Heightened Def Con from 9.57926e-06 +++++++++++++++++to 9.5794e-06
+Heightened Def Con from 9.57976e-06 +++++++++++++++++to 9.5799e-06
+Heightened Def Con from 9.58026e-06 +++++++++++++++++to 9.5804e-06
+Heightened Def Con from 9.58076e-06 +++++++++++++++++to 9.58102e-06
+Heightened Def Con from 9.58167e-06 +++++++++++++++++to 9.58205e-06
+Heightened Def Con from 9.58289e-06 to 9.58289e-06
+Heightened Def Con from 9.58289e-06 +to 9.58289e-06
+Heightened Def Con from 9.58289e-06 +++++++++++++++++to 9.58327e-06
+Heightened Def Con from 9.58409e-06 +++++++++++++++++to 9.58447e-06
+Heightened Def Con from 9.58533e-06 to 9.58533e-06
+Heightened Def Con from 9.58533e-06 +++++++++++++++++to 9.5857e-06
+Heightened Def Con from 9.58654e-06 to 9.58654e-06
+Heightened Def Con from 9.58654e-06 +++++++++++++++++to 9.58692e-06
+Heightened Def Con from 9.58774e-06 +++++++++++++++++to 9.58812e-06
+Heightened Def Con from 9.58893e-06 +++++++++++++++++to 9.5893e-06
+Heightened Def Con from 9.59005e-06 +++++++++++++++++to 9.59042e-06
+Heightened Def Con from 9.59117e-06 +++++++++++++++++to 9.59167e-06
+Heightened Def Con from 9.59311e-06 to 9.59311e-06
+Heightened Def Con from 9.59311e-06 to 9.59311e-06
+Heightened Def Con from 9.59311e-06 +++++++++++++++++to 9.59411e-06
+Heightened Def Con from 9.59587e-06 to 9.59587e-06
+Heightened Def Con from 9.59587e-06 to 9.59587e-06
+Heightened Def Con from 9.59587e-06 +++++++++++++++++to 9.59687e-06
+Heightened Def Con from 9.59857e-06 to 9.59857e-06
+Heightened Def Con from 9.59857e-06 +++++++++++++++++to 9.59957e-06
+Heightened Def Con from 9.60134e-06 +++++++++++++++++to 9.60234e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 +to 9.60402e-06
+Heightened Def Con from 9.60402e-06 +to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 +to 9.60402e-06
+Heightened Def Con from 9.60402e-06 +to 9.60402e-06
+Heightened Def Con from 9.60402e-06 +++to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 +to 9.60402e-06
+Heightened Def Con from 9.60402e-06 +to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 +to 9.60402e-06
+Heightened Def Con from 9.60402e-06 +to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 +to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 to 9.60402e-06
+Heightened Def Con from 9.60402e-06 +++++++++++++++++to 9.60502e-06
+Heightened Def Con from 9.60663e-06 +++to 9.60663e-06
+Heightened Def Con from 9.60663e-06 +++++++++++++++++to 9.60763e-06
+Heightened Def Con from 9.60917e-06 to 9.60917e-06
+Heightened Def Con from 9.60917e-06 to 9.60917e-06
+Heightened Def Con from 9.60917e-06 to 9.60917e-06
+Heightened Def Con from 9.60917e-06 to 9.60917e-06
+Heightened Def Con from 9.60917e-06 +to 9.60917e-06
+Heightened Def Con from 9.60917e-06 to 9.60917e-06
+Heightened Def Con from 9.60917e-06 to 9.60917e-06
+Heightened Def Con from 9.60917e-06 to 9.60917e-06
+Heightened Def Con from 9.60917e-06 to 9.60917e-06
+Heightened Def Con from 9.60917e-06 to 9.60917e-06
+Heightened Def Con from 9.60917e-06 to 9.60917e-06
+Heightened Def Con from 9.60917e-06 +to 9.60917e-06
+... [94670 lines elided by xtask ltspice] ...
+Heightened Def Con from 9.69376e-06 +++++++++to 9.69376e-06
+Heightened Def Con from 9.69376e-06 ++++++++++to 9.69376e-06
+Heightened Def Con from 9.69376e-06 ++++++++++to 9.69376e-06
+Heightened Def Con from 9.69376e-06 ++++++++++to 9.69376e-06
+Heightened Def Con from 9.69376e-06 +++++++++to 9.69376e-06
+Heightened Def Con from 9.69376e-06 +++++++++to 9.69376e-06
+Heightened Def Con from 9.69376e-06 ++++++++++to 9.69376e-06
+Heightened Def Con from 9.69376e-06 +++++++++to 9.69376e-06
+Heightened Def Con from 9.69376e-06 ++++++++++to 9.69376e-06
+Heightened Def Con from 9.69376e-06 ++++++++++to 9.69376e-06
+Heightened Def Con from 9.69376e-06 ++++++++++to 9.69376e-06
+Heightened Def Con from 9.69376e-06 ++++++++++to 9.69376e-06
+Heightened Def Con from 9.69376e-06 +++++++++to 9.69376e-06
+Heightened Def Con from 9.69376e-06 +++++++++++to 9.69378e-06
+Heightened Def Con from 9.69378e-06 +++++++++++to 9.69378e-06
+Heightened Def Con from 9.69378e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 ++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 +++++++++++to 9.69379e-06
+Heightened Def Con from 9.69379e-06 ++++++++++++to 9.69779e-06
+Heightened Def Con from 9.69821e-06 to 9.69821e-06
+Heightened Def Con from 9.69821e-06 to 9.70021e-06
+
+m1: AVG(v(n5))=-10757.5 FROM 2.5e-05 TO 5e-05
+m2: INTEG(v(n7))=0.394382 FROM 0 TO 5e-05
+m3: MIN(v(n1))=-22 FROM 0 TO 5e-05
+m4: MAX(v(n5))=437098 FROM 0 TO 5e-05
+
+Total elapsed time: 10.946 seconds.
+

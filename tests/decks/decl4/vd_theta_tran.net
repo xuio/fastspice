@@ -1,0 +1,13 @@
+* VDMOS theta transient: gate pulse into a resistive load with gate charge and body diode
+VG gin 0 PULSE(0 10 100n 20n 20n 1u 2.5u)
+RG gin g 10
+VDD vdd 0 24
+RL vdd d 4
+M1 d g 0 TD
+RG2 gin g2 22
+RL2 vdd d2 50
+M2 d2 g2 0 TA
+.model TD VDMOS(Vto=2.5 Kp=8 theta=0.08 Rd=0.05 Rs=0.02 Rg=1 ksubthres=0.05 Cgs=2n Cgdmax=1n Cgdmin=20p Cjo=800p Is=1e-12 Tt=50n)
+.model TA VDMOS(Vto=2 Kp=5 theta=0.2 Cgs=1n Cgdmax=2n Cgdmin=50p Cjo=500p)
+.tran 0 5u 0 0.2n
+.end

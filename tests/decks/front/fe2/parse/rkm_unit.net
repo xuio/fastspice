@@ -1,0 +1,6 @@
+* RKM with a unit letter as the scale (unprobed form 2V5)
+V1 a 0 1
+R1 a 0 2V5
+.tran 0 1u 0 10n
+.meas tran r1 FIND 1/I(R1) AT=0.5u
+.end

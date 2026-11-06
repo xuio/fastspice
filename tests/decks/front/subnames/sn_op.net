@@ -1,0 +1,17 @@
+* op with .save of subcircuit-internal nodes
+V1 in 0 1
+XU1 in out stage
+R9 out 0 1k
+.subckt stage a y
+R1 a n007 1k
+C1 n007 0 1n
+X2 n007 y inner
+.ends
+.subckt inner p q
+R2 p mid 2k
+D1 mid q dmod
+.model dmod D
+.ends
+.op
+.save V(out) V(u1:n007) V(u1:2:mid) I(u1:R1)
+.end

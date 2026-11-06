@@ -1,0 +1,9 @@
+* .nodeset on a linear divider: the hint must be released (V(out) = 2.5 at the OP)
+V1 a 0 5
+R1 a out 1k
+R2 out 0 1k
+C1 out 0 1u
+.nodeset V(out)=1
+.tran 0 1m
+.options plotwinsize=0 numdgt=15
+.end

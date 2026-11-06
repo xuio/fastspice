@@ -1,0 +1,21 @@
+* linear controlled sources and a mutual inductance in AC
+V1 a 0 AC 1
+R1 a 0 1k
+E1 b 0 a 0 2
+R2 b 0 1k
+G1 0 c a 0 1m
+R3 c 0 1k
+VS a s 0
+R4 s 0 500
+F1 0 d VS 3
+R5 d 0 1k
+H1 e 0 VS 200
+R6 e 0 1k
+V2 p 0 AC 1
+R7 p p1 10
+L1 p1 0 1m
+L2 q 0 4m
+R8 q 0 50
+K1 L1 L2 0.9
+.ac list 1 1k 100k
+.end

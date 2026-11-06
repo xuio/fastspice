@@ -1,0 +1,32 @@
+* probe w_istar: .print wildcard
+V1 a 0 SINE(0 1 1k) AC 1
+R1 a b 1k
+C1 b 0 1n
+L1 b c 1m
+R2 c 0 1k
+E1 e 0 b 0 2
+Re e 0 1k
+G1 0 g b 0 1m
+Rg g 0 1k
+D1 c d0 DX
+Rd d0 0 1k
+I1 0 ii 1m
+Ri ii 0 1k
+T1 b 0 t 0 Z0=50 Td=10n
+Rt t 0 50
+X1 a mid sb
+.subckt sb p q
+R1 p m 1k
+R2 m q 1k
+.ends
+Rm mid 0 1k
+M1 dd b 0 0 NM
+Rdd dd a 1k
+Q1 qc b 0 NP
+Rqc qc a 1k
+.model DX D
+.model NM NMOS
+.model NP NPN
+.tran 2m
+.print tran I(*)
+.end

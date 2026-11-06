@@ -1,0 +1,13 @@
+* VDMOS pchan subthres (mirror): Vgs sweep at Vds = -5 V
+VG g 0 0
+VD d 0 -5
+VM1 d d1 0
+M1 d1 g 0 MP
+VM2 d d2 0
+M2 d2 g 0 MQ
+.model MP VDMOS(pchan Vto=-2 Kp=1 subthres=100u)
+.model MQ VDMOS(pchan Vto=-2 Kp=1 subthres=0.2)
+.dc VG -8 0 0.05
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

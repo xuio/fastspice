@@ -1,0 +1,53 @@
+* noise: W (CSW/ISWITCH) on/off reading across thresholds
+V1 in 0 AC 1
+R1 in a 10k
+W1 a 0 Vc1 M1
+Vc1 c1 0 0
+Ic1 0 c1 -0.5m
+.model M1 ISWITCH(RON=1k ROFF=100k ION=0 IOFF=1m)
+W2 a 0 Vc2 M2
+Vc2 c2 0 0
+Ic2 0 c2 1.2m
+.model M2 ISWITCH(RON=2k ROFF=200k ION=0 IOFF=1m)
+W3 a 0 Vc3 M3
+Vc3 c3 0 0
+Ic3 0 c3 1.2m
+.model M3 ISWITCH(RON=3k ROFF=300k ION=1m IOFF=0)
+W4 a 0 Vc4 M4
+Vc4 c4 0 0
+Ic4 0 c4 0.99m
+.model M4 ISWITCH(RON=4k ROFF=400k ION=1m IOFF=0)
+W5 a 0 Vc5 M5
+Vc5 c5 0 0
+Ic5 0 c5 1.6m
+.model M5 CSW(Ron=5k Roff=500k It=1m Ih=-0.5m)
+W6 a 0 Vc6 M6
+Vc6 c6 0 0
+Ic6 0 c6 1.45m
+.model M6 CSW(Ron=6k Roff=600k It=1m Ih=-0.5m)
+W7 a 0 Vc7 M7
+Vc7 c7 0 0
+Ic7 0 c7 0.6m
+.model M7 ISWITCH(RON=7k ROFF=700k ION=0.5m IOFF=0.5m)
+W8 a 0 Vc8 M8
+Vc8 c8 0 0
+Ic8 0 c8 0.5m
+.model M8 ISWITCH(RON=8k ROFF=800k ION=1m IOFF=0.2m)
+W9 a 0 Vc9 M9
+Vc9 c9 0 0
+Ic9 0 c9 -0.5m
+.model M9 ISWITCH(RON=9k ROFF=900k ION=-1m IOFF=1m)
+W10 a 0 Vc10 M10
+Vc10 c10 0 0
+Ic10 0 c10 1.4m
+.model M10 CSW(Ron=10k Roff=1Meg It=1m Ih=0.5m)
+W11 a 0 Vc11 M11
+Vc11 c11 0 0
+Ic11 0 c11 1.6m
+.model M11 CSW(Ron=11k Roff=1.1Meg It=1m Ih=0.5m)
+W12 a 0 Vc12 M12
+Vc12 c12 0 0
+Ic12 0 c12 -0.5m
+.model M12 CSW(Ron=12k Roff=1.2Meg It=-1m)
+.noise V(a) V1 dec 1 1 1k
+.end

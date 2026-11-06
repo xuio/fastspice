@@ -1,0 +1,8 @@
+* Ideal diode with Ilimit held at its current limit (ADP5076 D12 corner, public probe)
+* the load current V(a)/R7 equals Ilimit to 1.5e-5: the root sits on the saturated tanh (argument 6.6)
+V1 a 0 1.071996
+D1 a k DL
+R7 k 0 268K
+.model DL D(Ron=1m Roff=1G Ilimit=4u)
+.op
+.end

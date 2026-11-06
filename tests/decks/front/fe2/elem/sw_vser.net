@@ -1,0 +1,8 @@
+* switch model SW(Ron=10 Roff=1Meg Vt=0.5 Vh=0 Vser=0.3)
+Vc c 0 1
+V1 a 0 1
+S1 a 0 c 0 S
+.model S SW(Ron=10 Roff=1Meg Vt=0.5 Vh=0 Vser=0.3)
+.op
+.meas op m0 FIND I(V1)
+.end

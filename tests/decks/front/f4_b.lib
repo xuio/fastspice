@@ -1,0 +1,5 @@
+* f4 probe library B
+.subckt foo a
+R1 a 0 2k
+.ends foo
+.model dm D(Is=1e-10)

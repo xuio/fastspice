@@ -1,0 +1,12 @@
+* D then NPN model of one name
+V1 c 0 2
+Vb b 0 0.65
+Q1 c b 0 S
+V2 x 0 2
+D1 x 0 S
+.model S D(Ron=100 Roff=1G Vfwd=0.5 epsilon=0)
+.model S NPN(BF=50 Is=1e-15)
+.op
+.meas op m0 FIND I(V1)
+.meas op m1 FIND I(V2)
+.end

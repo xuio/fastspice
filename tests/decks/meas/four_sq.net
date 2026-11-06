@@ -1,0 +1,7 @@
+* four probe: square wave with fast edges on a voltage-source node (unsmoothed), 20 harmonics
+V1 sq 0 PULSE(0 1 0.1234m 1n 1n 0.3m 1m)
+R1 sq 0 1k
+.tran 0 5m 0 10u
+.four 1k 20 V(sq)
+.options plotwinsize=0
+.end

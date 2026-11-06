@@ -1,0 +1,6 @@
+* PULSE with Tr != Tf
+V1 a 0 PULSE(0 1 0 1n 20n 3u 10u)
+R1 a 0 1k
+.tran 0 30u
+.options plotwinsize=0 numdgt=15
+.end

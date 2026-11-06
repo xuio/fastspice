@@ -1,0 +1,22 @@
+* BJT temperature laws at .temp 85: xtb, xti, eg, tnom, linear resistor and IKF/VAF tempcos, instance temp
+Vb b 0 0
+Vc c 0 2
+Vs s 0 -3
+Q1 c b 0 QA
+Q2 c b 0 QB
+Q3 c b 0 QC
+Q4 c b 0 QD
+Q5 c b 0 QB temp=0
+Q6 c b 0 s QS
+Q7 c b 0 QE
+.model QA npn(is=1e-16 bf=100 xtb=1.5)
+.model QB npn(is=2e-16 bf=150 vaf=60 var=10 ikf=10m ikr=2m ise=1e-14 ne=1.6 isc=5e-15 nc=1.8 br=3 xtb=1.2 xti=3.5 eg=1.15 tnom=40)
+.model QC npn(is=2e-16 bf=150 vaf=60 ikf=10m ise=1e-14 rb=100 rbm=10 irb=1m re=2 rc=10 tre1=0.004 tre2=2e-5 trb1=0.003 trb2=1e-5 trc1=0.005 trc2=3e-5 trm1=0.002 trm2=1e-5)
+.model QD npn(is=2e-16 bf=150 vaf=60 var=10 ikf=10m ikr=2m tikf1=0.004 tikf2=1e-5 tvaf1=0.003 tvaf2=1e-5 tikr1=0.002 tvar1=0.001)
+.model QE npn(is=1e-16 bf=100 eg=0.9 xti=2 isc=1e-15 ise=1e-15 xtb=0.7)
+.model QS npn(is=1e-16 bf=100 iss=1e-14 ns=1.2)
+.temp 85
+.dc Vb -1 1 0.01
+.options reltol=1e-9 abstol=1e-15 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

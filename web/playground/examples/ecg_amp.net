@@ -1,0 +1,52 @@
+* ECG amplifier: instrumentation amplifier pulls a 1 mV heartbeat out of 1 V of 50 Hz hum
+* What it is: the front end of a heart monitor. A synthetic ECG (P wave, QRS spike, T wave;
+*   1 mV peak, 75 beats per minute) appears between the two electrodes, on top of 1 V of
+*   50 Hz mains hum that both electrodes pick up equally (common mode) and a 300 mV
+*   electrode offset. A three-op-amp instrumentation amplifier (gain 10, kept low so the
+*   offset cannot saturate it) subtracts the electrodes; a 0.5 Hz high-pass removes the
+*   offset and a second stage adds a gain of 101, about 1000 in total.
+* What to look at: V(ep), one electrode: hum and offset, the heartbeat is invisible. V(out):
+*   a clean heartbeat of about 1 V with the hum gone: the matched resistors cancel the
+*   common mode. (.meas hum, the peak-to-peak output in a quiet stretch between two beats,
+*   is about 30 mV, all of it slow baseline drift from the high-pass.)
+* Try this: mismatch one resistor of the subtractor by 1 % (R4 10.1k): the common-mode
+*   rejection falls to about 66 dB and 50 Hz hum of about 1 V peak-to-peak rides on the
+*   heartbeat (.meas hum jumps to about 1 V).
+.subckt OA p n out
+* op-amp: gain 10^5, a 100 Hz dominant pole (10 MHz gain-bandwidth), output within +-9 V
+B1 x 0 V=9*tanh(1e5*(V(p)-V(n))/9)
+Rp x y 100
+Cp y 0 15.9u
+B2 o 0 V=V(y)
+Ro o out 1
+.ends OA
+* synthetic heartbeat, period 0.8 s, in volts; V(beat) is the time within the beat
+Bbeat beat 0 V=time-0.8*floor(time/0.8)
+Becg ecg 0 V=1m*(0.15*exp(0-((V(beat)-0.2)/0.025)**2) - 0.1*exp(0-((V(beat)-0.33)/0.008)**2) +
++ exp(0-((V(beat)-0.35)/0.01)**2) - 0.25*exp(0-((V(beat)-0.37)/0.008)**2) + 0.3*exp(0-((V(beat)-0.6)/0.04)**2))
+* common-mode hum and the electrodes
+Vcm cm 0 SIN(0 1 50)
+Bep ep 0 V=V(cm)+0.15+0.5*V(ecg)
+Ben en 0 V=V(cm)-0.15-0.5*V(ecg)
+* input stage: two non-inverting buffers sharing Rg, gain 1 + 2*4.5k/1k = 10
+XU1 ep a1 o1 OA
+XU2 en a2 o2 OA
+Rf1 o1 a1 4.5k
+Rg a1 a2 1k
+Rf2 o2 a2 4.5k
+* subtractor (difference amplifier), gain 1
+XU3 pp m d OA
+R1 o2 m 10k
+R2 m d 10k
+R3 o1 pp 10k
+R4 pp 0 10k
+* 0.5 Hz high-pass and gain stage 1 + 100k/1k = 101
+Chp d h 3.3u
+Rhp h 0 100k
+XU4 h a4 out OA
+Rf4 out a4 100k
+Rg4 a4 0 1k
+.tran 0 4 0 0.5m
+.meas tran rpk MAX V(out) FROM=2 TO=4
+.meas tran hum PP V(out) FROM=2.32 TO=2.52
+.end

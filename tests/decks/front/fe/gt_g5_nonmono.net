@@ -1,0 +1,7 @@
+* G table non-monotonic x
+V1 a 0 1.5
+G1 0 o a 0 table(0,0,2,1m,1,3m)
+R1 o 0 1k
+.op
+.meas op x FIND V(o)
+.end

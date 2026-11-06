@@ -1,0 +1,22 @@
+* VDMOS body diode: forward (Vds < 0) and breakdown, gate tied to source; Is N Rb BV IBV NBV,
+* placement relative to Rd/Rs, Rds
+VD d 0 0
+VM1 d d1 0
+M1 d1 0 0 MA
+VM2 d d2 0
+M2 d2 0 0 MB
+VM3 d d3 0
+M3 d3 0 0 MC
+VM4 d d4 0
+M4 d4 0 0 MD
+VM5 d d5 0
+M5 d5 0 0 ME
+.model MA VDMOS(Vto=2 Kp=5)
+.model MB VDMOS(Vto=2 Kp=5 Is=1e-12 N=1.3 Rb=0.05 BV=40 IBV=1m NBV=2)
+.model MC VDMOS(Vto=2 Kp=5 Is=5e-13 N=1.1 Rb=0.5 BV=30 Rd=0.3 Rs=0.2)
+.model MD VDMOS(Vto=2 Kp=5 Is=2e-14 Rds=10k BV=20 IBV=10u)
+.model ME VDMOS(Vto=2 Kp=5 Is=1e-13 N=1.2 Rd=2 Rs=1)
+.dc VD -1.2 45 0.05
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

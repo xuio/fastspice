@@ -1,0 +1,1978 @@
+//! Structure pass: files, includes/libraries, and the definition tree of scopes.
+//! Element cards are kept as text and interpreted per instance by the elaborator; definitions
+//! (params, funcs, models, subcircuits) are indexed by case-folded name per scope.
+//!
+//! Duplicate definitions (probe `tests/decks/front/f4_*.net`, LTspice 17.2.4, F4):
+//! - `.subckt` defined twice in one scope (same file or across includes): the FIRST wins
+//!   (silently in LTspice; a Warning here when the bodies differ);
+//! - `.model` defined twice: the LAST wins, LTspice warns "Multiple definitions of model";
+//! - `.param` defined twice in one scope (same line, deck vs include, two includes): LTspice
+//!   stops with "Fatal Error: Duplicate definitions for <name>" -> Error here;
+//! - LTspice does NOT load `lib/cmp/standard.*` implicitly in batch mode (probe `f4_std.net`:
+//!   "Unable to find definition of model 1n4148"); an undefined model is an error.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use fs_ir::SrcLoc;
+
+use crate::diag::Diags;
+use crate::lex::{kv, split_tokens};
+use crate::source::{self, Card, SplitFile};
+use crate::{FrontOptions, Severity};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dialect {
+    LtSpice,
+    PSpice,
+    /// ngspice 47: forced by `FrontOptions::dialect` or a `.control` block in the
+    /// main deck; an ngspice run reads every file it includes as ngspice.
+    Ngspice,
+}
+
+impl Dialect {
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Dialect::LtSpice => "lt",
+            Dialect::PSpice => "ps",
+            Dialect::Ngspice => "ng",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct FileInfo {
+    pub path: PathBuf,
+    pub dialect: Dialect,
+}
+
+#[derive(Clone, Debug)]
+pub struct ParamDef {
+    pub name: String,
+    pub text: String,
+    pub loc: SrcLoc,
+}
+
+#[derive(Clone, Debug)]
+pub struct FuncDef {
+    pub args: Vec<String>,
+    pub body: String,
+    pub loc: SrcLoc,
+}
+
+#[derive(Clone, Debug)]
+pub struct ModelDef {
+    /// Lower-case name.
+    pub name: String,
+    /// Lower-case type as written (`d`, `nmos`, ...); empty for AKO without a type.
+    pub type_name: String,
+    /// AKO base model name (lower case).
+    pub ako: Option<String>,
+    /// Parameter text (without the enclosing parentheses).
+    pub body: String,
+    pub scope: usize,
+    pub loc: SrcLoc,
+    pub dialect: Dialect,
+}
+
+#[derive(Clone, Debug)]
+pub struct ElemCard {
+    pub text: String,
+    pub loc: SrcLoc,
+    pub dialect: Dialect,
+}
+
+/// The element family a model type belongs to (models of one name are kept per family, as in
+/// LTspice 17.2.4: probes tests/decks/front/fe2/elem/dm_*). Unknown types are their own family;
+/// an AKO model without a type is family "".
+pub fn model_class(type_name: &str) -> &str {
+    match type_name {
+        "d" => "d",
+        "sw" | "vswitch" => "sw",
+        "csw" | "iswitch" => "csw",
+        "nmos" | "pmos" | "vdmos" => "m",
+        "npn" | "pnp" | "lpnp" => "q",
+        "njf" | "pjf" => "j",
+        "res" | "r" => "r",
+        "cap" | "c" => "c",
+        "ind" | "l" => "l",
+        t => t,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Scope {
+    /// Lower-case subcircuit name ("" for the global scope).
+    pub name: String,
+    pub parent: Option<usize>,
+    pub ports: Vec<String>,
+    /// `params:` defaults on the `.subckt` line (name, value text).
+    pub defaults: Vec<(String, String)>,
+    pub params: HashMap<String, ParamDef>,
+    pub funcs: HashMap<String, FuncDef>,
+    pub models: HashMap<String, usize>,
+    /// Every definition of a model name in this scope, in card order. LTspice keeps one
+    /// model per name and type class ([`model_class`]): `.model S SW(...)` and `.model S
+    /// D(...)` are both found, by the element that fits (probes tests/decks/front/fe2/elem/dm_*).
+    pub model_defs: HashMap<String, Vec<usize>>,
+    pub subckts: HashMap<String, usize>,
+    pub elems: Vec<ElemCard>,
+    /// `.ic` / `.nodeset` cards (true = nodeset), applied per instance of this scope.
+    pub ics: Vec<(ElemCard, bool)>,
+    /// Card texts of the body, for duplicate comparison.
+    pub signature: String,
+    /// The body contains a Cadence-encrypted block.
+    pub encrypted: bool,
+    pub loc: SrcLoc,
+    pub dialect: Dialect,
+}
+
+impl Scope {
+    fn new(name: &str, parent: Option<usize>, loc: SrcLoc, dialect: Dialect) -> Scope {
+        Scope {
+            name: name.to_string(),
+            parent,
+            ports: Vec::new(),
+            defaults: Vec::new(),
+            params: HashMap::new(),
+            funcs: HashMap::new(),
+            models: HashMap::new(),
+            model_defs: HashMap::new(),
+            subckts: HashMap::new(),
+            elems: Vec::new(),
+            ics: Vec::new(),
+            signature: String::new(),
+            encrypted: false,
+            loc,
+            dialect,
+        }
+    }
+}
+
+/// A global dot card kept for the elaborator (analyses, options, .step, .save, .meas, ...).
+#[derive(Clone, Debug)]
+pub struct Directive {
+    /// Lower-case card name without the dot (`tran`, `step`, `options`, ...).
+    pub word: String,
+    /// Text after the card name.
+    pub rest: String,
+    /// Whole card text.
+    pub text: String,
+    pub loc: SrcLoc,
+    pub dialect: Dialect,
+}
+
+#[derive(Debug, Default)]
+pub struct Lib {
+    pub title: String,
+    pub files: Vec<FileInfo>,
+    pub scopes: Vec<Scope>,
+    pub models: Vec<ModelDef>,
+    pub directives: Vec<Directive>,
+    /// `.global` node names (lower case).
+    pub globals: Vec<String>,
+    /// Files that are LTspice-encrypted binary models (declined, `lt:enc:binary`): their
+    /// definitions are unknown, so unresolved names are reported as consequences.
+    pub encrypted_files: Vec<u32>,
+    /// Every path the loader opened (or found in its cache), as opened (the deck as given,
+    /// include targets as resolved), with its canonical path: recorded for a multi-machine
+    /// batch ([`crate::vfs`]).
+    pub opened: Vec<(PathBuf, PathBuf)>,
+    /// Every include resolution: (target as written, canonical path of the including file,
+    /// the path as opened or `None` when not found), recorded for [`crate::vfs`].
+    pub resolved: Vec<(String, PathBuf, Option<PathBuf>)>,
+    /// `.hdl "file.va"` cards: resolved Verilog-A source paths in card order
+    /// (deck syntax); compiled by fs-front (module names) and fs-dev (the kind).
+    pub hdl: Vec<HdlFile>,
+}
+
+/// One `.hdl` Verilog-A source.
+#[derive(Debug)]
+pub struct HdlFile {
+    /// resolved path
+    pub path: String,
+    pub loc: SrcLoc,
+    /// modules of the file: name (as written) and port count
+    pub modules: Vec<(String, usize)>,
+}
+
+struct Loaded {
+    id: u32,
+    split: Rc<SplitFile>,
+}
+
+pub struct Loader<'a> {
+    opts: &'a FrontOptions,
+    pub lib: Lib,
+    diags: &'a mut Diags,
+    cache: HashMap<PathBuf, Loaded>,
+    stack: Vec<PathBuf>,
+    deck_dir: PathBuf,
+    /// Files already reported as SIMetrix dialect (one `sx:dialect` per file).
+    sx_files: Vec<u32>,
+    /// Ngspice once the main deck is read as ngspice: every included file follows it (ngspice
+    /// reads all files of a run with one parser).
+    run_dialect: Option<Dialect>,
+}
+
+/// Dot cards of the SIMetrix/SIMPLIS dialect that neither LTspice nor PSpice has (survey of
+/// $FASTSPICE_SIMPLIS_LIB and $FASTSPICE_MINDI_LIB: `.simulator` blocks, `.node_map`, `.var`,
+/// `.if/.while` preprocessing, ...). Any of them declines the deck with `sx:dialect`.
+const SIMETRIX_CARDS: [&str; 19] = [
+    ".simulator",
+    ".node_map",
+    ".var",
+    ".if",
+    ".elseif",
+    ".else",
+    ".endif",
+    ".while",
+    ".endwhile",
+    ".graph",
+    ".post_process",
+    ".required_version",
+    ".global_node",
+    ".license_feature",
+    ".systemlib",
+    ".globalvar",
+    ".credit",
+    ".file",
+    ".endf",
+];
+
+/// Dialect of a library file from its header: an LTspice-port header
+/// means LTspice; PSpice/Cadence markers mean PSpice; otherwise LTspice.
+fn detect_dialect(text: &str) -> Dialect {
+    let head: String = text.chars().take(4000).collect::<String>().to_lowercase();
+    let first: String = head.lines().take(60).collect::<Vec<_>>().join("\n");
+    if first.contains("ltspice") && first.contains("port") {
+        return Dialect::LtSpice;
+    }
+    if first.contains("simulator: pspice") || head.contains("$cdnenc") || first.contains("pspice") {
+        return Dialect::PSpice;
+    }
+    Dialect::LtSpice
+}
+
+/// ngspice control-language commands that run an analysis themselves (manual ch. 17.5).
+const NG_CONTROL_ANALYSES: [&str; 11] = [
+    "op", "tran", "ac", "dc", "noise", "tf", "pz", "sens", "disto", "pss", "sp",
+];
+
+/// Dialect of the main deck: ngspice if it has a `.control` block (a card neither LTspice nor
+/// PSpice reads; ngspice's own example and test decks and xschem output carry one), else the
+/// library rule [`detect_dialect`].
+fn detect_deck_dialect(text: &str) -> Dialect {
+    let control = text.lines().any(|l| {
+        let t = l.trim_start();
+        t.len() >= 8
+            && t.as_bytes()[..8].eq_ignore_ascii_case(b".control")
+            && t[8..].chars().next().is_none_or(char::is_whitespace)
+    });
+    if control {
+        Dialect::Ngspice
+    } else {
+        detect_dialect(text)
+    }
+}
+
+/// Resolve a path case-insensitively, component by component (the corpus
+/// was written on case-insensitive file systems; backslashes are separators). On Windows the
+/// text is kept as written (both separators are native there, and `\\server\share` stays a UNC
+/// prefix); elsewhere backslashes become `/`. An absolute `rel` (root, drive or UNC prefix)
+/// ignores `base`.
+pub fn resolve_ci(base: &Path, rel: &str) -> Option<PathBuf> {
+    use std::path::Component;
+    let rel = if cfg!(windows) {
+        rel.to_string()
+    } else {
+        rel.replace('\\', "/")
+    };
+    let relp = Path::new(&rel);
+    let direct = base.join(relp);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let mut cur = if relp.has_root() || relp.is_absolute() {
+        PathBuf::new()
+    } else {
+        base.to_path_buf()
+    };
+    for comp in relp.components() {
+        let name = match comp {
+            Component::Prefix(_) | Component::RootDir => {
+                cur.push(comp.as_os_str());
+                continue;
+            }
+            Component::CurDir => continue,
+            Component::ParentDir => {
+                cur.push("..");
+                continue;
+            }
+            Component::Normal(n) => n,
+        };
+        let exact = cur.join(name);
+        if exact.exists() {
+            cur = exact;
+            continue;
+        }
+        let low = name.to_str()?.to_lowercase();
+        let found = std::fs::read_dir(&cur).ok()?.flatten().find(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.to_lowercase() == low)
+        })?;
+        cur = found.path();
+    }
+    cur.is_file().then_some(cur)
+}
+
+/// `canonicalize`, falling back to the path itself, without Windows' verbatim prefix
+/// (`\\?\C:\x` -> `C:\x`, `\\?\UNC\s\h\x` -> `\\s\h\x`) where the plain form names the same
+/// file: verbatim paths take no `/` or `..` in later joins (relative includes) and would leak
+/// into diagnostics and the IR. Paths too long for the plain form keep the prefix.
+pub fn canonical(path: &Path) -> PathBuf {
+    let c = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    strip_verbatim(c)
+}
+
+/// The plain form of a Windows verbatim path (see [`canonical`]); other paths are returned
+/// unchanged (on every OS, so the rule is testable everywhere).
+pub fn strip_verbatim(p: PathBuf) -> PathBuf {
+    let Some(s) = p.to_str() else { return p };
+    let plain = if let Some(r) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{r}")
+    } else if let Some(r) = s.strip_prefix(r"\\?\") {
+        let b = r.as_bytes();
+        if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
+            r.to_string()
+        } else {
+            return p;
+        }
+    } else {
+        return p;
+    };
+    // MAX_PATH is 260 including the terminator; `.`/`..` components would change meaning
+    if plain.len() >= 260 || plain.split('\\').any(|c| c == "." || c == "..") {
+        return p;
+    }
+    PathBuf::from(plain)
+}
+
+/// `.param` assignments: split at top-level `name=` (not `==`, `<=`, `>=`, `!=`), trailing
+/// commas allowed; PSpice `.PARAM name value` without `=`.
+pub fn split_assignments(rest: &str) -> Vec<(String, String)> {
+    let b = rest.as_bytes();
+    let mut starts: Vec<(usize, usize, String)> = Vec::new(); // (name start, value start, name)
+    let mut depth = 0i32;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        match c {
+            b'(' | b'{' => depth += 1,
+            b')' | b'}' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0
+            && (c.is_ascii_alphabetic() || c == b'_')
+            && (i == 0 || matches!(b[i - 1], b' ' | b'\t' | b','))
+        {
+            let mut j = i;
+            while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_' || b[j] == b'.') {
+                j += 1;
+            }
+            let name = &rest[i..j];
+            let mut k = j;
+            while k < b.len() && (b[k] == b' ' || b[k] == b'\t') {
+                k += 1;
+            }
+            if k < b.len() && b[k] == b'=' && (k + 1 >= b.len() || b[k + 1] != b'=') {
+                let prev = rest[..i].trim_end();
+                if !prev.ends_with(['<', '>', '!', '=']) {
+                    starts.push((i, k + 1, name.to_string()));
+                    i = k + 1;
+                    continue;
+                }
+            }
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+    let mut out = Vec::new();
+    for (idx, (_, vstart, name)) in starts.iter().enumerate() {
+        let end = starts.get(idx + 1).map_or(rest.len(), |s| s.0);
+        let v = rest[*vstart..end].trim().trim_end_matches(',').trim();
+        out.push((name.clone(), v.to_string()));
+    }
+    if out.is_empty() {
+        // PSpice `.PARAM name value`
+        let t = rest.trim();
+        if let Some(sp) = t.find(char::is_whitespace) {
+            let (n, v) = t.split_at(sp);
+            if n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                out.push((n.to_string(), v.trim().to_string()));
+            }
+        }
+    }
+    out
+}
+
+impl<'a> Loader<'a> {
+    pub fn new(opts: &'a FrontOptions, diags: &'a mut Diags, deck_dir: &Path) -> Self {
+        Loader {
+            opts,
+            lib: Lib::default(),
+            diags,
+            cache: HashMap::new(),
+            stack: Vec::new(),
+            deck_dir: deck_dir.to_path_buf(),
+            sx_files: Vec::new(),
+            run_dialect: None,
+        }
+    }
+
+    /// One card of an ngspice `.control` ... `.endc` block (the control language is a script
+    /// run around the simulation, not netlist cards). The block is skipped with a note; one that
+    /// runs an analysis command itself declines the deck (`ng:control:analysis`): its results
+    /// come from the script, which is not implemented yet (rank 2).
+    fn control_card(
+        &mut self,
+        word: &str,
+        loc: SrcLoc,
+        control: &mut Option<(SrcLoc, Vec<String>)>,
+    ) {
+        match control {
+            None => *control = Some((loc, Vec::new())),
+            Some((start, cmds)) => {
+                if word == ".endc" {
+                    let (start, cmds) = (*start, std::mem::take(cmds));
+                    *control = None;
+                    if cmds.is_empty() {
+                        self.diags.push(
+                            Severity::Note,
+                            "ng:control",
+                            Some(start),
+                            ".control block ignored (ngspice control language not supported yet; the deck's dot analyses run)",
+                        );
+                    } else {
+                        self.diags.push(
+                            Severity::Unsupported,
+                            "ng:control:analysis",
+                            Some(start),
+                            format!(
+                                ".control block runs analysis commands ({}); the ngspice control language is not supported yet",
+                                cmds.join(", ")
+                            ),
+                        );
+                    }
+                } else if NG_CONTROL_ANALYSES.contains(&word) && !cmds.iter().any(|c| c == word) {
+                    cmds.push(word.to_string());
+                }
+            }
+        }
+    }
+
+    fn read(&mut self, path: &Path, is_deck: bool) -> std::io::Result<Loaded> {
+        let canon = match &self.opts.vfs {
+            Some(v) => v.canonical(path)?,
+            None => canonical(path),
+        };
+        self.lib.opened.push((path.to_path_buf(), canon.clone()));
+        if let Some(l) = self.cache.get(&canon) {
+            return Ok(Loaded {
+                id: l.id,
+                split: l.split.clone(),
+            });
+        }
+        let raw = match &self.opts.vfs {
+            Some(v) => v.read(path)?,
+            None => std::fs::read(path)?,
+        };
+        let (split, dialect) = if source::is_lt_binary(&raw) {
+            let s = SplitFile {
+                binary: true,
+                encoding: "lt-binary",
+                ..SplitFile::default()
+            };
+            (s, Dialect::LtSpice)
+        } else {
+            let (text, _enc) = source::decode(&raw);
+            let dialect = match (self.run_dialect, is_deck) {
+                (Some(d), _) => d,
+                (None, true) => self
+                    .opts
+                    .dialect
+                    .unwrap_or_else(|| detect_deck_dialect(&text)),
+                (None, false) => detect_dialect(&text),
+            };
+            if is_deck && dialect == Dialect::Ngspice {
+                self.run_dialect = Some(Dialect::Ngspice);
+            }
+            (source::split(&text, is_deck), dialect)
+        };
+        let split = Rc::new(split);
+        let id = self.lib.files.len() as u32;
+        self.lib.files.push(FileInfo {
+            path: canon.clone(),
+            dialect,
+        });
+        for &l in &split.orphan_continuations {
+            self.diags.push(
+                Severity::Warning,
+                "syntax:continuation-without-card",
+                Some(SrcLoc { file: id, line: l }),
+                "'+' continuation line without a preceding card (ignored)",
+            );
+        }
+        self.cache.insert(
+            canon,
+            Loaded {
+                id,
+                split: split.clone(),
+            },
+        );
+        Ok(Loaded { id, split })
+    }
+
+    /// Load the deck (top-level file) and everything it includes.
+    pub fn load_deck(&mut self, path: &Path) -> std::io::Result<()> {
+        let f = self.read(path, true)?;
+        self.lib.title = f.split.title.clone();
+        self.lib.scopes.push(Scope::new(
+            "",
+            None,
+            SrcLoc {
+                file: f.id,
+                line: 1,
+            },
+            self.lib.files[f.id as usize].dialect,
+        ));
+        if f.split.cards.first().is_some_and(|c| c.line == 2) && self.lib.title.starts_with('.') {
+            self.diags.push(
+                Severity::Warning,
+                "syntax:title-is-card",
+                Some(SrcLoc {
+                    file: f.id,
+                    line: 1,
+                }),
+                "the first line is the title and is ignored, but it looks like a dot card",
+            );
+        }
+        if f.split.binary {
+            self.binary_file(f.id, None);
+            return Ok(());
+        }
+        self.stack.push(path.to_path_buf());
+        let mut scopes = vec![0usize];
+        self.process(
+            f.id,
+            &f.split.clone().cards,
+            &f.split,
+            &mut scopes,
+            None,
+            false,
+        );
+        self.stack.pop();
+        Ok(())
+    }
+
+    /// An LTspice-encrypted binary model file (D19): declined, never read as text.
+    fn binary_file(&mut self, id: u32, from: Option<SrcLoc>) {
+        if !self.lib.encrypted_files.contains(&id) {
+            self.lib.encrypted_files.push(id);
+        }
+        let path = self.lib.files[id as usize].path.display().to_string();
+        let via = match from {
+            Some(l) => format!(
+                " (included from {}:{})",
+                self.lib.files[l.file as usize].path.display(),
+                l.line
+            ),
+            None => String::new(),
+        };
+        self.diags.push(
+            Severity::Unsupported,
+            "lt:enc:binary",
+            Some(SrcLoc { file: id, line: 1 }),
+            format!(
+                "{path} is an LTspice-encrypted model file (<Binary File>){via}; encrypted models are declined (D19)"
+            ),
+        );
+    }
+
+    fn loc(file: u32, c: &Card) -> SrcLoc {
+        SrcLoc { file, line: c.line }
+    }
+
+    /// Search order for an include target: the including file's directory, the deck
+    /// directory, then each LTspice library directory and its `sub/` and `cmp/` (D18).
+    fn resolve_include(&mut self, target: &str, from: &Path) -> Option<PathBuf> {
+        if let Some(v) = &self.opts.vfs {
+            return v.resolve(target, from);
+        }
+        let from_dir = from.parent().unwrap_or(Path::new("."));
+        let mut bases: Vec<PathBuf> = vec![from_dir.to_path_buf(), self.deck_dir.clone()];
+        for d in &self.opts.lib_dirs {
+            bases.push(d.clone());
+            bases.push(d.join("sub"));
+            bases.push(d.join("cmp"));
+        }
+        let r = bases.iter().find_map(|b| resolve_ci(b, target));
+        self.lib
+            .resolved
+            .push((target.to_string(), from.to_path_buf(), r.clone()));
+        r
+    }
+
+    fn include(
+        &mut self,
+        target: &str,
+        section: Option<&str>,
+        card_loc: SrcLoc,
+        scopes: &mut Vec<usize>,
+        word: &str,
+        lib_mode: bool,
+    ) {
+        let from = self.lib.files[card_loc.file as usize].path.clone();
+        let Some(path) = self.resolve_include(target, &from) else {
+            let key = if target.contains('@') {
+                "lt:include:template-placeholder"
+            } else {
+                "lt:include:missing"
+            };
+            self.diags.push(
+                Severity::Error,
+                key,
+                Some(card_loc),
+                format!(".{word} target not found: {target}"),
+            );
+            return;
+        };
+        if self.stack.iter().any(|p| p == &path) || self.stack.len() > 64 {
+            self.diags.push(
+                Severity::Error,
+                "lt:include:recursive",
+                Some(card_loc),
+                format!("recursive include of {}", path.display()),
+            );
+            return;
+        }
+        let f = match self.read(&path, false) {
+            Ok(f) => f,
+            Err(e) => {
+                self.diags.push(
+                    Severity::Error,
+                    "lt:include:unreadable",
+                    Some(card_loc),
+                    format!("cannot read {}: {e}", path.display()),
+                );
+                return;
+            }
+        };
+        if f.split.binary {
+            self.binary_file(f.id, Some(card_loc));
+            return;
+        }
+        self.stack.push(path);
+        let depth = scopes.len();
+        self.process(
+            f.id,
+            &f.split.cards.clone(),
+            &f.split,
+            scopes,
+            section,
+            lib_mode,
+        );
+        if scopes.len() > depth {
+            self.diags.push(
+                Severity::Error,
+                "syntax:subckt-unterminated",
+                Some(SrcLoc {
+                    file: f.id,
+                    line: 1,
+                }),
+                ".subckt without .ends at the end of an included file",
+            );
+            scopes.truncate(depth);
+        }
+        self.stack.pop();
+    }
+
+    /// A Cadence-encrypted block at `line`, attributed to the scope open at that point: inside a
+    /// subcircuit the subcircuit is marked (declined when instantiated; LTspice reads the payload
+    /// as cards and stops, probe `fe/enc_cdn_use`, but runs when it is not instantiated,
+    /// `fe/enc_cdn_plain`). Outside a subcircuit LTspice ignores the payload in a `.lib` file
+    /// (`fe/enc_cdn_plain`) and stops on it in a deck or `.include`d file (`fe/enc_cdn_inc`).
+    fn encrypted_block(&mut self, file: u32, line: u32, scopes: &[usize], lib_top: bool) {
+        let sc = *scopes.last().expect("scope");
+        let loc = SrcLoc { file, line };
+        if sc != 0 && !lib_top {
+            self.lib.scopes[sc].encrypted = true;
+        } else if lib_top {
+            self.diags.push(
+                Severity::Note,
+                "lt:enc:lib-top",
+                Some(loc),
+                "Cadence-encrypted block outside a subcircuit of a .lib file skipped (LTspice ignores it)",
+            );
+        } else {
+            self.diags.push(
+                Severity::Unsupported,
+                "lt:enc",
+                Some(loc),
+                "Cadence-encrypted block outside a subcircuit (LTspice reads its payload as cards and stops)",
+            );
+        }
+    }
+
+    /// A dot card inside a subcircuit body that no earlier arm handles (`word`: lower case).
+    /// LTspice 17.2.4 (probes `tests/decks/front/fe2/subdot/`):
+    /// - `.temp`, `.options`, `.step` (and words starting with `.temp`/`.opt`/`.step`): "Unknown
+    ///   control card", the run goes on without them (`sd_temp`, `sd_tempx`, `sd_opt`,
+    ///   `sd_step`): ignored with a Warning;
+    /// - `.timedomain` (in 972 of ADI's subcircuit models): no message, and the raws of `.tran`
+    ///   and `.ac` runs are bitwise equal with and without it: ignored with a Note;
+    /// - `.tran` and `.meas` act from inside a subcircuit (`sd_tran`, `sd_meas`), and the card
+    ///   word is matched by its prefix (`.paramz`, `.funcx`, `.endss`/`.endsx` act as `.param`,
+    ///   `.func`, `.ends`; `.modelz dd D(..)` defines a model named `z`: `sd_paramz`, `sd_funcx`,
+    ///   `sd_endss`, `sd_endsx`, `sd_modelz`). Every other word is declined (Unsupported):
+    ///   ignoring it could silently change the circuit, the analyses or the measurements.
+    fn subckt_dot_card(&mut self, word: &str, dprefix: &str, loc: SrcLoc) {
+        let w = &word[1..];
+        if w.starts_with("temp") || w.starts_with("opt") || w.starts_with("step") {
+            self.diags.push(
+                Severity::Warning,
+                format!("{dprefix}:dot:{w}:in-subckt"),
+                Some(loc),
+                format!("{word} inside a subcircuit is ignored (LTspice: unknown control card)"),
+            );
+        } else if w == "timedomain" {
+            self.diags.push(
+                Severity::Note,
+                format!("{dprefix}:dot:timedomain"),
+                Some(loc),
+                ".timedomain ignored (no effect on results)",
+            );
+        } else {
+            self.diags.push(
+                Severity::Unsupported,
+                format!("{dprefix}:dot:{w}:in-subckt"),
+                Some(loc),
+                format!("{word} inside a subcircuit (LTspice may act on it) is not supported"),
+            );
+        }
+    }
+
+    /// Process the cards of one file. `lib_mode`: the file was reached through `.lib` (directly
+    /// or through files that one includes). LTspice 17.2.4 then reads only definitions from the
+    /// file's top level (outside the subcircuits it defines): probes `tests/decks/front/fe/lb_*`:
+    /// - kept: `.subckt`, `.model`, `.param`, `.func`, `.global`, `.options`, `.save`, `.meas`,
+    ///   `.four`, `.temp`, `.include`/`.lib`;
+    /// - ignored: element cards (`lb_lib_elem`, `lb_lib_xinst`, `lb_lib_nested`), `.tran`,
+    ///   `.op`, `.ac` (`lb_lib_tran`, `lb_d_op`, `lb_d_ac`), `.step` (`lb_d_step`), `.ic`
+    ///   (`lb_lib_ic`); a Note each;
+    /// - declined (not probed): every other dot card (`lt:lib:dot:<card>`).
+    fn process(
+        &mut self,
+        file: u32,
+        cards: &[Card],
+        split: &SplitFile,
+        scopes: &mut Vec<usize>,
+        section: Option<&str>,
+        lib_mode: bool,
+    ) {
+        let dialect = self.lib.files[file as usize].dialect;
+        let enc_lines = &split.encrypted;
+        let base = scopes.len();
+        // section filter: Some(name) => only cards between `.lib name` and `.endl`
+        let mut in_section = section.is_none();
+        let mut found_section = section.is_none();
+        // an open `.machine` block: its cards joined by '\n' (header first), scope, location
+        let mut machine: Option<(String, usize, SrcLoc)> = None;
+        let mut enc_i = 0usize;
+        let mut ended = false;
+        // an open ngspice `.control` block: its location and the analysis commands seen
+        let mut control: Option<(SrcLoc, Vec<String>)> = None;
+        for card in cards {
+            // encrypted blocks: attribute to the scope open at that point
+            while enc_i < enc_lines.len() && enc_lines[enc_i] < card.line {
+                let lib_top = lib_mode && scopes.len() == base;
+                self.encrypted_block(file, enc_lines[enc_i], scopes, lib_top);
+                enc_i += 1;
+            }
+            let lib_top = lib_mode && scopes.len() == base;
+            let loc = Self::loc(file, card);
+            let text = card.text.trim();
+            let low = text.to_ascii_lowercase();
+            let word = low.split_whitespace().next().unwrap_or("").to_string();
+            if let Some((buf, msc, mloc)) = machine.as_mut() {
+                // `.machine` ... `.endmachine`: kept as one element card
+                // of the scope, interpreted per instance by the elaborator
+                if is_machine_close(&word) {
+                    let (text, msc, mloc) = (std::mem::take(buf), *msc, *mloc);
+                    machine = None;
+                    // (an empty text: a skipped block, declined at its header)
+                    if !text.is_empty() {
+                        self.lib.scopes[msc].elems.push(ElemCard {
+                            text,
+                            loc: mloc,
+                            dialect,
+                        });
+                    }
+                } else if word.starts_with(".end") {
+                    // `.endm`, `.endma`, `.ends`, `.end` inside a block: LTspice's fatal "Bad
+                    // closing machine syntax" (probe m37)
+                    self.diags.push(
+                        Severity::Error,
+                        "lt:machine:close",
+                        Some(loc),
+                        format!("{word} inside a .machine block: bad closing machine syntax"),
+                    );
+                    machine = None;
+                } else {
+                    buf.push('\n');
+                    buf.push_str(text);
+                }
+                continue;
+            }
+            if dialect == Dialect::Ngspice
+                && ((control.is_some() && word != ".end") || word == ".control")
+            {
+                self.control_card(&word, loc, &mut control);
+                continue;
+            }
+            // .lib sections
+            if word == ".endl" {
+                if section.is_some() && in_section {
+                    in_section = false;
+                }
+                continue;
+            }
+            if !in_section {
+                if word == ".lib" {
+                    let toks = split_tokens(text);
+                    if toks.len() == 2 && section.is_some_and(|s| toks[1].eq_ignore_ascii_case(s)) {
+                        in_section = true;
+                        found_section = true;
+                    }
+                }
+                continue;
+            }
+            let sc = *scopes.last().expect("scope");
+            self.lib.scopes[sc].signature.push_str(&low);
+            self.lib.scopes[sc].signature.push('\n');
+            let rest = text[word.len()..].trim().to_string();
+            let dprefix = dialect.prefix();
+            if dialect == Dialect::Ngspice
+                && matches!(word.as_str(), ".if" | ".elseif" | ".else" | ".endif")
+            {
+                // ngspice's netlist conditionals (manual 2.13): not implemented yet
+                self.diags.push(
+                    Severity::Unsupported,
+                    "ng:dot:if",
+                    Some(loc),
+                    format!("{word}: ngspice .if/.else/.endif blocks are not supported yet"),
+                );
+                continue;
+            }
+            if SIMETRIX_CARDS.contains(&word.as_str()) {
+                // SIMetrix/SIMPLIS dialect (M2): LTspice reports "Unknown control
+                // card" and runs on without the card (probes parity/sx_*), i.e. a different
+                // circuit; we decline instead (reported at the first such card of a file).
+                if self.sx_files.contains(&file) {
+                    continue;
+                }
+                self.sx_files.push(file);
+                self.diags.push(
+                    Severity::Unsupported,
+                    "sx:dialect",
+                    Some(loc),
+                    format!(
+                        "{word} is a SIMetrix/SIMPLIS card; the SIMetrix dialect is not supported yet (M2)"
+                    ),
+                );
+                continue;
+            }
+            match word.as_str() {
+                ".end" => {
+                    ended = true;
+                    break;
+                }
+                ".subckt" => {
+                    let toks = split_tokens(&rest);
+                    let Some(name) = toks.first() else {
+                        self.diags.push(
+                            Severity::Error,
+                            "syntax:subckt",
+                            Some(loc),
+                            ".subckt without a name",
+                        );
+                        continue;
+                    };
+                    let name = name.to_ascii_lowercase();
+                    let mut s = Scope::new(&name, Some(sc), loc, dialect);
+                    let mut in_params = false;
+                    for t in &toks[1..] {
+                        let tl = t.to_ascii_lowercase();
+                        if tl == "params:" || tl == "optional:" || tl == "text:" {
+                            if tl != "params:" {
+                                self.diags.push(
+                                    Severity::Unsupported,
+                                    format!("ps:subckt:{}", tl.trim_end_matches(':')),
+                                    Some(loc),
+                                    format!("{tl} sections are not supported"),
+                                );
+                            }
+                            in_params = true;
+                            continue;
+                        }
+                        let t2 = t
+                            .strip_prefix("params:")
+                            .or_else(|| t.strip_prefix("PARAMS:"))
+                            .unwrap_or(t);
+                        if let Some((k, v)) = kv(t2) {
+                            s.defaults.push((k.to_ascii_lowercase(), v.to_string()));
+                            in_params = true;
+                        } else if in_params {
+                            self.diags.push(
+                                Severity::Error,
+                                "syntax:subckt-param",
+                                Some(loc),
+                                format!("unexpected token {t} among subcircuit parameters"),
+                            );
+                        } else {
+                            s.ports.push(tl);
+                        }
+                    }
+                    let id = self.lib.scopes.len();
+                    self.lib.scopes.push(s);
+                    self.diags.feature(format!("{dprefix}:dot:subckt"));
+                    if !self.lib.scopes[id].defaults.is_empty() {
+                        self.diags.feature(format!("{dprefix}:subckt:params"));
+                    }
+                    match self.lib.scopes[sc].subckts.get(&name) {
+                        Some(_) => {
+                            // first definition wins (F4 probe); compare at .ends
+                            self.lib.scopes[id].name = format!("{name}#dup");
+                        }
+                        None => {
+                            self.lib.scopes[sc].subckts.insert(name, id);
+                        }
+                    }
+                    scopes.push(id);
+                }
+                ".ends" => {
+                    if scopes.len() <= 1 {
+                        self.diags.push(
+                            Severity::Warning,
+                            "syntax:ends-without-subckt",
+                            Some(loc),
+                            ".ends without .subckt (ignored)",
+                        );
+                        continue;
+                    }
+                    let id = scopes.pop().expect("scope");
+                    if let Some(orig) = self.lib.scopes[id].name.strip_suffix("#dup") {
+                        let orig = orig.to_string();
+                        let parent = *scopes.last().expect("scope");
+                        let first = self.lib.scopes[parent].subckts[&orig];
+                        let differs =
+                            self.lib.scopes[first].signature != self.lib.scopes[id].signature;
+                        self.diags.push(
+                            if differs {
+                                Severity::Warning
+                            } else {
+                                Severity::Note
+                            },
+                            "lt:subckt:duplicate",
+                            Some(self.lib.scopes[id].loc),
+                            format!(
+                                "duplicate .subckt {orig}{}: the first definition is used (LTspice rule, probe F4)",
+                                if differs { " with a different body" } else { "" }
+                            ),
+                        );
+                    }
+                }
+                ".include" | ".inc" => {
+                    let toks = split_tokens(&rest);
+                    match toks.first() {
+                        Some(_) if toks.len() >= 2 => {
+                            // the rest of the card is the file name: `.include file sec` and
+                            // `.include 'file' sec` are LTspice's fatal "Could not open include
+                            // file" (probes fe2/elem/ls_inc_sec, ls_inc_sq_sec)
+                            let whole = rest.trim().trim_start_matches(['"', '\'']).to_string();
+                            let from = self.lib.files[file as usize].path.clone();
+                            if self.resolve_include(&whole, &from).is_some() {
+                                self.diags.feature(format!("{dprefix}:dot:include"));
+                                self.include(&whole, None, loc, scopes, &word[1..], lib_mode);
+                            } else {
+                                self.diags.push(
+                                    Severity::Error,
+                                    "lt:include:open",
+                                    Some(loc),
+                                    format!(
+                                        ".include {rest}: LTspice reads \"{whole}\" as the file name (\"Could not open include file\")"
+                                    ),
+                                );
+                            }
+                        }
+                        Some(t) => {
+                            let t = t.trim_matches(|c| c == '"' || c == '\'').to_string();
+                            self.diags.feature(format!("{dprefix}:dot:include"));
+                            self.include(&t, None, loc, scopes, &word[1..], lib_mode);
+                        }
+                        None => self.diags.push(
+                            Severity::Error,
+                            "syntax:include",
+                            Some(loc),
+                            ".include without a file",
+                        ),
+                    }
+                }
+                ".hdl" => {
+                    // `.hdl "file.va"`: a Verilog-A source compiled by fs-va (the whole rest of
+                    // the card is the file name, quotes optional); resolved like `.include`
+                    let whole = rest.trim().trim_matches(['"', '\'']).to_string();
+                    let from = self.lib.files[file as usize].path.clone();
+                    if whole.is_empty() {
+                        self.diags.push(
+                            Severity::Error,
+                            "syntax:hdl",
+                            Some(loc),
+                            ".hdl without a file",
+                        );
+                    } else if let Some(v) = &self.opts.vfs {
+                        // fs-va reads the source outside the replay table ([`crate::input_files`]
+                        // keeps such decks on the coordinator): never the worker's own files
+                        let e = v.miss(&whole);
+                        self.diags.push(
+                            Severity::Error,
+                            "va:hdl:hosts",
+                            Some(loc),
+                            format!(".hdl: {e}"),
+                        );
+                    } else if let Some(path) = self.resolve_include(&whole, &from) {
+                        self.diags.feature("va:dot:hdl");
+                        let path = path.to_string_lossy().into_owned();
+                        if !self.lib.hdl.iter().any(|h| h.path == path) {
+                            // parsed here for the module names (fs-dev compiles the module)
+                            let mut sm = fs_va::SourceMap::default();
+                            let parsed = {
+                                let mut rd = fs_va::fs_reader(&path, &[]);
+                                fs_va::parse_file(&path, &mut rd, &mut sm)
+                            };
+                            match parsed {
+                                Ok(f) => self.lib.hdl.push(HdlFile {
+                                    path,
+                                    loc,
+                                    modules: f
+                                        .modules
+                                        .iter()
+                                        .map(|m| (m.name.clone(), m.ports.len()))
+                                        .collect(),
+                                }),
+                                Err(d) => self.diags.push(
+                                    Severity::Error,
+                                    d.key.clone(),
+                                    Some(loc),
+                                    format!(".hdl: {}", d.render(&sm)),
+                                ),
+                            }
+                        }
+                    } else {
+                        self.diags.push(
+                            Severity::Error,
+                            "va:hdl:missing",
+                            Some(loc),
+                            format!(".hdl: Verilog-A file \"{whole}\" not found"),
+                        );
+                    }
+                }
+                ".lib" => {
+                    let toks = split_tokens(&rest);
+                    let Some(t) = toks.first() else {
+                        self.diags.push(
+                            Severity::Error,
+                            "syntax:lib",
+                            Some(loc),
+                            ".lib without a file",
+                        );
+                        continue;
+                    };
+                    // LTspice 17.2.4 reads the rest of the card as the file name unless the
+                    // name is in single quotes (`.lib 'file' section` selects the section):
+                    // `.lib file sec` and `.lib "file" sec` are its fatal "Could not open
+                    // library file "file sec"" (also from a .lib, an .include or a PSpice
+                    // library; probes tests/decks/front/fe2/elem/ls_sec, ls_sec_dq,
+                    // ls_sec_nested, ls_sec_inc, ls_sec_pspice, ls_sec_plain), and a section
+                    // header `.lib sec` in a file read without a section request is an
+                    // include of the file "sec" (ls_nosec, ls_sq_nosec)
+                    if toks.len() >= 2 && !t.starts_with('\'') {
+                        let whole = rest.trim().trim_start_matches('"').to_string();
+                        let from = self.lib.files[file as usize].path.clone();
+                        if self.resolve_include(&whole, &from).is_some() {
+                            self.diags.feature(format!("{dprefix}:dot:lib"));
+                            self.include(&whole, None, loc, scopes, "lib", true);
+                        } else {
+                            self.diags.push(
+                                Severity::Error,
+                                "lt:lib:open",
+                                Some(loc),
+                                format!(
+                                    ".lib {rest}: LTspice reads \"{whole}\" as the file name (\"Could not open library file\"); only '{}' {} selects a section",
+                                    t.trim_matches('"'),
+                                    toks[1..].join(" ")
+                                ),
+                            );
+                        }
+                        continue;
+                    }
+                    let t = t.trim_matches(|c| c == '"' || c == '\'').to_string();
+                    self.diags.feature(format!("{dprefix}:dot:lib"));
+                    let sec = toks.get(1).cloned();
+                    self.include(&t, sec.as_deref(), loc, scopes, "lib", true);
+                }
+                // LTspice matches the card word by its prefix: `.parameter`/`.parameters` are
+                // `.param` (probes p1/p2/p8/q7, also the duplicate fatal p4)
+                ".param" | ".params" | ".parameter" | ".parameters" => {
+                    self.diags.feature(format!("{dprefix}:dot:param"));
+                    let asg = split_assignments(&rest);
+                    if asg.is_empty() {
+                        self.diags.push(
+                            Severity::Error,
+                            "syntax:param",
+                            Some(loc),
+                            format!("unparsable .param {rest}"),
+                        );
+                    }
+                    if !rest.contains('=') && !asg.is_empty() {
+                        self.diags.feature("ps:param:no-equals");
+                    }
+                    for (n, v) in asg {
+                        let key = n.to_ascii_lowercase();
+                        let scope = &mut self.lib.scopes[sc];
+                        if scope.parent.is_none() && scope.funcs.contains_key(&key) {
+                            // a global .func of that name (LTspice: fatal, probe bp_func_param2)
+                            self.diags.push(
+                                Severity::Error,
+                                "lt:func:duplicate",
+                                Some(loc),
+                                format!(
+                                    "duplicate definition of {n}: a .func of that name exists (LTspice: \"Fatal Error: Duplicate definitions for {key}\")"
+                                ),
+                            );
+                            continue;
+                        }
+                        if scope.params.contains_key(&key) {
+                            self.diags.push(
+                                Severity::Error,
+                                "lt:param:duplicate",
+                                Some(loc),
+                                format!(
+                                    "duplicate definition of parameter {n} (LTspice: \"Fatal Error: Duplicate definitions\", probe F4)"
+                                ),
+                            );
+                            continue;
+                        }
+                        scope.params.insert(
+                            key.clone(),
+                            ParamDef {
+                                name: key,
+                                text: v,
+                                loc,
+                            },
+                        );
+                    }
+                }
+                ".func" => {
+                    self.diags.feature(format!("{dprefix}:dot:func"));
+                    match parse_func(&rest) {
+                        Some((name, args, body)) => {
+                            // LTspice 17.2.4 (probes tests/decks/devprobe/tg_func_dup,
+                            // bp_func_*): a second global definition of the name (any arity,
+                            // same body or unused included) or a global .param of that name is
+                            // the fatal "Duplicate definitions for f"; in a subcircuit the
+                            // first definition is used; a local .func shadows a global one
+                            let scope = &mut self.lib.scopes[sc];
+                            let global = scope.parent.is_none();
+                            if global
+                                && (scope.funcs.contains_key(&name) || scope.params.contains_key(&name))
+                            {
+                                self.diags.push(
+                                    Severity::Error,
+                                    "lt:func:duplicate",
+                                    Some(loc),
+                                    format!(
+                                        "duplicate definition of {name} (LTspice: \"Fatal Error: Duplicate definitions for {name}\")"
+                                    ),
+                                );
+                            } else {
+                                let sub = scope.name.clone();
+                                match scope.funcs.entry(name) {
+                                    std::collections::hash_map::Entry::Occupied(o) => {
+                                        self.diags.push(
+                                            Severity::Warning,
+                                            "lt:func:duplicate-local",
+                                            Some(loc),
+                                            format!(
+                                                "duplicate .func {} in subcircuit {sub}: the first definition is used",
+                                                o.key()
+                                            ),
+                                        );
+                                    }
+                                    std::collections::hash_map::Entry::Vacant(v) => {
+                                        v.insert(FuncDef { args, body, loc });
+                                    }
+                                }
+                            }
+                        }
+                        None => self.diags.push(
+                            Severity::Error,
+                            "syntax:func",
+                            Some(loc),
+                            format!("unparsable .func {rest}"),
+                        ),
+                    }
+                }
+                ".model" => {
+                    self.diags.feature(format!("{dprefix}:dot:model"));
+                    match parse_model(&rest) {
+                        Some((name, type_name, ako, body)) => {
+                            let id = self.lib.models.len();
+                            if ako.is_some() {
+                                self.diags.feature(format!("{dprefix}:model:ako"));
+                            }
+                            let class = model_class(&type_name).to_string();
+                            self.lib.models.push(ModelDef {
+                                name: name.clone(),
+                                type_name,
+                                ako,
+                                body,
+                                scope: sc,
+                                loc,
+                                dialect,
+                            });
+                            let scope = &mut self.lib.scopes[sc];
+                            scope.models.insert(name.clone(), id);
+                            let defs = scope.model_defs.entry(name.clone()).or_default();
+                            let dup = defs
+                                .iter()
+                                .any(|&d| model_class(&self.lib.models[d].type_name) == class);
+                            defs.push(id);
+                            if dup {
+                                self.diags.push(
+                                    Severity::Warning,
+                                    "lt:model:duplicate",
+                                    Some(loc),
+                                    format!(
+                                        "multiple definitions of model {name} of one type: the last one is used (LTspice rule, probes F4, fe2/elem/dm_d_d)"
+                                    ),
+                                );
+                            }
+                        }
+                        None => self.diags.push(
+                            Severity::Error,
+                            "syntax:model",
+                            Some(loc),
+                            format!("unparsable .model {rest}"),
+                        ),
+                    }
+                }
+                ".global" => {
+                    self.diags.feature(format!("{dprefix}:dot:global"));
+                    for t in split_tokens(&rest) {
+                        self.lib.globals.push(t.to_ascii_lowercase());
+                    }
+                }
+                _ if is_machine_open(&word) && lib_top => {
+                    // the block is skipped; LTspice's reading of it is not probed
+                    machine = Some((String::new(), sc, loc));
+                    self.diags.push(
+                        Severity::Unsupported,
+                        "lt:lib:dot:machine",
+                        Some(loc),
+                        ".machine outside a subcircuit of a .lib file: LTspice's handling is not probed",
+                    );
+                }
+                _ if is_machine_open(&word) => {
+                    self.diags.feature("lt:dot:machine");
+                    machine = Some((text.to_string(), sc, loc));
+                }
+                ".ic" if lib_top => self.diags.push(
+                    Severity::Note,
+                    "lt:lib:dot:ic-ignored",
+                    Some(loc),
+                    ".ic outside a subcircuit of a .lib file is ignored (LTspice)",
+                ),
+                ".nodeset" if lib_top => self.diags.push(
+                    Severity::Unsupported,
+                    "lt:lib:dot:nodeset",
+                    Some(loc),
+                    ".nodeset outside a subcircuit of a .lib file: LTspice's handling is not probed",
+                ),
+                ".ic" | ".nodeset" => {
+                    self.diags.feature(format!("{dprefix}:dot:{}", &word[1..]));
+                    self.lib.scopes[sc].ics.push((
+                        ElemCard {
+                            text: rest.clone(),
+                            loc,
+                            dialect,
+                        },
+                        word == ".nodeset",
+                    ));
+                }
+                ".net" if !lib_top => self.diags.push(
+                    // LTspice adds S/Z/Y/H parameter vectors of the two-port to the AC plot
+                    // (probe fe/an_net); we do not compute them
+                    Severity::Unsupported,
+                    format!("{dprefix}:dot:net"),
+                    Some(loc),
+                    ".net (network parameters) is not supported",
+                ),
+                ".backanno" | ".probe" | ".probe64" | ".wave" | ".loadbias" | ".savebias"
+                | ".net" | ".text" | ".width" | ".lib_end" | ".alias" | ".endalias" | ".plot" => {
+                    // `.plot` (probe fe/pr_plot): the raw keeps every vector, results unchanged
+                    self.diags.push(
+                        Severity::Note,
+                        format!("{dprefix}:dot:{}", &word[1..]),
+                        Some(loc),
+                        format!("{word} ignored (no effect on results)"),
+                    );
+                }
+                _ if word.starts_with('.') && lib_top => {
+                    let w = &word[1..];
+                    match w {
+                        "options" | "option" | "opt" | "opts" | "save" | "meas" | "measure"
+                        | "four" | "fourier" | "temp" => self.lib.directives.push(Directive {
+                            word: w.to_string(),
+                            rest,
+                            text: text.to_string(),
+                            loc,
+                            dialect,
+                        }),
+                        "tran" | "op" | "ac" | "step" => self.diags.push(
+                            Severity::Note,
+                            format!("lt:lib:dot:{w}-ignored"),
+                            Some(loc),
+                            format!(
+                                "{word} outside a subcircuit of a .lib file is ignored (LTspice)"
+                            ),
+                        ),
+                        _ => self.diags.push(
+                            Severity::Unsupported,
+                            format!("lt:lib:dot:{w}"),
+                            Some(loc),
+                            format!(
+                                "{word} outside a subcircuit of a .lib file: LTspice's handling is not probed"
+                            ),
+                        ),
+                    }
+                }
+                _ if lib_top => self.diags.push(
+                    Severity::Note,
+                    "lt:lib:element-ignored",
+                    Some(loc),
+                    "element card outside a subcircuit of a .lib file is ignored (LTspice)",
+                ),
+                _ if word.starts_with('.') => {
+                    if sc != 0 && is_machine_body(&word) {
+                        // a machine card outside a `.machine` block: the block it belonged to
+                        // was not recognised, so ignoring it would silently drop the machine
+                        self.diags.push(
+                            Severity::Unsupported,
+                            format!("{dprefix}:dot:{}:outside-machine", &word[1..]),
+                            Some(loc),
+                            format!("{word} outside a .machine block"),
+                        );
+                        continue;
+                    }
+                    if sc != 0 {
+                        self.subckt_dot_card(&word, dprefix, loc);
+                        continue;
+                    }
+                    self.lib.directives.push(Directive {
+                        word: word[1..].to_string(),
+                        rest,
+                        text: text.to_string(),
+                        loc,
+                        dialect,
+                    });
+                }
+                _ => {
+                    self.lib.scopes[sc].elems.push(ElemCard {
+                        text: text.to_string(),
+                        loc,
+                        dialect,
+                    });
+                }
+            }
+        }
+        if let Some((_, _, mloc)) = machine {
+            self.diags.push(
+                Severity::Error,
+                "lt:machine:unterminated",
+                Some(mloc),
+                ".machine without .endmachine",
+            );
+        }
+        // blocks after the last card (never silently dropped)
+        if !ended && in_section {
+            while enc_i < enc_lines.len() {
+                let lib_top = lib_mode && scopes.len() == base;
+                self.encrypted_block(file, enc_lines[enc_i], scopes, lib_top);
+                enc_i += 1;
+            }
+        }
+        if !found_section {
+            // LTspice reads nothing and runs on (probe fe2/elem/ls_sq_missing stops only on
+            // the subcircuit it did not find)
+            self.diags.push(
+                Severity::Warning,
+                "lt:lib:section-missing",
+                Some(SrcLoc { file, line: 1 }),
+                format!(
+                    ".lib section {} not found in {}",
+                    section.unwrap_or(""),
+                    self.lib.files[file as usize].path.display()
+                ),
+            );
+        }
+    }
+}
+
+/// `.func name(args) {body}` / `= body` / `body`.
+pub fn parse_func(rest: &str) -> Option<(String, Vec<String>, String)> {
+    let open = rest.find('(')?;
+    let name = rest[..open].trim();
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    let close = open + rest[open..].find(')')?;
+    let args: Vec<String> = rest[open + 1..close]
+        .split(',')
+        .map(|a| a.trim().to_ascii_lowercase())
+        .filter(|a| !a.is_empty())
+        .collect();
+    let mut body = rest[close + 1..].trim();
+    if let Some(b) = body.strip_prefix('=') {
+        body = b.trim();
+    }
+    let body = crate::lex::unbrace(body).to_string();
+    if body.is_empty() {
+        return None;
+    }
+    Some((name.to_ascii_lowercase(), args, body))
+}
+
+/// `.model name type(params)`, `.model name type params`, `.model name AKO: base [type] (params)`.
+/// Returns (name, type, ako base, params text).
+pub fn parse_model(rest: &str) -> Option<(String, String, Option<String>, String)> {
+    let rest = rest.trim();
+    let sp = rest.find(char::is_whitespace)?;
+    let name = rest[..sp].to_ascii_lowercase();
+    let mut r = rest[sp..].trim_start();
+    let mut ako = None;
+    if r.len() >= 4 && r[..4].eq_ignore_ascii_case("ako:") {
+        r = r[4..].trim_start();
+        let end = r
+            .find(|c: char| c.is_whitespace() || c == '(')
+            .unwrap_or(r.len());
+        ako = Some(r[..end].to_ascii_lowercase());
+        r = r[end..].trim_start();
+    }
+    let end = r
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(r.len());
+    let mut type_name = r[..end].to_ascii_lowercase();
+    let mut body = r[end..].trim();
+    if ako.is_none() && type_name.is_empty() {
+        return None;
+    }
+    // AKO without a type: the identifier we read is the first parameter, not a type
+    if ako.is_some() && body.starts_with('=') {
+        type_name.clear();
+        body = r.trim();
+    }
+    let body = if body.starts_with('(') && body.ends_with(')') {
+        body[1..body.len() - 1].trim()
+    } else if body.starts_with('(') && open_depth(body) > 0 {
+        // the list's `)` is missing (cut by a `;` comment, `D(Ron=1 Vfwd=0.1;)`): LTspice reads
+        // every parameter (probe tests/decks/front/fe2/parse/semi, model DY)
+        body[1..].trim()
+    } else {
+        body
+    };
+    Some((name, type_name, ako, drop_unmatched_close(body)))
+}
+
+/// Bracket depth (`(`/`{` minus `)`/`}`, quotes skipped) at the end of `s`.
+fn open_depth(s: &str) -> i32 {
+    let mut depth = 0i32;
+    let mut in_quote = false;
+    for &c in s.as_bytes() {
+        match c {
+            b'"' => in_quote = !in_quote,
+            b'(' | b'{' if !in_quote => depth += 1,
+            b')' | b'}' if !in_quote => depth -= 1,
+            _ => {}
+        }
+    }
+    depth
+}
+
+/// A `)` without a matching `(` in a `.model` parameter list is a separator: LTspice reads
+/// `.MODEL Q NPN IS=1e-15 BF=50 RB =100)` and `Ron=10) Vfwd=0.5` with every parameter (probes
+/// tests/decks/front/fe2/expr/mp_npn (= mp_npn_ref bitwise), mp_d, mp_d_mid).
+///
+/// Byte scan: every byte it looks at (`"`, brackets) is ASCII, and in UTF-8 an ASCII
+/// byte never occurs inside a multi-byte character, so scanning bytes sees the same sequence of
+/// these characters as scanning chars; a `)` becomes the one-byte ` `, so the result stays
+/// UTF-8. Without an unmatched `)` it is the trimmed input, copied once.
+fn drop_unmatched_close(body: &str) -> String {
+    let mut depth = 0i32;
+    let mut in_quote = false;
+    let mut out: Option<Vec<u8>> = None;
+    for (i, &c) in body.as_bytes().iter().enumerate() {
+        if in_quote {
+            if c == b'"' {
+                in_quote = false;
+            }
+            continue;
+        }
+        match c {
+            b'"' => in_quote = true,
+            b'(' | b'{' => depth += 1,
+            b')' | b'}' if depth > 0 => depth -= 1,
+            b')' => out.get_or_insert_with(|| body.as_bytes().to_vec())[i] = b' ',
+            _ => {}
+        }
+    }
+    match out {
+        None => body.trim().to_string(),
+        Some(v) => String::from_utf8(v)
+            .expect("ASCII byte replaced by ASCII")
+            .trim()
+            .to_string(),
+    }
+}
+
+/// `.machine` header: LTspice accepts every word starting with `.mach` (probes
+/// `.mach`, `.machin`, `.machx`, `.machinex` run the machine; `.mac` is an
+/// unknown control card).
+fn is_machine_open(word: &str) -> bool {
+    word.starts_with(".mach")
+}
+
+/// `.endmachine`: LTspice accepts every word starting with `.endmach` (`.endmach`, `.endmachin`,
+/// `.endmachx`); `.endm`, `.endma`, `.endmac` are a fatal "Bad closing machine syntax".
+fn is_machine_close(word: &str) -> bool {
+    word.starts_with(".endmach")
+}
+
+/// Cards that only have a meaning inside a `.machine` block.
+fn is_machine_body(word: &str) -> bool {
+    matches!(word, ".state" | ".rule" | ".output") || is_machine_close(word)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assignments() {
+        assert_eq!(
+            split_assignments("a=1 b={x*2} c = if(x>1, 2, 3),"),
+            vec![
+                ("a".into(), "1".into()),
+                ("b".into(), "{x*2}".into()),
+                ("c".into(), "if(x>1, 2, 3)".into())
+            ]
+        );
+        assert_eq!(
+            split_assignments("x {a==b}"),
+            vec![("x".into(), "{a==b}".into())]
+        );
+        assert_eq!(
+            split_assignments("k = a<=b"),
+            vec![("k".into(), "a<=b".into())]
+        );
+    }
+
+    #[test]
+    fn model_unmatched_close() {
+        assert_eq!(
+            parse_model("QX NPN IS=1e-15 BF=50 RB =100)").unwrap().3,
+            "IS=1e-15 BF=50 RB =100"
+        );
+        assert_eq!(
+            parse_model("DX D Ron=10) Vfwd=0.5").unwrap().3,
+            "Ron=10  Vfwd=0.5"
+        );
+        assert_eq!(
+            parse_model("DY D(Is={f(1)} N=1)").unwrap().3,
+            "Is={f(1)} N=1"
+        );
+        // missing `)` of the list (a `;` comment cut it)
+        assert_eq!(
+            parse_model("DZ D(Ron=1 Vfwd={g(2)}").unwrap().3,
+            "Ron=1 Vfwd={g(2)}"
+        );
+    }
+
+    #[test]
+    fn models() {
+        assert_eq!(
+            parse_model("D1 D(Is=1e-14 N=1)").unwrap(),
+            ("d1".into(), "d".into(), None, "Is=1e-14 N=1".into())
+        );
+        assert_eq!(
+            parse_model("Q2 AKO: Q1 NPN (BF=200)").unwrap(),
+            (
+                "q2".into(),
+                "npn".into(),
+                Some("q1".into()),
+                "BF=200".into()
+            )
+        );
+        assert_eq!(
+            parse_model("Q2 AKO:Q1 BF=200").unwrap(),
+            ("q2".into(), "".into(), Some("q1".into()), "BF=200".into())
+        );
+        assert_eq!(
+            parse_func("f(a, b) {a*b}").unwrap(),
+            ("f".into(), vec!["a".into(), "b".into()], "a*b".into())
+        );
+    }
+}
+
+/// Include path handling on every OS (D33: Windows drive letters, verbatim paths, backslashes);
+/// the Windows-only cases run on the Windows test machines (`xtask identity`).
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("fs-front-paths-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("Models/Sub")).unwrap();
+        std::fs::write(d.join("Models/Sub/Diode.LIB"), ".model d1 d\n").unwrap();
+        std::fs::write(d.join("Models/Sub/Second.lib"), ".model d2 d\n").unwrap();
+        std::fs::create_dir_all(d.join("decks")).unwrap();
+        d
+    }
+
+    #[test]
+    fn verbatim_prefix_is_stripped_only_when_equivalent() {
+        let s = |x: &str| {
+            strip_verbatim(PathBuf::from(x))
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(s(r"\\?\C:\work\a.net"), r"C:\work\a.net");
+        assert_eq!(s(r"\\?\UNC\srv\share\a.net"), r"\\srv\share\a.net");
+        assert_eq!(s(r"\\?\GLOBALROOT\Device\x"), r"\\?\GLOBALROOT\Device\x");
+        assert_eq!(s(r"\\?\C:\a\..\b"), r"\\?\C:\a\..\b");
+        let long = format!(r"\\?\C:\{}", "x".repeat(300));
+        assert_eq!(s(&long), long);
+        assert_eq!(s("/tmp/a.net"), "/tmp/a.net");
+    }
+
+    #[test]
+    fn case_insensitive_backslash_and_parent_components() {
+        let d = tmp("ci");
+        let base = d.join("decks");
+        let want = std::fs::canonicalize(d.join("Models/Sub/Diode.LIB")).unwrap();
+        for rel in [
+            "../models/sub/diode.lib",
+            r"..\MODELS\sub\diode.lib",
+            "./../Models/Sub/Diode.LIB",
+        ] {
+            let got = resolve_ci(&base, rel).unwrap_or_else(|| panic!("{rel}"));
+            assert_eq!(std::fs::canonicalize(&got).unwrap(), want, "{rel}");
+        }
+        // absolute paths ignore the base
+        let abs = canonical(&want);
+        let abs_text = abs.to_str().unwrap().to_string();
+        assert!(resolve_ci(Path::new("/nonexistent"), &abs_text).is_some());
+        assert!(resolve_ci(&base, "../models/nope.lib").is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A deck reached through its canonical path (on Windows formerly a verbatim `\\?\` path)
+    /// includes a library through `/`, `\` and `..`.
+    #[test]
+    fn relative_include_from_canonical_deck_path() {
+        let d = tmp("incl");
+        let deck = d.join("decks/top.net");
+        let text = "* t\n.include ../Models/Sub/diode.lib\n.lib ..\\models\\SUB\\second.LIB\n\
+                    D1 a 0 d1\nD2 a 0 d2\nV1 a 0 1\n.op\n.end\n";
+        std::fs::write(&deck, text).unwrap();
+        let canon = canonical(&deck);
+        assert!(
+            !canon.to_string_lossy().starts_with(r"\\?\"),
+            "{}",
+            canon.display()
+        );
+        let r = crate::load(&canon, &FrontOptions::default()).unwrap();
+        assert!(!r.has_errors(), "{}", r.render_diagnostics());
+        assert_eq!(r.files.len(), 3, "{:?}", r.files);
+        for f in &r.files {
+            assert!(!f.to_string_lossy().starts_with(r"\\?\"), "{}", f.display());
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Windows-made files: a UTF-16LE deck with BOM and CRLF including a UTF-8 library with CRLF
+    /// through a backslash path.
+    #[test]
+    fn utf16_crlf_deck_with_backslash_include() {
+        let d = tmp("u16");
+        let text = "* t\r\n.include ..\\Models\\Sub\\diode.lib\r\nD1 a 0 d1\r\nV1 a 0 1\r\n.op\r\n.end\r\n";
+        let mut b = vec![0xff, 0xfe];
+        b.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        let deck = d.join("decks/u16.net");
+        std::fs::write(&deck, b).unwrap();
+        std::fs::write(d.join("Models/Sub/Diode.LIB"), ".model d1 d\r\n").unwrap();
+        let r = crate::load(&deck, &FrontOptions::default()).unwrap();
+        assert!(!r.has_errors(), "{}", r.render_diagnostics());
+        assert_eq!(r.circuits.len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_drive_absolute_forms() {
+        let d = tmp("win");
+        let lib = canonical(&d.join("Models/Sub/Diode.LIB"));
+        let text = lib.to_str().unwrap().to_string();
+        assert_eq!(text.as_bytes()[1], b':', "{text}");
+        // drive-absolute with either separator and any case, from an unrelated base
+        let base = Path::new(r"C:\");
+        assert!(resolve_ci(base, &text).is_some());
+        assert!(resolve_ci(base, &text.replace('\\', "/")).is_some());
+        assert!(resolve_ci(base, &text.to_lowercase()).is_some());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// Number of calls of the random functions `mc`, `flat`, `gauss` (`fs_spec::random`) in an
+/// expression text: an identifier of that name (any case) followed by `(`.
+///
+/// Allocation-free (startup1): identifier bytes are ASCII, so the identifier is lowercased into
+/// a stack buffer (longer ones, rare, take the old allocating path). Without a `(` in the text no
+/// call is possible.
+pub fn random_calls(text: &str) -> usize {
+    let b = text.as_bytes();
+    if !b.contains(&b'(') {
+        return 0;
+    }
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'.' || c == b'$';
+    // longer identifiers take the allocating path, so any `is_random_fn` name stays exact
+    const MAX: usize = 8;
+    let mut n = 0;
+    let mut i = 0;
+    while i < b.len() {
+        if ident(b[i]) && (i == 0 || !ident(b[i - 1])) {
+            let s = i;
+            while i < b.len() && ident(b[i]) {
+                i += 1;
+            }
+            let mut j = i;
+            while j < b.len() && b[j] == b' ' {
+                j += 1;
+            }
+            if j < b.len() && b[j] == b'(' {
+                let hit = if i - s <= MAX {
+                    let mut w = [0u8; MAX];
+                    for (d, c) in w.iter_mut().zip(&b[s..i]) {
+                        *d = c.to_ascii_lowercase();
+                    }
+                    // ASCII bytes only (the `ident` class): always valid UTF-8
+                    std::str::from_utf8(&w[..i - s]).is_ok_and(fs_spec::random::is_random_fn)
+                } else {
+                    fs_spec::random::is_random_fn(&text[s..i].to_ascii_lowercase())
+                };
+                if hit {
+                    n += 1;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    n
+}
+
+/// Whether `text` calls a random function ([`random_calls`]).
+pub fn has_random_call(text: &str) -> bool {
+    random_calls(text) > 0
+}
+
+/// Uses of the random functions outside the probed draw order (`fs_spec::random` docs) as
+/// (key, location, message): inside subcircuits, in `.model`/`.func` bodies and dot cards
+/// other than `.param`, and several calls on one card or in one parameter.
+pub fn random_unsupported(lib: &Lib) -> Vec<(&'static str, SrcLoc, String)> {
+    let mut out = Vec::new();
+    for (k, sc) in lib.scopes.iter().enumerate() {
+        let texts = sc
+            .params
+            .values()
+            .map(|p| (p.text.as_str(), p.loc))
+            .chain(sc.defaults.iter().map(|(_, t)| (t.as_str(), sc.loc)))
+            .chain(sc.elems.iter().map(|e| (e.text.as_str(), e.loc)));
+        for (t, loc) in texts {
+            let n = random_calls(t);
+            if n == 0 {
+                continue;
+            }
+            if k != 0 {
+                out.push((
+                    "lt:func:random:subckt",
+                    loc,
+                    "mc()/flat()/gauss() inside a subcircuit (draw order not probed)".into(),
+                ));
+            } else if n > 1 {
+                out.push((
+                    "lt:func:random:multi",
+                    loc,
+                    "several mc()/flat()/gauss() calls on one card (draw order not probed)".into(),
+                ));
+            }
+        }
+        for f in sc.funcs.values() {
+            if has_random_call(&f.body) {
+                out.push((
+                    "lt:func:random:func",
+                    f.loc,
+                    "mc()/flat()/gauss() in a .func body (not probed)".into(),
+                ));
+            }
+        }
+    }
+    for m in &lib.models {
+        if has_random_call(&m.body) {
+            out.push((
+                "lt:func:random:model",
+                m.loc,
+                "mc()/flat()/gauss() in a .model card (not probed)".into(),
+            ));
+        }
+    }
+    for d in &lib.directives {
+        if d.word != "param" && d.word != "params" && has_random_call(&d.rest) {
+            out.push((
+                "lt:func:random:directive",
+                d.loc,
+                format!("mc()/flat()/gauss() on a .{} card (not probed)", d.word),
+            ));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    /// The allocating `random_calls` before the change (reference for the exact count).
+    fn random_calls_ref(text: &str) -> usize {
+        let b = text.as_bytes();
+        let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'.' || c == b'$';
+        let mut n = 0;
+        let mut i = 0;
+        while i < b.len() {
+            if ident(b[i]) && (i == 0 || !ident(b[i - 1])) {
+                let s = i;
+                while i < b.len() && ident(b[i]) {
+                    i += 1;
+                }
+                let mut j = i;
+                while j < b.len() && b[j] == b' ' {
+                    j += 1;
+                }
+                let w = text[s..i].to_ascii_lowercase();
+                if j < b.len() && b[j] == b'(' && fs_spec::random::is_random_fn(&w) {
+                    n += 1;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn random_calls_matches_reference() {
+        let texts = [
+            "",
+            "mc(1,0.1)",
+            "MC (1, .1) + Gauss(2) * fLaT  (3)",
+            "x.mc(1) $mc(1) _gauss(1) gauss_(1) gaussx(1) mcmcmcmcmc(1)",
+            "{mc(1,tol)}+gauss\t(1)+flat\n(1)",
+            "\u{e4}mc(1) mc\u{e4}(1) \u{b5}flat(1) flat(\u{fc}) \u{1d52a}c(1) gauss(1)\u{e9}",
+            "mc gauss flat no parens",
+            "averyveryverylongidentifier(1) mc(mc(mc(1)))",
+            "FLAT(1)GAUSS(2)mc(3)",
+            "(((((",
+        ];
+        for t in texts {
+            assert_eq!(random_calls(t), random_calls_ref(t), "{t:?}");
+        }
+        assert_eq!(random_calls("MC (1, .1) + Gauss(2) * fLaT  (3)"), 3);
+    }
+
+    /// The char-mapping `drop_unmatched_close` before the change (reference for the exact text).
+    fn drop_unmatched_close_ref(body: &str) -> String {
+        let mut depth = 0i32;
+        let mut quote: Option<char> = None;
+        body.chars()
+            .map(|c| {
+                if let Some(q) = quote {
+                    if c == q {
+                        quote = None;
+                    }
+                    return c;
+                }
+                match c {
+                    '"' => quote = Some(c),
+                    '(' | '{' => depth += 1,
+                    ')' | '}' if depth > 0 => depth -= 1,
+                    ')' => return ' ',
+                    _ => {}
+                }
+                c
+            })
+            .collect::<String>()
+            .trim()
+            .to_string()
+    }
+
+    #[test]
+    fn drop_unmatched_close_matches_reference() {
+        let bodies = [
+            "",
+            "IS=1e-15 BF=50 RB =100)",
+            "Ron=10) Vfwd=0.5",
+            "a=1)",
+            ")",
+            ")) )",
+            " x=1 ",
+            "\u{3000}x=1)\u{3000}",
+            "x=1)\u{3000})",
+            "x={f(1)}) y=\"a)b\") z=2",
+            "x=\"unterminated ) quote",
+            "}x=1} (y=2 ) ) )",
+            "\u{e4}=1) \u{1d52a}=(2)) \u{b5}",
+            "x=1\u{a0})",
+        ];
+        for b in bodies {
+            assert_eq!(
+                drop_unmatched_close(b),
+                drop_unmatched_close_ref(b),
+                "{b:?}"
+            );
+        }
+    }
+}

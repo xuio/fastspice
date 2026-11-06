@@ -1,0 +1,20 @@
+* gmin dependence of defaults: ideal diode parallel conductance and Roff, SW/VSWITCH/CSW/ISWITCH default Roff and gmin
+V1 a 0 0
+D1 a 0 DI7
+D2 a 0 DI2
+S1 a 0 a 0 SWD
+S2 a 0 a 0 PSD
+I1 0 x 0
+Vs x 0 0
+W1 a 0 Vs CWD
+W2 a 0 Vs IWD
+.model DI7 D(Ron=1)
+.model DI2 D(Ron=0.1 Roff=1Meg Vfwd=0.7 epsilon=0.2)
+.model SWD SW
+.model PSD VSWITCH
+.model CWD CSW
+.model IWD ISWITCH
+.options gmin=1e-10
+.dc V1 -2 2 10m
+.options plotwinsize=0 numdgt=15
+.end

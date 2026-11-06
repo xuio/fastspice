@@ -1,0 +1,9 @@
+* .tf probe v
+V1 in 0 0.5 AC 1
+R0 in a 1k
+Ra a 0 1k
+B2 c 0 V=if(V(a)>1,idt(V(a)),V(a))
+Rc c 0 1k
+.tf V(c) V1
+.options plotwinsize=0 numdgt=15
+.end

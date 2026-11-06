@@ -1,0 +1,9 @@
+* diode Isr/Nr at temp 75
+.temp 75
+V1 a 0 0
+D1 a 0 DR1
+D2 a 0 DR2
+.model DR1 D(Is=1e-14 Isr=1e-10 Nr=2 Xti=3 Eg=1.11 Cjo=1p M=0.4 Vj=0.6)
+.model DR2 D(Is=1e-14 Isr=1e-10 Nr=3 Xti=2 Eg=0.7 Tnom=50)
+.dc V1 -2 1 10m
+.end

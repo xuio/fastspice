@@ -1,0 +1,13 @@
+* probe: diode area tokens in RKM form (1N5) and part-number form (2N3904, also a model name)
+V1 a 0 0.6
+D1 a b DMOD 1N5
+V2 b 0 0
+D2 a c DMOD 2N3904
+V3 c 0 0
+.model DMOD D(Is=1e-14)
+.model 2N3904 NPN
+.op
+.meas OP i2 FIND I(V2)
+.meas OP i3 FIND I(V3)
+.options numdgt=15
+.end

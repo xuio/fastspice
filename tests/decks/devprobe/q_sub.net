@@ -1,0 +1,17 @@
+* BJT substrate gmin: 4-terminal without ISS/CJS, 3-terminal with CJS, 4-terminal lateral, 3-terminal with ISS
+Vc c 0 1
+Vb b 0 -1
+Vs s 0 -2
+Q1 c b 0 s QA
+Q2 c b 0 QB
+Q3 c b 0 s QC
+Q4 c b 0 QD
+Q5 c b 0 QA
+.model QA npn(is=1e-16)
+.model QB npn(is=1e-16 cjs=1p)
+.model QC lpnp(is=1e-16)
+.model QD npn(is=1e-16 iss=1e-15)
+.dc Vs -2 0.4 0.4
+.options reltol=1e-9 abstol=1e-15 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

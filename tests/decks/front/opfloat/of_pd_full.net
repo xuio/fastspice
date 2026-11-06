@@ -1,0 +1,36 @@
+* opfloat probe of_pd_full: pump clamped to [0, 2.4] with Cout, a series-R capacitor and an OTA sense input
+Va a 0 0
+Vb b 0 0
+Ve e 0 1
+A11 a b e 0 0 0 q1 0 PHASEDET Iout=.5u Vhigh=2.4 Vlow=0 Ref=.5 Cout=6p
+C11 q1 0 50p Rser=250K
+A21 0 q1 0 0 0 0 o1 0 OTA G=10u Rout=100K Vlow=.64 Vhigh=1.83 Linear
+Ro1 o1 0 1k
+Itest1 0 q1 -1e-24
+A12 a b e 0 0 0 q2 0 PHASEDET Iout=.5u Vhigh=2.4 Vlow=0 Ref=.5 Cout=6p
+C12 q2 0 50p Rser=250K
+A22 0 q2 0 0 0 0 o2 0 OTA G=10u Rout=100K Vlow=.64 Vhigh=1.83 Linear
+Ro2 o2 0 1k
+Itest2 0 q2 1e-24
+A13 a b e 0 0 0 q3 0 PHASEDET Iout=.5u Vhigh=2.4 Vlow=0 Ref=.5 Cout=6p
+C13 q3 0 50p Rser=250K
+A23 0 q3 0 0 0 0 o3 0 OTA G=10u Rout=100K Vlow=.64 Vhigh=1.83 Linear
+Ro3 o3 0 1k
+Itest3 0 q3 1e-23
+A14 a b e 0 0 0 q4 0 PHASEDET Iout=.5u Vhigh=2.4 Vlow=0 Ref=.5 Cout=6p
+C14 q4 0 50p Rser=250K
+A24 0 q4 0 0 0 0 o4 0 OTA G=10u Rout=100K Vlow=.64 Vhigh=1.83 Linear
+Ro4 o4 0 1k
+Itest4 0 q4 1e-22
+A15 a b e 0 0 0 q5 0 PHASEDET Iout=.5u Vhigh=2.4 Vlow=0 Ref=.5 Cout=6p
+C15 q5 0 50p Rser=250K
+A25 0 q5 0 0 0 0 o5 0 OTA G=10u Rout=100K Vlow=.64 Vhigh=1.83 Linear
+Ro5 o5 0 1k
+Itest5 0 q5 1e-20
+A16 a b e 0 0 0 q6 0 PHASEDET Iout=.5u Vhigh=2.4 Vlow=0 Ref=.5 Cout=6p
+C16 q6 0 50p Rser=250K
+A26 0 q6 0 0 0 0 o6 0 OTA G=10u Rout=100K Vlow=.64 Vhigh=1.83 Linear
+Ro6 o6 0 1k
+Itest6 0 q6 1e-15
+.op
+.end

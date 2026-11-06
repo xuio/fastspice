@@ -1,0 +1,15 @@
+* CSW and SW model of one name, W and S elements
+Vc c 0 1
+V1 a 0 1
+S1 a 0 c 0 S
+V3 w 0 1
+Vs s 0 0
+Is 0 s 2m
+Rs s 0 1
+W1 w 0 Vs S
+.model S CSW(Ron=20 Roff=1Meg It=1m)
+.model S SW(Ron=10 Roff=1Meg Vt=0.5 Vh=0)
+.op
+.meas op m0 FIND I(V1)
+.meas op m1 FIND I(V3)
+.end

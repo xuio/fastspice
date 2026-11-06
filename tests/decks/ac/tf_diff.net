@@ -1,0 +1,10 @@
+* .tf differential output, current source input, nonlinear device
+I1 0 a 1m
+R1 a 0 1k
+D1 a b DX
+R2 b 0 500
+R3 a c 2k
+R4 c 0 2k
+.model DX D(Is=1e-14)
+.tf V(a,c) I1
+.end

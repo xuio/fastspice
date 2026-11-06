@@ -1,0 +1,29 @@
+* .param substitution precision: chains, direct braces, step, subcircuit, .func
+.param a=1/3
+.param b=a*3
+.param c={a}
+.func f(x)=x*3
+.step param s list 0.1 0.7
+V1 n1 0 {1/3}
+V2 n2 0 {b}
+V3 n3 0 {a*3}
+V4 n4 0 {c}
+V5 n5 0 {s}
+V6 n6 0 {f(a)}
+V7 n7 0 {f(1/3)}
+B8 n8 0 V=a*3
+R8 n8 0 1
+B9 n9 0 V=f(a)
+R9 n9 0 1
+.subckt sb p params: r=1
+Vs p 0 {r}
+.ends
+X1 n10 sb params: r={1/3}
+X2 n11 sb params: r={a}
+B12 n12 0 V={a}
+R12 n12 0 1
+B13 n13 0 V=s
+R13 n13 0 1
+.op
+.options plotwinsize=0 numdgt=15
+.end

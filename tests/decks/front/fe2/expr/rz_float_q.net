@@ -1,0 +1,8 @@
+* R= zero at the first iterate, only DC path of node n, charge-form C (open in the OP)
+V1 a 0 1
+R2 a x 1k
+R18 n x R=V(a)*1k
+C1 n 0 Q=x*1p
+.op
+.options plotwinsize=0 numdgt=15
+.end

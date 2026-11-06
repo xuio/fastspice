@@ -1,0 +1,27 @@
+{
+ "deck": "buck_sync.net",
+ "description": "synchronous buck, ideal-ish switches, D = 0.500: Vout = D Vin R/(R+Ron+RL)",
+ "checks": [
+  {
+   "meas": "vavg",
+   "expect": 5.98682897625,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "D Vin R/(R+Ron+Rser)"
+  },
+  {
+   "meas": "iavg",
+   "expect": 1.19736579525,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "Vout/R"
+  },
+  {
+   "meas": "swavg",
+   "expect": 5.98802634205,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "D Vin - Ron I"
+  }
+ ]
+}

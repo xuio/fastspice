@@ -1,0 +1,15 @@
+* OP last resort probe: a SCHMITT whose inverted output feeds back onto its own input node.
+* x is pulled up from vp through D1 and down by R1; the inverted output xb pulls x down via R2
+* when the decision is high. Decision low (xb = 5 V) puts x near 4.5 V (inconsistent: x > Vt);
+* decision high (xb near 0) puts x near 0.368 V, 10 mV above Vt (the one consistent solution).
+* Newton on x approaches that root from above and overshoots below Vt, so the decision flips
+* every few iterations (KCL at x is concave: the diode current grows as x falls).
+V2 vp 0 1
+D1 vp x DX
+R1 x 0 10k
+R2 xb x 1k
+A1 x 0 0 0 0 xb y 0 SCHMITT Vt=0.358255 Vh=0.1m Vhigh=5 Vlow=0
+Ry y 0 100k
+.model DX D(Is=1e-14 N=1)
+.op
+.end

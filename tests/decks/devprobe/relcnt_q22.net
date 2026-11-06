@@ -1,0 +1,7 @@
+* probe q22
+V1 clk 0 PULSE(0 1 0.5u 1n 1n 0.5u 1u)
+Vc c 0 1
+A1 clk 0 0 o4 o5 o6 o7 c COUNTER cycles=4
+.tran 0 20u 0 10n
+.options plotwinsize=0 numdgt=15
+.end

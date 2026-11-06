@@ -1,0 +1,6 @@
+* SIN 10k into R
+V1 a 0 SIN(0 1 10k)
+R1 a 0 1k
+.tran 0 10m
+.options plotwinsize=0 numdgt=15
+.end

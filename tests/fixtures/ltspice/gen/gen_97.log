@@ -1,0 +1,17 @@
+LTspice 17.2.4 for MacOS
+Circuit: * fs-testgen behavioral circuit
+Start Time: Thu Oct  8 16:28:35 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Per .tran options, skipping operating point for transient analysis.
+
+m1: v(f8)=1.89555e-25 at 0.0225
+m2: PP(v(b4))=7.75008e-27 FROM 0.015 TO 0.03
+m3: PP(v(f7))=0.0173333 FROM 0.015 TO 0.03
+m4: MAX(v(b3))=0 FROM 0 TO 0.03
+
+Total elapsed time: 0.023 seconds.
+

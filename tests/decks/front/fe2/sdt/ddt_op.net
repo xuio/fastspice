@@ -1,0 +1,9 @@
+* ddt at the OP
+V2 a 0 2
+B1 y 0 V=1+ddt(V(a))
+R1 y 0 1k
+B2 z 0 V=1+ddt(time)
+R2 z 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

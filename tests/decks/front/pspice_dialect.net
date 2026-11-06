@@ -1,0 +1,10 @@
+* PSpice-dialect library used from an LTspice deck
+.include pspice_lib.lib
+V1 in 0 1
+Vs $G_SUPPLY 0 5
+X1 in out PSUB PARAMS: GAIN=3
+R1 out 0 1k
+D1 in 0 DY
+X2 in CALLER
+.tran 1u
+.end

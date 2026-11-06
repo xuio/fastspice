@@ -1,0 +1,12 @@
+* MOS level 2 below the punch-through clamp: no runtime warning. Same card as mos2_pt_hit;
+* M1 (L = 2u) clamps only for vds > 8.75 V (sweep stops at 8 V); M2 (L = 0.5u) is swept to
+* vds 8 V but stays below threshold (vgs 0.5 V < VTO), where the clamp is not reported.
+* Own deck (MIT-0, mos2card3).
+Vd d 0 0
+Vg g 0 3
+Vg2 g2 0 0.5
+M1 d g 0 0 NPT L=2u W=10u
+M2 d g2 0 0 NPT L=0.5u W=10u
+.model NPT nmos(level=2 kp=60u vto=0.8 lambda=0.1)
+.dc Vd 0 8 0.1
+.end

@@ -1,0 +1,40 @@
+{
+"deck": "ac_lin1.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+".OP point found by inspection."
+],
+"plot": "AC Analysis",
+"flags": "complex forward linear",
+"names": [
+"frequency",
+"v(a)",
+"i(r1)",
+"i(v1)"
+],
+"rows": [
+[
+[
+10.0,
+0.0
+],
+[
+1.0,
+0.0
+],
+[
+0.001,
+0.0
+],
+[
+-0.001,
+0.0
+]
+]
+]
+}

@@ -1,0 +1,8 @@
+* B I= with idt: current into a resistor
+B2 a 0 V=sin(2*pi*1k*time)
+R2 a 0 1k
+B1 0 y I=1e-3*idt(V(a))
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

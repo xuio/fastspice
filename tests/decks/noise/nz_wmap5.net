@@ -1,0 +1,17 @@
+* noise: W (CSW/ISWITCH) on/off reading across thresholds
+V1 in 0 AC 1
+R1 in a 10k
+W7 a 0 Vc7 M7
+Vc7 c7 0 0
+Ic7 0 c7 0.6m
+.model M7 ISWITCH(RON=7k ROFF=700k ION=0.5m IOFF=0.5m)
+W8 a 0 Vc8 M8
+Vc8 c8 0 0
+Ic8 0 c8 0.5m
+.model M8 ISWITCH(RON=8k ROFF=800k ION=1m IOFF=0.2m)
+W9 a 0 Vc9 M9
+Vc9 c9 0 0
+Ic9 0 c9 -0.5m
+.model M9 ISWITCH(RON=9k ROFF=900k ION=-1m IOFF=1m)
+.noise V(a) V1 dec 1 1 1k
+.end

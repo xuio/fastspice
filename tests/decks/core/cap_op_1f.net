@@ -1,0 +1,12 @@
+* 1 F capacitor on a 1k/1k divider: does a capacitor conduct C*1e-12 at the OP?
+V1 a 0 5
+R1 a out 1k
+R2 out 0 1k
+C1 out 0 1
+V2 x 0 5
+R3 x y 1k
+R4 y 0 1k
+C2 y 0 1k
+.tran 0 1m
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,8 @@
+* hard switch Vser, off, V = 0 with a nonzero control source
+Vc c 0 -1
+V1 a 0 0
+S1 a 0 c 0 S
+.model S SW(Ron=10 Roff=1k Vt=0.5 Vh=0 Vser=0.3)
+.op
+.options numdgt=15 plotwinsize=0
+.end

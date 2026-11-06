@@ -1,0 +1,90 @@
+* MOS1 intrinsic charge model: saturation Cgg (AC on the gate, w = 1e6) on a PHI x VBS grid;
+* Cgg/Cox = 2/3 + (alpha-1)/(3 alpha) identifies alpha(PHI, VBS)
+.model P0 nmos(level=1 vto=1 kp=50u phi=0.3 tox=20n)
+Vg1 g1 0 2 ac 1
+Vd1 d1 0 5
+Vb1 b1 0 0
+M1 d1 g1 0 b1 P0 L=10u W=10u
+Vg2 g2 0 2 ac 1
+Vd2 d2 0 5
+Vb2 b2 0 -0.5
+M2 d2 g2 0 b2 P0 L=10u W=10u
+Vg3 g3 0 2 ac 1
+Vd3 d3 0 5
+Vb3 b3 0 -1
+M3 d3 g3 0 b3 P0 L=10u W=10u
+Vg4 g4 0 2 ac 1
+Vd4 d4 0 5
+Vb4 b4 0 -2
+M4 d4 g4 0 b4 P0 L=10u W=10u
+.model P1 nmos(level=1 vto=1 kp=50u phi=0.5 tox=20n)
+Vg5 g5 0 2 ac 1
+Vd5 d5 0 5
+Vb5 b5 0 0
+M5 d5 g5 0 b5 P1 L=10u W=10u
+Vg6 g6 0 2 ac 1
+Vd6 d6 0 5
+Vb6 b6 0 -0.5
+M6 d6 g6 0 b6 P1 L=10u W=10u
+Vg7 g7 0 2 ac 1
+Vd7 d7 0 5
+Vb7 b7 0 -1
+M7 d7 g7 0 b7 P1 L=10u W=10u
+Vg8 g8 0 2 ac 1
+Vd8 d8 0 5
+Vb8 b8 0 -2
+M8 d8 g8 0 b8 P1 L=10u W=10u
+.model P2 nmos(level=1 vto=1 kp=50u phi=0.7 tox=20n)
+Vg9 g9 0 2 ac 1
+Vd9 d9 0 5
+Vb9 b9 0 0
+M9 d9 g9 0 b9 P2 L=10u W=10u
+Vg10 g10 0 2 ac 1
+Vd10 d10 0 5
+Vb10 b10 0 -0.5
+M10 d10 g10 0 b10 P2 L=10u W=10u
+Vg11 g11 0 2 ac 1
+Vd11 d11 0 5
+Vb11 b11 0 -1
+M11 d11 g11 0 b11 P2 L=10u W=10u
+Vg12 g12 0 2 ac 1
+Vd12 d12 0 5
+Vb12 b12 0 -2
+M12 d12 g12 0 b12 P2 L=10u W=10u
+.model P3 nmos(level=1 vto=1 kp=50u phi=0.9 tox=20n)
+Vg13 g13 0 2 ac 1
+Vd13 d13 0 5
+Vb13 b13 0 0
+M13 d13 g13 0 b13 P3 L=10u W=10u
+Vg14 g14 0 2 ac 1
+Vd14 d14 0 5
+Vb14 b14 0 -0.5
+M14 d14 g14 0 b14 P3 L=10u W=10u
+Vg15 g15 0 2 ac 1
+Vd15 d15 0 5
+Vb15 b15 0 -1
+M15 d15 g15 0 b15 P3 L=10u W=10u
+Vg16 g16 0 2 ac 1
+Vd16 d16 0 5
+Vb16 b16 0 -2
+M16 d16 g16 0 b16 P3 L=10u W=10u
+.model P4 nmos(level=1 vto=1 kp=50u phi=1.2 tox=20n)
+Vg17 g17 0 2 ac 1
+Vd17 d17 0 5
+Vb17 b17 0 0
+M17 d17 g17 0 b17 P4 L=10u W=10u
+Vg18 g18 0 2 ac 1
+Vd18 d18 0 5
+Vb18 b18 0 -0.5
+M18 d18 g18 0 b18 P4 L=10u W=10u
+Vg19 g19 0 2 ac 1
+Vd19 d19 0 5
+Vb19 b19 0 -1
+M19 d19 g19 0 b19 P4 L=10u W=10u
+Vg20 g20 0 2 ac 1
+Vd20 d20 0 5
+Vb20 b20 0 -2
+M20 d20 g20 0 b20 P4 L=10u W=10u
+.ac list 159154.94309189535
+.options plotwinsize=0 numdgt=15
+.end

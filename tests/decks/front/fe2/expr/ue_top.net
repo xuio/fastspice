@@ -1,0 +1,8 @@
+* I() of an element that does not exist
+V1 a 0 1
+R1 a 0 1k
+B1 o 0 V=I(Vnone)+1
+R2 o 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,8 @@
+* probe: L model named like a part number (2N2222)
+I1 0 a sin(0 1m 1k)
+L1 a 0 2N2222 1m
+.model 2N2222 IND(L=2)
+.tran 0 1m 0 10u
+.meas TRAN va FIND V(a) AT 0.5m
+.options plotwinsize=0 numdgt=15
+.end

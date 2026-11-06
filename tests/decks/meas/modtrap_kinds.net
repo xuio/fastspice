@@ -1,0 +1,21 @@
+* which unknowns does LTspice's modified trap smooth? algebraic vs reactive columns (fastspice fs-out)
+V1 s 0 SINE(0 1 1k)
+R1 s mid 1k
+R2 mid 0 1k
+B1 bs 0 V=2*V(s)
+R3 bs 0 1k
+E1 es 0 s 0 3
+R4 es 0 1k
+I1 0 is SINE(0 1m 1k)
+R5 is 0 1k
+R6 s out 1k
+C1 out 0 10n
+B2 bo 0 V=2*V(out)
+R7 bo 0 1k
+E2 eo 0 out 0 3
+R8 eo 0 1k
+L1 s lx 1m Rser=0
+R10 lx 0 100
+.tran 0 2m 0 2u
+.options plotwinsize=0 numdgt=15
+.end

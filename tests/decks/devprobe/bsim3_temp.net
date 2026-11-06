@@ -1,0 +1,20 @@
+* BSIM3 probe (Id/Ib vs Vgs at 85 C and -40 C (tnom 25/27)); synthetic cards
+VG g 0 0
+VD d 0 0
+VB b 0 0
+m1 d g 0 b pw W=1m L=1u PS=2.1m PD=2.1m
+m2 d g 0 b pw W=100u L=0.3u
+m3 d g 0 b df W=10u L=1u
+m4 d g 0 b ft W=20u L=0.5u
+m6 d g 0 b m3 W=2u L=0.18u
+m9 d g 0 b jn W=10u L=1u AS=20p AD=30p PS=24u PD=26u
+.model pw nmos level=7 version=3.2 capmod=2 nlx=2.2e-7 vbm=-4 dvt0=1.8 dvt1=0.6 dvt2=-0.02 u0=1200 ua=1.1e-9 ub=2.5e-18 a0=1.3 ags=0.08 a1=0.02 a2=0.85 lint=0.04u voff=-0.25 nfactor=1.6 eta0=0.012 etab=-0.05 dsub=1.1 pclm=0.6 pdiblc1=0.05 pdiblc2=0.006 drout=0.7 pscbe1=2.5e8 pscbe2=3e-6 pvag=0.3 delta=0.015 js=2e-6 cgso=3e-10 cgdo=2e-10 cgbo=1e-11 cj=3e-4 cjsw=2e-10 cf=1e-11 tnom=25 ute=-1.3 kt1=-0.4 kt1l=2e-9 kt2=0.03 ua1=1e-10 ub1=-1e-18 tox=3.5e-8 xj=2.5e-7 nch=1.2e17 nsub=2e16
+.model df nmos level=8
+.model ft nmos level=8 tox=2e-8 vth0=0.6 k1=0.5 k2=0.02 k3=60 k3b=1 w0=2e-6 dvt0w=0.1 dvt1w=4e6 dvt2w=-0.02 rdsw=300 prwg=0.1 prwb=-0.05 wr=1 dwg=-5e-9 dwb=3e-9 b0=1e-7 b1=1e-7 alpha0=1e-6 beta0=20 cdscb=-1e-4 cdscd=1e-4 cit=1e-5 keta=-0.03 pdiblcb=-0.1 vsat=1e5 at=3e4 ngate=5e19 wint=0.05u uc=-5e-11 uc1=-1e-11 prt=10 capmod=2 xpart=0.5 cgdl=1e-10 cgsl=1e-10 ckappa=0.8
+.model m3 nmos level=49 mobmod=3 capmod=3 xpart=1 tox=9e-9 vth0=0.38 u0=380 ua=2e-9 ub=1.2e-18 uc=-0.04 nch=2.5e17 dvt0=3 dvt1=0.4 eta0=0.1 etab=-0.1 pdiblc1=0.2 pdiblc2=0.002 acde=0.8 moin=12 clc=0.2u cle=0.5
+.model jn nmos level=8 tox=2e-8 vth0=0.6 u0=400 js=1e-4 jsw=2e-10 cj=5e-4 cjsw=4e-10 cjswg=2e-10 pb=0.8 pbsw=0.7 pbswg=0.9 mj=0.45 mjsw=0.3 mjswg=0.25 nj=1.1 xti=2.5 ijth=0.01 tcj=1e-3 tcjsw=2e-3 tcjswg=-1e-3 tpb=1e-3 tpbsw=2e-3 tpbswg=1.5e-3
+.save V(g) V(d) V(b) Id(m1) Ib(m1) Id(m2) Ib(m2) Id(m3) Ib(m3) Id(m4) Ib(m4) Id(m6) Ib(m6) Id(m9) Ib(m9)
+.dc VG -0.5 4 0.1 VD 0.1 3.1 1.5
+.step temp list -40 85
+.options plotwinsize=0 numdgt=15
+.end

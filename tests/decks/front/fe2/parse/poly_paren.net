@@ -1,0 +1,18 @@
+* POLY coefficients as a parenthesized list (form)
+V1 a 0 2
+E1 e1 0 POLY(1) a 0 (1, 2, 3)
+E2 e2 0 POLY(1) a 0 (1,2,3)
+I1 0 n1 1m
+VS1 n1 0 0
+I2 0 n2 2m
+VS2 n2 0 0
+F1 0 f POLY(2) VS1 VS2 (0,2.42834E-5,3.8E-5)
+RF f 0 1meg
+G1 0 g POLY(1) a 0 (1m 2m)
+RG g 0 1k
+.tran 0 1u 0 10n
+.meas tran e1 FIND V(e1) AT=0.5u
+.meas tran e2 FIND V(e2) AT=0.5u
+.meas tran f1 FIND V(f) AT=0.5u
+.meas tran g1 FIND V(g) AT=0.5u
+.end

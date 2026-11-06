@@ -1,0 +1,7 @@
+* R tol/pwr metadata
+V1 a 0 SIN(0 1 1k)
+R1 a b 1k tol=1 pwr=0.1
+R2 b 0 2k tol=500
+C1 b 0 100n
+.tran 2m
+.end

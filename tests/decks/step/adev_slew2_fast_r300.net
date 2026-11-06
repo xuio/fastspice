@@ -1,0 +1,8 @@
+* step-control probe k300:rout=300,edge=1n
+Vi i 0 PULSE(0 1 1u 1n 1n 9u 20u)
+A1 i 0 0 0 0 0 q 0 BUF Vhigh=5 Ref=0.5 Trise=20n  Rout=300
+R1 q 0 1k
+.tran 0 2u 0 10n
+.options plotwinsize=0 numdgt=15
+.save V(i) V(q)
+.end

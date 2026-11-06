@@ -1,0 +1,15 @@
+* PSpice ISWITCH as read by LTspice: conductance vs control current, defaults, inverted
+Va a 0 1
+I1 0 x 0
+Vs x 0 0
+W1 a 0 Vs IW1
+W2 a 0 Vs IW2
+W3 a 0 Vs IW3
+W4 a 0 Vs IW4
+.model IW1 ISWITCH
+.model IW2 ISWITCH(Ron=1 Roff=1e6 Ion=2m Ioff=0.5m)
+.model IW3 ISWITCH(Ron=1 Roff=1e6 Ion=0 Ioff=1m)
+.model IW4 ISWITCH(Ron=0.5 Roff=1e5 Ion=-1m Ioff=-3m)
+.dc I1 -4m 4m 10u
+.options plotwinsize=0 numdgt=15
+.end

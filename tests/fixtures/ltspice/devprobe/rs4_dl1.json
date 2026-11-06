@@ -1,0 +1,43 @@
+{
+"deck": "rs4_dl1.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap"
+],
+"plot": "DC transfer characteristic",
+"flags": "real double forward linear nocompression",
+"names": [
+"v1",
+"v(a)",
+"v(c)",
+"v(b)",
+"v(d)",
+"i(d1)",
+"i(r1)",
+"i(r2)",
+"i(r3)",
+"i(r4)",
+"i(v1)",
+"i(v2)"
+],
+"rows": [
+[
+0.7000000000000001,
+0.7000000000000001,
+0.0,
+0.5964620187938072,
+0.35000000000000003,
+0.00010353813131308203,
+0.00010353798120619284,
+0.0,
+0.00035000000000000005,
+0.00035000000000000005,
+-0.00045353813131308206,
+0.0
+]
+]
+}

@@ -1,0 +1,12 @@
+* series capacitors and a capacitor-only node at very low frequency: OP shunts in AC?
+V1 a 0 AC 1
+C1 a b 1p
+C2 b 0 1p
+V2 c 0 AC 1
+C3 c d 1u
+R1 d 0 1G
+V3 e 0 1 AC 1
+C4 e f 1p
+C5 f 0 3p
+.ac list 1e-9 1e-6 1e-3 1 1k
+.end

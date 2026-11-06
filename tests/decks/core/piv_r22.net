@@ -1,0 +1,5 @@
+* tiny pivot: 1e-22 S to ground, current-driven
+I1 0 a 1e-22
+R1 a 0 1e22
+.op
+.end

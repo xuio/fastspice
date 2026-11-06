@@ -1,0 +1,27 @@
+* A supply drop into an input filter with a common-mode-choke capacitor
+* and a bidirectional 7 A tanh current limiter. The bulk capacitor back-feeds the falling source
+* at the limit; the source current peaks for about 2 us, about 23 us into the 24 V -> 0 V ramp (100 us, a
+* B-source: no breakpoints), where it reaches the limiter. The step is maxstep-limited at 2 us before the peak and the
+* charge LTE of the 100 p choke capacitor C3 asks for about 0.5 h on the step across it.
+* LTspice 17.2.4: ipk 7.57138 at 42.835 us; maxstep 0.2 us (the _ms10 deck)
+* 7.58913, so LTspice's default is within 0.25 % of the converged peak. fastspice f8b6d93b:
+* default 7.36137 at 47.43 us (-2.8 %: the 2 us step across the peak is accepted at an LTE
+* estimate of 0.52 h by the 0.5 h band rule and misses it); fs_accept09=1 7.53633 (-0.46 %).
+B1 brick 0 V=24*(1-limit((time-20u)/100u,0,1))
+R1 brick a 60m
+L1 a pin 0.4u
+C1 pin 0 1u Rser=30m
+R2 pin b 20m
+L2 b c 20n
+L3 c d 100n Rser=8m
+C3 c d 100p
+BF d e I=7*tanh(V(d,e)/84m)
+C4 e 0 2.2u Rser=25m
+L4 e bus 4.7u Rser=14m
+C5 bus 0 500u Rser=20m
+I1 bus 0 2
+R5 bus 0 100k
+.tran 0 200u 0 0.2u
+.meas TRAN ipk MAX abs(I(B1))
+.meas TRAN tpk WHEN abs(I(B1))=ipk
+.end

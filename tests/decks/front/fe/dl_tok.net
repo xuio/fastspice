@@ -1,0 +1,7 @@
+* node token starting with $
+V1 a 0 1
+R1 a $n 1k
+R2 $n 0 1k
+.op
+.meas op x FIND I(V1)
+.end

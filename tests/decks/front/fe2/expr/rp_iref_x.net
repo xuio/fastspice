@@ -1,0 +1,13 @@
+* follow-up probe rp_iref_x: a reference made of a B current source with Rpar= inside a
+* subcircuit, its supply pin drawing I(Bref) (vendor-model pattern); port currents Ix(U1:p)
+Vin in 0 PWL(0 0 1u 5)
+R2 ref 0 200k
+XU1 in ref 0 refx
+.subckt refx 1 2 7
+Bref 7 2 I=if(V(1,7)>2.4,2.4,V(1,7)) Rpar=1
+B8 1 7 I=I(Bref)
+C8 1 7 10p
+.ends refx
+.options plotwinsize=0 numdgt=15
+.tran 2u
+.end

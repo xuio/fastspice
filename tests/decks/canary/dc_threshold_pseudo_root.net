@@ -1,0 +1,14 @@
+* canary dc-threshold-pseudo-root: .dc continuation through a VDMOS held at its threshold by a
+* gain -1000 loop through a 10 G resistor (synthetic). At the 4th point the continuation lands on
+* the threshold edge, a minimum of |KCL residual| (6.2e-14 A, below abstol) that is no solution;
+* the solution is V(kg) = 2.3485 (LTspice). Guard G13.
+Vk kd 0 -0.0025
+Mk kd kg ks ks QV
+Gk kg 0 ks 0 0.2m
+Rk kg 0 5Meg
+Rs ks 0 10G
+.model QV VDMOS(Vto=0.7 Kp=0.15 Is=2p Rb=0.2)
+.dc Vk -7.575757576e-05 -0.002348484848 -0.0007575757574
+.meas dc kg_end FIND V(kg) AT=-0.002348484848
+.options numdgt=15 plotwinsize=0
+.end

@@ -1,0 +1,17 @@
+* F9: how LTspice reads NMOS LEVEL=7 VERSION=3.2 (compare with LEVEL=8 and LEVEL=1)
+.model n7 nmos(level=7 version=3.2 tox=2e-8 vth0=0.7)
+.model n8 nmos(level=8 version=3.2 tox=2e-8 vth0=0.7)
+.model n1 nmos(level=1 vto=0.7 kp=2e-5)
+Vd d 0 2
+Vg g 0 1.5
+M7 d7 g 0 0 n7 L=1u W=10u
+M8 d8 g 0 0 n8 L=1u W=10u
+M1 d1 g 0 0 n1 L=1u W=10u
+V7 d d7 0
+V8 d d8 0
+V1 d d1 0
+.tran 1u
+.meas tran i7 find I(V7) at=0.5u
+.meas tran i8 find I(V8) at=0.5u
+.meas tran i1 find I(V1) at=0.5u
+.end

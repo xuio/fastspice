@@ -1,0 +1,23 @@
+{
+ "deck": "doubler.net",
+ "description": "must not degrade: Villard voltage doubler, 10 V peak, 10k load",
+ "checks": [
+  {
+   "meas": "vavg",
+   "why": "2 Vp minus two diode drops and ripple",
+   "min": 17.5,
+   "max": 20.0
+  },
+  {
+   "meas": "vmax",
+   "why": "cannot exceed 2 Vp",
+   "max": 20.0
+  },
+  {
+   "meas": "vmin",
+   "why": "clamped by D1 to one diode drop below 0 (D1 conducts every cycle)",
+   "min": -1.0,
+   "max": -0.3
+  }
+ ]
+}

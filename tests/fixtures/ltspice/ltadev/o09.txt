@@ -1,0 +1,7 @@
+# log: LTspice 17.2.4 for MacOS
+# log: Circuit: * ltadev open-item probe o09: unknown parameter
+# log: Start Time: Thu Oct  8 14:40:11 2026
+# log: Fatal Error:  Unknown parameter "foo"
+# log: in line:
+# log: "a1 t 0 0 0 0 nb o 0 buf vhigh=5 ref=2.5 foo=1"
+noraw

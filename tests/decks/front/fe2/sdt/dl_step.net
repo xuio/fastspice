@@ -1,0 +1,7 @@
+* delay of a step: edge shape
+V2 a 0 PULSE(0 1 0.3m 1u 1u 1)
+B1 y 0 V=delay(V(a), 0.1m)
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

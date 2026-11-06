@@ -1,0 +1,17 @@
+`include "disciplines.vams"
+`include "constants.vams"
+// va6 oracle resistor with first- and second-order temperature coefficients
+module rtc6(a, b);
+  inout a, b;
+  electrical a, b;
+  parameter real r = 1k from (0:inf);
+  parameter real tc1 = 0;
+  parameter real tc2 = 0;
+  parameter real tnom = 27;
+  real dt, rt;
+  analog begin
+    dt = $temperature - (tnom + `P_CELSIUS0);
+    rt = r * (1 + tc1 * dt + tc2 * dt * dt);
+    I(a, b) <+ V(a, b) / rt;
+  end
+endmodule

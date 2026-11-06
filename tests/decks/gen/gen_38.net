@@ -1,0 +1,30 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=38 cfg=b57474c0f62c6287 topology=graph attempt=0
+.param p1=13
+V1 0 n1 PULSE(-1 1 0.002128 0.000224 0.000392 0.002968 0.0056)
+V2 0 n2 EXP(0 82 0.00128 0.00033 0.00544 0.0001)
+S1 n2 n3 n9 n1 SM1
+B1 0 n4 V=limit(p1,-60,60)
+H1 n5 n1 V1 820
+L1 n6 n2 0.0068
+R1 n7 n3 22
+L2 n8 n6 0.47
+R2 n1 n9 33
+R3 n5 n6 560
+R4 0 n1 330
+I1 n2 0 SIN(0.02134 0.022 2200 0.000513 0 90)
+G1 n2 n5 n8 n4 0.068
+R5 n6 0 18
+R6 n4 n2 3300
+R7 n8 n2 39
+L3 n5 n9 0.0068
+R8 n7 n4 82
+.model SM1 SW(Ron=0.01 Roff=15000000 Vt=2.9 Vh=0)
+.options plotwinsize=0
+.tran 0.008
+.meas tran m1 PP V(n1) FROM=0.004
+.meas tran m2 PP V(n4) FROM=0.004
+.meas tran m3 MAX V(n9)
+.meas tran m4 INTEG V(n7)
+.meas tran m5 AVG V(n9) FROM=0.004
+.end

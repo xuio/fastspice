@@ -1,0 +1,14 @@
+* adev2 probe tf_gates: AND tripdt=1n: input a crosses (10.05u, 30.05u) while b is low (no output change), then b crosses (20.05u, 40.05u) while a is low
+Va a 0 PWL(0 0 10.0006u 0 10.1006u 1 30.0006u 1 30.1006u 0)
+Vb b 0 PWL(0 0 20.0006u 0 20.1006u 1 40.0006u 1 40.1006u 0)
+Vy y 0 PWL(0 0 45u 0 45.1u 1)
+A1 a y 0 0 0 qb1 q1 0 AND tripdt=1n
+A2 b 0 0 0 0 qb2 q2 0 BUF tripdt=1n
+RL_qb1 qb1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qb2 qb2 0 1Meg
+RL_q2 q2 0 1Meg
+.tran 0 60u 0 100n
+.options plotwinsize=0
+.save V(qb1) V(q1) V(qb2) V(q2)
+.end

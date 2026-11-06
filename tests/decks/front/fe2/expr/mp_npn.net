@@ -1,0 +1,10 @@
+* .model card ending in an unmatched ')'
+V1 c 0 5
+I1 0 b 10u
+Q1 c b 0 QX
+.model QX NPN IS=1e-15
++ BF=50
++ RB =100)
+.op
+.options plotwinsize=0 numdgt=15
+.end

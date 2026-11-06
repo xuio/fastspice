@@ -1,0 +1,34 @@
+* r3j_tran: which Isrc/Isink stages follow their input, transient
+Vin in 0 PULSE(0 1 200n 10n 10n 400n 1u)
+A1 in 0 0 0 0 qb1 q1 0 BUF Isink=2m Vlow=0.1
+R1a qb1 0 1k
+R1b q1 0 2k
+A2 in 0 0 0 0 qb2 q2 0 BUF Isink=2m Rlow=100
+R2a qb2 0 1k
+R2b q2 0 2k
+A3 in 0 0 0 0 qb3 q3 0 BUF Isink=2m Vlow=0
+R3a qb3 0 1k
+R3b q3 0 2k
+A4 in 0 0 0 0 qb4 q4 0 BUF Isrc=1m Vhigh=0
+R4a qb4 0 1k
+R4b q4 0 2k
+A5 in 0 0 0 0 qb5 q5 0 BUF Isink=2m Rhigh=100
+R5a qb5 0 1k
+R5b q5 0 2k
+A6 in 0 0 0 0 qb6 q6 0 BUF Isink=2m Vlow=-0.5
+R6a qb6 0 1k
+R6b q6 0 2k
+A7 in 0 0 0 0 qb7 q7 0 BUF Isrc=1m Isink=2m Rlow=100
+R7a qb7 0 1k
+R7b q7 0 2k
+A8 in 0 0 0 0 qb8 q8 0 BUF Isrc=1m Vhigh=0 Isink=2m Vlow=0.1
+R8a qb8 0 1k
+R8b q8 0 2k
+A9 in 0 0 0 0 qb9 q9 0 BUF Isink=2m Vlow=0 Rout=0
+R9a qb9 0 1k
+R9b q9 0 2k
+A10 in 0 0 0 0 qb10 q10 0 BUF Isink=2m Cout=1p Rout=1
+R10a qb10 0 1k
+R10b q10 0 2k
+.tran 1u
+.end

@@ -1,0 +1,13 @@
+* softstart() values in .param
+.param p1=softstart(.1,1) p2=softstart(.5,2) p3=softstart(3,7) p4=softstart(0,0)
+V1 a 0 {p1}
+V2 b 0 {p2}
+V3 c 0 {p3}
+V4 d 0 {p4}
+R1 a 0 1k
+R2 b 0 1k
+R3 c 0 1k
+R4 d 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

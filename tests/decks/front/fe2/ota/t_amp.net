@@ -1,0 +1,18 @@
+* OTA probe t_amp: closed loops (follower with slew limit, integrator error amplifier)
+VS s 0 PULSE(0 1 1u 10n 10n 10u 20u)
+VR r 0 SIN(0.6 0.3 30k)
+A1 o1 s 0 0 0 0 o1 0 OTA g=1m iout=20u Cout=10p Rout=10Meg vhigh=1.5 vlow=-0.2
+R1 o1 0 100k
+A2 fb r 0 0 0 0 comp 0 OTA g=100u iout=10u Ref=0 Cout=5p Rout=5Meg vhigh=2 vlow=0.3
+Rc comp cc 20k
+Cc cc 0 100p
+E1 out 0 comp 0 2
+Rf1 out fb 10k
+Rf2 fb 0 10k
+Cl out 0 1n
+A3 fb2 s 0 0 0 0 o3 0 OTA g=2m isrc=50u isink=-100u asym Cout=20p Rout=1Meg epsilon=50m
+R3 o3 fb2 10k
+R4 fb2 0 10k
+.tran 0 60u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,9 @@
+* tran with numdgt=15: double-precision raw (fastspice fs-out acceptance)
+V1 in 0 PULSE(0 1 0.1m 1u 1u 0.3m 1m)
+R1 in out 1k
+C1 out 0 100n
+.tran 0 1m 0 5u
+.meas TRAN f1 FIND V(out) AT 0.3m
+.meas TRAN a1 AVG V(out)
+.options plotwinsize=0 numdgt=15
+.end

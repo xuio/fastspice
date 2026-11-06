@@ -1,0 +1,22 @@
+* SAMPLEHOLD .op: the output is ic (default 0) whatever CLK and S/H; default clamps
+Vin in 0 0.7
+Vhi hi 0 1
+Vk k 0 0.2
+A1 in 0 hi 0 0 0 o1 0 SAMPLEHOLD
+A2 in 0 0 hi 0 0 o2 0 SAMPLEHOLD
+A3 in 0 hi 0 0 0 o3 0 SAMPLEHOLD ic=.3
+A4 in 0 0 hi 0 0 o4 0 SAMPLEHOLD ic=.3
+A5 in 0 hi k k k o5 k SAMPLEHOLD ic=.3
+A6 in 0 0 hi 0 0 o6 0 SAMPLEHOLD ic=.3 vhigh=.2
+A7 0 0 hi 0 0 0 o7 0 SAMPLEHOLD ic=25
+A8 0 0 hi 0 0 0 o8 0 SAMPLEHOLD ic=-25
+A9 0 0 hi 0 0 0 o9 0 SAMPLEHOLD ic=25 rout=100
+A10 0 0 hi 0 0 0 o10 0 SAMPLEHOLD ic=25 rout=100 rclamp=2
+A11 0 0 hi k k k o11 k SAMPLEHOLD ic=25
+R11 o11 0 1k
+A12 0 0 hi 0 0 0 o12 0 SAMPLEHOLD ic=3
+R12 o12 0 1
+A13 0 0 hi 0 0 0 o13 0 SAMPLEHOLD ic=.5 vlow=.8 vhigh=2 rclamp=5
+.op
+.options numdgt=15 plotwinsize=0
+.end

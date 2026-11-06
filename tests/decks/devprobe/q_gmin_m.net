@@ -1,0 +1,17 @@
+* BJT junction gmin with m: LTspice does not scale the junction gmin by m
+* (m = 2 equals area = 2); gmin 1e-9 so that the reverse currents are gmin-only
+Vb b 0 0
+Vc c 0 3
+Vs s 0 -4
+Q1 c b 0 QA
+Q2 c b 0 QA m=2
+Q3 c b 0 QA 2
+Q4 c b 0 QA m=3
+Q5 c b 0 s QB
+Q6 c b 0 s QB m=2
+Q7 c b 0 s QB m=3
+.model QA npn(is=1e-16 bf=100 br=2 ise=1e-18 ne=2 vaf=50)
+.model QB npn(is=1e-16 bf=80 iss=1e-19 cjs=1p)
+.dc Vb -5 0.9 0.1
+.options plotwinsize=0 numdgt=15 gmin=1e-9
+.end

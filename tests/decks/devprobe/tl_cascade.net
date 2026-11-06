@@ -1,0 +1,15 @@
+* T line: two lines in cascade (impedance step) and a line inside a subcircuit
+V1 src 0 PULSE(0 1 1n 0.5n 0.5n 4n 30n)
+Rs src a 50
+T1 a 0 b 0 Z0=50 Td=1n
+T2 b 0 c 0 Z0=75 Td=1.5n
+RL c 0 75
+X1 src d LINE Z=100 D=2.5n
+RL2 d 0 300
+.subckt LINE in out Z=50 D=1n
+Rin in i 20
+T1 i 0 out 0 Z0={Z} Td={D}
+.ends
+.tran 0.1n 30n
+.options plotwinsize=0 numdgt=15
+.end

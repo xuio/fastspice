@@ -1,0 +1,26 @@
+* EXP with 2..6 coefficients, zero/negative coefficients (h = min(maxstep*1e-3, 1e-7) = 9.765625e-10)
+V2 e2 0 EXP(0 1)
+V3 e3 0 EXP(0 1 100u)
+V4 e4 0 EXP(0 1 100u 50u)
+V5 e5 0 EXP(0 1 100u 50u 400u)
+V6 e6 0 EXP(0 1 100u 50u 400u 100u)
+V1 e1 0 EXP(1 -2)
+V7 e7 0 EXP(2 -1 100u 50u)
+Vq1 eq1 0 EXP(0 1 0)
+Vq2 eq2 0 EXP(0 1 0 50u)
+Vq3 eq3 0 EXP(0 1 100u 0)
+Vz3 ez3 0 EXP(0 1 100u 50u 400u 0)
+Vz5 ez5 0 EXP(0 1 100u 50u 0)
+Vn1 en1 0 EXP(0 1 -100u 50u 400u 100u)
+Vn3 en3 0 EXP(0 1 -100u)
+I2 0 i2 EXP(0 1)
+R2 i2 0 1
+I3 0 i3 EXP(0 1 100u)
+R3 i3 0 1
+I4 0 i4 EXP(0 1 100u 50u)
+R4 i4 0 1
+I5 0 i5 EXP(0 1 100u 50u 400u)
+R5 i5 0 1
+.tran 5u 1m
+.options plotwinsize=0 numdgt=15
+.end

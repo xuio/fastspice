@@ -1,0 +1,7 @@
+* A-device BUF edges (input PWL ramp)
+V1 in 0 PWL(0 0 10u 5 20u 0)
+A1 in 0 0 0 0 0 out 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Trise=0.5n Tfall=0.5n Td=0.5n
+R1 out 0 1k
+.tran 0 30u
+.options plotwinsize=0 numdgt=15
+.end

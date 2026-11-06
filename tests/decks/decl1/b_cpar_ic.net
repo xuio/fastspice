@@ -1,0 +1,8 @@
+* B current source Cpar with IC
+B1 0 o1 I=0 Rpar=1k Cpar=10n IC=0.5
+B2 0 o2 I=1m Cpar=10n IC=1
+R2 o2 0 1k
+B3 0 o3 I=1m Rpar=1Meg Cpar=0.1p IC=0
+R3 o3 0 1k
+.tran 50u
+.end

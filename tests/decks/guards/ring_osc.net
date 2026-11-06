@@ -1,0 +1,15 @@
+* ring_osc: must not degrade: 3-stage ring oscillator of B-source inverters with RC delays
+B1 x1 0 V=if(V(c3)>2.5,0,5)
+R1 x1 c1 1k
+C1 c1 0 1n
+B2 x2 0 V=if(V(c1)>2.5,0,5)
+R2 x2 c2 1k
+C2 c2 0 1n
+B3 x3 0 V=if(V(c2)>2.5,0,5)
+R3 x3 c3 1k
+C3 c3 0 1n
+.ic V(c1)=0 V(c2)=5 V(c3)=0
+.tran 0 100u 0 1n uic
+.meas tran per TRIG V(c1) VAL=2.5 RISE=10 TARG V(c1) VAL=2.5 RISE=11
+.options plotwinsize=0
+.end

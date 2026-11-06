@@ -1,0 +1,16 @@
+* buck_sync: synchronous buck, ideal-ish switches, D = 0.500: Vout = D Vin R/(R+Ron+RL)
+Vin vin 0 12
+Vg gate 0 PULSE(0 5 0 100n 100n 4.9u 10u)
+S1 vin sw gate 0 SWH
+S2 sw 0 0 gate SWL
+L1 sw out 100u
+C1 out 0 10u
+R1 out 0 5
+.model SWH SW(Ron=10m Roff=100meg Vt=2.5 Vh=0)
+.model SWL SW(Ron=10m Roff=100meg Vt=-2.5 Vh=0)
+.tran 0 3m
+.meas tran vavg AVG V(out) FROM=2m
+.meas tran iavg AVG I(L1) FROM=2m
+.meas tran swavg AVG V(sw) FROM=2m
+.options plotwinsize=0
+.end

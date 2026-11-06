@@ -1,0 +1,48 @@
+* Qi-style wireless charger: resonant transmitter coil, coupled receiver, rectifier, stepped coil distance
+* What it is: a 12 V full bridge (four switches with body diodes) drives a 24 uH transmitter
+*   coil in series with 100 nF (resonant at 103 kHz) at 120 kHz, just above resonance as in
+*   inductive wireless chargers. A 10 uH receiver coil with a 250 nF series capacitor (also
+*   tuned near 100 kHz) feeds a diode bridge, 4.7 uF and a 10 ohm load (a phone battery
+*   stand-in). The coupling factor k of the two coils (K1) stands for their distance and
+*   alignment: .step runs k = 0.15 (far or misaligned), 0.3, 0.5 and 0.7 (pad touching).
+* What to look at: V(out), the received DC voltage for each k (also the .meas vdc lines);
+*   I(Ltx) and I(Lrx), the coil currents. The output climbs steeply from far to medium
+*   coupling (about 3.5 V to 13 V) and then levels off: two closely coupled resonators split
+*   their resonance, so more coupling no longer helps at a fixed frequency. Real chargers
+*   close a loop over frequency or duty to hold the received voltage.
+* Try this: drive at 105 kHz (PULSE ... 4.76u 9.52u) and compare the per-k output voltages.
+.param k=0.5
+.step param k list 0.15 0.3 0.5 0.7
+Vin vin 0 12
+* gate drive: two complementary 120 kHz phases with about 180 ns dead time
+Vga ga 0 PULSE(0 1 0 10n 10n 3.97u 8.333u)
+Vgb gb 0 PULSE(0 1 4.167u 10n 10n 3.97u 8.333u)
+S1 vin a ga 0 SWG
+S2 a 0 gb 0 SWG
+S3 vin b gb 0 SWG
+S4 b 0 ga 0 SWG
+D1 a vin DBODY
+D2 0 a DBODY
+D3 b vin DBODY
+D4 0 b DBODY
+.model SWG SW(Ron=50m Roff=1Meg Vt=0.5 Vh=0)
+.model DBODY D(Is=1p N=1.5 Rs=20m Cjo=200p)
+* transmitter: series-resonant coil
+Ctx a tx 100n
+Ltx tx b 24u Rser=0.1
+* receiver: series-tuned coil, diode bridge, smoothing cap, load
+Lrx r1 r2 10u Rser=0.1
+Crx r1 r3 250n
+K1 Ltx Lrx {k}
+Dr1 r3 out DSCH
+Dr2 r2 out DSCH
+Dr3 rg r3 DSCH
+Dr4 rg r2 DSCH
+Vrg rg 0 0
+.model DSCH D(Is=5u N=1.05 Rs=30m Cjo=150p)
+Cout out 0 4.7u
+Rload out 0 10
+.tran 0 0.5m 0 100n
+.meas tran vdc AVG V(out) FROM=0.4m TO=0.5m
+.meas tran itx_pk MAX abs(I(Ltx)) FROM=0.4m TO=0.5m
+.end

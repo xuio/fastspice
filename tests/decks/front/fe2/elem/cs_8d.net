@@ -1,0 +1,7 @@
+* element card starting with byte 8d inside a library subcircuit
+V1 a 0 1
+X1 a 0 chs
+.lib cs_8d.lib
+.op
+.meas op m0 FIND I(V1)
+.end

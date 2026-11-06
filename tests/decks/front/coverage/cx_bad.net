@@ -1,0 +1,11 @@
+* capacitor words LTspice reports as "Unknown parameter" (and ignores): a second xN, x0, x1.5
+VP p 0 PULSE(0 1 10u 1u 1u 1m 2m 1)
+R2 p a2 1k
+C2 a2 0 1u x2 x3
+R4 p a4 1k
+C4 a4 0 1u x0
+R5 p a5 1k
+C5 a5 0 1u x1.5
+.tran 0 3m 0 1u
+.options plotwinsize=0 numdgt=15
+.end

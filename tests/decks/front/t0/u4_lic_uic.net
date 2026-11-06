@@ -1,0 +1,10 @@
+* q3 u4_lic_uic
+V1 a 0 SINE(0 1 1k)
+R1 a b 1k
+C1 b 0 100n
+V2 c 0 1
+L1 c e 1m ic=1m
+R4 e 0 1k
+.tran 0 20u 0 0.1u uic
+.options plotwinsize=0 numdgt=15
+.end

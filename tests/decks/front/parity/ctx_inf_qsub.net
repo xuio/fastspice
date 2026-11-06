@@ -1,0 +1,8 @@
+* ctx: .param q=1/0 used as B1 V=q-q
+.param q=1/0
+B1 b 0 V=q-q
+R1 b 0 1k
+.tran 0 1u 0 0.1u
+.meas tran mb find V(b) at=0.5u
+.options plotwinsize=0 numdgt=15
+.end

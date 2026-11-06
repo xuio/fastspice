@@ -1,0 +1,13 @@
+* dc_nestw2: nested .dc plotwinsize rule (LTspice 17.2.4): 3-level, inner 301 points, plotwinsize=0: every outer point after the first drops
+.options plotwinsize=0
+Vdd vdd 0 1.8
+Vin in 0 0
+V3 c 0 0
+R1 in a 1k
+R2 a vdd {rr}
+R3 a c 2k
+.param rr=1k
+.meas dc mn min v(a)
+.meas dc np count v(a) > -100
+.dc Vin 0 0.3 0.001 Vdd 1 1.1 0.1 V3 0 1 1
+.end

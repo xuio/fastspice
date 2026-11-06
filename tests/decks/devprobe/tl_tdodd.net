@@ -1,0 +1,9 @@
+* T line: Td not a multiple of the source corners, capacitive load
+V1 src 0 PULSE(0 1 1n 0.7n 0.9n 3.3n 10n)
+Rs src a 33
+T1 a 0 b 0 Z0=50 Td=1.37n
+CL b 0 2p
+RL b 0 1k
+.tran 0.1n 30n
+.options plotwinsize=0 numdgt=15
+.end

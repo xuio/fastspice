@@ -1,0 +1,7 @@
+* R with .model RM RES(TC1=0.01 T_ABS=50)
+V1 a 0 1
+R1 a 0 RM 2k
+.model RM RES(TC1=0.01 T_ABS=50)
+.op
+.meas op x FIND I(V1)
+.end

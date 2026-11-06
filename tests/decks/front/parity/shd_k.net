@@ -1,0 +1,9 @@
+* .param k=5: B source and .meas
+.param k=5
+B1 b 0 V=k
+R1 b 0 1k
+.tran 0 1u 0 0.1u
+.meas tran mb find V(b) at=0.5u
+.meas tran mp param k
+.options plotwinsize=0 numdgt=15
+.end

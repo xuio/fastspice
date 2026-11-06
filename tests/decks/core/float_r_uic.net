@@ -1,0 +1,8 @@
+* float_r_inject with uic: no OP, is the floating shunt (and the warning) there?
+V1 a 0 1
+R1 a 0 1k
+R2 x y 1k
+I1 0 x 1p
+.tran 0 1m uic
+.options plotwinsize=0 numdgt=15
+.end

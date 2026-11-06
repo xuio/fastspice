@@ -1,0 +1,9 @@
+* noise: PNP, RB only, flicker AF=1 (THAT1646 style)
+VEE vee 0 -10
+RC c vee 5k
+VB bb 0 DC -0.7 AC 1
+RBB bb b 1k
+Q1 c b 0 QP
+.model QP PNP(IS=1.3e-16 BF=75 RB=700 KF=100e-18 AF=1)
+.noise V(c) VB dec 2 1 10Meg
+.end

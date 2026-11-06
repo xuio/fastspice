@@ -1,0 +1,1008 @@
+* buck200: 200 synchronous bucks on a shared gate (1,000 elements)
+Vin vin 0 12
+Vg gate 0 PULSE(0 5 0 100n 100n 4.9u 10u)
+.model SWH SW(Ron=10m Roff=100meg Vt=2.5 Vh=0)
+.model SWL SW(Ron=10m Roff=100meg Vt=-2.5 Vh=0)
+S0a vin sw0 gate 0 SWH
+S0b sw0 0 0 gate SWL
+L0 sw0 out0 50u
+C0 out0 0 5u
+R0 out0 0 2
+S1a vin sw1 gate 0 SWH
+S1b sw1 0 0 gate SWL
+L1 sw1 out1 51u
+C1 out1 0 6u
+R1 out1 0 3
+S2a vin sw2 gate 0 SWH
+S2b sw2 0 0 gate SWL
+L2 sw2 out2 52u
+C2 out2 0 7u
+R2 out2 0 4
+S3a vin sw3 gate 0 SWH
+S3b sw3 0 0 gate SWL
+L3 sw3 out3 53u
+C3 out3 0 8u
+R3 out3 0 5
+S4a vin sw4 gate 0 SWH
+S4b sw4 0 0 gate SWL
+L4 sw4 out4 54u
+C4 out4 0 9u
+R4 out4 0 6
+S5a vin sw5 gate 0 SWH
+S5b sw5 0 0 gate SWL
+L5 sw5 out5 55u
+C5 out5 0 10u
+R5 out5 0 7
+S6a vin sw6 gate 0 SWH
+S6b sw6 0 0 gate SWL
+L6 sw6 out6 56u
+C6 out6 0 11u
+R6 out6 0 8
+S7a vin sw7 gate 0 SWH
+S7b sw7 0 0 gate SWL
+L7 sw7 out7 57u
+C7 out7 0 12u
+R7 out7 0 2
+S8a vin sw8 gate 0 SWH
+S8b sw8 0 0 gate SWL
+L8 sw8 out8 58u
+C8 out8 0 13u
+R8 out8 0 3
+S9a vin sw9 gate 0 SWH
+S9b sw9 0 0 gate SWL
+L9 sw9 out9 59u
+C9 out9 0 14u
+R9 out9 0 4
+S10a vin sw10 gate 0 SWH
+S10b sw10 0 0 gate SWL
+L10 sw10 out10 60u
+C10 out10 0 5u
+R10 out10 0 5
+S11a vin sw11 gate 0 SWH
+S11b sw11 0 0 gate SWL
+L11 sw11 out11 61u
+C11 out11 0 6u
+R11 out11 0 6
+S12a vin sw12 gate 0 SWH
+S12b sw12 0 0 gate SWL
+L12 sw12 out12 62u
+C12 out12 0 7u
+R12 out12 0 7
+S13a vin sw13 gate 0 SWH
+S13b sw13 0 0 gate SWL
+L13 sw13 out13 63u
+C13 out13 0 8u
+R13 out13 0 8
+S14a vin sw14 gate 0 SWH
+S14b sw14 0 0 gate SWL
+L14 sw14 out14 64u
+C14 out14 0 9u
+R14 out14 0 2
+S15a vin sw15 gate 0 SWH
+S15b sw15 0 0 gate SWL
+L15 sw15 out15 65u
+C15 out15 0 10u
+R15 out15 0 3
+S16a vin sw16 gate 0 SWH
+S16b sw16 0 0 gate SWL
+L16 sw16 out16 66u
+C16 out16 0 11u
+R16 out16 0 4
+S17a vin sw17 gate 0 SWH
+S17b sw17 0 0 gate SWL
+L17 sw17 out17 67u
+C17 out17 0 12u
+R17 out17 0 5
+S18a vin sw18 gate 0 SWH
+S18b sw18 0 0 gate SWL
+L18 sw18 out18 68u
+C18 out18 0 13u
+R18 out18 0 6
+S19a vin sw19 gate 0 SWH
+S19b sw19 0 0 gate SWL
+L19 sw19 out19 69u
+C19 out19 0 14u
+R19 out19 0 7
+S20a vin sw20 gate 0 SWH
+S20b sw20 0 0 gate SWL
+L20 sw20 out20 70u
+C20 out20 0 5u
+R20 out20 0 8
+S21a vin sw21 gate 0 SWH
+S21b sw21 0 0 gate SWL
+L21 sw21 out21 71u
+C21 out21 0 6u
+R21 out21 0 2
+S22a vin sw22 gate 0 SWH
+S22b sw22 0 0 gate SWL
+L22 sw22 out22 72u
+C22 out22 0 7u
+R22 out22 0 3
+S23a vin sw23 gate 0 SWH
+S23b sw23 0 0 gate SWL
+L23 sw23 out23 73u
+C23 out23 0 8u
+R23 out23 0 4
+S24a vin sw24 gate 0 SWH
+S24b sw24 0 0 gate SWL
+L24 sw24 out24 74u
+C24 out24 0 9u
+R24 out24 0 5
+S25a vin sw25 gate 0 SWH
+S25b sw25 0 0 gate SWL
+L25 sw25 out25 75u
+C25 out25 0 10u
+R25 out25 0 6
+S26a vin sw26 gate 0 SWH
+S26b sw26 0 0 gate SWL
+L26 sw26 out26 76u
+C26 out26 0 11u
+R26 out26 0 7
+S27a vin sw27 gate 0 SWH
+S27b sw27 0 0 gate SWL
+L27 sw27 out27 77u
+C27 out27 0 12u
+R27 out27 0 8
+S28a vin sw28 gate 0 SWH
+S28b sw28 0 0 gate SWL
+L28 sw28 out28 78u
+C28 out28 0 13u
+R28 out28 0 2
+S29a vin sw29 gate 0 SWH
+S29b sw29 0 0 gate SWL
+L29 sw29 out29 79u
+C29 out29 0 14u
+R29 out29 0 3
+S30a vin sw30 gate 0 SWH
+S30b sw30 0 0 gate SWL
+L30 sw30 out30 80u
+C30 out30 0 5u
+R30 out30 0 4
+S31a vin sw31 gate 0 SWH
+S31b sw31 0 0 gate SWL
+L31 sw31 out31 81u
+C31 out31 0 6u
+R31 out31 0 5
+S32a vin sw32 gate 0 SWH
+S32b sw32 0 0 gate SWL
+L32 sw32 out32 82u
+C32 out32 0 7u
+R32 out32 0 6
+S33a vin sw33 gate 0 SWH
+S33b sw33 0 0 gate SWL
+L33 sw33 out33 83u
+C33 out33 0 8u
+R33 out33 0 7
+S34a vin sw34 gate 0 SWH
+S34b sw34 0 0 gate SWL
+L34 sw34 out34 84u
+C34 out34 0 9u
+R34 out34 0 8
+S35a vin sw35 gate 0 SWH
+S35b sw35 0 0 gate SWL
+L35 sw35 out35 85u
+C35 out35 0 10u
+R35 out35 0 2
+S36a vin sw36 gate 0 SWH
+S36b sw36 0 0 gate SWL
+L36 sw36 out36 86u
+C36 out36 0 11u
+R36 out36 0 3
+S37a vin sw37 gate 0 SWH
+S37b sw37 0 0 gate SWL
+L37 sw37 out37 87u
+C37 out37 0 12u
+R37 out37 0 4
+S38a vin sw38 gate 0 SWH
+S38b sw38 0 0 gate SWL
+L38 sw38 out38 88u
+C38 out38 0 13u
+R38 out38 0 5
+S39a vin sw39 gate 0 SWH
+S39b sw39 0 0 gate SWL
+L39 sw39 out39 89u
+C39 out39 0 14u
+R39 out39 0 6
+S40a vin sw40 gate 0 SWH
+S40b sw40 0 0 gate SWL
+L40 sw40 out40 90u
+C40 out40 0 5u
+R40 out40 0 7
+S41a vin sw41 gate 0 SWH
+S41b sw41 0 0 gate SWL
+L41 sw41 out41 91u
+C41 out41 0 6u
+R41 out41 0 8
+S42a vin sw42 gate 0 SWH
+S42b sw42 0 0 gate SWL
+L42 sw42 out42 92u
+C42 out42 0 7u
+R42 out42 0 2
+S43a vin sw43 gate 0 SWH
+S43b sw43 0 0 gate SWL
+L43 sw43 out43 93u
+C43 out43 0 8u
+R43 out43 0 3
+S44a vin sw44 gate 0 SWH
+S44b sw44 0 0 gate SWL
+L44 sw44 out44 94u
+C44 out44 0 9u
+R44 out44 0 4
+S45a vin sw45 gate 0 SWH
+S45b sw45 0 0 gate SWL
+L45 sw45 out45 95u
+C45 out45 0 10u
+R45 out45 0 5
+S46a vin sw46 gate 0 SWH
+S46b sw46 0 0 gate SWL
+L46 sw46 out46 96u
+C46 out46 0 11u
+R46 out46 0 6
+S47a vin sw47 gate 0 SWH
+S47b sw47 0 0 gate SWL
+L47 sw47 out47 97u
+C47 out47 0 12u
+R47 out47 0 7
+S48a vin sw48 gate 0 SWH
+S48b sw48 0 0 gate SWL
+L48 sw48 out48 98u
+C48 out48 0 13u
+R48 out48 0 8
+S49a vin sw49 gate 0 SWH
+S49b sw49 0 0 gate SWL
+L49 sw49 out49 99u
+C49 out49 0 14u
+R49 out49 0 2
+S50a vin sw50 gate 0 SWH
+S50b sw50 0 0 gate SWL
+L50 sw50 out50 50u
+C50 out50 0 5u
+R50 out50 0 3
+S51a vin sw51 gate 0 SWH
+S51b sw51 0 0 gate SWL
+L51 sw51 out51 51u
+C51 out51 0 6u
+R51 out51 0 4
+S52a vin sw52 gate 0 SWH
+S52b sw52 0 0 gate SWL
+L52 sw52 out52 52u
+C52 out52 0 7u
+R52 out52 0 5
+S53a vin sw53 gate 0 SWH
+S53b sw53 0 0 gate SWL
+L53 sw53 out53 53u
+C53 out53 0 8u
+R53 out53 0 6
+S54a vin sw54 gate 0 SWH
+S54b sw54 0 0 gate SWL
+L54 sw54 out54 54u
+C54 out54 0 9u
+R54 out54 0 7
+S55a vin sw55 gate 0 SWH
+S55b sw55 0 0 gate SWL
+L55 sw55 out55 55u
+C55 out55 0 10u
+R55 out55 0 8
+S56a vin sw56 gate 0 SWH
+S56b sw56 0 0 gate SWL
+L56 sw56 out56 56u
+C56 out56 0 11u
+R56 out56 0 2
+S57a vin sw57 gate 0 SWH
+S57b sw57 0 0 gate SWL
+L57 sw57 out57 57u
+C57 out57 0 12u
+R57 out57 0 3
+S58a vin sw58 gate 0 SWH
+S58b sw58 0 0 gate SWL
+L58 sw58 out58 58u
+C58 out58 0 13u
+R58 out58 0 4
+S59a vin sw59 gate 0 SWH
+S59b sw59 0 0 gate SWL
+L59 sw59 out59 59u
+C59 out59 0 14u
+R59 out59 0 5
+S60a vin sw60 gate 0 SWH
+S60b sw60 0 0 gate SWL
+L60 sw60 out60 60u
+C60 out60 0 5u
+R60 out60 0 6
+S61a vin sw61 gate 0 SWH
+S61b sw61 0 0 gate SWL
+L61 sw61 out61 61u
+C61 out61 0 6u
+R61 out61 0 7
+S62a vin sw62 gate 0 SWH
+S62b sw62 0 0 gate SWL
+L62 sw62 out62 62u
+C62 out62 0 7u
+R62 out62 0 8
+S63a vin sw63 gate 0 SWH
+S63b sw63 0 0 gate SWL
+L63 sw63 out63 63u
+C63 out63 0 8u
+R63 out63 0 2
+S64a vin sw64 gate 0 SWH
+S64b sw64 0 0 gate SWL
+L64 sw64 out64 64u
+C64 out64 0 9u
+R64 out64 0 3
+S65a vin sw65 gate 0 SWH
+S65b sw65 0 0 gate SWL
+L65 sw65 out65 65u
+C65 out65 0 10u
+R65 out65 0 4
+S66a vin sw66 gate 0 SWH
+S66b sw66 0 0 gate SWL
+L66 sw66 out66 66u
+C66 out66 0 11u
+R66 out66 0 5
+S67a vin sw67 gate 0 SWH
+S67b sw67 0 0 gate SWL
+L67 sw67 out67 67u
+C67 out67 0 12u
+R67 out67 0 6
+S68a vin sw68 gate 0 SWH
+S68b sw68 0 0 gate SWL
+L68 sw68 out68 68u
+C68 out68 0 13u
+R68 out68 0 7
+S69a vin sw69 gate 0 SWH
+S69b sw69 0 0 gate SWL
+L69 sw69 out69 69u
+C69 out69 0 14u
+R69 out69 0 8
+S70a vin sw70 gate 0 SWH
+S70b sw70 0 0 gate SWL
+L70 sw70 out70 70u
+C70 out70 0 5u
+R70 out70 0 2
+S71a vin sw71 gate 0 SWH
+S71b sw71 0 0 gate SWL
+L71 sw71 out71 71u
+C71 out71 0 6u
+R71 out71 0 3
+S72a vin sw72 gate 0 SWH
+S72b sw72 0 0 gate SWL
+L72 sw72 out72 72u
+C72 out72 0 7u
+R72 out72 0 4
+S73a vin sw73 gate 0 SWH
+S73b sw73 0 0 gate SWL
+L73 sw73 out73 73u
+C73 out73 0 8u
+R73 out73 0 5
+S74a vin sw74 gate 0 SWH
+S74b sw74 0 0 gate SWL
+L74 sw74 out74 74u
+C74 out74 0 9u
+R74 out74 0 6
+S75a vin sw75 gate 0 SWH
+S75b sw75 0 0 gate SWL
+L75 sw75 out75 75u
+C75 out75 0 10u
+R75 out75 0 7
+S76a vin sw76 gate 0 SWH
+S76b sw76 0 0 gate SWL
+L76 sw76 out76 76u
+C76 out76 0 11u
+R76 out76 0 8
+S77a vin sw77 gate 0 SWH
+S77b sw77 0 0 gate SWL
+L77 sw77 out77 77u
+C77 out77 0 12u
+R77 out77 0 2
+S78a vin sw78 gate 0 SWH
+S78b sw78 0 0 gate SWL
+L78 sw78 out78 78u
+C78 out78 0 13u
+R78 out78 0 3
+S79a vin sw79 gate 0 SWH
+S79b sw79 0 0 gate SWL
+L79 sw79 out79 79u
+C79 out79 0 14u
+R79 out79 0 4
+S80a vin sw80 gate 0 SWH
+S80b sw80 0 0 gate SWL
+L80 sw80 out80 80u
+C80 out80 0 5u
+R80 out80 0 5
+S81a vin sw81 gate 0 SWH
+S81b sw81 0 0 gate SWL
+L81 sw81 out81 81u
+C81 out81 0 6u
+R81 out81 0 6
+S82a vin sw82 gate 0 SWH
+S82b sw82 0 0 gate SWL
+L82 sw82 out82 82u
+C82 out82 0 7u
+R82 out82 0 7
+S83a vin sw83 gate 0 SWH
+S83b sw83 0 0 gate SWL
+L83 sw83 out83 83u
+C83 out83 0 8u
+R83 out83 0 8
+S84a vin sw84 gate 0 SWH
+S84b sw84 0 0 gate SWL
+L84 sw84 out84 84u
+C84 out84 0 9u
+R84 out84 0 2
+S85a vin sw85 gate 0 SWH
+S85b sw85 0 0 gate SWL
+L85 sw85 out85 85u
+C85 out85 0 10u
+R85 out85 0 3
+S86a vin sw86 gate 0 SWH
+S86b sw86 0 0 gate SWL
+L86 sw86 out86 86u
+C86 out86 0 11u
+R86 out86 0 4
+S87a vin sw87 gate 0 SWH
+S87b sw87 0 0 gate SWL
+L87 sw87 out87 87u
+C87 out87 0 12u
+R87 out87 0 5
+S88a vin sw88 gate 0 SWH
+S88b sw88 0 0 gate SWL
+L88 sw88 out88 88u
+C88 out88 0 13u
+R88 out88 0 6
+S89a vin sw89 gate 0 SWH
+S89b sw89 0 0 gate SWL
+L89 sw89 out89 89u
+C89 out89 0 14u
+R89 out89 0 7
+S90a vin sw90 gate 0 SWH
+S90b sw90 0 0 gate SWL
+L90 sw90 out90 90u
+C90 out90 0 5u
+R90 out90 0 8
+S91a vin sw91 gate 0 SWH
+S91b sw91 0 0 gate SWL
+L91 sw91 out91 91u
+C91 out91 0 6u
+R91 out91 0 2
+S92a vin sw92 gate 0 SWH
+S92b sw92 0 0 gate SWL
+L92 sw92 out92 92u
+C92 out92 0 7u
+R92 out92 0 3
+S93a vin sw93 gate 0 SWH
+S93b sw93 0 0 gate SWL
+L93 sw93 out93 93u
+C93 out93 0 8u
+R93 out93 0 4
+S94a vin sw94 gate 0 SWH
+S94b sw94 0 0 gate SWL
+L94 sw94 out94 94u
+C94 out94 0 9u
+R94 out94 0 5
+S95a vin sw95 gate 0 SWH
+S95b sw95 0 0 gate SWL
+L95 sw95 out95 95u
+C95 out95 0 10u
+R95 out95 0 6
+S96a vin sw96 gate 0 SWH
+S96b sw96 0 0 gate SWL
+L96 sw96 out96 96u
+C96 out96 0 11u
+R96 out96 0 7
+S97a vin sw97 gate 0 SWH
+S97b sw97 0 0 gate SWL
+L97 sw97 out97 97u
+C97 out97 0 12u
+R97 out97 0 8
+S98a vin sw98 gate 0 SWH
+S98b sw98 0 0 gate SWL
+L98 sw98 out98 98u
+C98 out98 0 13u
+R98 out98 0 2
+S99a vin sw99 gate 0 SWH
+S99b sw99 0 0 gate SWL
+L99 sw99 out99 99u
+C99 out99 0 14u
+R99 out99 0 3
+S100a vin sw100 gate 0 SWH
+S100b sw100 0 0 gate SWL
+L100 sw100 out100 50u
+C100 out100 0 5u
+R100 out100 0 4
+S101a vin sw101 gate 0 SWH
+S101b sw101 0 0 gate SWL
+L101 sw101 out101 51u
+C101 out101 0 6u
+R101 out101 0 5
+S102a vin sw102 gate 0 SWH
+S102b sw102 0 0 gate SWL
+L102 sw102 out102 52u
+C102 out102 0 7u
+R102 out102 0 6
+S103a vin sw103 gate 0 SWH
+S103b sw103 0 0 gate SWL
+L103 sw103 out103 53u
+C103 out103 0 8u
+R103 out103 0 7
+S104a vin sw104 gate 0 SWH
+S104b sw104 0 0 gate SWL
+L104 sw104 out104 54u
+C104 out104 0 9u
+R104 out104 0 8
+S105a vin sw105 gate 0 SWH
+S105b sw105 0 0 gate SWL
+L105 sw105 out105 55u
+C105 out105 0 10u
+R105 out105 0 2
+S106a vin sw106 gate 0 SWH
+S106b sw106 0 0 gate SWL
+L106 sw106 out106 56u
+C106 out106 0 11u
+R106 out106 0 3
+S107a vin sw107 gate 0 SWH
+S107b sw107 0 0 gate SWL
+L107 sw107 out107 57u
+C107 out107 0 12u
+R107 out107 0 4
+S108a vin sw108 gate 0 SWH
+S108b sw108 0 0 gate SWL
+L108 sw108 out108 58u
+C108 out108 0 13u
+R108 out108 0 5
+S109a vin sw109 gate 0 SWH
+S109b sw109 0 0 gate SWL
+L109 sw109 out109 59u
+C109 out109 0 14u
+R109 out109 0 6
+S110a vin sw110 gate 0 SWH
+S110b sw110 0 0 gate SWL
+L110 sw110 out110 60u
+C110 out110 0 5u
+R110 out110 0 7
+S111a vin sw111 gate 0 SWH
+S111b sw111 0 0 gate SWL
+L111 sw111 out111 61u
+C111 out111 0 6u
+R111 out111 0 8
+S112a vin sw112 gate 0 SWH
+S112b sw112 0 0 gate SWL
+L112 sw112 out112 62u
+C112 out112 0 7u
+R112 out112 0 2
+S113a vin sw113 gate 0 SWH
+S113b sw113 0 0 gate SWL
+L113 sw113 out113 63u
+C113 out113 0 8u
+R113 out113 0 3
+S114a vin sw114 gate 0 SWH
+S114b sw114 0 0 gate SWL
+L114 sw114 out114 64u
+C114 out114 0 9u
+R114 out114 0 4
+S115a vin sw115 gate 0 SWH
+S115b sw115 0 0 gate SWL
+L115 sw115 out115 65u
+C115 out115 0 10u
+R115 out115 0 5
+S116a vin sw116 gate 0 SWH
+S116b sw116 0 0 gate SWL
+L116 sw116 out116 66u
+C116 out116 0 11u
+R116 out116 0 6
+S117a vin sw117 gate 0 SWH
+S117b sw117 0 0 gate SWL
+L117 sw117 out117 67u
+C117 out117 0 12u
+R117 out117 0 7
+S118a vin sw118 gate 0 SWH
+S118b sw118 0 0 gate SWL
+L118 sw118 out118 68u
+C118 out118 0 13u
+R118 out118 0 8
+S119a vin sw119 gate 0 SWH
+S119b sw119 0 0 gate SWL
+L119 sw119 out119 69u
+C119 out119 0 14u
+R119 out119 0 2
+S120a vin sw120 gate 0 SWH
+S120b sw120 0 0 gate SWL
+L120 sw120 out120 70u
+C120 out120 0 5u
+R120 out120 0 3
+S121a vin sw121 gate 0 SWH
+S121b sw121 0 0 gate SWL
+L121 sw121 out121 71u
+C121 out121 0 6u
+R121 out121 0 4
+S122a vin sw122 gate 0 SWH
+S122b sw122 0 0 gate SWL
+L122 sw122 out122 72u
+C122 out122 0 7u
+R122 out122 0 5
+S123a vin sw123 gate 0 SWH
+S123b sw123 0 0 gate SWL
+L123 sw123 out123 73u
+C123 out123 0 8u
+R123 out123 0 6
+S124a vin sw124 gate 0 SWH
+S124b sw124 0 0 gate SWL
+L124 sw124 out124 74u
+C124 out124 0 9u
+R124 out124 0 7
+S125a vin sw125 gate 0 SWH
+S125b sw125 0 0 gate SWL
+L125 sw125 out125 75u
+C125 out125 0 10u
+R125 out125 0 8
+S126a vin sw126 gate 0 SWH
+S126b sw126 0 0 gate SWL
+L126 sw126 out126 76u
+C126 out126 0 11u
+R126 out126 0 2
+S127a vin sw127 gate 0 SWH
+S127b sw127 0 0 gate SWL
+L127 sw127 out127 77u
+C127 out127 0 12u
+R127 out127 0 3
+S128a vin sw128 gate 0 SWH
+S128b sw128 0 0 gate SWL
+L128 sw128 out128 78u
+C128 out128 0 13u
+R128 out128 0 4
+S129a vin sw129 gate 0 SWH
+S129b sw129 0 0 gate SWL
+L129 sw129 out129 79u
+C129 out129 0 14u
+R129 out129 0 5
+S130a vin sw130 gate 0 SWH
+S130b sw130 0 0 gate SWL
+L130 sw130 out130 80u
+C130 out130 0 5u
+R130 out130 0 6
+S131a vin sw131 gate 0 SWH
+S131b sw131 0 0 gate SWL
+L131 sw131 out131 81u
+C131 out131 0 6u
+R131 out131 0 7
+S132a vin sw132 gate 0 SWH
+S132b sw132 0 0 gate SWL
+L132 sw132 out132 82u
+C132 out132 0 7u
+R132 out132 0 8
+S133a vin sw133 gate 0 SWH
+S133b sw133 0 0 gate SWL
+L133 sw133 out133 83u
+C133 out133 0 8u
+R133 out133 0 2
+S134a vin sw134 gate 0 SWH
+S134b sw134 0 0 gate SWL
+L134 sw134 out134 84u
+C134 out134 0 9u
+R134 out134 0 3
+S135a vin sw135 gate 0 SWH
+S135b sw135 0 0 gate SWL
+L135 sw135 out135 85u
+C135 out135 0 10u
+R135 out135 0 4
+S136a vin sw136 gate 0 SWH
+S136b sw136 0 0 gate SWL
+L136 sw136 out136 86u
+C136 out136 0 11u
+R136 out136 0 5
+S137a vin sw137 gate 0 SWH
+S137b sw137 0 0 gate SWL
+L137 sw137 out137 87u
+C137 out137 0 12u
+R137 out137 0 6
+S138a vin sw138 gate 0 SWH
+S138b sw138 0 0 gate SWL
+L138 sw138 out138 88u
+C138 out138 0 13u
+R138 out138 0 7
+S139a vin sw139 gate 0 SWH
+S139b sw139 0 0 gate SWL
+L139 sw139 out139 89u
+C139 out139 0 14u
+R139 out139 0 8
+S140a vin sw140 gate 0 SWH
+S140b sw140 0 0 gate SWL
+L140 sw140 out140 90u
+C140 out140 0 5u
+R140 out140 0 2
+S141a vin sw141 gate 0 SWH
+S141b sw141 0 0 gate SWL
+L141 sw141 out141 91u
+C141 out141 0 6u
+R141 out141 0 3
+S142a vin sw142 gate 0 SWH
+S142b sw142 0 0 gate SWL
+L142 sw142 out142 92u
+C142 out142 0 7u
+R142 out142 0 4
+S143a vin sw143 gate 0 SWH
+S143b sw143 0 0 gate SWL
+L143 sw143 out143 93u
+C143 out143 0 8u
+R143 out143 0 5
+S144a vin sw144 gate 0 SWH
+S144b sw144 0 0 gate SWL
+L144 sw144 out144 94u
+C144 out144 0 9u
+R144 out144 0 6
+S145a vin sw145 gate 0 SWH
+S145b sw145 0 0 gate SWL
+L145 sw145 out145 95u
+C145 out145 0 10u
+R145 out145 0 7
+S146a vin sw146 gate 0 SWH
+S146b sw146 0 0 gate SWL
+L146 sw146 out146 96u
+C146 out146 0 11u
+R146 out146 0 8
+S147a vin sw147 gate 0 SWH
+S147b sw147 0 0 gate SWL
+L147 sw147 out147 97u
+C147 out147 0 12u
+R147 out147 0 2
+S148a vin sw148 gate 0 SWH
+S148b sw148 0 0 gate SWL
+L148 sw148 out148 98u
+C148 out148 0 13u
+R148 out148 0 3
+S149a vin sw149 gate 0 SWH
+S149b sw149 0 0 gate SWL
+L149 sw149 out149 99u
+C149 out149 0 14u
+R149 out149 0 4
+S150a vin sw150 gate 0 SWH
+S150b sw150 0 0 gate SWL
+L150 sw150 out150 50u
+C150 out150 0 5u
+R150 out150 0 5
+S151a vin sw151 gate 0 SWH
+S151b sw151 0 0 gate SWL
+L151 sw151 out151 51u
+C151 out151 0 6u
+R151 out151 0 6
+S152a vin sw152 gate 0 SWH
+S152b sw152 0 0 gate SWL
+L152 sw152 out152 52u
+C152 out152 0 7u
+R152 out152 0 7
+S153a vin sw153 gate 0 SWH
+S153b sw153 0 0 gate SWL
+L153 sw153 out153 53u
+C153 out153 0 8u
+R153 out153 0 8
+S154a vin sw154 gate 0 SWH
+S154b sw154 0 0 gate SWL
+L154 sw154 out154 54u
+C154 out154 0 9u
+R154 out154 0 2
+S155a vin sw155 gate 0 SWH
+S155b sw155 0 0 gate SWL
+L155 sw155 out155 55u
+C155 out155 0 10u
+R155 out155 0 3
+S156a vin sw156 gate 0 SWH
+S156b sw156 0 0 gate SWL
+L156 sw156 out156 56u
+C156 out156 0 11u
+R156 out156 0 4
+S157a vin sw157 gate 0 SWH
+S157b sw157 0 0 gate SWL
+L157 sw157 out157 57u
+C157 out157 0 12u
+R157 out157 0 5
+S158a vin sw158 gate 0 SWH
+S158b sw158 0 0 gate SWL
+L158 sw158 out158 58u
+C158 out158 0 13u
+R158 out158 0 6
+S159a vin sw159 gate 0 SWH
+S159b sw159 0 0 gate SWL
+L159 sw159 out159 59u
+C159 out159 0 14u
+R159 out159 0 7
+S160a vin sw160 gate 0 SWH
+S160b sw160 0 0 gate SWL
+L160 sw160 out160 60u
+C160 out160 0 5u
+R160 out160 0 8
+S161a vin sw161 gate 0 SWH
+S161b sw161 0 0 gate SWL
+L161 sw161 out161 61u
+C161 out161 0 6u
+R161 out161 0 2
+S162a vin sw162 gate 0 SWH
+S162b sw162 0 0 gate SWL
+L162 sw162 out162 62u
+C162 out162 0 7u
+R162 out162 0 3
+S163a vin sw163 gate 0 SWH
+S163b sw163 0 0 gate SWL
+L163 sw163 out163 63u
+C163 out163 0 8u
+R163 out163 0 4
+S164a vin sw164 gate 0 SWH
+S164b sw164 0 0 gate SWL
+L164 sw164 out164 64u
+C164 out164 0 9u
+R164 out164 0 5
+S165a vin sw165 gate 0 SWH
+S165b sw165 0 0 gate SWL
+L165 sw165 out165 65u
+C165 out165 0 10u
+R165 out165 0 6
+S166a vin sw166 gate 0 SWH
+S166b sw166 0 0 gate SWL
+L166 sw166 out166 66u
+C166 out166 0 11u
+R166 out166 0 7
+S167a vin sw167 gate 0 SWH
+S167b sw167 0 0 gate SWL
+L167 sw167 out167 67u
+C167 out167 0 12u
+R167 out167 0 8
+S168a vin sw168 gate 0 SWH
+S168b sw168 0 0 gate SWL
+L168 sw168 out168 68u
+C168 out168 0 13u
+R168 out168 0 2
+S169a vin sw169 gate 0 SWH
+S169b sw169 0 0 gate SWL
+L169 sw169 out169 69u
+C169 out169 0 14u
+R169 out169 0 3
+S170a vin sw170 gate 0 SWH
+S170b sw170 0 0 gate SWL
+L170 sw170 out170 70u
+C170 out170 0 5u
+R170 out170 0 4
+S171a vin sw171 gate 0 SWH
+S171b sw171 0 0 gate SWL
+L171 sw171 out171 71u
+C171 out171 0 6u
+R171 out171 0 5
+S172a vin sw172 gate 0 SWH
+S172b sw172 0 0 gate SWL
+L172 sw172 out172 72u
+C172 out172 0 7u
+R172 out172 0 6
+S173a vin sw173 gate 0 SWH
+S173b sw173 0 0 gate SWL
+L173 sw173 out173 73u
+C173 out173 0 8u
+R173 out173 0 7
+S174a vin sw174 gate 0 SWH
+S174b sw174 0 0 gate SWL
+L174 sw174 out174 74u
+C174 out174 0 9u
+R174 out174 0 8
+S175a vin sw175 gate 0 SWH
+S175b sw175 0 0 gate SWL
+L175 sw175 out175 75u
+C175 out175 0 10u
+R175 out175 0 2
+S176a vin sw176 gate 0 SWH
+S176b sw176 0 0 gate SWL
+L176 sw176 out176 76u
+C176 out176 0 11u
+R176 out176 0 3
+S177a vin sw177 gate 0 SWH
+S177b sw177 0 0 gate SWL
+L177 sw177 out177 77u
+C177 out177 0 12u
+R177 out177 0 4
+S178a vin sw178 gate 0 SWH
+S178b sw178 0 0 gate SWL
+L178 sw178 out178 78u
+C178 out178 0 13u
+R178 out178 0 5
+S179a vin sw179 gate 0 SWH
+S179b sw179 0 0 gate SWL
+L179 sw179 out179 79u
+C179 out179 0 14u
+R179 out179 0 6
+S180a vin sw180 gate 0 SWH
+S180b sw180 0 0 gate SWL
+L180 sw180 out180 80u
+C180 out180 0 5u
+R180 out180 0 7
+S181a vin sw181 gate 0 SWH
+S181b sw181 0 0 gate SWL
+L181 sw181 out181 81u
+C181 out181 0 6u
+R181 out181 0 8
+S182a vin sw182 gate 0 SWH
+S182b sw182 0 0 gate SWL
+L182 sw182 out182 82u
+C182 out182 0 7u
+R182 out182 0 2
+S183a vin sw183 gate 0 SWH
+S183b sw183 0 0 gate SWL
+L183 sw183 out183 83u
+C183 out183 0 8u
+R183 out183 0 3
+S184a vin sw184 gate 0 SWH
+S184b sw184 0 0 gate SWL
+L184 sw184 out184 84u
+C184 out184 0 9u
+R184 out184 0 4
+S185a vin sw185 gate 0 SWH
+S185b sw185 0 0 gate SWL
+L185 sw185 out185 85u
+C185 out185 0 10u
+R185 out185 0 5
+S186a vin sw186 gate 0 SWH
+S186b sw186 0 0 gate SWL
+L186 sw186 out186 86u
+C186 out186 0 11u
+R186 out186 0 6
+S187a vin sw187 gate 0 SWH
+S187b sw187 0 0 gate SWL
+L187 sw187 out187 87u
+C187 out187 0 12u
+R187 out187 0 7
+S188a vin sw188 gate 0 SWH
+S188b sw188 0 0 gate SWL
+L188 sw188 out188 88u
+C188 out188 0 13u
+R188 out188 0 8
+S189a vin sw189 gate 0 SWH
+S189b sw189 0 0 gate SWL
+L189 sw189 out189 89u
+C189 out189 0 14u
+R189 out189 0 2
+S190a vin sw190 gate 0 SWH
+S190b sw190 0 0 gate SWL
+L190 sw190 out190 90u
+C190 out190 0 5u
+R190 out190 0 3
+S191a vin sw191 gate 0 SWH
+S191b sw191 0 0 gate SWL
+L191 sw191 out191 91u
+C191 out191 0 6u
+R191 out191 0 4
+S192a vin sw192 gate 0 SWH
+S192b sw192 0 0 gate SWL
+L192 sw192 out192 92u
+C192 out192 0 7u
+R192 out192 0 5
+S193a vin sw193 gate 0 SWH
+S193b sw193 0 0 gate SWL
+L193 sw193 out193 93u
+C193 out193 0 8u
+R193 out193 0 6
+S194a vin sw194 gate 0 SWH
+S194b sw194 0 0 gate SWL
+L194 sw194 out194 94u
+C194 out194 0 9u
+R194 out194 0 7
+S195a vin sw195 gate 0 SWH
+S195b sw195 0 0 gate SWL
+L195 sw195 out195 95u
+C195 out195 0 10u
+R195 out195 0 8
+S196a vin sw196 gate 0 SWH
+S196b sw196 0 0 gate SWL
+L196 sw196 out196 96u
+C196 out196 0 11u
+R196 out196 0 2
+S197a vin sw197 gate 0 SWH
+S197b sw197 0 0 gate SWL
+L197 sw197 out197 97u
+C197 out197 0 12u
+R197 out197 0 3
+S198a vin sw198 gate 0 SWH
+S198b sw198 0 0 gate SWL
+L198 sw198 out198 98u
+C198 out198 0 13u
+R198 out198 0 4
+S199a vin sw199 gate 0 SWH
+S199b sw199 0 0 gate SWL
+L199 sw199 out199 99u
+C199 out199 0 14u
+R199 out199 0 5
+.tran 0 200u
+.options plotwinsize=0
+.end

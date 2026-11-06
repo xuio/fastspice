@@ -1,0 +1,9 @@
+* capacitor node b tied to ground by 1 Gohm: is a gmin shunt still added?
+V1 a 0 PULSE(1 2 1m 1u 1u 1m 4m)
+C1 a b 1u
+C2 b 0 3u
+R3 b 0 1G
+R1 a 0 1k
+.tran 0 3m
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,5 @@
+* I source load: I vs V across it
+V1 a 0 0
+I1 a 0 1m load
+.dc V1 -1 2 2m
+.end

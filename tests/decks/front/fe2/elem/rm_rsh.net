@@ -1,0 +1,7 @@
+* resistor model / tc: rm_rsh
+V1 a 0 1
+R1 a 0 RM 1k
+.model RM R(RSH=10)
+.op
+.meas op m0 FIND I(V1)
+.end

@@ -1,0 +1,13 @@
+* coupled inductors: default Rser in the OP
+V1 a 0 1
+R1 a b 10
+L1 b 0 1m
+L2 c 0 4m
+R2 c 0 50
+K1 L1 L2 0.9
+V2 d 0 1
+R3 d e 10
+L3 e 0 1m
+.op
+.options numdgt=15
+.end

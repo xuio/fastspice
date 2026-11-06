@@ -1,0 +1,8 @@
+* constant sub-expression next to a run-time operand: V(one)+(-2)**0.5
+Vz z 0 0
+Vo one 0 1
+B1 b 0 V=V(one)+(-2)**0.5
+R1 b 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

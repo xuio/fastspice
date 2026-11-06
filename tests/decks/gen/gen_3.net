@@ -1,0 +1,32 @@
+* fs-testgen behavioral circuit
+* fs-testgen v1 seed=3 cfg=b57474c0f62c6287 topology=behavioral attempt=0
+V1 s1 0 PULSE(0 47 3.24u 840n 240n)
+R1 s1 0 10k
+B1 0 b2 I=limit(asin(990m*tanh(log(abs(table(V(b5),-1,-600m,1,-2.8))+900m))),-65,65)/33k
+R2 b2 0 22k
+R3 b2 f8 3.9k
+C1 f8 0 4.7n
+B2 0 b3 I=limit(log10(abs(sin(2*pi*time/330u))+100m),-10,10)/10k
+R4 b3 0 56k
+R5 b3 f9 1.8k
+C2 f9 0 27n
+B3 0 b4 I=limit(V(s1),-35,35)/39k
+R6 b4 0 220k
+R7 b4 f10 330k
+C3 f10 0 2.2n
+B4 b5 0 V=limit(sinh(limit(asin(990m*tanh(I(V1)))^max(acos(990m*tanh(I(V1))),7),-20,20)),-65,65)
+R8 b5 f11 2.7k
+C4 f11 0 680p
+B5 b6 0 V=limit((abs(limit(ln(abs(buf(V(b3)))+1),-100,100))+500m)**limit(sgn(V(b3,f8)&V(s1,b3)),-3,3),-100,100)
+R9 b6 f12 820k
+C5 f12 0 10n
+B6 b7 0 V=limit((pi|I(V1))*(sin(2*pi*time/390u)+u(I(V1))),-30,30)
+R10 b7 f13 560k
+C6 f13 0 680p
+.ic V(f9)=3.3 V(f8)=5
+.options method=trap
+.options plotwinsize=0
+.tran 500n 500u
+.meas tran m1 MAX I(V1)
+.meas tran m2 MIN V(b2)
+.end

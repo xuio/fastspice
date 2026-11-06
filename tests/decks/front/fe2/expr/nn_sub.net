@@ -1,0 +1,10 @@
+* expression-only node inside a subcircuit
+V1 a 0 2
+X1 a o cell
+.subckt cell i o
+B1 o 0 V=V(i)+V(zz)
+.ends cell
+R1 o 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

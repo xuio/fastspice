@@ -1,0 +1,2 @@
+* f4 probe: .param in library B
+.param pv=2

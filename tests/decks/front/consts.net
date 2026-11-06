@@ -1,0 +1,20 @@
+* built-in names and domain rules in .param-level expressions
+V1 n 0 1
+R1 n 0 1k
+.tran 1u
+.meas tran cpi param pi
+.meas tran ce param e
+.meas tran ck param k
+.meas tran cq param q
+.meas tran ctemp param temp
+.meas tran cpow param 2**0.5
+.meas tran cdiv0 param 1/0
+.meas tran cneg param -1/0
+.meas tran czz param 0/0
+.meas tran clog param log(-1)
+.meas tran csqrt param sqrt(-4)
+.meas tran cu0 param u(0)
+.meas tran cround param round(-0.5)
+.meas tran cpwrs param pwrs(-2,2)
+.meas tran cstp param stp(0)
+.end

@@ -1,0 +1,87 @@
+* JFET small-signal matrix (AC on g or d): Cgs/Cgd with PB, FC, M, rd/rs, gate diode, ISR, impact ionization, pjf, B
+Vga1g ga1g 0 -1 ac 1
+Vda1g da1g 0 5
+Ja1g da1g ga1g 0 JA 1
+Vga1d ga1d 0 -1
+Vda1d da1d 0 5 ac 1
+Ja1d da1d ga1d 0 JA 1
+Vga2g ga2g 0 -0.5 ac 1
+Vda2g da2g 0 0.3
+Ja2g da2g ga2g 0 JA 1
+Vga2d ga2d 0 -0.5
+Vda2d da2d 0 0.3 ac 1
+Ja2d da2d ga2d 0 JA 1
+Vga3g ga3g 0 0.6 ac 1
+Vda3g da3g 0 2
+Ja3g da3g ga3g 0 JA 1
+Vga3d ga3d 0 0.6
+Vda3d da3d 0 2 ac 1
+Ja3d da3d ga3d 0 JA 1
+Vga4g ga4g 0 -1 ac 1
+Vda4g da4g 0 -0.5
+Ja4g da4g ga4g 0 JA 1
+Vga4d ga4d 0 -1
+Vda4d da4d 0 -0.5 ac 1
+Ja4d da4d ga4d 0 JA 1
+Vgb1g gb1g 0 -1 ac 1
+Vdb1g db1g 0 5
+Jb1g db1g gb1g 0 JB 1
+Vgb1d gb1d 0 -1
+Vdb1d db1d 0 5 ac 1
+Jb1d db1d gb1d 0 JB 1
+Vgb2g gb2g 0 0.5 ac 1
+Vdb2g db2g 0 3
+Jb2g db2g gb2g 0 JB 1
+Vgb2d gb2d 0 0.5
+Vdb2d db2d 0 3 ac 1
+Jb2d db2d gb2d 0 JB 1
+Vgb3g gb3g 0 -3 ac 1
+Vdb3g db3g 0 2
+Jb3g db3g gb3g 0 JB 2
+Vgb3d gb3d 0 -3
+Vdb3d db3d 0 2 ac 1
+Jb3d db3d gb3d 0 JB 2
+Vgc1g gc1g 0 -1 ac 1
+Vdc1g dc1g 0 12
+Jc1g dc1g gc1g 0 JC 1
+Vgc1d gc1d 0 -1
+Vdc1d dc1d 0 12 ac 1
+Jc1d dc1d gc1d 0 JC 1
+Vgc2g gc2g 0 -0.5 ac 1
+Vdc2g dc2g 0 0.5
+Jc2g dc2g gc2g 0 JC 1
+Vgc2d gc2d 0 -0.5
+Vdc2d dc2d 0 0.5 ac 1
+Jc2d dc2d gc2d 0 JC 1
+Vgd1g gd1g 0 1 ac 1
+Vdd1g dd1g 0 -5
+Jd1g dd1g gd1g 0 JD 1
+Vgd1d gd1d 0 1
+Vdd1d dd1d 0 -5 ac 1
+Jd1d dd1d gd1d 0 JD 1
+Vgd2g gd2g 0 -0.6 ac 1
+Vdd2g dd2g 0 -2
+Jd2g dd2g gd2g 0 JD 1
+Vgd2d gd2d 0 -0.6
+Vdd2d dd2d 0 -2 ac 1
+Jd2d dd2d gd2d 0 JD 1
+Vge1g ge1g 0 -1 ac 1
+Vde1g de1g 0 4
+Je1g de1g ge1g 0 JE 1
+Vge1d ge1d 0 -1
+Vde1d de1d 0 4 ac 1
+Je1d de1d ge1d 0 JE 1
+Vge2g ge2g 0 -1 ac 1
+Vde2g de2g 0 0.4
+Je2g de2g ge2g 0 JE 1
+Vge2d ge2d 0 -1
+Vde2d de2d 0 0.4 ac 1
+Je2d de2d ge2d 0 JE 1
+.model JA njf(beta=1m vto=-2 lambda=0.02 cgs=2p cgd=1p)
+.model JB njf(beta=1m vto=-2 lambda=0.02 cgs=2p cgd=1p pb=0.7 fc=0.6 m=0.33)
+.model JC njf(beta=1m vto=-2 lambda=0.02 cgs=2p cgd=1p rd=20 rs=30 is=1e-13 isr=1e-11 alpha=1e-3 vk=10)
+.model JD pjf(beta=0.5m vto=-1.5 lambda=0.03 cgs=3p cgd=1.5p pb=0.9)
+.model JE njf(beta=1m vto=-2 cgs=2p cgd=1p b=0.7)
+.ac list 1 1e6
+.options plotwinsize=0 numdgt=15
+.end

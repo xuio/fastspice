@@ -1,0 +1,11 @@
+* .step with .ac and .meas ac
+.param RL=1k
+V1 in 0 AC 1
+R1 in out {RL}
+C1 out 0 100n
+.step param RL list 1k 2k 5k
+.ac dec 10 10 100k
+.meas AC f3 WHEN mag(V(out))=0.7071 FALL=1
+.meas AC g1 FIND V(out) AT 1k
+.meas AC pk MAX db(V(out))
+.end

@@ -1,0 +1,8 @@
+* uplim/dnlim in .param
+.param p1=uplim(0.9,1,0.5) p2=dnlim(-0.9,-1,0.5)
+V1 a 0 1
+R1 a 0 1k
+.op
+.meas op m1 param p1
+.meas op m2 param p2
+.end

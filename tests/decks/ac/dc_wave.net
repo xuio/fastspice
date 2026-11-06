@@ -1,0 +1,9 @@
+* .dc of a source with a waveform: the swept value replaces it; other PULSE source at t=0
+V1 a 0 PULSE(1 2 0 1n 1n 1u 2u)
+V2 c 0 SINE(0.5 1 1k)
+R1 a b 1k
+R2 c b 1k
+R3 b 0 1k
+.dc V1 0 1 0.5
+.options plotwinsize=0 numdgt=15
+.end

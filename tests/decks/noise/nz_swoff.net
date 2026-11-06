@@ -1,0 +1,8 @@
+* noise: SW switch off (Roff)
+V1 in 0 AC 1
+R1 in a 1Meg
+S1 a 0 c 0 SWM
+Vc c 0 0
+.model SWM SW(Ron=1k Roff=1Meg Vt=0.5)
+.noise V(a) V1 dec 1 1 1k
+.end

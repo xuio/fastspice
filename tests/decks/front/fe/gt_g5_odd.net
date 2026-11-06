@@ -1,0 +1,7 @@
+* G table odd count
+V1 a 0 1.5
+G1 0 o a 0 table(0,0,1,1m,2)
+R1 o 0 1k
+.op
+.meas op x FIND V(o)
+.end

@@ -1,0 +1,15 @@
+LTspice 17.2.4 for MacOS
+Circuit: * lc_osc: must not degrade: LC oscillator, 100 cycles, only the 1 mOhm Rser loss
+Start Time: Thu Oct  8 15:19:13 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Per .tran options, skipping operating point for transient analysis.
+
+per=6.2837e-05 FROM 0.00306331 TO 0.00312614
+vmax: MAX(v(a))=0.969059 FROM 0.00618894 TO 0.00625177
+
+Total elapsed time: 0.013 seconds.
+

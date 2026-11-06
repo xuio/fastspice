@@ -1,0 +1,23 @@
+* SAMPLEHOLD edge mode (n3 CLK): input = t[us] + 0.25
+Vin in 0 PWL(0 0.25 10u 10.25)
+Vck ck 0 PULSE(0 3 1u 1u 1u 2u 6u)
+Veq eq 0 PWL(0 0 1u 0.5 2u 0.5 2.5u 1 4u 1 5u 0.5 6u 0.5 6.5u 0 7u 0 8u 1)
+Vhi hi 0 1
+Vn n 0 0.25
+Vk k 0 1
+Vck2 ck2 0 PULSE(1 4 1u 1u 1u 2u 6u)
+A1 in 0 hi 0 0 0 o1 0 SAMPLEHOLD
+A2 in 0 ck 0 0 0 o2 0 SAMPLEHOLD ic=0.3
+A3 in 0 ck 0 0 0 o3 0 SAMPLEHOLD cout=1n
+A4 in 0 ck 0 0 0 o4 0 SAMPLEHOLD tau=1u
+A5 in 0 ck 0 0 0 o5 0 SAMPLEHOLD ref=1.5
+A6 in 0 ck 0 0 0 o6 0 SAMPLEHOLD vhigh=5 vlow=0
+A7 in 0 eq 0 0 0 o7 0 SAMPLEHOLD
+A8 in 0 eq 0 0 0 o8 0 SAMPLEHOLD tau=1u ic=2
+A9 in n ck 0 0 0 o9 0 SAMPLEHOLD
+A10 in 0 ck2 k k k o10 k SAMPLEHOLD
+A11 in k ck2 k k k o11 k SAMPLEHOLD ref=1
+R11 o11 0 1k
+.tran 0 10u 0 10n
+.options numdgt=15 plotwinsize=0
+.end

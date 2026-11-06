@@ -1,0 +1,39 @@
+* fs-testgen behavioral circuit
+* fs-testgen v1 seed=72 cfg=b57474c0f62c6287 topology=behavioral attempt=0
+.param p1=3.2e0
+.param p2=8.4e1
+.param p3=7.9e-1
+V1 s1 0 DC 5.6e1
+R1 s1 0 1.2e5
+B1 b2 0 V=limit(acosh(abs(acosh(abs(3e0)+5e-1+1e0))+1e-1+1e0)^abs(V(b3,b7)),-4e1,4e1)
+R2 b2 f10 4.7e3
+C1 f10 0 1.8e-10
+B2 b3 0 V=limit(round(V(b8)<=(V(b7)<p1)),-7.5e1,7.5e1)
+R3 b3 f11 5.6e5
+C2 f11 0 1.8e-10
+B3 0 b4 I=limit(!(-(V(s1,b3)==V(f10,b8))),-6.5e1,6.5e1)/1.8e4
+R4 b4 0 6.8e5
+R5 b4 f12 1.8e4
+C3 f12 0 3.3e-9
+B4 0 b5 I=limit(round(I(V1)-V(b8)),-8.5e1,8.5e1)/5.6e4
+R6 b5 0 1.8e5
+R7 b5 f13 1.2e3
+C4 f13 0 3.3e-10
+B5 b6 0 V=limit(pwr(abs(limit(int(pi),-1e2,1e2))+7e-1,limit(-sin(2e0*pi*time/1e-6),-3e0,3e0))&V(f12),-1.5e1,1.5e1)
+R8 b6 f14 8.2e3
+C5 f14 0 3.9e-10
+B6 b7 0 V=limit(uramp(sinh(limit(V(f14)/(abs(V(f13,f10))+7e-1),-2e1,2e1)))<=hypot(V(b3,b8)+p1,pi),-8.5e1,8.5e1)
+R9 b7 f15 3.9e3
+C6 f15 0 4.7e-11
+B7 b8 0 V=limit(int(V(f11)==V(f10))<=(-I(V1)),-2.5e1,2.5e1)
+R10 b8 f16 8.2e5
+C7 f16 0 1.2e-9
+B8 b9 0 V=limit(min(I(V1)&sin(2e0*pi*time/1.5e-5),I(V1)),-8.5e1,8.5e1)
+R11 b9 f17 3.3e3
+C8 f17 0 5.6e-9
+.options method=gear
+.options plotwinsize=0
+.tran 0 2e-5
+.meas tran m1 FIND V(b3) AT=1e-5
+.meas tran m2 RMS V(b3) FROM=1e-5
+.end

@@ -1,0 +1,60 @@
+{
+"deck": "dac5_nt1x.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded.",
+"Operating Bias Point Solution:",
+"V(h)                             1   voltage",
+"V(s)                           2.5   voltage",
+"V(o)                           2.5   voltage",
+"V(p)                           2.5   voltage",
+"I(R9)                       0.0025   device_current",
+"I(Vh)                            0   device_current",
+"I(Vs)                  -0.00320312   device_current",
+"I(Vm)                  0.000359375   device_current",
+"I(Vp)                   0.00034375   device_current",
+"I8(A1)                -0.000359375   device_current",
+"I7(A1)                 0.000359375   device_current",
+"I8(A2)                 -0.00034375   device_current",
+"I7(A2)                  0.00034375   device_current"
+],
+"plot": "Operating Point",
+"flags": "real double nocompression",
+"names": [
+"v(h)",
+"v(s)",
+"v(o)",
+"v(p)",
+"i(r9)",
+"i(vh)",
+"i(vs)",
+"i(vm)",
+"i(vp)",
+"i8(a1)",
+"i7(a1)",
+"i8(a2)",
+"i7(a2)"
+],
+"rows": [
+[
+1.0,
+2.5,
+2.5,
+2.5,
+0.0025,
+0.0,
+-0.0032031249609375707,
+0.0003593750898437725,
+0.0003437498710937984,
+-0.0003593750898437725,
+0.0003593750898437725,
+-0.0003437498710937984,
+0.0003437498710937984
+]
+]
+}

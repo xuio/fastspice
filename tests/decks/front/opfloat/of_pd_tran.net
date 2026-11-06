@@ -1,0 +1,12 @@
+* opfloat probe of_pd_tran: pump output shunt in the transient (1 nA step into 1 pF)
+Va a 0 0
+Vb b 0 0
+Ve e 0 1
+A1 a b e 0 0 0 q 0 PHASEDET Iout=.5u Vhigh=100 Vlow=-100
+C1 q 0 1p
+Itest 0 q PULSE(0 1n 1m 1u 1u 1)
+.tran 0 50m 0 100u
+.save V(q)
+.meas tran v11 FIND V(q) AT=11m
+.meas tran v41 FIND V(q) AT=41m
+.end

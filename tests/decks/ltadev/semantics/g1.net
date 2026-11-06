@@ -1,0 +1,282 @@
+* output stage grid
+VH hi 0 5
+VP pu 0 6
+A1 hi 0 0 0 0 0 o1 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1
+R1 o1 0 100
+A2 0 0 0 0 0 0 o2 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1
+R2 o2 pu 100
+A3 hi 0 0 0 0 0 o3 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1
+R3 o3 0 1k
+A4 0 0 0 0 0 0 o4 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1
+R4 o4 pu 1k
+A5 hi 0 0 0 0 0 o5 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1
+R5 o5 0 1Meg
+A6 0 0 0 0 0 0 o6 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1
+R6 o6 pu 1Meg
+A7 hi 0 0 0 0 0 o7 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10
+R7 o7 0 100
+A8 0 0 0 0 0 0 o8 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10
+R8 o8 pu 100
+A9 hi 0 0 0 0 0 o9 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10
+R9 o9 0 1k
+A10 0 0 0 0 0 0 o10 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10
+R10 o10 pu 1k
+A11 hi 0 0 0 0 0 o11 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10
+R11 o11 0 1Meg
+A12 0 0 0 0 0 0 o12 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10
+R12 o12 pu 1Meg
+A13 hi 0 0 0 0 0 o13 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100
+R13 o13 0 100
+A14 0 0 0 0 0 0 o14 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100
+R14 o14 pu 100
+A15 hi 0 0 0 0 0 o15 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100
+R15 o15 0 1k
+A16 0 0 0 0 0 0 o16 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100
+R16 o16 pu 1k
+A17 hi 0 0 0 0 0 o17 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100
+R17 o17 0 1Meg
+A18 0 0 0 0 0 0 o18 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100
+R18 o18 pu 1Meg
+A19 hi 0 0 0 0 0 o19 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=10n Tfall=10n
+R19 o19 0 100
+A20 0 0 0 0 0 0 o20 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=10n Tfall=10n
+R20 o20 pu 100
+A21 hi 0 0 0 0 0 o21 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=10n Tfall=10n
+R21 o21 0 1k
+A22 0 0 0 0 0 0 o22 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=10n Tfall=10n
+R22 o22 pu 1k
+A23 hi 0 0 0 0 0 o23 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=10n Tfall=10n
+R23 o23 0 1Meg
+A24 0 0 0 0 0 0 o24 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=10n Tfall=10n
+R24 o24 pu 1Meg
+A25 hi 0 0 0 0 0 o25 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=10n Tfall=10n
+R25 o25 0 100
+A26 0 0 0 0 0 0 o26 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=10n Tfall=10n
+R26 o26 pu 100
+A27 hi 0 0 0 0 0 o27 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=10n Tfall=10n
+R27 o27 0 1k
+A28 0 0 0 0 0 0 o28 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=10n Tfall=10n
+R28 o28 pu 1k
+A29 hi 0 0 0 0 0 o29 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=10n Tfall=10n
+R29 o29 0 1Meg
+A30 0 0 0 0 0 0 o30 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=10n Tfall=10n
+R30 o30 pu 1Meg
+A31 hi 0 0 0 0 0 o31 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=10n Tfall=10n
+R31 o31 0 100
+A32 0 0 0 0 0 0 o32 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=10n Tfall=10n
+R32 o32 pu 100
+A33 hi 0 0 0 0 0 o33 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=10n Tfall=10n
+R33 o33 0 1k
+A34 0 0 0 0 0 0 o34 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=10n Tfall=10n
+R34 o34 pu 1k
+A35 hi 0 0 0 0 0 o35 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=10n Tfall=10n
+R35 o35 0 1Meg
+A36 0 0 0 0 0 0 o36 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=10n Tfall=10n
+R36 o36 pu 1Meg
+A37 hi 0 0 0 0 0 o37 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=100n Tfall=100n
+R37 o37 0 100
+A38 0 0 0 0 0 0 o38 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=100n Tfall=100n
+R38 o38 pu 100
+A39 hi 0 0 0 0 0 o39 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=100n Tfall=100n
+R39 o39 0 1k
+A40 0 0 0 0 0 0 o40 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=100n Tfall=100n
+R40 o40 pu 1k
+A41 hi 0 0 0 0 0 o41 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=100n Tfall=100n
+R41 o41 0 1Meg
+A42 0 0 0 0 0 0 o42 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=100n Tfall=100n
+R42 o42 pu 1Meg
+A43 hi 0 0 0 0 0 o43 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=100n Tfall=100n
+R43 o43 0 100
+A44 0 0 0 0 0 0 o44 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=100n Tfall=100n
+R44 o44 pu 100
+A45 hi 0 0 0 0 0 o45 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=100n Tfall=100n
+R45 o45 0 1k
+A46 0 0 0 0 0 0 o46 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=100n Tfall=100n
+R46 o46 pu 1k
+A47 hi 0 0 0 0 0 o47 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=100n Tfall=100n
+R47 o47 0 1Meg
+A48 0 0 0 0 0 0 o48 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=100n Tfall=100n
+R48 o48 pu 1Meg
+A49 hi 0 0 0 0 0 o49 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=100n Tfall=100n
+R49 o49 0 100
+A50 0 0 0 0 0 0 o50 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=100n Tfall=100n
+R50 o50 pu 100
+A51 hi 0 0 0 0 0 o51 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=100n Tfall=100n
+R51 o51 0 1k
+A52 0 0 0 0 0 0 o52 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=100n Tfall=100n
+R52 o52 pu 1k
+A53 hi 0 0 0 0 0 o53 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=100n Tfall=100n
+R53 o53 0 1Meg
+A54 0 0 0 0 0 0 o54 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=100n Tfall=100n
+R54 o54 pu 1Meg
+A55 hi 0 0 0 0 0 o55 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=300n Tfall=300n
+R55 o55 0 100
+A56 0 0 0 0 0 0 o56 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=300n Tfall=300n
+R56 o56 pu 100
+A57 hi 0 0 0 0 0 o57 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=300n Tfall=300n
+R57 o57 0 1k
+A58 0 0 0 0 0 0 o58 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=300n Tfall=300n
+R58 o58 pu 1k
+A59 hi 0 0 0 0 0 o59 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=300n Tfall=300n
+R59 o59 0 1Meg
+A60 0 0 0 0 0 0 o60 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=300n Tfall=300n
+R60 o60 pu 1Meg
+A61 hi 0 0 0 0 0 o61 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=300n Tfall=300n
+R61 o61 0 100
+A62 0 0 0 0 0 0 o62 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=300n Tfall=300n
+R62 o62 pu 100
+A63 hi 0 0 0 0 0 o63 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=300n Tfall=300n
+R63 o63 0 1k
+A64 0 0 0 0 0 0 o64 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=300n Tfall=300n
+R64 o64 pu 1k
+A65 hi 0 0 0 0 0 o65 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=300n Tfall=300n
+R65 o65 0 1Meg
+A66 0 0 0 0 0 0 o66 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=300n Tfall=300n
+R66 o66 pu 1Meg
+A67 hi 0 0 0 0 0 o67 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=300n Tfall=300n
+R67 o67 0 100
+A68 0 0 0 0 0 0 o68 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=300n Tfall=300n
+R68 o68 pu 100
+A69 hi 0 0 0 0 0 o69 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=300n Tfall=300n
+R69 o69 0 1k
+A70 0 0 0 0 0 0 o70 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=300n Tfall=300n
+R70 o70 pu 1k
+A71 hi 0 0 0 0 0 o71 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=300n Tfall=300n
+R71 o71 0 1Meg
+A72 0 0 0 0 0 0 o72 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=300n Tfall=300n
+R72 o72 pu 1Meg
+A73 hi 0 0 0 0 0 o73 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=1u Tfall=1u
+R73 o73 0 100
+A74 0 0 0 0 0 0 o74 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=1u Tfall=1u
+R74 o74 pu 100
+A75 hi 0 0 0 0 0 o75 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=1u Tfall=1u
+R75 o75 0 1k
+A76 0 0 0 0 0 0 o76 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=1u Tfall=1u
+R76 o76 pu 1k
+A77 hi 0 0 0 0 0 o77 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=1u Tfall=1u
+R77 o77 0 1Meg
+A78 0 0 0 0 0 0 o78 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=1u Tfall=1u
+R78 o78 pu 1Meg
+A79 hi 0 0 0 0 0 o79 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=1u Tfall=1u
+R79 o79 0 100
+A80 0 0 0 0 0 0 o80 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=1u Tfall=1u
+R80 o80 pu 100
+A81 hi 0 0 0 0 0 o81 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=1u Tfall=1u
+R81 o81 0 1k
+A82 0 0 0 0 0 0 o82 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=1u Tfall=1u
+R82 o82 pu 1k
+A83 hi 0 0 0 0 0 o83 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=1u Tfall=1u
+R83 o83 0 1Meg
+A84 0 0 0 0 0 0 o84 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=1u Tfall=1u
+R84 o84 pu 1Meg
+A85 hi 0 0 0 0 0 o85 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=1u Tfall=1u
+R85 o85 0 100
+A86 0 0 0 0 0 0 o86 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=1u Tfall=1u
+R86 o86 pu 100
+A87 hi 0 0 0 0 0 o87 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=1u Tfall=1u
+R87 o87 0 1k
+A88 0 0 0 0 0 0 o88 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=1u Tfall=1u
+R88 o88 pu 1k
+A89 hi 0 0 0 0 0 o89 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=1u Tfall=1u
+R89 o89 0 1Meg
+A90 0 0 0 0 0 0 o90 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=1u Tfall=1u
+R90 o90 pu 1Meg
+A91 hi 0 0 0 0 0 o91 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=100n Tfall=20n
+R91 o91 0 100
+A92 0 0 0 0 0 0 o92 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=100n Tfall=20n
+R92 o92 pu 100
+A93 hi 0 0 0 0 0 o93 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=100n Tfall=20n
+R93 o93 0 1k
+A94 0 0 0 0 0 0 o94 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=100n Tfall=20n
+R94 o94 pu 1k
+A95 hi 0 0 0 0 0 o95 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=100n Tfall=20n
+R95 o95 0 1Meg
+A96 0 0 0 0 0 0 o96 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=100n Tfall=20n
+R96 o96 pu 1Meg
+A97 hi 0 0 0 0 0 o97 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=100n Tfall=20n
+R97 o97 0 100
+A98 0 0 0 0 0 0 o98 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=100n Tfall=20n
+R98 o98 pu 100
+A99 hi 0 0 0 0 0 o99 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=100n Tfall=20n
+R99 o99 0 1k
+A100 0 0 0 0 0 0 o100 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=100n Tfall=20n
+R100 o100 pu 1k
+A101 hi 0 0 0 0 0 o101 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=100n Tfall=20n
+R101 o101 0 1Meg
+A102 0 0 0 0 0 0 o102 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=100n Tfall=20n
+R102 o102 pu 1Meg
+A103 hi 0 0 0 0 0 o103 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=100n Tfall=20n
+R103 o103 0 100
+A104 0 0 0 0 0 0 o104 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=100n Tfall=20n
+R104 o104 pu 100
+A105 hi 0 0 0 0 0 o105 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=100n Tfall=20n
+R105 o105 0 1k
+A106 0 0 0 0 0 0 o106 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=100n Tfall=20n
+R106 o106 pu 1k
+A107 hi 0 0 0 0 0 o107 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=100n Tfall=20n
+R107 o107 0 1Meg
+A108 0 0 0 0 0 0 o108 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=100n Tfall=20n
+R108 o108 pu 1Meg
+A109 hi 0 0 0 0 0 o109 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=20n Tfall=100n
+R109 o109 0 100
+A110 0 0 0 0 0 0 o110 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=20n Tfall=100n
+R110 o110 pu 100
+A111 hi 0 0 0 0 0 o111 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=20n Tfall=100n
+R111 o111 0 1k
+A112 0 0 0 0 0 0 o112 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=20n Tfall=100n
+R112 o112 pu 1k
+A113 hi 0 0 0 0 0 o113 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=20n Tfall=100n
+R113 o113 0 1Meg
+A114 0 0 0 0 0 0 o114 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=1 Trise=20n Tfall=100n
+R114 o114 pu 1Meg
+A115 hi 0 0 0 0 0 o115 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=20n Tfall=100n
+R115 o115 0 100
+A116 0 0 0 0 0 0 o116 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=20n Tfall=100n
+R116 o116 pu 100
+A117 hi 0 0 0 0 0 o117 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=20n Tfall=100n
+R117 o117 0 1k
+A118 0 0 0 0 0 0 o118 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=20n Tfall=100n
+R118 o118 pu 1k
+A119 hi 0 0 0 0 0 o119 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=20n Tfall=100n
+R119 o119 0 1Meg
+A120 0 0 0 0 0 0 o120 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=10 Trise=20n Tfall=100n
+R120 o120 pu 1Meg
+A121 hi 0 0 0 0 0 o121 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=20n Tfall=100n
+R121 o121 0 100
+A122 0 0 0 0 0 0 o122 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=20n Tfall=100n
+R122 o122 pu 100
+A123 hi 0 0 0 0 0 o123 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=20n Tfall=100n
+R123 o123 0 1k
+A124 0 0 0 0 0 0 o124 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=20n Tfall=100n
+R124 o124 pu 1k
+A125 hi 0 0 0 0 0 o125 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=20n Tfall=100n
+R125 o125 0 1Meg
+A126 0 0 0 0 0 0 o126 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=100 Trise=20n Tfall=100n
+R126 o126 pu 1Meg
+A127 hi 0 0 0 0 0 o127 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rhigh=10 Rlow=100
+R127 o127 0 100
+A128 0 0 0 0 0 0 o128 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rhigh=10 Rlow=100
+R128 o128 pu 100
+A129 hi 0 0 0 0 0 o129 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Tau=100n
+R129 o129 0 100
+A130 0 0 0 0 0 0 o130 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Tau=100n
+R130 o130 pu 100
+A131 hi 0 0 0 0 0 o131 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Cout=1n
+R131 o131 0 100
+A132 0 0 0 0 0 0 o132 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Cout=1n
+R132 o132 pu 100
+A133 hi 0 0 0 0 0 o133 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Tau=100n Rout=10
+R133 o133 0 100
+A134 0 0 0 0 0 0 o134 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Tau=100n Rout=10
+R134 o134 pu 100
+A135 hi 0 0 0 0 0 o135 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Cout=1n Rout=10
+R135 o135 0 100
+A136 0 0 0 0 0 0 o136 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Cout=1n Rout=10
+R136 o136 pu 100
+A137 hi 0 0 0 0 0 o137 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=0
+R137 o137 0 100
+A138 0 0 0 0 0 0 o138 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Rout=0
+R138 o138 pu 100
+.tran 0 2u 0 10n
+.options plotwinsize=0 numdgt=15
+.end

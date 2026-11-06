@@ -1,0 +1,11 @@
+* probe a: does OP source stepping scale the Rpar of a B current source?
+* srcfact 0 starts x at 1.5 V (Rpar/R kept) or 3 V (scaled away); the ramp then follows the
+* bistable Bnl to V(x) = -1 or 4. LTspice 17.2.4: V(x) = -0.999999 (Rpar not scaled: the branch of a separate resistor, srcstep_rparb).
+* LTspice log: (on an Apple M4 Mac; levels 3.03/33.3/63.6/93.9 %)
+I1 0 x 3m
+R1 x 0 1k
+Bnl x 0 I=-5m*tanh(4*(V(x)-2.25))
+Bt x 0 I=1n*V(x) Rpar=1k
+.options noopiter gminsteps=0
+.op
+.end

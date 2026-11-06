@@ -1,0 +1,6 @@
+* probe 2: RKM value then a plain value
+V1 a 0 1
+R1 a 0 1k5 1k
+.op
+.options numdgt=15
+.end

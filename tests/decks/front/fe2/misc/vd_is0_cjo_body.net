@@ -1,0 +1,8 @@
+* VDMOS body diode with Is=0 Cjo=1n
+V2 d 0 -1
+M1 d d 0 0 N
+.model N VDMOS(Kp=16m Vto=1.25 Is=0 Cjo=1n)
+.op
+.meas op id FIND I(V2)
+.options numdgt=15
+.end

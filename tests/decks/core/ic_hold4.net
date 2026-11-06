@@ -1,0 +1,10 @@
+* .ic without uic on a node of an inductor branch and a resistor-only node
+V1 a 0 5
+L1 a out 1m Rser=0
+R2 out 0 10
+R4 a f 1k
+R5 f 0 1k
+.ic V(out)=1 V(f)=0.5
+.tran 0 20u
+.options plotwinsize=0 numdgt=15
+.end

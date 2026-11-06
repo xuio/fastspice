@@ -1,0 +1,16 @@
+* PSpice VSWITCH in a transient (LTspice reading): smooth transition both ways, no hysteresis, RC load
+Vc c 0 PWL(0 0 1m 1 2m 0)
+Va a 0 1
+S1 a o1 c 0 SWA
+R1 o1 0 1
+S2 a o2 c 0 SWB
+R2 o2 0 100
+C2 o2 0 1u
+S3 a o3 c 0 SWC
+R3 o3 0 1
+.model SWA VSWITCH(Ron=1 Roff=1e6 Von=0.8 Voff=0.2)
+.model SWB VSWITCH(Ron=0.1 Roff=1e9 Von=0.6 Voff=0.5)
+.model SWC VSWITCH(Ron=1 Roff=1e6 Von=0.2 Voff=0.8)
+.tran 1u 2m 0 1u
+.options plotwinsize=0 numdgt=15
+.end

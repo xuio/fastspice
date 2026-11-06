@@ -1,0 +1,8 @@
+* .lib 'file' s1 and s2: the later definition
+V1 a 0 1
+X1 a 0 lsub
+.lib 'lss2.lib' s1
+.lib 'lss2.lib' s2
+.op
+.meas op m0 FIND I(V1)
+.end

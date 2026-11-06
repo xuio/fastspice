@@ -1,0 +1,11 @@
+LTspice 17.2.4 for MacOS
+Circuit: * four probe: negative harmonic count (LTspice: fatal error)
+Start Time: Thu Oct  8 19:27:17 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+.OP point found by inspection.
+Fatal Error: Bad number given for the number of harmonics, -3, is not a positive definite number.
+

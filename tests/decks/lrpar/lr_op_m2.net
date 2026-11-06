@@ -1,0 +1,6 @@
+* m=2: default Rpar = (L/m)*1e12 = 500k across Rser/m = 500 (I(V1) = -2.002 mA)
+V1 n 0 1
+L1 n 0 1u Rser=1k m=2
+.tran 0.1n 2n 0 0.1n
+.options plotwinsize=0 numdgt=15
+.end

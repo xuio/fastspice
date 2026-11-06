@@ -1,0 +1,11 @@
+* .nodeset on a bistable node (v = 2 tanh(10 v)), with an unrelated source so the OP
+* is not found by inspection
+V2 x 0 1
+R2 x 0 1k
+R1 out 0 1k
+B1 0 out I=2m*tanh(10*V(out))
+C1 out 0 1n
+.nodeset V(out)=1.5
+.tran 0 1u
+.options plotwinsize=0 numdgt=15
+.end

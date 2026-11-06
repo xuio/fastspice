@@ -1,0 +1,48 @@
+* VARISTOR static law: sweep of the forced output at V(n1,n2) = -5 (c5 = 5 on n2)
+Vs s 0 0
+V5 c5 0 5
+Vm0 s o0 0
+A0 0 c5 0 0 0 0 o0 0 VARISTOR 
+Vm1 s o1 0
+A1 0 c5 0 0 0 0 o1 0 VARISTOR rclamp=10
+Vm2 s o2 0
+A2 0 c5 0 0 0 0 o2 0 VARISTOR rclamp=0.1
+Vm3 s o3 0
+A3 0 c5 0 0 0 0 o3 0 VARISTOR rclamp=0
+Vm4 s o4 0
+A4 0 c5 0 0 0 0 o4 0 VARISTOR roff=100
+Vm5 s o5 0
+A5 0 c5 0 0 0 0 o5 0 VARISTOR rout=10
+Vm6 s o6 0
+A6 0 c5 0 0 0 0 o6 0 VARISTOR roff=100 rout=10
+Vm7 s o7 0
+A7 0 c5 0 0 0 0 o7 0 VARISTOR rout=10 roff=100
+Vm8 s o8 0
+A8 0 c5 0 0 0 0 o8 0 VARISTOR roff=0
+Vm9 s o9 0
+A9 0 c5 0 0 0 0 o9 0 VARISTOR g=0.5
+Vm10 s o10 0
+A10 0 c5 0 0 0 0 o10 0 VARISTOR g=2 ref=-0.5
+Vm11 s o11 0
+A11 0 c5 0 0 0 0 o11 0 VARISTOR ref=0.75
+Vm12 s o12 0
+A12 0 c5 0 0 0 0 o12 0 VARISTOR vt=6
+Vm13 s o13 0
+A13 0 c5 0 0 0 0 o13 0 VARISTOR table(0 3 10 3)
+Vm14 s o14 0
+A14 0 c5 0 0 0 0 o14 0 VARISTOR table(-10 8 0 1 10 3)
+Vm15 s o15 0
+A15 0 c5 0 0 0 0 o15 0 VARISTOR table(-2 1 0 0 0 2 2 3)
+Vm16 s o16 0
+A16 0 c5 0 0 0 0 o16 0 VARISTOR tbl(-6, 4, -4, 2)
+Vm17 s o17 0
+A17 0 c5 0 0 0 0 o17 0 VARISTOR table(-1 -2 1 -2)
+Vm18 s o18 0
+A18 0 c5 0 0 0 0 o18 0 VARISTOR g=-1
+Vm19 s o19 0
+A19 0 c5 0 0 0 0 o19 0 VARISTOR table(-10 2 10 4) rclamp=2 roff=50
+Vm20 s o20 0
+A20 0 c5 0 0 0 0 o20 0 VARISTOR table(0 1 1 2) table(0 4 1 4)
+.dc Vs -12 12 0.05
+.options numdgt=15 plotwinsize=0
+.end

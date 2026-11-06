@@ -1,0 +1,59 @@
+* CMOS ring oscillator, 21 stages, with enable and a 6-bit ripple counter
+* What it is: a NAND (enable) plus 20 CMOS inverters in a ring, level-1 MOSFET cards written
+*   in the deck (generic 0.5 um-like values, not from any foundry), 3.3 V supply, 5 fF wire
+*   load per stage. Enable goes high at 5 ns and the ring starts. A CMOS buffer drives six
+*   divide-by-2 flip-flops (LTspice DFLOP A-devices, 1 V logic) chained as a 6-bit ripple counter.
+* What to look at: V(n1) and V(n11) (rail-to-rail square waves), V(div4) .. V(div64); the oscillation
+*   frequency and the average supply current in .meas.
+VDD vdd 0 3.3
+Ven en 0 PULSE(0 3.3 5n 0.2n 0.2n 1 2)
+.subckt INV in out vdd
+MP out in vdd vdd PM L=0.5u W=4u
+MN out in 0 0 NM L=0.5u W=2u
+C1 out 0 5f
+.ends
+* NAND stage: output n1, inputs en and n21
+MP1 n1 en vdd vdd PM L=0.5u W=4u
+MP2 n1 n21 vdd vdd PM L=0.5u W=4u
+MN1 n1 en x0 0 NM L=0.5u W=4u
+MN2 x0 n21 0 0 NM L=0.5u W=4u
+C1 n1 0 5f
+X2 n1 n2 vdd INV
+X3 n2 n3 vdd INV
+X4 n3 n4 vdd INV
+X5 n4 n5 vdd INV
+X6 n5 n6 vdd INV
+X7 n6 n7 vdd INV
+X8 n7 n8 vdd INV
+X9 n8 n9 vdd INV
+X10 n9 n10 vdd INV
+X11 n10 n11 vdd INV
+X12 n11 n12 vdd INV
+X13 n12 n13 vdd INV
+X14 n13 n14 vdd INV
+X15 n14 n15 vdd INV
+X16 n15 n16 vdd INV
+X17 n16 n17 vdd INV
+X18 n17 n18 vdd INV
+X19 n18 n19 vdd INV
+X20 n19 n20 vdd INV
+X21 n20 n21 vdd INV
+* output buffer, level shift to 1 V logic, divider chain (Qbar fed back to D)
+XB n11 nb vdd INV
+Bclk clk 0 V=V(nb)/3.3
+A1 qb1 0 clk 0 0 qb1 div2 0 DFLOP Td=0.1n
+A2 qb2 0 div2 0 0 qb2 div4 0 DFLOP Td=0.1n
+A3 qb3 0 div4 0 0 qb3 div8 0 DFLOP Td=0.1n
+A4 qb4 0 div8 0 0 qb4 div16 0 DFLOP Td=0.1n
+A5 qb5 0 div16 0 0 qb5 div32 0 DFLOP Td=0.1n
+A6 qb6 0 div32 0 0 qb6 div64 0 DFLOP Td=0.1n
+.model NM NMOS(Level=1 Vto=0.6 Kp=110u Gamma=0.5 Phi=0.7 Lambda=0.05 Tox=10n Cgso=0.2n Cgdo=0.2n Cj=0.6m Cjsw=0.3n)
+.model PM PMOS(Level=1 Vto=-0.7 Kp=40u Gamma=0.5 Phi=0.7 Lambda=0.08 Tox=10n Cgso=0.2n Cgdo=0.2n Cj=0.8m Cjsw=0.3n)
+.tran 0 1u 0 10p
+.meas tran tper TRIG V(n1) VAL=1.65 RISE=5 TARG V(n1) VAL=1.65 RISE=15
+.meas tran fosc PARAM 10/tper
+.meas tran idd_avg AVG I(VDD) FROM 40n TO 100n
+.meas tran div4_pp PP V(div4) FROM 40n TO 100n
+.meas tran t64 TRIG V(div64) VAL=0.5 RISE=1 TARG V(div64) VAL=0.5 RISE=2
+.meas tran ratio PARAM t64/tper*10
+.end

@@ -1,0 +1,8 @@
+* F3: PULSE defaults with another tstep/tstop (tstep 50u, tstop 2m)
+V1 p1 0 PULSE(0 1 100u 10u 20u)
+V2 p2 0 PULSE(0 1 100u 10u 20u 50u)
+V3 p3 0 PULSE(0 1 100u 0 0)
+V4 p4 0 PULSE(0 1 100u 0 0 50u 300u)
+.tran 50u 2m
+.options plotwinsize=0 numdgt=15
+.end

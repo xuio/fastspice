@@ -1,0 +1,6 @@
+* .dc lin keyword
+V1 a 0 0
+R1 a 0 1k
+.dc lin V1 0 1 0.25
+.options plotwinsize=0 numdgt=15
+.end

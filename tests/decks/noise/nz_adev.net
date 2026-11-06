@@ -1,0 +1,7 @@
+* noise: A-device buffer with ROUT in the noise path
+V1 in 0 AC 1
+R1 in a 1k
+A1 a 0 0 0 0 0 out 0 BUF Rout=1k
+R2 out 0 1k
+.noise V(out) V1 dec 1 1 1k
+.end

@@ -1,0 +1,17 @@
+LTspice 17.2.4 for MacOS
+Circuit: * clamp_latch: MUST CATCH (ROBUST-FINDINGS C3): +-5 A into 1 nF clamped by n=0.1 diodes
+Start Time: Thu Oct  8 15:19:12 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Direct Newton iteration for .op point succeeded.
+
+qmax: MAX(v(q))=5.08754 FROM 0 TO 0.0002
+qmin: MIN(v(q))=-0.0875373 FROM 0 TO 0.0002
+qavg: AVG(v(q))=2.4925 FROM 0.0001 TO 0.0002
+lavg: AVG(v(l2))=2.49329 FROM 0.0001 TO 0.0002
+
+Total elapsed time: 0.006 seconds.
+

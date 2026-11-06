@@ -1,0 +1,14 @@
+* F3: PULSE defaults for missing coefficients (LTspice needs >= 5; tstep 5u, tstop 1m)
+V1 p1 0 PULSE(0 1 100u 10u 20u)
+V2 p2 0 PULSE(0 1 100u 10u 20u 50u)
+V3 p3 0 PULSE(0 1 100u 10u 20u 50u 300u)
+V4 p4 0 PULSE(0 1 100u 0 0 50u 300u)
+V5 p5 0 PULSE(0 1 100u 10u 20u 50u 300u 2)
+V6 p6 0 PULSE(1 -1 0 10u 10u 100u 250u)
+V7 p7 0 PULSE(-1 2 -50u 10u 30u 40u 200u)
+V8 p8 0 PULSE(0 1 100u 0 0)
+V9 p9 0 PULSE(0 1 100u 10u 20u 0 300u)
+V10 p10 0 PULSE(0 1 100u 10u 20u 50u 0)
+.tran 5u 1m
+.options plotwinsize=0 numdgt=15
+.end

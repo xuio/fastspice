@@ -1,0 +1,9 @@
+* B-source tripdv/tripdt rule: inside a subckt
+X1 a sb
+.subckt sb o
+B1 o 0 V=100*cos(2*pi*1k*time)
+R1 o 0 1k
+.ends
+.tran 0 0.3m 0 0.3m
+.options plotwinsize=0 numdgt=15
+.end

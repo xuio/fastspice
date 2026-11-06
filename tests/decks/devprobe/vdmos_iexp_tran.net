@@ -1,0 +1,31 @@
+* VDMOS iexponent (absent, .5, 2, 4) with RthetaJA/Imult/R1-R6 C1-C6, 3 and 4 nodes: effect on the electrical result (tran)
+VDD dd 0 12
+VG g 0 PULSE(0 3.2 100u 1u 1u 2m 4m)
+RA dd dA 1
+MA dA g sA MA
+RSA sA 0 10m
+RB dd dB 1
+MB dB g sB MB
+RSB sB 0 10m
+RC dd dC 1
+MC dC g sC MC
+RSC sC 0 10m
+RF dd dF 1
+MF dF g sF MF
+RSF sF 0 10m
+RE dd dE 1
+ME dE g sE sE ME
+RSE sE 0 10m
+.model MA VDMOS(Rg=1 Vto=2 Rd=1m Rs=1m Kp=50 Lambda=.05 Cgdmin=50p Cgdmax=500p A=.5 Cgs=1n Cjo=2n Is=100n RthetaJA=50 Imult=10 R1=10m C1=1u R2=30m C2=10u R3=100m C3=100u R4=300m C4=1m R5=1 C5=10m R6=3 C6=.1)
+.model MB VDMOS(Rg=1 Vto=2 Rd=1m Rs=1m Kp=50 Lambda=.05 Cgdmin=50p Cgdmax=500p A=.5 Cgs=1n Cjo=2n Is=100n RthetaJA=50 Imult=10 R1=10m C1=1u R2=30m C2=10u R3=100m C3=100u R4=300m C4=1m R5=1 C5=10m R6=3 C6=.1 iexponent=0.5)
+.model MC VDMOS(Rg=1 Vto=2 Rd=1m Rs=1m Kp=50 Lambda=.05 Cgdmin=50p Cgdmax=500p A=.5 Cgs=1n Cjo=2n Is=100n RthetaJA=50 Imult=10 R1=10m C1=1u R2=30m C2=10u R3=100m C3=100u R4=300m C4=1m R5=1 C5=10m R6=3 C6=.1 iexponent=2)
+.model MF VDMOS(Rg=1 Vto=2 Rd=1m Rs=1m Kp=50 Lambda=.05 Cgdmin=50p Cgdmax=500p A=.5 Cgs=1n Cjo=2n Is=100n RthetaJA=50 Imult=10 R1=10m C1=1u R2=30m C2=10u R3=100m C3=100u R4=300m C4=1m R5=1 C5=10m R6=3 C6=.1 iexponent=4)
+.model ME VDMOS(Rg=1 Vto=2 Rd=1m Rs=1m Kp=50 Lambda=.05 Cgdmin=50p Cgdmax=500p A=.5 Cgs=1n Cjo=2n Is=100n RthetaJA=50 Imult=10 R1=10m C1=1u R2=30m C2=10u R3=100m C3=100u R4=300m C4=1m R5=1 C5=10m R6=3 C6=.1 iexponent=2)
+.tran 10m
+.meas tran idA find I(RA) at=9m
+.meas tran idB find I(RB) at=9m
+.meas tran idC find I(RC) at=9m
+.meas tran idF find I(RF) at=9m
+.meas tran idE find I(RE) at=9m
+.options plotwinsize=0 numdgt=15
+.end

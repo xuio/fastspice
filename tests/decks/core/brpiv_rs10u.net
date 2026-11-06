@@ -1,0 +1,16 @@
+* branch pivot rule: 0 V probe source next to a 10u Ohm resistor at ~20 V (p3 p_Rs10u)
+V1 s 0 SINE(21 1 10k)
+R0 s n7 1
+D1 n7 x DB
+V2 x 0 19
+Rs n7 n10 10u
+Vp n10 n10c 0
+D2 0 n10c DS
+.model DB D(IS=1e-12 N=1)
+.model DS D(IS=1e-9 N=1)
+.tran 0 1m 0 1u
+.options plotwinsize=0
+.meas tran ipmax MAX I(Vp)
+.meas tran ipmin MIN I(Vp)
+.meas tran ipavg AVG I(Vp)
+.end

@@ -1,0 +1,34 @@
+* save of subcircuit-internal nodes and device currents, three levels, other X names, multi-terminal devices
+V1 in 0 PULSE(0 2 0 1u 1u 5u 10u)
+VDD vdd 0 5
+XAMP1 in out vdd top
+R9 out 0 10k
+.subckt top a y p
+R1 a NODEA 1k
+X_B NODEA y p mid
+Vs 5 0 0.5
+R5 p 5 10k
+.ends
+.subckt mid i o s
+M1 o i 0 0 nm
+R3 s o 5k
+Xc o q low
+B1 q 0 I=V(o)*1u
+.model nm NMOS(Kp=1m Vto=0.7)
+.ends
+.subckt low u w
+Q1 w u 0 qn
+R4 u w 20k
+E1 e 0 u 0 0.5
+R6 e 0 1k
+.model qn NPN(Bf=50)
+.ends
+.tran 20u
+.save V(out) V(amp1:nodea) V(amp1:5) V(amp1:_b:o) V(amp1:_b:c:e) V(amp1:a) Id(amp1:_b:M1) Ig(amp1:_b:M1) Ic(amp1:_b:c:Q1) Ib(amp1:_b:c:Q1) I(amp1:Vs) I(amp1:_b:B1) I(amp1:_b:c:E1) I(amp1:R1)
+.meas tran m1 MAX V(amp1:nodea)
+.meas tran m2 MAX V(amp1:_b:c:e)
+.meas tran m3 MAX Id(amp1:_b:M1)
+.meas tran m4 MAX Ic(amp1:_b:c:Q1)
+.meas tran m5 MAX I(amp1:Vs)
+.meas tran m6 MAX I(amp1:_b:B1)
+.end

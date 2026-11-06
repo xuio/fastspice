@@ -1,0 +1,44 @@
+* G6 heightened gmin on device gmin stamps: q-dcsw chatter (Def Con) + probe nodes fed through 1G by 1 V; shunt G = (1-v)/(1e9*(v-vref)), vref = 0 (-10 for xj)
+Iy 0 y PWL(0 0 1n 0.001)
+Cy y 0 1e-12
+Ry y 0 1G
+S1 y m y 0 SW1
+Vm m 0 0
+.model SW1 SW(Ron=1 Roff=1000000000.0 Vt=0.5 Vh=0)
+Vb b 0 1
+Vn nn 0 -10
+Rr b xr 1G
+Rr2 xr 0 1T
+Rd b xd 1G
+D1 0 xd DN
+Ri b xi 1G
+DI1 0 xi DI
+Rm1 b xm1 1G
+M1 xm1 0 0 0 NM1 L=1u W=10u
+Rm2 b xm2 1G
+M2 xm2 0 0 0 NM2 L=1u W=10u
+Rm3 b xm3 1G
+M3 xm3 0 0 0 NM3 L=1u W=10u
+Rm8 b xm8 1G
+M8 xm8 0 0 0 NM8 L=1u W=10u
+Rm14 b xm14 1G
+M14 xm14 0 0 0 NM14 L=1u W=10u
+Rq b xq 1G
+Q1 xq 0 0 NP
+Rj b xj 1G
+J1 xj nn 0 NJ
+Rs b xs 1G
+S2 xs 0 0 b SW2
+.model SW2 SW(Ron=1 Roff=1e15 Vt=0.5 Vh=0.1)
+.model DN D(Is=1e-14)
+.model DI D(Ron=1 Roff=1e15 Vfwd=0.5)
+.model NM1 NMOS(level=1 Vto=0.7 Kp=1e-4)
+.model NM2 NMOS(level=2 Vto=0.7 Kp=1e-4)
+.model NM3 NMOS(level=3 Vto=0.7 Kp=1e-4)
+.model NM8 NMOS(level=8 cgdo=0 cgso=0 cgbo=0)
+.model NM14 NMOS(level=14 cgdo=0 cgso=0 cgbo=0)
+.model NP NPN(Is=1e-16 Bf=100)
+.model NJ NJF(Vto=-2 Beta=1e-3)
+.options plotwinsize=0 numdgt=15 method=gear
+.tran 0 240n 0
+.end

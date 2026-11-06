@@ -1,0 +1,8 @@
+* two D models of one name (last wins, F4)
+V2 b 0 2
+D1 b 0 S
+.model S D(Ron=100 Roff=1G Vfwd=0.5 epsilon=0)
+.model S D(Ron=50 Roff=1G Vfwd=0.5 epsilon=0)
+.op
+.meas op m0 FIND I(V2)
+.end

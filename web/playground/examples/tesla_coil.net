@@ -1,0 +1,23 @@
+* Tesla coil: a double-tuned resonant transformer
+* What it is: a spark-gap Tesla coil. The primary capacitor (50 nF, charged to 1 kV) is
+*   switched at t = 5 us onto a 20 uH primary (the spark gap is a switch). A 20 mH
+*   secondary with 50 pF top load is tuned to the same 159 kHz; the coils are loosely
+*   coupled (k = 0.15).
+* What to look at: V(top) rings up to about 30 kV while the primary current I(L1) dies
+*   down, then the energy swings back to the primary and over again: the two tanks trade
+*   the energy every few cycles (the beat), slowly losing it in the coil resistances.
+* Try this: detune the secondary (C2 = 70p): the energy no longer transfers completely and
+*   the peak voltage drops. Or set k to 0.3: faster transfer, a shorter beat.
+C1 p 0 50n
+S1 p q gap 0 GAP
+L1 q 0 20u Rser=0.2
+L2 top 0 20m Rser=40
+C2 top 0 50p
+K1 L1 L2 0.15
+Vgap gap 0 PWL(0 0 5u 0 5.01u 1)
+.model GAP SW(Ron=0.1 Roff=1G Vt=0.5)
+.ic V(p)=1k
+.tran 0 300u 0 50n
+.meas tran vtop MAX abs(V(top))
+.meas tran ipri MAX abs(I(L1))
+.end

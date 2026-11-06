@@ -1,0 +1,7 @@
+* I PULSE with 4 values
+I1 0 a PULSE(0 1m 1u 1u)
+R1 a 0 1k
+.tran 5u
+.options plotwinsize=0
+.meas tran x FIND V(a) AT=2.5u
+.end

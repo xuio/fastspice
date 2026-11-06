@@ -1,0 +1,42 @@
+{
+"deck": "of1_ix_same.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded.",
+"Operating Bias Point Solution:",
+"V(in)                            1   voltage",
+"V(a)                      0.571429   voltage",
+"I(R1)                  0.000428571   device_current",
+"I(V1)                 -0.000428571   device_current",
+"Ix(1:A)                0.000142857   subckt_current",
+"Ix(1:B)                0.000285714   subckt_current",
+"Ix(1:GND)             -0.000428571   subckt_current"
+],
+"plot": "Operating Point",
+"flags": "real double nocompression",
+"names": [
+"v(in)",
+"v(a)",
+"i(r1)",
+"i(v1)",
+"ix(1:a)",
+"ix(1:b)",
+"ix(1:gnd)"
+],
+"rows": [
+[
+1.0,
+0.5714285714285715,
+0.0004285714285714285,
+-0.00042857142857142855,
+0.00014285714285714287,
+0.00028571428571428574,
+-0.0004285714285714286
+]
+]
+}

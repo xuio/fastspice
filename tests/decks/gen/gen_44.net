@@ -1,0 +1,23 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=44 cfg=b57474c0f62c6287 topology=graph attempt=0
+.param p1=450m
+V1 0 n1 SIN(510m 1.5 2.7k 24u)
+H1 0 n2 V1 270
+R1 0 n3 180
+R2 n2 n4 27
+R3 n5 n1 33
+V2 n5 n6 SIN(0 4.7 820 120u 0 0)
+B1 n1 n3 V=limit(floor(acosh(abs(p1)+800m+1))>cosh(limit(V(n2),-20,20)),-30,30)
+F1 n1 n4 V2 -2
+C1 n1 n5 82u
+L1 n4 n6 27m
+.ic V(n5)=3.9
+.options method=gear
+.options plotwinsize=0
+.tran 80u 80m
+.meas tran m1 MAX V(n6)
+.meas tran m2 MAX V(n6)
+.meas tran m3 MAX V(n4)
+.meas tran m4 FIND V(n6) AT=68.8m
+.meas tran m5 AVG V(n6) FROM=40m
+.end

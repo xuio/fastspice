@@ -1,0 +1,9 @@
+* probe vi_bsim4: .print V(*) internal nodes: BSIM4 (level 54) with rdsmod/rgatemod/rbodymod
+V1 a 0 SINE(0 1 1k)
+R1 a b 1k
+M6 d6 b 0 0 B4 L=1u W=10u
+Rd6 d6 a 1k
+.model B4 NMOS(Level=54 rdsmod=1 rgatemod=1 rbodymod=1 rshg=0.5)
+.tran 2m
+.print tran V(*)
+.end

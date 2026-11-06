@@ -1,0 +1,13 @@
+* rect_ideal: behavioral ideal half- and full-wave rectifiers (B sources)
+V1 in 0 SIN(0 10 1k)
+B1 hw 0 V=max(V(in),0)
+B2 fw 0 V=abs(V(in))
+R1 hw 0 1k
+R2 fw 0 1k
+.tran 0 10m
+.meas tran hwavg AVG V(hw) FROM=2m
+.meas tran fwavg AVG V(fw) FROM=2m
+.meas tran hwrms RMS V(hw) FROM=2m
+.meas tran fwrms RMS V(fw) FROM=2m
+.options plotwinsize=0
+.end

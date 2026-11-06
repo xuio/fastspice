@@ -1,0 +1,12 @@
+* X with an extra node and params:
+V1 a 0 1
+R3 a c 1k
+R4 c 0 3k
+X1 a 0 c twop params: k=2
+.subckt twop p q params: k=1
+R1 p q {1k*k}
+.ends twop
+.op
+.meas op m0 FIND I(V1)
+.meas op m1 FIND V(c)
+.end

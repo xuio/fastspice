@@ -1,0 +1,10 @@
+* .ic on inductor currents with uic (the L-only part of tg_ic_branch_uic, which LTspice rejects
+* for its .ic I(V1)): L1 from .ic only, L2 with both an instance ic= and a .ic value
+L1 a 0 1m
+R1 a 0 10
+L2 b 0 1m ic=2m
+R2 b 0 10
+.ic I(L1)=1m I(L2)=1m
+.tran 1u 300u uic
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,12 @@
+* control: direct Newton, needs ~2.3p its (itl1 100)
+V1 vs 0 10
+R1 vs x 1
+B1 x 0 I=V(x)**81
+.op
+.end
+* control: direct Newton, needs ~2.3p its (itl1 100)
+V1 vs 0 10
+R1 vs x 1
+B1 x 0 I=V(x)**81
+.op
+.end

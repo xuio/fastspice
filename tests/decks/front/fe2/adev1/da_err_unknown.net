@@ -1,0 +1,7 @@
+* DAC5 unknown parameter
+Vh h 0 1
+Vs s 0 1.5
+Vm s o 0
+A1 h 0 0 0 0 0 o 0 DAC5 table(1k 2k) foo=1
+.op
+.end

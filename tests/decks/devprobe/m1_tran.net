@@ -1,0 +1,16 @@
+* MOS1 gate charge: current-driven gate with a resistive drain load (Miller plateau);
+* drain ramp at fixed gate (Meyer Cgd/Cgs, junction caps)
+Ig 0 g PULSE(0 20u 0 10n 10n 5u 10u)
+Rgs g 0 1Meg
+Vdd vdd 0 10
+Rl vdd d 2k
+Vm d dm 0
+M1 dm g 0 0 MT L=2u W=500u AD=500p AS=500p PD=1m PS=1m
+Vd2 d2 0 PWL(0 -0.3 5u 8 10u -0.3)
+Vg2 g2 0 PWL(0 0 2u 0 6u 4 10u 0)
+M2 d2 g2 0 0 MT L=2u W=500u AD=500p AS=500p PD=1m PS=1m
+.model MT nmos(level=1 vto=1 kp=60u tox=50n cgso=1n cgdo=1n cgbo=0.2n cj=1e-4 cjsw=1e-10 mj=0.5 mjsw=0.33 pb=0.8 lambda=0.01)
+.tran 1n 10u
+.options reltol=1e-6
+.options plotwinsize=0 numdgt=15
+.end

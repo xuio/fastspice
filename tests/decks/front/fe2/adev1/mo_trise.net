@@ -1,0 +1,6 @@
+* MODULATOR trise (LTspice: changes the amplitude; fastspice refuses)
+Vfm fm 0 0.25
+A1 fm 0 0 0 0 o1c o1 0 MODULATOR space=1Meg mark=3Meg trise=10n
+.tran 0 1u 0 1n
+.options numdgt=15 plotwinsize=0
+.end

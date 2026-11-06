@@ -1,0 +1,11 @@
+* Q= referencing time and another node voltage: total or partial derivative? (k2c)
+V1 a 0 2
+V2 a a1 0
+C1 a1 0 Q=1n*x*(1+1e5*time)
+V3 c 0 SIN(0 1 1Meg)
+V4 b 0 1
+V5 b b1 0
+C2 b1 0 Q=1n*x*V(c)
+.tran 0 3u 0 2n
+.options plotwinsize=0 numdgt=15
+.end

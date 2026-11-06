@@ -1,0 +1,12 @@
+* probe vi_mos2: .print V(*) internal nodes: MOS level 2 with Rd/Rs; level 1 with Rs only
+V1 a 0 SINE(0 1 1k)
+R1 a b 1k
+M2 d2 b 0 0 M2M
+Rd2 d2 a 1k
+M1 d1 b 0 0 M1S
+Rd1 d1 a 1k
+.model M2M NMOS(Level=2 Rd=10 Rs=5)
+.model M1S NMOS(Rs=5)
+.tran 2m
+.print tran V(*)
+.end

@@ -1,0 +1,16 @@
+LTspice 17.2.4 for MacOS
+Circuit: * buck_sync: synchronous buck, ideal-ish switches, D = 0.500: Vout = D Vin R/(R+Ron+RL)
+Start Time: Thu Oct  8 15:17:05 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Direct Newton iteration for .op point succeeded.
+
+vavg: AVG(v(out))=5.98683 FROM 0.002 TO 0.003
+iavg: AVG(i(l1))=1.19737 FROM 0.002 TO 0.003
+swavg: AVG(v(sw))=5.98803 FROM 0.002 TO 0.003
+
+Total elapsed time: 0.019 seconds.
+

@@ -1,0 +1,490 @@
+//! `--hosts`: a batch on worker hosts (`local` and fake ssh
+//! hosts: `fs-test-ssh` runs the remote command on this machine without a shell, so this test
+//! also runs on Windows) writes the outputs, stderr and exit code of the local `--jobs 1` batch,
+//! with cold and warm blob caches, a deck with includes, a missing deck, an unreachable host and
+//! a host lost in the middle. Normalised as tests/e2e_jobs.rs.
+
+mod common;
+use fs_spec::OutputTimeout as _;
+use fs_spec::tempdir::TempDir;
+use std::path::PathBuf;
+use std::process::Command;
+
+#[derive(Debug, PartialEq)]
+struct Out {
+    code: Option<i32>,
+    stderr: String,
+    files: Vec<(String, String)>,
+}
+
+/// The raw's text header without its `Date:` line, then the binary part as hex length + hash.
+fn norm_raw(b: &[u8]) -> String {
+    let u: Vec<u16> = b
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let text = String::from_utf16_lossy(&u);
+    let cut = text.find("Binary:\n").map_or(text.len(), |i| i + 8);
+    let head: Vec<&str> = text[..cut]
+        .lines()
+        .filter(|l| !l.starts_with("Date:"))
+        .collect();
+    // the data part: byte-exact (as bytes, after the header's UTF-16 bytes)
+    let data = &b[(2 * text[..cut].encode_utf16().count()).min(b.len())..];
+    format!(
+        "{}\n<{} data bytes {:?}>",
+        head.join("\n"),
+        data.len(),
+        data
+    )
+}
+
+fn norm_log(b: &[u8], dir: &std::path::Path) -> String {
+    // a failure `.log` names the deck: its directory differs per run
+    common::norm_dir(&fs_out::log::decode_log(b), dir)
+        .lines()
+        .filter(|l| !l.contains("elapsed time") && !l.starts_with("Start Time"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn norm_stats(s: &str) -> String {
+    match s.find("\"wall_s\": ") {
+        Some(i) => {
+            let rest = &s[i..];
+            let end = rest.find([',', '}']).unwrap_or(rest.len());
+            format!("{}{}", &s[..i], &rest[end..])
+        }
+        None => s.to_string(),
+    }
+}
+
+/// Run `fastspice -b <decks> --stats <args>` on fresh copies of `decks` (name, text) in a
+/// work directory; collect the exit code, stderr and every output file, normalised.
+fn work(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("fs-e2e-hosts-{tag}-{}", common::tmp_tag()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// The batch of `decks` (written to a fresh directory with `inc.lib`) with `args`; host warnings
+/// (`fastspice: --hosts ...`) are returned apart from the deck stderr.
+fn run(tag: &str, decks: &[(&str, &str)], args: &[String]) -> (Out, String) {
+    let dir = work(tag);
+    std::fs::create_dir_all(dir.join("models")).unwrap();
+    std::fs::write(dir.join("models").join("inc.lib"), INC).unwrap();
+    let paths: Vec<PathBuf> = decks
+        .iter()
+        .map(|(n, t)| {
+            let p = dir.join(format!("{n}.net"));
+            if !t.is_empty() {
+                std::fs::write(&p, t).unwrap();
+            }
+            p
+        })
+        .collect();
+    let o = Command::new(fs_spec::bin_exe!("fastspice"))
+        .arg("-b")
+        .args(&paths)
+        .arg("--stats")
+        .args(args)
+        .output_timeout()
+        .expect("run fastspice");
+    let all = common::norm_dir(&String::from_utf8_lossy(&o.stderr), &dir);
+    let (warn, stderr): (Vec<&str>, Vec<&str>) = all
+        .split_inclusive('\n')
+        .partition(|l| l.starts_with("fastspice: --hosts ") || l.starts_with("fs-test-ssh: "));
+    let mut files = vec![];
+    for (n, _) in decks {
+        for ext in ["raw", "log", "stats.json"] {
+            let p = dir.join(format!("{n}.{ext}"));
+            let Ok(b) = std::fs::read(&p) else { continue };
+            let v = match ext {
+                "raw" => norm_raw(&b),
+                "log" => norm_log(&b, &dir),
+                _ => norm_stats(&String::from_utf8_lossy(&b)),
+            };
+            files.push((format!("{n}.{ext}"), v));
+        }
+    }
+    // no staged leftovers next to the decks
+    let stray: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".fsb-"))
+        .collect();
+    assert!(stray.is_empty(), "{tag}: staged files left: {stray:?}");
+    std::fs::remove_dir_all(&dir).ok();
+    (
+        Out {
+            code: o.status.code(),
+            stderr: stderr.concat(),
+            files,
+        },
+        warn.concat(),
+    )
+}
+
+fn same(a: &Out, b: &Out, what: &str) {
+    assert_eq!(
+        a.code, b.code,
+        "{what}: exit code\n{}\n{}",
+        a.stderr, b.stderr
+    );
+    assert_eq!(a.stderr, b.stderr, "{what}: stderr");
+    assert_eq!(a.files.len(), b.files.len(), "{what}: output files");
+    for ((na, va), (nb, vb)) in a.files.iter().zip(&b.files) {
+        assert_eq!(na, nb, "{what}");
+        assert!(va == vb, "{what}: {na} differs");
+    }
+}
+
+const INC: &str = "* included model\n.model DX D(Is=2e-14 Rs=5)\n";
+
+const WITH_INC: &str = "* deck with a library include (backslash and case as on Windows)\n\
+.lib MODELS\\INC.LIB\n\
+V1 a 0 SIN(0 1 1k)\n\
+R1 a b 1k\n\
+D1 b 0 DX\n\
+.tran 2m\n\
+.meas tran vb MAX V(b)\n\
+.end\n";
+
+const OP: &str = "* op\nV1 a 0 1\nR1 a b 1k\nR2 b 0 2k\n.op\n.end\n";
+
+const FAILS: &str = "* declined\nV1 a 0 1\nR1 a 0 1k\n.wat_is_this\n.op\n.end\n";
+
+const RC: &str = "* rc step with .meas\n\
+V1 in 0 PULSE(0 1 0 1n 1n 5u 10u)\n\
+R1 in out {r}\n\
+C1 out 0 1n\n\
+.step param r 100 4000 300\n\
+.tran 20u\n\
+.meas tran vmax MAX V(out)\n\
+.end\n";
+
+fn hosts(tag: &str, list: &[&str]) -> (TempDir, Vec<String>) {
+    let fs = fs_spec::bin_exe!("fastspice").display().to_string();
+    // removed when the caller's guard drops (a cleanup() that re-derived the name from a
+    // fresh tmp_tag never matched, so every run left its caches behind)
+    let caches = TempDir::new(&format!("fs-e2e-hosts-cache-{tag}"));
+    let h: Vec<String> = list
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            let c = caches.path().join(format!("c{i}"));
+            let c = c.to_string_lossy();
+            if *h == "local" {
+                format!("local?jobs=2&cache={c}")
+            } else {
+                format!("ssh://{h}?jobs=2&cache={c}&bin={fs}")
+            }
+        })
+        .collect();
+    let args = vec![
+        "--hosts".into(),
+        h.join(","),
+        "--ssh-cmd".into(),
+        fs_spec::bin_exe!("fs-test-ssh").display().to_string(),
+    ];
+    (caches, args)
+}
+
+#[test]
+fn hosts_batch_is_the_local_batch() {
+    let decks = [
+        ("inc", WITH_INC),
+        ("rc", RC),
+        ("bad", FAILS),
+        ("op", OP),
+        ("missing", ""),
+    ];
+    let (one, w) = run("one", &decks, &[]);
+    assert!(w.is_empty());
+    assert_eq!(one.code, Some(3), "{}", one.stderr);
+    assert!(
+        one.files.iter().any(|(n, _)| n == "inc.raw"),
+        "{}",
+        one.stderr
+    );
+    let (_caches, h) = hosts("ok", &["local", "u@hostA", "hostB"]);
+    // cold caches, then warm ones (no blob sent again)
+    for round in ["cold", "warm"] {
+        let (par, w) = run(&format!("ok-{round}"), &decks, &h);
+        assert!(w.is_empty(), "{round}: {w}"); // no summary either: every host worked
+        same(&one, &par, &format!("--hosts {round}"));
+    }
+}
+
+#[test]
+fn unreachable_and_lost_hosts() {
+    let decks = [("inc", WITH_INC), ("rc", RC), ("op", OP), ("bad", FAILS)];
+    let (one, _) = run("one2", &decks, &[]);
+    // a dead host is dropped, a host lost after its first RUN is reconnected (and lost again),
+    // its units requeued: same outputs
+    let (_caches, h) = hosts("lost", &["deadhost", "drop1@x"]);
+    let (par, w) = run("lost", &decks, &h);
+    same(&one, &par, "--hosts with a dead and a lost host");
+    assert!(
+        w.contains("deadhost") && w.contains("drop1@x: connection lost")
+            || w.contains("drop1@x: the worker ended"),
+        "{w}"
+    );
+    // no host at all reachable: every deck fails with exit code 4
+    let (_caches, h) = hosts("none", &["deadA", "deadB"]);
+    let (none, w) = run("none", &decks, &h);
+    assert_eq!(none.code, Some(4), "{}\n{w}", none.stderr);
+    assert!(
+        none.stderr.contains("no worker host left"),
+        "{}",
+        none.stderr
+    );
+}
+
+/// The `fastspice: --hosts summary:` lines of host output `w`.
+fn summary_lines(w: &str) -> Vec<&str> {
+    w.lines()
+        .filter(|l| l.starts_with("fastspice: --hosts summary: "))
+        .collect()
+}
+
+/// `local` runs every deck while the only remote host is unreachable (refused at once,
+/// or a connect that hangs past the batch's end): the batch ends as the local one (same outputs
+/// and exit code), but each such host is warned about by name and the summary lists it as
+/// having done no work. A run where every host works prints no summary.
+#[test]
+fn hosts_that_did_no_work_are_named() {
+    let decks = [("inc", WITH_INC), ("rc", RC), ("op", OP), ("bad", FAILS)];
+    let (one, w) = run("one3", &decks, &[]);
+    assert!(w.is_empty(), "{w}");
+    for remote in ["deadC", "hangC"] {
+        let (_caches, h) = hosts(remote, &["local", remote]);
+        let t0 = std::time::Instant::now();
+        let (par, w) = run(&format!("idle-{remote}"), &decks, &h);
+        same(&one, &par, &format!("--hosts local + unreachable {remote}"));
+        assert_eq!(par.code, one.code, "{}", par.stderr);
+        // the hanging connect (120 s in fs-test-ssh) is stopped, not waited for
+        assert!(t0.elapsed().as_secs() < 60, "{remote}: {:?}", t0.elapsed());
+        let warned = w
+            .lines()
+            .any(|l| l.starts_with(&format!("fastspice: --hosts {remote}: ")));
+        assert!(warned, "{remote}: no warning naming the host:\n{w}");
+        let s = summary_lines(&w);
+        assert_eq!(s.len(), 1, "{remote}:\n{w}");
+        assert!(
+            s[0].contains("1 host(s) did no work: ")
+                && s[0].contains(&format!("{remote} ("))
+                && !s[0].contains("local ("),
+            "{remote}: {}",
+            s[0]
+        );
+    }
+}
+
+#[test]
+fn hosts_usage_errors() {
+    let o = Command::new(fs_spec::bin_exe!("fastspice"))
+        .args(["-b", "x.net", "--hosts", "local", "--jobs", "2"])
+        .output_timeout()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    let o = Command::new(fs_spec::bin_exe!("fastspice"))
+        .args(["-b", "x.net", "--hosts", "ssh://-oProxyCommand=x"])
+        .output_timeout()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+}
+
+/// Pids and command lines (`ps`) of the live processes whose arguments contain `needle`.
+#[cfg(unix)]
+fn procs_with(needle: &str) -> Vec<(String, String)> {
+    let o = Command::new("ps")
+        .args(["-A", "-ww", "-o", "pid=", "-o", "args="])
+        .output_timeout()
+        .expect("ps");
+    String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter(|l| l.contains(needle))
+        .filter_map(|l| {
+            let (pid, args) = l.trim_start().split_once(' ')?;
+            Some((pid.to_string(), args.trim().to_string()))
+        })
+        .collect()
+}
+
+/// Entries of every worker's `runs/` directory under `caches`.
+#[cfg(unix)]
+fn run_dirs(caches: &std::path::Path) -> Vec<String> {
+    let mut out = vec![];
+    for c in std::fs::read_dir(caches).into_iter().flatten().flatten() {
+        for e in std::fs::read_dir(c.path().join("runs"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            out.push(e.path().display().to_string());
+        }
+    }
+    out
+}
+
+/// G5 ("cancel (Ctrl-C)"): SIGINT to the coordinator in the middle of a
+/// `--hosts` batch on ssh workers. Its pipes close, so each worker sees the end of its stdin,
+/// kills its deck processes and removes its run directories: afterwards no process names the
+/// worker caches and every `runs/` directory is empty. The coordinator ends by SIGINT (the
+/// shell's 130; a handler, if one is ever added, must exit 130 = `JobError::Cancelled`).
+/// Unix only: there is no SIGINT to send to another process on Windows.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_ssh_hosts_leaves_no_processes_or_run_dirs() {
+    let (caches, h) = hosts("ctrlc", &["u@hostA", "hostB"]);
+    ctrl_c_case("ctrlc", &h, caches.path(), None);
+}
+
+/// G5 tcp half: the same Ctrl-C case on two `tcp://` workers (mode B, `auth=none`) served
+/// in-process by [`fs_cli::tcp::serve_listener`] on 127.0.0.1 only. The worker sees its socket
+/// close instead of its stdin end; its deck processes are children of this test process.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_on_tcp_hosts_leaves_no_processes_or_run_dirs() {
+    use fs_cli::remote::WorkerConfig;
+    use fs_cli::tcp::{ListenAuth, ListenCfg, serve_listener};
+    let caches = TempDir::new("fs-e2e-hosts-cache-ctrlc-tcp");
+    // test-time TLS identities (worker and coordinator), never the user's tls dir
+    let (tls_w, tls_c) = (caches.path().join("tls-w"), caches.path().join("tls-c"));
+    for d in [&tls_w, &tls_c] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let me = std::sync::Arc::new(fs_cli::tls::load_or_create(&tls_w).expect("worker identity"));
+    let h: Vec<String> = (0..2)
+        .map(|i| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind 127.0.0.1:0");
+            let addr = l.local_addr().unwrap().to_string();
+            let cfg = ListenCfg {
+                addr: addr.clone(),
+                auth: ListenAuth::NoAuth,
+                worker: WorkerConfig {
+                    cache: caches.path().join(format!("c{i}")),
+                    slots: 2,
+                    heavy_cap: 1,
+                    mem: 4 << 30,
+                    exe: fs_spec::bin_exe!("fastspice"),
+                    cache_max: fs_cli::remote::DEFAULT_CACHE_MAX,
+                    qos: fs_cli::qos::Class::Default,
+                },
+            };
+            // serves until the test process ends
+            let me = std::sync::Arc::clone(&me);
+            let _ = std::thread::spawn(move || serve_listener(l, &cfg, me));
+            format!("tcp://{addr}?auth=none&jobs=2")
+        })
+        .collect();
+    let h = ["--hosts".into(), h.join(",")];
+    ctrl_c_case("ctrlc-tcp", &h, caches.path(), Some(&tls_c));
+}
+
+/// SIGINT to a `-b` coordinator on the workers `h` (whose caches lie under `caches`) while
+/// decks run; asserts the three G5 properties. `tls` is the coordinator's TLS dir (tcp hosts).
+#[cfg(unix)]
+fn ctrl_c_case(tag: &str, h: &[String], caches: &std::path::Path, tls: Option<&std::path::Path>) {
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    // long enough to be cancelled while running (1e7 steps), bounded if the cancel is lost
+    const SLOW: &str = "* slow RC\n\
+V1 in 0 PULSE(0 1 0 1n 1n 5u 10u)\n\
+R1 in out 1k\n\
+C1 out 0 1n\n\
+.tran 0 50m 0 5n\n\
+.end\n";
+    let dir = work(tag);
+    let decks: Vec<PathBuf> = (0..4)
+        .map(|i| {
+            let p = dir.join(format!("slow{i}.net"));
+            std::fs::write(&p, SLOW).unwrap();
+            p
+        })
+        .collect();
+    let needle = caches.display().to_string();
+    let stderr = dir.join("coordinator.stderr");
+    let mut coord = Command::new(fs_spec::bin_exe!("fastspice"));
+    if let Some(t) = tls {
+        coord.env(fs_cli::tls::DIR_ENV, t);
+    }
+    let mut coord = coord
+        .arg("-b")
+        .args(&decks)
+        .args(h)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&stderr).unwrap())
+        .spawn()
+        .expect("spawn fastspice");
+    // wait until deck processes run on the workers (their run.spec lies in a worker cache)
+    let t0 = Instant::now();
+    let running = || {
+        procs_with(&needle)
+            .iter()
+            .filter(|(_, a)| a.contains("run.spec"))
+            .count()
+    };
+    while running() < 2 {
+        if t0.elapsed() > Duration::from_secs(60) || coord.try_wait().unwrap().is_some() {
+            let _ = coord.kill();
+            let _ = coord.wait();
+            panic!(
+                "no deck processes started on the workers: {}",
+                std::fs::read_to_string(&stderr).unwrap_or_default()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!run_dirs(caches).is_empty(), "no run dirs while decks run");
+    let pid = coord.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-INT", &pid])
+            .output_timeout()
+            .unwrap()
+            .status
+            .success()
+    );
+    // the coordinator ends at once (bounded; killed on a failure so nothing is left running)
+    let t1 = Instant::now();
+    let status = loop {
+        if let Some(s) = coord.try_wait().unwrap() {
+            break s;
+        }
+        if t1.elapsed() > Duration::from_secs(30) {
+            let _ = coord.kill();
+            let _ = coord.wait();
+            panic!("the coordinator did not end within 30 s of SIGINT");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        status.signal() == Some(2) || status.code() == Some(130),
+        "coordinator status after SIGINT: {status:?}"
+    );
+    // the workers see their stdin end, kill their decks and remove their run dirs
+    let t2 = Instant::now();
+    let (left, dirs) = loop {
+        let (left, dirs) = (procs_with(&needle), run_dirs(caches));
+        if left.is_empty() && dirs.is_empty() || t2.elapsed() > Duration::from_secs(30) {
+            break (left, dirs);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    // never leave a spinning process on the test machine, even when failing
+    for (pid, _) in &left {
+        let _ = Command::new("kill").args(["-KILL", pid]).output_timeout();
+    }
+    assert!(left.is_empty(), "orphan processes after Ctrl-C: {left:?}");
+    assert!(
+        dirs.is_empty(),
+        "worker run dirs left after Ctrl-C: {dirs:?}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

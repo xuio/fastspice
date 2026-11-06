@@ -1,0 +1,8 @@
+* .dc: the OP capacitor conductance and floating shunt are in every sweep point
+V1 a 0 0
+C1 a b 1u
+C2 b 0 3u
+R1 a 0 1k
+.dc V1 0 2 1
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,21 @@
+* switches in AC: on, off, inside a smooth transition (Vh < 0), current controlled
+V1 a 0 AC 1
+S1 a 0 c1 0 SW1
+V2 c1 0 2
+V3 b 0 AC 1
+S2 b 0 c2 0 SW1
+V4 c2 0 0
+V5 e 0 AC 1
+S3 e 0 c3 0 SW2
+V6 c3 0 1 AC 1
+V7 f 0 AC 1
+W1 f 0 VC CS1
+VC g 0 0
+I1 0 g 5m
+R1 g 0 1k
+.model SW1 SW(Ron=10 Roff=1Meg Vt=1 Vh=0.2)
+.model SW2 SW(Ron=10 Roff=1Meg Vt=1 Vh=-0.5)
+.model CS1 CSW(Ron=5 Roff=1Meg It=1m Ih=0.1m)
+.ac list 1 1k
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.end

@@ -1,0 +1,8 @@
+* noise: inductor Rser (and the default 1 mOhm)
+V1 in 0 AC 1
+R1 in a 1k
+L1 a 0 1u Rser=1k
+L2 a b 1u
+R2 b 0 10Meg
+.noise V(a) V1 dec 1 1 1k
+.end

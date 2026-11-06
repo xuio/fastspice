@@ -1,0 +1,17 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=95 cfg=b57474c0f62c6287 topology=graph attempt=0
+.param p1=0.17
+.param p2=91
+.param p3=0.34
+V1 0 n1 PULSE(-47 47 0.001088 0.000068 0.000204 0.002924 0.0068)
+R1 n2 0 470
+D1 n3 0 DM1
+R2 n2 n3 12
+G1 n2 n1 n1 0 0.015
+.model DM1 D(Is=0.000000000068 N=2 Rs=0.039)
+.options method=trap
+.options plotwinsize=0
+.tran 0 0.002 0 0.000016
+.meas tran m1 FIND V(n3) AT=0.00182
+.meas tran m2 RMS V(n2) FROM=0.001
+.end

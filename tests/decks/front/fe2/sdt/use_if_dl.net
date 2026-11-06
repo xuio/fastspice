@@ -1,0 +1,9 @@
+* delay in if() with a periodic select: history recorded only while selected?
+V2 s 0 PULSE(0 1 0.2m 1n 1n 0.2m 0.4m)
+B2 a 0 V=cos(2*pi*1k*time)
+R2 a 0 1k
+B1 y 0 V=if(V(s)>0.5, delay(V(a), 50u), -1)
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

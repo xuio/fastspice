@@ -1,0 +1,51 @@
+* fs-front elaboration features (public test deck, no LTspice run needed for its structure)
+.param r0=1k cval={2*c0} c0=1n
+.func dbl(x) {2*x}
+.global vg
+.subckt cell a b params: k=2
+R1 a mid {r0*k} tc=1m,2u
+C1 mid b {cval} Rser=1 Lser=1n Rpar=1meg Cpar=1p
+L1 mid vg 1u
+.ends cell
+V1 in 0 PULSE(0 1 0 1n 1n 5u 10u 3) Rser=0.1
+X1 in out cell k=3
+X2 out 0 cell
+Rvg vg 0 1
+B1 bo 0 V=dbl(V(in))*I(V1) ic=0
+E1 eo 0 in 0 2
+G1 0 go VALUE={V(in)*1m}
+Rg go 0 1k
+F1 0 fo V1 0.5
+Rf fo 0 1
+H1 ho 0 V1 10
+L2 in l2 10u
+L3 l2 0 10u Rser=0
+K1 L2 L3 0.9
+D1 in dd dmod 2
+Rd dd 0 1k
+.model dmod D(Is=1e-14 N=1.05)
+.model dfast AKO:dmod (N=1.2)
+D2 in dd dfast
+S1 in so ctl 0 sw1
+Rs so 0 1k
+.model sw1 SW(Ron=1 Roff=1Meg Vt=0.5)
+Vc ctl 0 1
+I1 0 ib SIN(0 1m 1k 0 0 0 5)
+Rib ib 0 1k
+V2 pw 0 PWL(0 0 1u 1 +1u 2)
+Rpw pw 0 1k
+E2 lo 0 LAPLACE {V(in)} = {1/(1+s*1u)}
+Rlo lo 0 1k
+E3 po 0 POLY(2) in 0 ib 0 1 2 3 4 5 6
+Rpo po 0 1k
+Rbeh rb 0 R=1k+V(in)
+Vrb rb 0 1
+C9 qc 0 Q=1n*x
+Rq qc 0 1k
+.ic V(out)=0.5 I(L2)=1m
+.temp 50
+.tran 0 10u 0 1n uic
+.options reltol=1e-4 method=gear plotwinsize=0 numdgt=7
+.save V(out) I(V1)
+.meas tran vmax MAX V(out)
+.end

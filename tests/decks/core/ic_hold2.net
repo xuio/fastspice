@@ -1,0 +1,9 @@
+* .ic without uic, stiff load (1 ohm): hold strength from the OP deviation
+V1 a 0 5
+R1 a out 1
+R2 out 0 1
+C1 out 0 1u
+.ic V(out)=2
+.tran 0 20u
+.options plotwinsize=0 numdgt=15
+.end

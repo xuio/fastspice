@@ -1,0 +1,27 @@
+* MOS level 3 Id-Vds families (incl. reverse mode, body bias, pmos mirror, rd/rs, defaults)
+Vd d 0 0
+Vg g 0 0
+Vb b 0 -1
+Edn dn 0 d 0 -1
+Egn gn 0 g 0 -1
+Ebn bn 0 b 0 -1
+M1 d g 0 0 MA L=1u W=1m
+M2 d g 0 b MB L=2u W=20u
+M3 d g 0 0 MC L=2u W=20u
+M4 d g 0 b MD L=1u W=10u
+M5 dn gn 0 bn ME L=2u W=20u
+M6 d g 0 0 MF L=2u W=20u
+M7 d g 0 0 MG 
+M8 d g 0 0 MH L=3u W=30u
+.model MA nmos(level=3 kp=100 vto=3.9 theta=0 vmax=1.5e5 eta=0.004)
+.model MB nmos(level=3 kp=50u vto=0.7 theta=0.1 vmax=1e5 eta=0.02 kappa=0.3 gamma=0.5 phi=0.7)
+.model MC nmos(level=3 tox=20n nsub=1e16 uo=500 xj=0.3u ld=0.1u wd=0.1u delta=0.5 nfs=1e11 vmax=1.2e5)
+.model MD nmos(level=3 kp=60u vto=0.8 theta=0.05 kappa=0.5 eta=0.01 gamma=0.4)
+.model ME pmos(level=3 kp=25u vto=-0.9 theta=0.08 vmax=8e4 eta=0.015 gamma=0.45 kappa=0.4)
+.model MF nmos(level=3 kp=60u vto=0.8 rd=20 rs=10 is=1e-14 vmax=1e5 theta=0.05)
+.model MG nmos(level=3)
+.model MH nmos(level=3 kp=60u vto=0.8 tox=30n nfs=5e11 xj=0.5u vmax=0)
+.dc Vd -1 6 0.1 Vg 0 6 1
+.options reltol=1e-9 abstol=1e-15 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

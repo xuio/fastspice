@@ -1,0 +1,8 @@
+* fast PULSE into RLC
+V1 a 0 PULSE(0 1 0 1n 1n 5u 10u)
+R1 a b 10
+L1 b c 1u
+C1 c 0 10n
+.tran 0 50u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,10 @@
+* ltadev timing probe t12
+V1 in 0 PWL(0 0 10.0506u 1 20u 1 30.0506u 0)
+A1 in 0 0 0 0 nb o 0 BUF Vhigh=5 Vlow=0 Ref=0.5 Rhigh=10 Rlow=100
+R1 o 0 100
+V2 p 0 5
+R2 p o 100
+RL nb 0 1Meg
+.tran 0 40u 0 2n
+.options plotwinsize=0 numdgt=15
+.end

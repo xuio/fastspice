@@ -1,0 +1,53 @@
+* A-device probe 2: SCHMITT thresholds (pin2 differential?, Vt/Vh/Ref, COM offset), gates with inputs tied to COM, Td on short pulses
+V1 in 0 PWL(0 0 10u 1 20u 0)
+V2 ref 0 0.3
+V3 com 0 0.2
+A1 in ref 0 0 0 nb1 s1 0 SCHMITT Vhigh=5 Vlow=0 Vt=0 Vh=0.1
+A2 in 0 0 0 0 nb2 s2 0 SCHMITT Vhigh=5 Vlow=0 Vt=0.5 Vh=0.1
+A3 in 0 0 0 0 nb3 s3 0 SCHMITT Vhigh=5 Vlow=0 Ref=0.5 Vt=0.7 Vh=0.1
+A4 in com com com com nb4 s4 com SCHMITT Vhigh=5 Vlow=0 Vt=0.5 Vh=0.1
+A5 in 0 0 0 0 nb5 s5 0 SCHMITT Vhigh=5 Vlow=0 Vh=0.1
+* gates: a = 0..2us high pattern, b shifted
+Va a 0 PULSE(0 5 1u 1n 1n 2u 4u)
+Vb b 0 PULSE(0 5 2u 1n 1n 2u 4u)
+Vc c 0 PULSE(0 5 0.5u 1n 1n 5u 10u)
+A6 a b 0 0 0 nb6 g_and2 0 AND Vhigh=5 Vlow=0 Ref=2.5
+A7 a b c 0 0 nb7 g_and3 0 AND Vhigh=5 Vlow=0 Ref=2.5
+A8 a b 0 0 0 nb8 g_xor2 0 XOR Vhigh=5 Vlow=0 Ref=2.5
+A9 a b c 0 0 nb9 g_xor3 0 XOR Vhigh=5 Vlow=0 Ref=2.5
+A10 a b 0 0 0 nb10 g_or2 0 OR Vhigh=5 Vlow=0 Ref=2.5
+A11 a 0 0 0 0 nb11 g_and1 0 AND Vhigh=5 Vlow=0 Ref=2.5
+* short pulses vs Td (inertial or transport): 30 ns pulse into Td=100n
+Vp p 0 PULSE(0 5 3u 1n 1n 30n 8u)
+A12 p 0 0 0 0 nb12 d12 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Td=100n
+A13 p 0 0 0 0 nb13 d13 0 BUF Vhigh=5 Vlow=0 Ref=2.5 Td=100n Trise=50n Tfall=50n
+* loads so every output node exists in both simulators
+RL_nb1 nb1 0 1Meg
+RL_s1 s1 0 1Meg
+RL_nb2 nb2 0 1Meg
+RL_s2 s2 0 1Meg
+RL_nb3 nb3 0 1Meg
+RL_s3 s3 0 1Meg
+RL_nb4 nb4 0 1Meg
+RL_s4 s4 0 1Meg
+RL_nb5 nb5 0 1Meg
+RL_s5 s5 0 1Meg
+RL_nb6 nb6 0 1Meg
+RL_g_and2 g_and2 0 1Meg
+RL_nb7 nb7 0 1Meg
+RL_g_and3 g_and3 0 1Meg
+RL_nb8 nb8 0 1Meg
+RL_g_xor2 g_xor2 0 1Meg
+RL_nb9 nb9 0 1Meg
+RL_g_xor3 g_xor3 0 1Meg
+RL_nb10 nb10 0 1Meg
+RL_g_or2 g_or2 0 1Meg
+RL_nb11 nb11 0 1Meg
+RL_g_and1 g_and1 0 1Meg
+RL_nb12 nb12 0 1Meg
+RL_d12 d12 0 1Meg
+RL_nb13 nb13 0 1Meg
+RL_d13 d13 0 1Meg
+.tran 0 20u 0 0.5n
+.options plotwinsize=0
+.end

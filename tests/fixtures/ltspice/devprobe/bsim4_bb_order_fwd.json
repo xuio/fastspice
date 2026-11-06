@@ -1,0 +1,24 @@
+{
+"deck": "bsim4_bb_order_fwd.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+".dc: Increment so large that there's only one step."
+],
+"plot": "DC transfer characteristic",
+"flags": "real double forward nocompression",
+"names": [
+"vd",
+"id(m1)"
+],
+"rows": [
+[
+1.0,
+5.3457026617715004e-05
+]
+]
+}

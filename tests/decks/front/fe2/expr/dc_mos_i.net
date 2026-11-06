@@ -1,0 +1,11 @@
+* I(M1) without a terminal letter
+V1 d 0 5
+V2 g 0 2.5
+M1 d g s 0 NM
+R1 s 0 1k
+B1 o1 0 V=I(M1)
+.model NM NMOS(Kp=1m Vto=1 Lambda=0.01 IS=1u)
+.model PM PMOS(Kp=1m Vto=-1 Lambda=0.01 IS=1u)
+.op
+.options plotwinsize=0 numdgt=15
+.end

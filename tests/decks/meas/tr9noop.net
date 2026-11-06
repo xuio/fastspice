@@ -1,0 +1,18 @@
+* measurements without an operation
+V1 1 0 PWL(0 0 1 5)
+R1 1 2 1
+R2 2 0 3
+.tran 0 1
+.meas tran w0 FROM=0.2 TO=0.7
+.meas tran w1 ERRX V(1) V(2) FROM=0.2 TO=0.7
+.meas tran w2 ERRX V(1) V(2)
+.meas tran w3 FOO V(1)
+.meas tran w4 ERRX V(1) V(2) MINVAL=1.5
+.meas tran w5 V(1) FROM=0.1 TO=0.4
+.meas tran w6 FOO
+.meas tran w7 TD=0.3
+.meas tran w8 avgx V(1)
+.meas tran w9 ERRX V(1) V(2) FROM=0.2
+.meas tran w10 ERRX V(1) V(2) TO=0.6
+.options plotwinsize=0
+.end

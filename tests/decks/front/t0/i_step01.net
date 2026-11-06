@@ -1,0 +1,13 @@
+* q4 step01
+* keys: v(q)
+V1 s 0 PULSE(0 1 1u 1u 1u 5u 10u)
+R1 s a 100
+S1 a 0 s 0 M
+.model M SW(Ron=10 Roff=1k Vt=-0.5 Vser=0.3)
+.param z=0
+.step param z list 0 1
+V9 q 0 {z}
+R9 q 0 1k
+.tran 0 20u 0 0.1u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,7 @@
+* I source table, operating point
+V1 a 0 2
+I1 a 0 table(1 0 3 2m)
+.op
+.meas op m0 FIND I(V1)
+.meas op m1 FIND I(I1)
+.end

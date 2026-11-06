@@ -1,0 +1,6 @@
+* PWL with flat segments 1u apart
+V1 a 0 PWL(0 0 1u 0 2u 0 3u 1 4u 1)
+R1 a 0 1k
+.tran 0 20m
+.options plotwinsize=0 numdgt=15
+.end

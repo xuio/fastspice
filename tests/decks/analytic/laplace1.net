@@ -1,0 +1,10 @@
+* laplace1: E LAPLACE=1/(1+s tau) step response (LTspice: FFT impulse response)
+V1 in 0 PULSE(0 1 10u 1n 1n 1 2)
+E1 out 0 in 0 Laplace=1/(1+0.0001*s)
+R1 out 0 1k
+.tran 0 1m
+.meas tran v1 FIND V(out) AT=0.00011
+.meas tran v3 FIND V(out) AT=0.00031
+.meas tran t50 WHEN V(out)=0.5 RISE=1
+.options plotwinsize=0
+.end

@@ -1,0 +1,11 @@
+* noise: CSW off and a noiseless CSW on
+V1 in 0 AC 1
+R1 in a 1Meg
+W1 a 0 Vc SWI
+W2 a 0 Vc SWN
+Vc c 0 0
+Ic 0 c 0.1m
+.model SWI CSW(Ron=1k Roff=1Meg It=1m)
+.model SWN CSW(Ron=1k Roff=10Meg It=0.05m noiseless)
+.noise V(a) V1 dec 1 1 1k
+.end

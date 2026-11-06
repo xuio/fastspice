@@ -1,0 +1,14 @@
+* G6 Newton-limited crawl straddling the step floor: the tanh
+* current loop of ncrawl_tanh.net with maxstep 500p, so the G6 floor (1e-5 maxstep = 5e-15 s)
+* sits inside the Newton convergence limit: the crawl accepts steps below the floor and fails
+* Newton at the regrowth step just above it. Since those failures count toward the
+* Newton-limited crawl rescue (g6_ncrawl_raises) and the run completes; before, they did not
+* and the run ended at the 50,000-point crawl bound.
+Vs s 0 PWL(0 0.5 1u 0.5 1.2u 0.3)
+Ven en 0 PULSE(0 1 1u 10p 10p 10n)
+B1 0 a I=0.001*tanh((V(s)-V(a))/1u)*V(en)
+C1 a 0 1f
+R1 a 0 1G
+.ic V(a)=0.2
+.tran 0 1.2u 0 500p uic
+.end

@@ -1,0 +1,19 @@
+* m08 analog outputs are evaluated at accepted points
+V1 in 0 PWL(0 0 1m 1 2m 0)
+R1 o1 0 1k
+R2 o2 0 1k
+R3 o3 0 1k
+R4 o4 0 1k
+.machine
+.state s0 0
+.state s1 1
+.rule s0 s1 V(in) > .5
+.rule s1 s0 V(in) < .3
+.output (o1) V(in)*2
+.output (o2) if(state==1, V(in), 0)
+.output (o3) state*V(in)
+.output (o4) 3
+.endmachine
+.tran 2m
+.options plotwinsize=0
+.end

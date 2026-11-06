@@ -1,0 +1,6 @@
+* probe: ideal diode noise, default Ron/Roff
+I1 0 a DC 1m AC 1
+D1 a 0 DM 
+.model DM D(Vfwd=0.5)
+.noise V(a) I1 dec 1 1 1k
+.end

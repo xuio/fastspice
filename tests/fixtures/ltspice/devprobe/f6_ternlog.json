@@ -1,0 +1,49 @@
+{
+"deck": "f6_ternlog.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"WARNING: Less than two connections to node p.  This node is used by vp.",
+"Direct Newton iteration for .op point succeeded.",
+"Operating Bias Point Solution:",
+"V(n)                            -1   voltage",
+"V(z)                             0   voltage",
+"V(p)                             1   voltage",
+"V(b)                             3   voltage",
+"I(B1)                       -0.003   device_current",
+"I(R1)                        0.003   device_current",
+"I(Vn)                            0   device_current",
+"I(Vz)                            0   device_current",
+"I(Vp)                            0   device_current"
+],
+"plot": "Operating Point",
+"flags": "real double nocompression",
+"names": [
+"v(n)",
+"v(z)",
+"v(p)",
+"v(b)",
+"i(b1)",
+"i(r1)",
+"i(vn)",
+"i(vz)",
+"i(vp)"
+],
+"rows": [
+[
+-1.0,
+0.0,
+1.0,
+3.0,
+-0.003,
+0.003,
+0.0,
+0.0,
+0.0
+]
+]
+}

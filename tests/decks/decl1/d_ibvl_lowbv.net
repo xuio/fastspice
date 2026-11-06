@@ -1,0 +1,13 @@
+* diode breakdown terms with a small BV (zero-current offset at vd = 0?)
+V1 a 0 0
+D1 a 0 DA
+D2 a 0 DB
+D3 a 0 DC
+D4 a 0 DD
+.model DA D(Is=1e-14 Bv=0.2 Ibv=1m)
+.model DB D(Is=1e-14 Bv=0.2 Ibvl=1u Nbvl=2)
+.model DC D(Is=1e-14 Bv=0.3 Ibv=1u Ibvl=1u Nbvl=2)
+.model DD D(Is=1e-14 Ibvl=1u Nbvl=2 Ibv=1m)
+.dc V1 -1 0.5 1m
+.options numdgt=15
+.end

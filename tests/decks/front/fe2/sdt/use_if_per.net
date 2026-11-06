@@ -1,0 +1,7 @@
+* idt in if() with a periodic select: hold or integrate the gap?
+V2 s 0 PULSE(0 1 0.2m 1n 1n 0.2m 0.4m)
+B1 y 0 V=if(V(s)>0.5, idt(1e3), -1)
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

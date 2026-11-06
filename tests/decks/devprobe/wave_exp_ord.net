@@ -1,0 +1,17 @@
+* EXP Td2 vs Td1 order, zero Td2/Tau2 (tau1 = 50u, tau2 = 100u)
+VA oA 0 EXP(0 1 100u 50u -400u 100u)
+VB oB 0 EXP(0 1 400u 50u 100u 100u)
+VC oC 0 EXP(0 1 400u 50u 0 100u)
+VD oD 0 EXP(0 1 100u 50u -50u 100u)
+VE oE 0 EXP(0 1 0 50u -50u 100u)
+VF oF 0 EXP(0 1 -100u 50u -50u 100u)
+VG oG 0 EXP(0 1 -50u 50u -100u 100u)
+VH oH 0 EXP(0 1 -100u 50u 200u 100u)
+VJ oJ 0 EXP(0 1 400u 50u 1e-12 100u)
+VK oK 0 EXP(0 1 0 50u 0 100u)
+VL oL 0 EXP(0 1 300u 50u 200u 100u)
+VR oR 0 EXP(0 1 0 0)
+VS oS 0 EXP(2 -1 100u 50u 300u 0)
+.tran 5u 1m
+.options plotwinsize=0 numdgt=15
+.end

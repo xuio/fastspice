@@ -1,0 +1,11 @@
+* mc_seq: mc() sample sequence (LTspice 17.2.4 probe)
+.options numdgt=15
+I1 0 a 1
+R1 a 0 {mc(2,0.5)}
+I2 0 b 1
+R2 b 0 {mc(20,0.5)}
+I3 0 c 1
+R3 c 0 {mc(200,0.5)}
+.step param run 1 200 1
+.op
+.end

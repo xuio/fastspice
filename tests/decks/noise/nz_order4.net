@@ -1,0 +1,41 @@
+* noise: column order, polarity and level variants listed first in the netlist
+R1 in a 1k
+M1 a b 0 0 MP
+M2 a b 0 0 MN
+M3 a b 0 MVP
+M4 a b 0 MV
+M5 a b 0 0 MN3
+M6 a b 0 0 MN2
+M7 a b 0 0 MP3
+J1 a b 0 JP
+J2 a b 0 JN
+Q1 a b 0 QP
+Q2 a b 0 QN
+D1 a 0 DI
+D2 a 0 DX
+S1 a 0 c 0 SWP
+S2 a 0 c 0 SWM
+W1 a 0 Vc SWJ
+W2 a 0 Vc SWI
+R2 b 0 1k
+V1 in 0 AC 1
+Vc c 0 1
+.model JP PJF(BETA=1m VTO=2 RD=20)
+.model JN NJF(BETA=1m VTO=-2 RD=20)
+.model QP PNP(IS=1e-15 BF=100 RB=100)
+.model QN NPN(IS=1e-15 BF=100 RB=100)
+.model DI D(Ron=10 Roff=1Meg Vfwd=0.5)
+.model DX D(IS=1e-14 RS=5)
+.model SWP VSWITCH(RON=10k ROFF=1Meg VON=1 VOFF=0)
+.model SWM SW(Ron=10k Roff=1Meg Vt=0.5)
+.model SWJ ISWITCH(RON=20k ROFF=1Meg ION=1m IOFF=1m)
+.model SWI CSW(Ron=20k Roff=1Meg It=1m)
+.model MP PMOS(KP=1m VTO=-1)
+.model MN NMOS(KP=1m VTO=1)
+.model MN3 NMOS(level=3 KP=1m VTO=1)
+.model MN2 NMOS(level=2 KP=1m VTO=1)
+.model MP3 PMOS(level=3 KP=1m VTO=-1)
+.model MVP VDMOS(pchan KP=1m VTO=-1)
+.model MV VDMOS(KP=1m VTO=1)
+.noise V(a) V1 dec 1 1 1k
+.end

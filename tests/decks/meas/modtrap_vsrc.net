@@ -1,0 +1,15 @@
+* modified trap and voltage-source nodes: grounded, stacked, floating, Rser (fastspice fs-out)
+V1 s 0 SINE(0 1 1k)
+R1 s 0 1k
+V2 a s SINE(0 0.5 3k)
+R2 a 0 1k
+V3 r 0 SINE(0 1 1k) Rser=10
+R3 r 0 1k
+V4 b c SINE(0 1 2k)
+R4 b 0 1k
+R5 c 0 1k
+V5 0 n SINE(0 1 1k)
+R6 n 0 1k
+.tran 0 2m 0 2u
+.options plotwinsize=0 numdgt=15
+.end

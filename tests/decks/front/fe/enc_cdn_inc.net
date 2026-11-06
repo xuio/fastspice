@@ -1,0 +1,7 @@
+* .include of a file with encrypted blocks
+V1 a 0 1
+X1 a 0 plain
+.include enc_cdn.lib
+.op
+.meas op x FIND I(V1)
+.end

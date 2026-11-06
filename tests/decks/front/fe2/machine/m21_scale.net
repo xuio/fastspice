@@ -1,0 +1,32 @@
+* m21 output scale (double raw)
+V1 in 0 PWL(0 0 1m 1 2m 0)
+R1 o1 0 1k
+R2 o2 0 1k
+R3 o3 0 1k
+R4 o4 0 1k
+R5 o5 0 1k
+R6 o6 0 1k
+R11 p1 0 1
+R12 p2 0 1
+R13 p3 0 1
+R14 p4 0 1
+R15 p5 0 1
+R16 p6 0 1
+.machine
+.state s0 0
+.output (o1) 3
+.output (o2) 7
+.output (o3) 0.1
+.output (o4) 1e-3
+.output (o5) 123.456
+.output (o6) -2.5
+.output (p1) 3
+.output (p2) 7
+.output (p3) 0.1
+.output (p4) 1e-3
+.output (p5) 123.456
+.output (p6) -2.5
+.endmachine
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

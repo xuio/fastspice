@@ -1,0 +1,10 @@
+{
+ "deck": "dc_threshold_pseudo_root.net",
+ "bug": "dc-threshold-pseudo-root",
+ "class": "B: .dc continuation accepts a device-threshold pseudo-root below abstol",
+ "description": "the continuation Newton creeps onto a VDMOS threshold (step halving, gm -> 0) and the convergence tests pass with a KCL residual of 6.2e-14 A (below abstol) at a point that is no solution (V(kg) 0.6977). Since G13 the engine no longer accepts it silently: the point after a linearly converged one must converge superlinearly, here Newton leaves the edge, 2-cycles, and the OP fallbacks fail, and the OP fallbacks failed (reported). Since G13n the held pseudo-roots end their attempts as NonRoot and the continuation reaches V(kg) = 2.3485 like LTspice.",
+ "reference": "LTspice 17.2.4: tests/fixtures/ltspice/canary/dc_threshold_pseudo_root.log",
+ "checks": [
+  {"meas": "kg_end", "expect": 2.348484, "rtol": 0.01, "why": "LTspice 2.3485 (V(ks) = V(kd), channel on); the pseudo-root is 0.6977"}
+ ]
+}

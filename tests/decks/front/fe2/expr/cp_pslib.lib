@@ -1,0 +1,5 @@
+* PSpice Model Editor - Version 16.2.0
+.SUBCKT CPPS out PARAMS: K=2
+E1 out 0 VALUE={K^3}
+R1 out 0 1k
+.ENDS

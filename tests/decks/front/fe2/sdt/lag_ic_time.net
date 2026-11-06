@@ -1,0 +1,6 @@
+* idt(1+0*time, 0.5)
+B1 y 0 V=idt(1+0*time, 0.5)
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

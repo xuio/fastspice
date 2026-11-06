@@ -1,0 +1,13 @@
+{
+"deck": "bsim4_chk_u0_neg.net",
+"returncode": 255,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Fatal: u0 at current temperature = -0.01 is not positive.",
+"Fatal Error: Fatal error(s) detected during BSIM4.6.1 parameter checking for m1 in model x"
+]
+}

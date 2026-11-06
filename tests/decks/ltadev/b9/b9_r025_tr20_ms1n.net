@@ -1,0 +1,10 @@
+* B9 probe r025_tr20_ms1n: SCHMITT Td=0, input ramp 0.25 V/us (Vt=1.18 Vh=10m Trise=20n)
+Vin in 0 PWL(0 1.17 20n 1.17 1.4e-07 1.20 1.6e-07 1.20 2.8e-07 1.165)
+A1 in 0 0 0 0 qb q 0 SCHMITT Vt=1.18 Vh=10m Trise=20n
+RLq q 0 1Meg
+RLqb qb 0 1Meg
+.tran 0 0.32u 0 1n
+.options plotwinsize=0
+.save V(in) V(q) V(qb)
+* stop 0.32u
+.end

@@ -1,0 +1,12 @@
+* SIMetrix .NODE_MAP in a subcircuit
+.subckt sub p n
+.NODE_MAP P p
+R2 p n 2k
+.ends
+X1 a 0 sub
+V1 a 0 1
+R1 a 0 1k
+.tran 0 1u 0 0.1u
+.meas tran ma find I(R1) at=0.5u
+.options plotwinsize=0
+.end

@@ -1,0 +1,19 @@
+* AC .meas angle units probe: atan2/atan of AC quantities next to ph()
+V1 in 0 AC 1
+R1 in out 1k
+C1 out 0 100n
+R2 out 0 10k
+.ac dec 10 1 1Meg
+.meas AC p1 FIND ph(V(out)) AT 1234
+.meas AC a1 FIND atan2(im(V(out)),re(V(out))) AT 1234
+.meas AC r1 FIND re(V(out)) AT 1234
+.meas AC i1 FIND im(V(out)) AT 1234
+.meas AC a2 PARAM atan2(i1,r1)
+.meas AC a3 PARAM atan(i1/r1)
+.meas AC a4 PARAM ph(r1)
+.meas AC m1 FIND mag(V(out)) AT 1234
+.meas AC d1 FIND db(V(out)) AT 1234
+.meas AC c1 FIND V(out) AT 1234
+.meas AC a5 PARAM ph(c1)
+.meas AC a6 FIND atan(im(V(out))/re(V(out))) AT 1234
+.end

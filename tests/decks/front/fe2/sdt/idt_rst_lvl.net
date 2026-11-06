@@ -1,0 +1,7 @@
+* reset threshold: V(r) ramps 0..1 over 1 ms; where does the reset start?
+V2 r 0 PWL(0 0 1m 1)
+B1 y 0 V=idt(1e3, 0.2, V(r))
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

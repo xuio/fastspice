@@ -1,0 +1,13 @@
+* MODULATOR n3 enable: output Vlow while disabled, phase frozen, threshold Ref
+Vfm fm 0 0
+Ven en 0 PWL(0 1 2.1u 1 2.1001u 0 3.3u 0 3.3001u 1)
+Vsl sl 0 PWL(0 0 10u 1)
+Vlo lo 0 0
+A1 fm 0 en 0 0 o1c o1 0 MODULATOR space=1Meg mark=3Meg
+A2 fm 0 sl 0 0 o2c o2 0 MODULATOR space=1Meg mark=3Meg
+A3 fm 0 sl 0 0 o3c o3 0 MODULATOR space=1Meg mark=3Meg ref=.25
+A4 fm 0 sl 0 0 o4c o4 0 MODULATOR space=1Meg mark=3Meg vlow=0 vhigh=2
+A5 fm 0 lo 0 0 o5c o5 0 MODULATOR space=1Meg mark=3Meg vlow=-.5 vhigh=2
+.tran 0 10u 0 10n
+.options numdgt=15 plotwinsize=0
+.end

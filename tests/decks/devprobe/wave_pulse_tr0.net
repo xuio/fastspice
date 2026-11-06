@@ -1,0 +1,12 @@
+* F3: PULSE with zero rise/fall times: which default edge time does LTspice use?
+V1 p1 0 PULSE(0 1 100u 0 0 20u 300u)
+V2 p2 0 PULSE(0 1 100u 0 0 50u 1m)
+V3 p3 0 PULSE(0 1 100u 0 20u 50u 300u)
+V4 p4 0 PULSE(0 1 100u 10u 0 50u 300u)
+V5 p5 0 PULSE(0 1 100u 0 0 200u 300u)
+V6 p6 0 PULSE(0 1 100u 0 0 0 300u)
+V7 p7 0 PULSE(0 1 100u 0 0 5u)
+V8 p8 0 PULSE(0 2 100u 0 0 1)
+.tran 1u 600u
+.options plotwinsize=0 numdgt=15
+.end

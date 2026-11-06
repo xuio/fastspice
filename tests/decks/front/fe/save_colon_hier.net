@@ -1,0 +1,12 @@
+* save_colon hier: only the subckt node xa.b
+V1 c 0 1
+R1 c 0 1k
+Xa n1 sub
+V2 n1 0 2
+.subckt sub p
+R1 p b 1k
+R2 b 0 3k
+.ends
+.save v(a:b)
+.op
+.end

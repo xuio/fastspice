@@ -1,0 +1,12 @@
+* C19b scope: BSIM4 with S+B (M1), G+S+B (M2) and D+S+B (M3) on node 0, AC terminal currents
+Vd d 0 1.2 AC 1
+M1 d g1 0 0 NB4 L=1u W=10u
+Vg1 g1 0 1
+M2 d2 0 0 0 NB4 L=1u W=10u
+Vd2 d2 0 1 AC 1
+M3 0 g3 0 0 NB4 L=1u W=10u
+Vg3 g3 0 1 AC 1
+.model NB4 nmos(level=14 toxe=4n vth0=0.4)
+.ac dec 3 1 10G
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.end

@@ -1,0 +1,6 @@
+* resistor value 4.6.1
+V1 a 0 1
+R1 a 0 4.6.1
+.op
+.options plotwinsize=0 numdgt=15
+.end

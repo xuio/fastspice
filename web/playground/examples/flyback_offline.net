@@ -1,0 +1,171 @@
+* Offline flyback AC-DC adapter on a LISN: conducted emissions (CISPR 32 Class B), EMI filter step by step
+* What it is: a 230 VAC -> 5 V, 0.75 A USB-charger flyback (66 kHz, 650 V MOSFET, RCD clamp,
+*   peak-current limit with cycle skipping, opto feedback, earthed 5 V output) fed through a LISN
+*   (CISPR 16-1-2 V-network 50 ohm // (50 uH + 5 ohm) per line; V(lisn_l) and V(lisn_n) are the
+*   50 ohm measuring ports the EMI receiver reads). The deck runs three times (.step param filt),
+*   each step adding part of the mains filter between LISN and bridge:
+*   filt=0 no filter: fails Class B by about 39 dB (about 95 dBuV QP near 3.2 MHz).
+*   filt=1 + X-capacitors Cx1 220n and Cx2 470n (line to neutral) with the damper Rd 10 + Cd 1u,
+*     and the Y-capacitor Cy 3.3n (primary to the earthed secondary). The X-capacitors short the
+*     differential-mode (DM) noise: DM drops by 30 to 55 dB above 0.5 MHz. Cy returns the
+*     common-mode (CM) current that the switching drain pushes through the transformer's interwinding capacitance
+*     (Cps) to its source: 5-30 MHz drops by about 12 dB. The CM noise below 5 MHz, which flows
+*     the same way in both lines and back through earth, stays: still fails by about 33 dB.
+*   filt=2 + common-mode choke Lc1/Lc2 2 x 22 mH, coupling 0.995 (high impedance for CM current;
+*     the mains current cancels in the core; its leakage, about 0.2 mH, is also a DM inductor):
+*     PASSES on both lines, worst margins about 12 dB QP and 5 dB AVG, both near 3.2 MHz.
+*   The damper: Cx2 with the choke leakage and the LISN inductance is a resonant LC circuit
+*   (about 12 kHz); Rd (about its characteristic impedance) in series with Cd damps it without
+*   wasting power at 50 Hz. Touch-current rules keep Cy to a few nF.
+* Parasitics limit the HF attenuation: the X-capacitors have ESR and 15 nH lead inductance
+*   (Lex1, Lex2), the choke has winding capacitance CW across each winding, which bypasses it at
+*   high frequency. The worst point, near 3.2 MHz, is the drain ringing of the transformer
+*   leakage inductance (about 30 uH) with the drain capacitance (Cds, Cps, the MOSFET's Coss),
+*   coupled past the choke by CW. A sectioned (two-chamber) choke keeps CW at a few pF (6 pF
+*   here); a plain winding has 10-20 pF.
+* What is modelled: a generic 650 V superjunction-like MOSFET (VDMOS card: Coss falls from
+*   400 pF at 0 V to about 10 pF at 400 V, Miller capacitance, body diode) driven through 100 ohm
+*   (turn-on) and 10 ohm + diode (turn-off): the drain falls at about 20 V/ns and rises at about
+*   5 V/ns (limited by the drain capacitance); bridge diodes with 20 pF junction capacitance and
+*   reverse recovery (Tt 2 us), a Schottky output rectifier with its junction capacitance; the
+*   primary hot loop (2 x 20 nH of trace, damped) and the bulk capacitor's ESR (1.5 ohm) and
+*   ESL (15 nH); the full LISN network on both lines; the mains neutral bonded to earth at the
+*   supply. Not modelled: the feedback loop's regulation (the opto and zener only enable or skip
+*   cycles), frequency jitter (spread-spectrum controllers lower the QP/AVG readings by several
+*   dB), cable and radiated coupling, core saturation and the windings' frequency dependence.
+* What to look at: after the run the playground opens the FFT view by itself, as an emulated
+*   EMI receiver (CISPR 16, 9 kHz bandwidth, QP and AVG detectors, dBuV) with the CISPR 32
+*   Class B limits, analysing 0.5 to 1.5 ms (the bridge conducts until about 1.3 ms), one colour
+*   per step. Below the spectrum a verdict line (PASS / FAIL per step) and a table list the worst
+*   points (frequency, QP / AVG reading, limit, margin) per line and step; "About this receiver"
+*   explains the emulation. Tick "CM / DM" to split the noise. The receiver treats the 1 ms
+*   window as repeating; a real test sweeps whole mains cycles, and the bridge conducts only
+*   near the mains peaks, so real QP / AVG readings come out lower still.
+* Run time: three steps of about 2 s each with the CLI (about 20 s in the browser). A shorter
+*   run (1.2 ms) moves the margins by 1 to 4 dB, so the 1 ms window stays.
+* Try this: set CW=15p (.param below): the full filter fails near 3.2 MHz (AVG). Set CW=1f and
+*   the Lex inductances to 1p (ideal parts): the levels above 2 MHz drop by 40 to 55 dB, which no
+*   real filter reaches. Or replace the .step line by .param filt=2 for a single, faster run.
+* mains: 230 VAC, neutral bonded to earth at the supply transformer (wiring 10 uH + 0.5 ohm)
+Vmains ls ns SIN(0 325 50 0 0 75)
+Lbond ns 0 10u Rser=0.5
+* LISN = CISPR 16-1-2 V-network 50 ohm // (50 uH + 5 ohm), one per line: on the mains side
+* 5 ohm + 1 uF to earth, the 50 uH line inductor, on the EUT side 0.25 uF to the 50 ohm
+* measuring port (the receiver input), 1 kohm discharge resistor across the port
+Cl1 ls ml 1u
+Rl1 ml 0 5
+Lisl ls l 50u
+Cl2 l lisn_l 0.25u
+Rdl lisn_l 0 1k
+Rml lisn_l 0 50
+Cn1 ns mn 1u
+Rn1 mn 0 5
+Lisn ns n 50u
+Cn2 n lisn_n 0.25u
+Rdn lisn_n 0 1k
+Rmn lisn_n 0 50
+* EMI filter, built up step by step (filt = 0 none, 1 X-capacitors + damper + Y-capacitor,
+* 2 + common-mode choke = full filter); a part that is "off" is a 1 fF capacitor or a 1 uH choke.
+* Typical parasitics: X-capacitor ESR (Rser) and lead + body inductance (Lex1, Lex2), choke
+* winding capacitance (Cw1, Cw2).
+.step param filt list 0 1 2
+Cx1 l ex1 {if(filt>=1,220n,1f)} Rser=30m
+Lex1 ex1 n 15n
+Lc1 l l2 {if(filt>=2,22m,1u)} Rser=0.6
+Lc2 n n2 {if(filt>=2,22m,1u)} Rser=0.6
+Kc Lc1 Lc2 0.995
+Cw1 l l2 {if(filt>=2,CW,1f)}
+Cw2 n n2 {if(filt>=2,CW,1f)}
+.param CW=6p
+Cx2 l2 ex2 {if(filt>=1,470n,1f)} Rser=20m
+Lex2 ex2 n2 15n
+Rd l2 d1 10
+Cd d1 n2 {if(filt>=1,1u,1f)}
+* bridge (standard-recovery silicon diodes, 20 pF junction capacitance, 2 us transit time)
+Db1 l2 bulk DBR
+Db2 n2 bulk DBR
+Db3 pg l2 DBR
+Db4 pg n2 DBR
+* bulk electrolytic: ESR 1.5 ohm, ESL 15 nH (explicit series inductor)
+Cbulk bulk eb 22u Rser=1.5
+Lesl eb pg 15n
+.ic V(bulk)=313
+* Y-capacitor (primary to earthed secondary) and transformer interwinding capacitance
+Cy pg 0 {if(filt>=1,3.3n,1f)}
+Cps drain s 22p
+* primary hot loop (bulk -> transformer -> MOSFET -> sense resistor -> bulk): 2 x 20 nH of trace,
+* each with 10 ohm in parallel for the skin-effect and core losses that damp it above ~80 MHz
+Lh1 bulk hb 20n
+Rh1 bulk hb 10
+Lh2 sg pg 20n
+Rh2 sg pg 10
+* flyback transformer, RCD clamp, primary winding capacitance
+Lp hb drain 1.5m Rser=0.5
+Ls 0 s 7.65u Rser=10m
+K1 Lp Ls 0.99
+Dcl drain clp DFAST
+Ccl clp hb 4.7n
+Rcl clp hb 100k
+Cds drain sg 47p
+* power MOSFET (generic 650 V superjunction-like VDMOS card, nonlinear Coss) and sense resistor
+M1 drain gate cs MSJ
+Rcs cs sg 1
+* output: Schottky rectifier with RC snubber, output capacitor, load
+Ds s out DSCH
+Rsd s sd 10
+Csd sd out 2.2n
+Cout out 0 220u Rser=20m
+Rload out 0 6.8
+* feedback: zener + opto LED; F1 copies the LED current to the primary side
+Rled out a1 220
+Dled a1 k1 DLED
+Vled k1 z 0
+Dz 0 z DZ
+Vdd dd pg 5
+Rpu dd fb 10k
+Cfb fb pg 2.2n
+F1 fb pg Vled 1
+* controller: gate logic = clock AND NOT latch AND enable (switch chain from the 12 V supply),
+* a buffer and the gate resistor Rg drive the MOSFET gate
+Vcc vcc pg 12
+Sclk vcc x1 clk pg SWON
+Slat x1 x2 pg lat SWOFF
+Sen x2 lg fb pg SWEN
+Rlg lg pg 1k
+Edrv gd pg lg pg 1
+Rg gd gate 100
+Dgoff gate gk DSIG
+Rgoff gk gd 10
+Vclk clk pg PULSE(0 5 0 10n 10n 9u 15.15u)
+* peak current limit: latch set when the filtered sense voltage reaches 0.4 V, cleared by the clock;
+* the 1k/470p filter blanks the turn-on spike (drain capacitance discharging into the MOSFET)
+Rf cs csf 1k
+Cf csf pg 470p
+Sset dd lat csf pg SWCL
+Clat lat pg 100p
+Srst lat pg pg clk SWOFF
+.model SWON SW(Ron=0.5 Roff=100Meg Vt=2.5 Vh=0)
+.model SWOFF SW(Ron=0.1 Roff=10Meg Vt=-2.5 Vh=0)
+.model SWEN SW(Ron=0.1 Roff=10Meg Vt=2.5 Vh=0.3)
+.model SWCL SW(Ron=100 Roff=1G Vt=0.4 Vh=0)
+.model MSJ VDMOS(Vto=3.5 Kp=3 Lambda=0.003 ksubthres=0.1 Rd=1 Rs=50m Rg=3 Cgs=200p Cgdmax=150p
++ Cgdmin=2p a=0.3 Cjo=400p Vj=0.8 m=0.6 Is=10p N=1.2 Rb=0.1 Tt=150n BV=700 IBV=10u)
+.model DBR D(Is=10n N=1.8 Rs=50m Cjo=20p M=0.4 Vj=0.6 Tt=2u)
+.model DFAST D(Is=1n N=1.5 Rs=0.5 Cjo=10p Tt=20n)
+.model DSCH D(Is=20u N=1.05 Rs=10m Cjo=300p M=0.5 Vj=0.4)
+.model DSIG D(Is=1n N=1.5 Rs=1 Cjo=4p)
+.model DLED D(Is=1e-16 N=1.8 Rs=5)
+.model DZ D(Is=1n N=1 Rs=5 BV=3.7 IBV=1m)
+* the 16 ns maximum step resolves the spectrum up to 30 MHz (Nyquist 1 / (2 h)), so the receiver
+* measures the whole band (20 ns left 25 - 30 MHz unresolved: INCOMPLETE);
+* only the probed signals are saved (a faster load in the browser); delete the .save line to
+* probe any node
+.save V(lisn_l) V(lisn_n) V(out) V(drain) V(pg) V(ls) V(gate) I(Vmains)
+.tran 0 1.5m 0 16n
+.meas tran vout AVG V(out) FROM=1m TO=1.5m
+.meas tran vdrain_pk MAX V(drain,pg) FROM=1m TO=1.5m
+.meas tran t5 WHEN V(out)=4.5 RISE=1
+* RMS of the LISN outputs over the analysed window
+.meas tran lisn_n_rms RMS V(lisn_n) FROM=0.5m TO=1.5m
+.meas tran lisn_l_rms RMS V(lisn_l) FROM=0.5m TO=1.5m
+.end

@@ -1,0 +1,8 @@
+* floating R+C island {x, y}
+V1 a 0 PULSE(0 1 0.1m 1u 1u 1m 2m)
+R1 a 0 1k
+R2 x y 1k
+C2 x y 1u
+.tran 0 1m
+.options plotwinsize=0 numdgt=15
+.end

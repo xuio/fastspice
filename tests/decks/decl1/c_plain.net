@@ -1,0 +1,7 @@
+* reference for c_mtbf
+V1 a 0 PULSE(0 1 0 1u 1u 0.5m 1m)
+R1 a b 1k
+C1 b 0 330n Rser=0.009 Lser=0
+C2 b 0 100n
+.tran 2m
+.end

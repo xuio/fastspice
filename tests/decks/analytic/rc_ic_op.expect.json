@@ -1,0 +1,34 @@
+{
+ "deck": "rc_ic_op.net",
+ "description": "RC discharge from .ic V(out)=2.0 (IC held in the OP)",
+ "checks": [
+  {
+   "meas": "v1",
+   "expect": 0.735758882343,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "V0 e^-1"
+  },
+  {
+   "meas": "v2",
+   "expect": 0.270670566473,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "V0 e^-2"
+  },
+  {
+   "meas": "thalf",
+   "expect": 0.00069314718056,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "tau ln2"
+  },
+  {
+   "meas": "qint",
+   "expect": 1.90042586326e-07,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "C V0 (1-e^-3)"
+  }
+ ]
+}

@@ -1,0 +1,7 @@
+{
+"deck": "bp_func_glob.net",
+"returncode": 255,
+"log": [
+"Fatal Error: Duplicate definitions for f"
+]
+}

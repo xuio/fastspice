@@ -1,0 +1,28 @@
+* MOS1 intrinsic gate capacitances vs Vgs (no overlap, no junction caps): AC at w = 1e6 rad/s,
+* ac on the gate (A: vds 0.5, B: vds 3) and on the drain (C: vds 0.5, D: vds 3); stepped gate bias
+.param vg=0
+Vga ga 0 {vg} ac 1
+Vda da 0 0.5
+Vsa sa 0 0
+Vba ba 0 0
+MA da ga sa ba MT L=10u W=10u
+Vgb gb 0 {vg} ac 1
+Vdb db 0 3
+Vsb sb 0 0
+Vbb bb 0 0
+MB db gb sb bb MT L=10u W=10u
+Vgc gc 0 {vg}
+Vdc dc 0 0.5 ac 1
+Vsc sc 0 0
+Vbc bc 0 0
+MC dc gc sc bc MT L=10u W=10u
+Vgd gd 0 {vg}
+Vdd dd 0 3 ac 1
+Vsd sd 0 0
+Vbd bd 0 0
+MD dd gd sd bd MT L=10u W=10u
+.model MT nmos(level=1 vto=1 kp=50u gamma=0.5 phi=0.7 tox=20n)
+.step param vg -1.5 4 0.05
+.ac list 159154.94309189535
+.options plotwinsize=0 numdgt=15
+.end

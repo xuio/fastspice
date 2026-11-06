@@ -1,0 +1,17 @@
+LTspice 17.2.4 for MacOS
+Circuit: * rl_step: RL step response, i(L) = V/R (1 - exp(-t R/L)), tau = 100 us
+Start Time: Thu Oct  8 15:17:05 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+.OP point found by inspection.
+
+il1: i(l1)=0.00632104 at 0.000100999
+il5: i(l1)=0.00993252 at 0.000500995
+va1: v(a)=0.367896 at 0.000100999
+t63: i(l1)=0.00632114238 AT 0.000101002
+
+Total elapsed time: 0.004 seconds.
+

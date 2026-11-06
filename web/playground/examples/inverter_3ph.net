@@ -1,0 +1,46 @@
+* Three-phase PWM inverter driving an RL motor load
+* What it is: a 300 V DC bus, three half-bridges (switches with anti-parallel diodes),
+*   sine-triangle PWM (10 kHz carrier, 50 Hz references, modulation index 0.8, 120 deg apart)
+*   into a star-connected RL load (10 ohm, 20 mH per phase) with a 50 Hz back-EMF.
+* What to look at: the three phase currents I(La), I(Lb), I(Lc) (sinusoidal with PWM ripple,
+*   120 degrees apart, settling over the first cycles) and the switched phase voltage V(a). .meas gives the RMS phase current.
+Vbus bus 0 300
+Vtri tri 0 PULSE(-1 1 0 49.99u 49.99u 10n 100u)
+Vma ma 0 SIN(0 0.8 50 0 0 0)
+Vmb mb 0 SIN(0 0.8 50 0 0 -120)
+Vmc mc 0 SIN(0 0.8 50 0 0 120)
+* phase A
+SAh bus a ma tri SWM
+SAl a 0 tri ma SWM
+DAh a bus DF
+DAl 0 a DF
+* phase B
+SBh bus b mb tri SWM
+SBl b 0 tri mb SWM
+DBh b bus DF
+DBl 0 b DF
+* phase C
+SCh bus c mc tri SWM
+SCl c 0 tri mc SWM
+DCh c bus DF
+DCl 0 c DF
+* star-connected RL load with back-EMF (amplitude 60 V)
+Ra a xa 10
+La xa ea 20m
+Ea ea n VALUE={60*sin(2*pi*50*time-0.3)}
+Rb b xb 10
+Lb xb eb 20m
+Eb eb n VALUE={60*sin(2*pi*50*time-0.3-2*pi/3)}
+Rc c xc 10
+Lc xc ec 20m
+Ec ec n VALUE={60*sin(2*pi*50*time-0.3+2*pi/3)}
+Rn n 0 100Meg
+.model SWM SW(Ron=20m Roff=1Meg Vt=0 Vh=0)
+.model DF D(Is=1p Rs=5m N=1.5 Cjo=200p)
+.tran 0 100m 0 1u
+.meas tran ia_rms RMS I(La) FROM 80m TO 100m
+.meas tran ib_rms RMS I(Lb) FROM 80m TO 100m
+.meas tran ic_rms RMS I(Lc) FROM 80m TO 100m
+.meas tran ia_peak MAX I(La) FROM 80m TO 100m
+.meas tran ibus_avg AVG I(Vbus) FROM 80m TO 100m
+.end

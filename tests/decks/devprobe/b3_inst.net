@@ -1,0 +1,12 @@
+* BSIM3: instance AS/AD/PS/PD (junction caps), expressions as values, 3-node M card (k2c; pending LTspice)
+.param wp=100u
+VG in 0 PULSE(0 3 10n 50n 50n 1u 2u)
+VDD vdd 0 3
+RL1 vdd d1 1k
+RL2 vdd d2 1k
+M1 d1 in 0 0 ni W={wp} L=2u AS={wp*5u} AD={wp*5u} PS={2*(wp+5u)} PD={2*(wp+5u)}
+M2 d2 in 0 0 ni W={wp} L=2u
+.model ni nmos level=7 version=3.2 tox=2e-8 vth0=0.8 u0=0.05 cj=5e-4 cjsw=5e-10 js=1e-4
+.tran 0 1.5u 0 2n
+.options plotwinsize=0 numdgt=15
+.end

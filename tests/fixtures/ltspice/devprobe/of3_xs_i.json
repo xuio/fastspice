@@ -1,0 +1,63 @@
+{
+"deck": "of3_xs_i.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Instance \"m2\": Length shorter than recommended for a level 1 MOSFET.",
+"Instance \"m:ab:q\": Length shorter than recommended for a level 1 MOSFET.",
+"Instance \"m:u1:2:q\": Length shorter than recommended for a level 1 MOSFET.",
+"Direct Newton iteration for .op point succeeded.",
+"Semiconductor Device Operating Points:",
+"                        --- MOSFET Transistors ---",
+"Name:          m2        m:ab:q     m:u1:2:q",
+"Model:         nm          nm          nm",
+"Id:          4.32e-04    4.32e-04    4.32e-04",
+"Vgs:         2.00e+00    2.00e+00    2.00e+00",
+"Vds:         4.57e+00    2.84e+00    3.74e+00",
+"Vbs:         0.00e+00    0.00e+00    0.00e+00",
+"Vth:         8.00e-01    8.00e-01    8.00e-01",
+"Vdsat:       1.20e+00    1.20e+00    1.20e+00",
+"Gm:          7.20e-04    7.20e-04    7.20e-04",
+"Gds:         0.00e+00    0.00e+00    0.00e+00",
+"Gmb:         0.00e+00    0.00e+00    0.00e+00",
+"Cbd:         0.00e+00    0.00e+00    0.00e+00",
+"Cbs:         0.00e+00    0.00e+00    0.00e+00",
+"Cgsov:       0.00e+00    0.00e+00    0.00e+00",
+"Cgdov:       0.00e+00    0.00e+00    0.00e+00",
+"Cgbov:       0.00e+00    0.00e+00    0.00e+00",
+"Cgs:         0.00e+00    0.00e+00    0.00e+00",
+"Cgd:         0.00e+00    0.00e+00    0.00e+00",
+"Cgb:         0.00e+00    0.00e+00    0.00e+00",
+"Operating Bias Point Solution:",
+"Id(ab:Mq)                 0.000432   device_current",
+"Ig(ab:Mq)                        0   device_current",
+"Ib(ab:Mq)                -2.85e-12   device_current",
+"Is(ab:Mq)                -0.000432   device_current"
+],
+"plot": "Operating Point",
+"flags": "real double nocompression",
+"names": [
+"id(ab:mq)",
+"ig(ab:mq)",
+"ib(ab:mq)",
+"is(ab:mq)"
+],
+"rows": [
+[
+0.00043200000568999983,
+0.0,
+-2.8499999715500007e-12,
+-0.00043200000283999987
+]
+],
+"names_raw": [
+"Id(ab:Mq)",
+"Ig(ab:Mq)",
+"Ib(ab:Mq)",
+"Is(ab:Mq)"
+]
+}

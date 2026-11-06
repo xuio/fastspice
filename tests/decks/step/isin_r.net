@@ -1,0 +1,6 @@
+* SIN current source into R
+I1 0 a SIN(0 1m 1k)
+R1 a 0 1k
+.tran 0 100m
+.options plotwinsize=0 numdgt=15
+.end

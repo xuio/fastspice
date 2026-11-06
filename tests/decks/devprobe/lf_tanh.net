@@ -1,0 +1,11 @@
+* Flux= inductor with a saturating flux curve in an RL circuit, pulse driven (k2c)
+V1 in 0 PULSE(0 5 0.1u 10n 10n 5u 10u)
+R1 in a 1
+V2 a a1 0
+L1 a1 0 Flux=1u*tanh(x/2)
+R3 in b 1
+V4 b b1 0
+L3 b1 0 Flux=1u*tanh(x/2) Rser=0.2
+.tran 0 12u 0 5n
+.options plotwinsize=0 numdgt=15
+.end

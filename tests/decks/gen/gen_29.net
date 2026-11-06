@@ -1,0 +1,33 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=29 cfg=b57474c0f62c6287 topology=graph attempt=0
+.param p1=5.9
+V1 n1 0 EXP(0 4.7 7u 1.2u 16.5u 8.2u)
+L1 n1 n2 8.2m
+L2 n3 n2 15u
+L3 n4 0 1.8m
+R1 n2 n5 180
+R2 n1 n6 150
+R3 n7 n2 4.7k
+L4 n2 n8 390u
+B1 n1 n9 V=limit(sqrt(abs(tanh(V(n8)))+500m),-100,100)
+R4 n10 0 270
+D1 n11 n3 DM1
+L5 n3 n10 18u
+C1 n5 n8 120n
+R5 n5 n1 120
+R6 n8 n9 820
+B2 n8 n7 I=limit(V(n9)/(abs(p1)+900m),-30,30)/270
+C2 n1 n6 2.7n
+C3 n11 n8 68n
+D2 n9 n3 DM2
+R7 n4 n10 68
+K1 L1 L2 160m
+.model DM1 D(Is=33p N=1.6 Rs=270m)
+.model DM2 D(Is=15f N=1.4 Tt=56n)
+.ic V(n11)=-2.9 V(n6)=-1.9 V(n5)=100m
+.options plotwinsize=0
+.tran 50n 50u
+.meas tran m1 FIND V(n4) AT=44.5u
+.meas tran m2 AVG V(n3) FROM=25u
+.meas tran m3 PP V(n10) FROM=25u
+.end

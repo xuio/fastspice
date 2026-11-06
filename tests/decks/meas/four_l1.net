@@ -1,0 +1,11 @@
+* four layout probe: one card plus measurements
+V1 s 0 SIN(0 1 1k)
+R1 s b 1k
+D1 b 0 dmod
+.model dmod D
+.tran 0 3m 0 2u
+.four 1k 4 V(b)
+.meas tran vmax MAX V(b)
+.meas tran vavg AVG V(b) FROM 2m TO 3m
+.options plotwinsize=0
+.end

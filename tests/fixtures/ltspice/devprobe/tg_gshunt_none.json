@@ -1,0 +1,59 @@
+{
+"deck": "tg_gshunt_none.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded.",
+"Semiconductor Device Operating Points:",
+"                        --- Diodes ---",
+"Name:      d1          d2",
+"Model:     dg          dg",
+"Id:      7.63e-21    7.63e-21",
+"Vd:      5.50e-09    5.50e-09",
+"Req:     7.21e+11    7.21e+11",
+"CAP:     0.00e+00    0.00e+00",
+"Operating Bias Point Solution:",
+"V(a)                             1   voltage",
+"V(b)                           0.5   voltage",
+"V(c)                             1   voltage",
+"V(f)                             1   voltage",
+"I(C1)                        1e-21   device_current",
+"I(D1)                  7.62989e-21   device_current",
+"I(D2)                  7.62989e-21   device_current",
+"I(R1)                        5e-07   device_current",
+"I(R2)                        5e-07   device_current",
+"I(V1)                       -5e-07   device_current"
+],
+"plot": "Operating Point",
+"flags": "real double nocompression",
+"names": [
+"v(a)",
+"v(b)",
+"v(c)",
+"v(f)",
+"i(c1)",
+"i(d1)",
+"i(d2)",
+"i(r1)",
+"i(r2)",
+"i(v1)"
+],
+"rows": [
+[
+1.0,
+0.5,
+0.9999999944975022,
+0.9999999889950043,
+9.999999889950045e-22,
+7.629893263860766e-21,
+7.629893419291988e-21,
+5e-07,
+5e-07,
+-5.000000000000009e-07
+]
+]
+}

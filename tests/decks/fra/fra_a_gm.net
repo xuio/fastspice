@@ -1,0 +1,14 @@
+* probe p3 a_gm
+E1 n1 0 0 B 30
+R1 n1 n2 1k
+C1 n2 0 159.155n
+E2 n3 0 n2 0 1
+R2 n3 n4 1k
+C2 n4 0 7.95775n
+E4 n5 0 n4 0 1
+R3 n5 n6 1k
+C3 n6 0 3.97887n
+E3 A 0 n6 0 1
+@1 A B fstart=500 fend=200k oct=4 pp0=10m tsettle=2m
+.fra
+.end

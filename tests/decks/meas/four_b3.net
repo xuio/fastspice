@@ -1,0 +1,14 @@
+* four probe: nharm, nperiods, multiple traces, current, tstop not a whole number of periods
+V1 s 0 SIN(0.1 1 1k 0 0 30)
+B1 a 0 V=0.5+sin(2*pi*1k*time+0.3)+0.3*sin(2*pi*3k*time-1)+0.1*cos(2*pi*5k*time)
+D1 s b dmod
+R1 b 0 100
+R2 a 0 1k
+.model dmod D
+.tran 0 5.3m 0 2u
+.four 1k V(a)
+.four 1k 7 V(a)
+.four 1k 7 3 V(a) V(b) I(V1)
+.four 1k 3 -1 V(b)
+.options plotwinsize=0
+.end

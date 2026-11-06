@@ -1,0 +1,8 @@
+* unknown BJT model parameter
+Vc c 0 3
+Vb b 0 0.72
+Q1 c b 0 MB
+.model MB npn(is=1e-16 zzz=3)
+.dc Vb 0.72 0.72 1
+.options plotwinsize=0 numdgt=15
+.end

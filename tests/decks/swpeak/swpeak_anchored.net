@@ -1,0 +1,16 @@
+* switch-peak notice: an ideal switch closes into a node with no capacitive path to ground
+* control: as swpeak_free, plus Cb anchoring b to ground: v(b) is continuous across the
+* closing, so no MAX is decided by the switch state jump.
+V1 in 0 10
+R1 in a 1k
+C1 a 0 1u
+S1 a b ctl 0 SWM
+L1 b 0 1n
+Cb b 0 1n
+Vc ctl 0 PULSE(0 1 50u 1n 1n 1 2)
+.model SWM SW(Ron=1 Roff=1Meg Vt=0.5)
+.tran 0 100u
+.meas tran pk MAX V(b)
+.meas tran pka MAX V(a)
+.meas tran avb AVG V(b)
+.end

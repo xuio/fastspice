@@ -1,0 +1,9 @@
+* (rule): a SCHMITT (Trise = Tfall = 1 ps) switches a B current that discharges
+* its own input capacitor: at the upper trip point the switched discharge pulls the input back
+* inside the band within the same step. LTspice latches the state (sawtooth 0.02 .. 0.98 V).
+C6 g 0 1u
+B18 0 g I=(((V(T)<.9)*4.88u)+(((V(T)>0.1)&(V(g)>100u))*(-1m))) ic=0 rpar=1G
+A27 g 0 0 0 0 0 T 0 SCHMITT vt=0.5 vh=.48 Trise=1p Tfall=1p
+.tran 1
+.options plotwinsize=0
+.end

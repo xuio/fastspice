@@ -1,0 +1,37 @@
+* fs-testgen ladder circuit
+* fs-testgen v1 seed=16 cfg=b57474c0f62c6287 topology=ladder attempt=0
+.param p1=2e1
+V1 n1 0 PULSE(-1e1 1e1 1.326e-5 1.56e-6 3.51e-6 2.574e-5 3.9e-5)
+R1 n1 n2 5.6e2
+C1 n2 0 5.6e-8
+R2 n2 0 4.7e1
+R3 n2 n3 8.2e1
+R4 n3 0 5.6e2
+R5 n3 n4 3.3e0
+C2 n4 0 2.7e-6
+R6 n4 n5 1.2e2
+C3 n5 0 3.9e-6
+R7 n5 n7 6.8e0
+L1 n7 n6 3.3e-6
+L2 n6 n8 1e-5
+C4 n8 0 4.7e-7
+L3 n6 n9 2.7e-5
+R8 n9 0 1e0
+R9 n9 n11 3.3e0
+L4 n11 n10 8.2e-5
+C5 n10 0 6.8e-8
+R10 n10 n12 1.2e2
+L5 n12 n13 2.2e-6
+C6 n13 0 8.2e-6
+R11 n12 n14 2.7e2
+L6 n14 n15 5.6e-6
+C7 n15 0 4.7e-6
+R12 n14 n16 1.2e0
+C8 n16 0 1.8e-6
+R13 n16 0 3.9e2
+K1 L2 L6 2.1e-1
+.options plotwinsize=0
+.tran 8e-5
+.meas tran m1 FIND V(n15) AT=5.04e-5
+.meas tran m2 AVG V(n16) FROM=4e-5
+.end

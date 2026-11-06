@@ -1,0 +1,19 @@
+* m18 uic
+V1 in 0 PWL(0 0 1m 1 2m 0)
+R1 o1 0 1k
+R2 o2 0 1k
+.machine
+.state x 5
+.state y 7
+.rule x y V(in) > .5
+.output (o1) state
+.endmachine
+.machine
+.state p 2
+.state q 3
+.rule * q V(in) < .5
+.output (o2) state
+.endmachine
+.tran 0 2m 0 uic
+.options plotwinsize=0
+.end

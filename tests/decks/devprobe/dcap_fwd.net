@@ -1,0 +1,16 @@
+* diode junction conductance cap: forward and breakdown beyond gd = area/gmin
+V1 a 0 0
+D1 a 0 DDEF
+
+D2 a 0 DN
+
+D3 a 0 DA 10
+
+D4 a 0 DB
+.model DDEF D
+.model DN D(Is=1e-15 N=0.1)
+.model DA D(Is=1e-15)
+.model DB D(Is=1e-15 BV=5 IBV=1m)
+.dc V1 -8 3 0.01
+.options plotwinsize=0 numdgt=15
+.end

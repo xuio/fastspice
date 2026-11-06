@@ -1,0 +1,8 @@
+* F4: the same .param in two included libraries
+.include f4_pa.lib
+.include f4_pb.lib
+V1 n 0 1
+R1 n 0 1k
+.tran 1u
+.meas tran ppv param pv
+.end

@@ -1,0 +1,9 @@
+* SAMPLEHOLD coarse steps around a clock crossing (tripdt)
+Vin in 0 PWL(0 0.25 100u 9.25)
+Vck ck 0 PULSE(0 1 10u 30u 30u 1u 100u)
+Vsh sh 0 PULSE(0 1 10u 30u 30u 1u 100u)
+A1 in 0 ck 0 0 0 o1 0 SAMPLEHOLD ref=.37 tripdt=10n
+A2 in 0 0 sh 0 0 o2 0 SAMPLEHOLD ref=.37 tripdt=10n
+.tran 0 100u 0 2u
+.options numdgt=15 plotwinsize=0
+.end

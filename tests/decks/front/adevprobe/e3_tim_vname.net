@@ -1,0 +1,10 @@
+* adevprobe e3: TIMER in a file and subckt named like the vendor model
+X1 in q LT1026
+.lib sub/LT1026.sub
+V1 in 0 PULSE(0 1 1u 10n 10n 2u 5u)
+RL1 q 0 100k
+RL2 qb 0 100k
+.tran 0 20u
+.options plotwinsize=0
+.save V(in) V(q) V(qb)
+.end

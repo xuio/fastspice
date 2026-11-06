@@ -1,0 +1,14 @@
+* SW Lser with Vser and no Ilimit: switch + Lser straight across a sine source, hard two-way (G)
+* and smooth one-way (H), reltol 1e-6
+VG ng 0 SIN(0 3 2k)
+SG ng 0 c 0 MG
+VH nh 0 SIN(0 3 2k)
+SH nh 0 c 0 MH
+Vctl c 0 1
+.model MG SW(Ron=10 Roff=1Meg Vt=0.5 Vser=0.3 Lser=100u)
+.model MH SW(Ron=50 Roff=1G Vt=0.5 Vh=-0.1 Vser=0.6 Lser=100u)
+.options reltol=1e-6
+.tran 0 1m 0 0.5u
+.save V(ng) I(SG) V(nh) I(SH)
+.options numdgt=15 plotwinsize=0
+.end

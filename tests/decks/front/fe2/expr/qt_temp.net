@@ -1,0 +1,7 @@
+* single quotes inside a B-source expression
+B1 o 0 I=((16u/50)*'temp')+33u
+R1 o 0 1k
+.temp 50
+.op
+.options plotwinsize=0 numdgt=15
+.end

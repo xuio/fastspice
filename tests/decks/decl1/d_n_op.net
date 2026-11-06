@@ -1,0 +1,13 @@
+* diode instance n= with area/m at the OP, reverse breakdown
+V1 a 0 -12
+R1 a b 1k
+D1 b 0 DC n=2
+V2 c 0 1.5
+R2 c d 100
+D2 d 0 DC 2 n=2 m=3
+V3 e 0 3
+R3 e f 100
+D3 f 0 DC n=0.5
+.model DC D(Is=1e-14 Cjo=10p Tt=5n Rs=2 Bv=5 Ibv=1m)
+.op
+.end

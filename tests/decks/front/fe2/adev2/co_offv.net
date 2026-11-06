@@ -1,0 +1,64 @@
+* adev2 probe co_offv: COUNTER offset=V(...): run-time offset, rounding, node pairs, arithmetic, mixed constant
+Vc c 0 PULSE(0 1 1u 1n 1n 0.5u 1u)
+V1 s1 0 PWL(0 3 10.5u 3 10.51u 7)
+V2 s2 0 PWL(0 0 32u 8)
+V3 s3 0 PWL(0 3 10.9u 3 10.95u 7)
+V4 s4 0 PWL(0 3 11.0002u 3 11.0003u 7)
+Vp p 0 3
+Vf f 0 2.6
+Vn n 0 -1
+A1 c 0 0 0 0 qb1 q1 0 COUNTER cycles=8 offset=V(s1)
+A2 c 0 0 0 0 qb2 q2 0 COUNTER cycles=8 offset=V(s2)
+A3 c 0 0 0 0 qb3 q3 0 COUNTER cycles=8 offset=V(s3)
+A4 c 0 0 0 0 qb4 q4 0 COUNTER cycles=8 offset=V(s4)
+A5 c 0 0 0 0 qb5 q5 0 COUNTER cycles=8 offset=V(s2) duty=.25
+A6 c 0 0 0 0 qb6 q6 0 COUNTER cycles=4 offset=V(p,0)
+A7 c 0 0 0 0 qb7 q7 0 COUNTER cycles=4 offset=V(p)+1
+A8 c 0 0 0 0 qb8 q8 0 COUNTER cycles=4 offset=-V(p)
+A9 c 0 0 0 0 qb9 q9 0 COUNTER cycles=4 offset=V(f)
+A10 c 0 0 0 0 qb10 q10 0 COUNTER cycles=4 offset=V(n)
+A11 c 0 0 0 0 qb11 q11 0 COUNTER cycles=4 offset=V(p,f)
+A12 c 0 0 0 0 qb12 q12 0 COUNTER cycles=5 offset=V(s2)*2-V(f)
+A13 c 0 0 0 0 qb13 q13 0 COUNTER cycles=4 offset=V(p)*V(f)/2
+A14 c 0 0 0 0 qb14 q14 0 COUNTER cycles=4 offset=V(f) offset=2
+A15 c 0 0 0 0 qb15 q15 0 COUNTER cycles=4 offset=2 offset=V(f)
+.subckt cwrap ph clk qbx qx
+A1 clk 0 0 0 0 qbx qx 0 COUNTER cycles=8 offset=V(ph,0)
+.ends cwrap
+X1 s2 c qbx qx cwrap
+RL_qb1 qb1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qb2 qb2 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qb3 qb3 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qb4 qb4 0 1Meg
+RL_q4 q4 0 1Meg
+RL_qb5 qb5 0 1Meg
+RL_q5 q5 0 1Meg
+RL_qb6 qb6 0 1Meg
+RL_q6 q6 0 1Meg
+RL_qb7 qb7 0 1Meg
+RL_q7 q7 0 1Meg
+RL_qb8 qb8 0 1Meg
+RL_q8 q8 0 1Meg
+RL_qb9 qb9 0 1Meg
+RL_q9 q9 0 1Meg
+RL_qb10 qb10 0 1Meg
+RL_q10 q10 0 1Meg
+RL_qb11 qb11 0 1Meg
+RL_q11 q11 0 1Meg
+RL_qb12 qb12 0 1Meg
+RL_q12 q12 0 1Meg
+RL_qb13 qb13 0 1Meg
+RL_q13 q13 0 1Meg
+RL_qb14 qb14 0 1Meg
+RL_q14 q14 0 1Meg
+RL_qb15 qb15 0 1Meg
+RL_q15 q15 0 1Meg
+RL_qbx qbx 0 1Meg
+RL_qx qx 0 1Meg
+.tran 0 34u 0 20n
+.options plotwinsize=0
+.save V(qb1) V(q1) V(qb2) V(q2) V(qb3) V(q3) V(qb4) V(q4) V(qb5) V(q5) V(qb6) V(q6) V(qb7) V(q7) V(qb8) V(q8) V(qb9) V(q9) V(qb10) V(q10) V(qb11) V(q11) V(qb12) V(q12) V(qb13) V(q13) V(qb14) V(q14) V(qb15) V(q15) V(qbx) V(qx)
+.end

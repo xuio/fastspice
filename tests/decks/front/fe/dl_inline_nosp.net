@@ -1,0 +1,6 @@
+* $ directly after the value
+V1 a 0 1
+R1 a 0 1k$2k
+.op
+.meas op x FIND I(V1)
+.end

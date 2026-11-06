@@ -1,0 +1,6 @@
+* behavioral R with spaces around the operator
+V1 a 0 2
+R1 a 0 R=V(a)*1k + 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

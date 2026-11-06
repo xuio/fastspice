@@ -1,0 +1,7 @@
+* four probe: exact B-source waveform, coarse grid (no maxstep), double raw
+B1 a 0 V=0.5+sin(2*pi*1k*time+0.3)+0.3*sin(2*pi*3k*time-1)+0.1*cos(2*pi*5k*time)
+R1 a 0 1k
+.tran 0 5m
+.four 1k V(a)
+.options plotwinsize=0 numdgt=15
+.end

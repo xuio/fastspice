@@ -1,0 +1,12 @@
+* noise: CSW with hysteresis, control inside the band, and a negative control
+V1 in 0 AC 1
+R1 in a 10k
+W1 a 0 Vc SWI
+W2 a 0 Vd SWI
+Vc c 0 0
+Ic 0 c 1.1m
+Vd d 0 0
+Id d 0 3m
+.model SWI CSW(Ron=1k Roff=100k It=1m Ih=0.5m)
+.noise V(a) V1 dec 1 1 1k
+.end

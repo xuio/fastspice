@@ -1,0 +1,15 @@
+* MOS1 operating points: common-source stage with source degeneration and a pmos load (stepped gate bias)
+.param vgb=1.5
+Vdd vdd 0 5
+Vg g 0 {vgb}
+M1 d g s 0 NA L=2u W=20u
+Rs s 0 1k
+M2 d pg vdd vdd PB L=2u W=40u
+Vpg pg 0 3.5
+Rl d 0 100k
+.model NA nmos(level=1 vto=0.8 kp=60u gamma=0.4 lambda=0.03 is=1e-12)
+.model PB pmos(level=1 vto=-0.9 kp=25u lambda=0.05)
+.step param vgb list 0.5 1.2 1.5 2 3
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,14 @@
+* .meas complex display: meascplxfmt=cartesian
+V1 in 0 AC 1
+R1 in out 1k
+C1 out 0 100n
+.ac dec 10 10 100k
+.meas AC c1 FIND V(out) AT 1234
+.meas AC m1 FIND mag(V(out)) AT 1234
+.meas AC n1 FIND -V(out)*1e6 AT 1234
+.meas AC z1 FIND V(out)*0 AT 1234
+.meas AC p1 PARAM c1*2
+.meas AC w1 WHEN mag(V(out))=0.5
+.meas AC mx MAX V(out) FROM 100 TO 1k
+.options meascplxfmt=cartesian
+.end

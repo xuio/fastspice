@@ -1,0 +1,8 @@
+* itl2 vs .dc point p=3 itl2=5
+V1 vs 0 1
+R1 vs x 1
+B1 x 0 I=V(x)**3
+.options gminsteps=0 itl2=5
+.dc V1 1 10 9
+.meas dc vx find V(x) at 10
+.end

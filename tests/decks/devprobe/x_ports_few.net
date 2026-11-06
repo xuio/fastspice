@@ -1,0 +1,9 @@
+* subcircuit call with fewer nodes than the definition has ports (backlog C10).
+V1 a 0 1
+X1 a DIV3
+.subckt DIV3 in out ref
+R1 in out 1k
+R2 out ref 1k
+.ends
+.op
+.end

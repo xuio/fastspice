@@ -1,0 +1,26 @@
+* AM radio: modulator and diode envelope detector
+* What it is: a 100 kHz carrier, amplitude-modulated 70 % by a 1 kHz tone (a B-source
+*   multiplier), as a crystal set receives it: a parallel LC tank tuned to 100 kHz picks
+*   the station, a diode with an RC load (10 nF, 10 k: 100 us, between the carrier period
+*   and the audio period) follows the envelope, and a coupling capacitor removes the DC.
+* What to look at: V(ant), the modulated carrier (the envelope is the tone); V(det), the
+*   recovered envelope with a little carrier ripple; V(audio), the 1 kHz tone again.
+* Try this: make the RC load too slow (Cd = 100n): the detector can no longer follow the
+*   falling envelope ("diagonal clipping") and the tone is distorted.
+Bam ant 0 V=2*(1+0.7*sin(2*pi*1k*time))*sin(2*pi*100k*time)
+* tuned input: series resistor into a 100 kHz LC tank
+Rs ant tank 1k
+Lt tank 0 253u
+Ct tank 0 10n
+* envelope detector
+D1 tank det DS
+Cd det 0 10n
+Rd det 0 10k
+.model DS D(Is=1e-8 N=1.05 Rs=10 Cjo=2p)
+* DC block into the "headphones"
+Cc det audio 100n
+Ra audio 0 10k
+.tran 0 6m 0 0.2u
+.meas tran apk MAX V(audio) FROM=4m
+.meas tran amn MIN V(audio) FROM=4m
+.end

@@ -1,0 +1,6 @@
+* V source reading its own node, NoJacob
+B1 x 0 V=2*V(x)-1 NoJacob
+R1 x 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

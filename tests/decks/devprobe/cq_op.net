@@ -1,0 +1,8 @@
+* Q= capacitor in the operating point: open circuit? (k2c)
+V1 a 0 1
+R1 a b 1k
+C1 b 0 Q=1n*x+1n
+R2 b 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,7 @@
+* EXP defaults at the 1e-7 cap: maxstep = 102.4m/1024 = 1e-4 (1e-4*1e-3 = 1.0000000000000001e-7 is off)
+V1 a 0 EXP(0 1)
+V2 b 0 EXP(0 1 10.24m)
+V3 c 0 EXP(1 -2 10.24m 5.12m)
+.tran 0 102.4m
+.options plotwinsize=0 numdgt=15
+.end

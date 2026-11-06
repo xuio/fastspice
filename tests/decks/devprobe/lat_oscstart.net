@@ -1,0 +1,32 @@
+* LAT-1 probe: oscillator start-up from the operating point. A five-stage ring
+* (with .op) sits at its metastable OP; a 50 fC kick at 1 ns starts it, and the swing grows
+* exponentially from there: early on every lane moves by far less than its tolerance, so the
+* growth rate rests on the records' linearizations and the first-order charges. A second ring
+* with an enable NAND starts at 5 ns from a defined state.
+.subckt inv in out vdd
+MP out in vdd vdd pch W=0.8u L=0.18u AS=0.4p AD=0.4p PS=1.8u PD=1.8u
+MN out in 0 0 nch W=0.4u L=0.18u AS=0.2p AD=0.2p PS=1.4u PD=1.4u
+.ends
+Vdd vdd 0 1.8
+X1 n1 n2 vdd inv
+X2 n2 n3 vdd inv
+X3 n3 n4 vdd inv
+X4 n4 n5 vdd inv
+X5 n5 n1 vdd inv
+C1 n1 0 5f
+Ikick 0 n1 PULSE(0 1u 1n 10p 10p 30p 1)
+Ven en 0 PWL(0 0 5n 0 5.05n 1.8)
+MPA e1 en vdd vdd pch W=0.8u L=0.18u
+MPB e1 e5 vdd vdd pch W=0.8u L=0.18u
+MNA e1 en x 0 nch W=0.8u L=0.18u
+MNB x e5 0 0 nch W=0.8u L=0.18u
+X2b e1 e2 vdd inv
+X3b e2 e3 vdd inv
+X4b e3 e4 vdd inv
+X5b e4 e5 vdd inv
+.model nch nmos level=8 version=3.3 tox=4n vth0=0.42 u0=400 xj=1.5e-7 nch=1.7e17 cgso=3e-10 cgdo=3e-10 cj=1e-3 cjsw=2e-10 mj=0.5 mjsw=0.33 pb=0.8 pbsw=0.8
+.model pch pmos level=8 version=3.3 tox=4n vth0=-0.45 u0=120 xj=1.5e-7 nch=1.7e17 cgso=3e-10 cgdo=3e-10 cj=1.2e-3 cjsw=2.2e-10 mj=0.5 mjsw=0.33 pb=0.8 pbsw=0.8
+.op
+.tran 0 40n 0 20p
+.options plotwinsize=0 numdgt=15
+.end

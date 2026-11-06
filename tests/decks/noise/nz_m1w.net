@@ -1,0 +1,8 @@
+* noise: MOS1 flicker scaling, W doubled
+VDD vdd 0 5
+RD vdd d 10k
+VG g 0 DC 1.5 AC 1
+M1 d g 0 0 NM L=2u W=40u
+.model NM NMOS(VTO=0.7 KP=50u LAMBDA=0.02 TOX=20n KF=1e-25 AF=1.2 RD=10 RS=5)
+.noise V(d) VG dec 2 1 10Meg
+.end

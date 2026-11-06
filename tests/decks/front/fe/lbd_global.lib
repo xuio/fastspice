@@ -1,0 +1,2 @@
+* .global in a library file
+.global gg

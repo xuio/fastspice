@@ -1,0 +1,9 @@
+* caponly.net with gmin=1e-9: are the OP shunts gmin-scaled?
+V1 a 0 PULSE(1 2 1m 1u 1u 1m 4m)
+C1 a b 1u
+C2 b 0 3u
+R1 a 0 1k
+.options gmin=1e-9
+.tran 0 3m
+.options plotwinsize=0 numdgt=15
+.end

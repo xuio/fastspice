@@ -1,0 +1,20 @@
+* OTA probe t_noop: EAclk Ierr Vt Ibuck and noise keys leave the transient bit-identical
+VS s 0 SIN(0.5 0.3 20k)
+VR r 0 0.5
+VE e 0 PWL(0 0 20u 0 20.1u 1 60u 1 60.1u 0.3)
+VK k 0 PULSE(0 1 0 10n 10n 2u 5u)
+A20 k 0 0 0 0 0 clk 0 BUF Trise=5n
+Rk clk 0 1k
+RL s x 1k
+CL x 0 1n
+A1 r s e 0 0 0 o1 0 OTA g=100u iout=20u Cout=10p Rout=100k vhigh=2 vlow=0 
+A2 r s e 0 0 0 o2 0 OTA g=100u iout=20u Cout=10p Rout=100k vhigh=2 vlow=0 EAclk=A20
+A3 r s e 0 0 0 o3 0 OTA g=100u iout=20u Cout=10p Rout=100k vhigh=2 vlow=0 Ierr=2u
+A4 r s e 0 0 0 o4 0 OTA g=100u iout=20u Cout=10p Rout=100k vhigh=2 vlow=0 Vt=0.5
+A5 r s e 0 0 0 o5 0 OTA g=100u iout=20u Cout=10p Rout=100k vhigh=2 vlow=0 Ibuck=I(RL)
+A6 r s e 0 0 0 o6 0 OTA g=100u iout=20u Cout=10p Rout=100k vhigh=2 vlow=0 Ibuck=I7(A20)
+A7 r s e 0 0 0 o7 0 OTA g=100u iout=20u Cout=10p Rout=100k vhigh=2 vlow=0 en=10n enk=10 in=1p ink=10 incm=1p incmk=10
+A8 r s e 0 0 0 o8 0 OTA g=100u iout=20u Cout=10p Rout=100k vhigh=2 vlow=0 EAclk=A20 Ierr=2u Vt=0.5 Ibuck=I(RL) en=1n
+.tran 0 100u
+.options plotwinsize=0 numdgt=15
+.end

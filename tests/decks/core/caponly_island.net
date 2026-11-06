@@ -1,0 +1,9 @@
+* floating capacitor-only island {c, d} plus a capacitor-only node e below a source
+V1 a 0 1
+R1 a 0 1k
+C1 c d 1u
+C2 a e 1u
+C3 e 0 1u
+.tran 0 1m
+.options plotwinsize=0 numdgt=15
+.end

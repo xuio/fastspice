@@ -1,0 +1,7 @@
+* edge timing probe a_or_msdef
+A1 in 0 0 0 0 0 o 0 OR Trise=10n
+V1 in 0 PULSE(0 1 2u 10n 10n 3u 10u)
+R1 o 0 1k
+.options numdgt=15 plotwinsize=0 
+.tran 0 8u
+.end

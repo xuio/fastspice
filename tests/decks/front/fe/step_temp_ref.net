@@ -1,0 +1,20 @@
+* .step temp sweeps the circuit temperature (reference for step_param_temp): the diode, the
+* resistor TC and MOS1 follow it
+VD a 0 0.6
+D1 a 0 DD
+VG g 0 1
+VD1 d1 0 0.5
+M1 d1 g 0 0 MM
+VR r 0 1
+R1 r 0 1k tc1=0.01
+VP p 0 1
+R2 p 0 1k
+.model DD D(IS=1e-14)
+.model MM NMOS(KP=1 VTO=10m)
+.step temp list 0 200
+.tran 1n
+.meas tran idd FIND I(VD) AT 1n
+.meas tran id1 FIND I(VD1) AT 1n
+.meas tran ir FIND I(VR) AT 1n
+.meas tran ip FIND I(VP) AT 1n
+.end

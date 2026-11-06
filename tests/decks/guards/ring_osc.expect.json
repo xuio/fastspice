@@ -1,0 +1,13 @@
+{
+ "deck": "ring_osc.net",
+ "description": "must not degrade: 3-stage ring oscillator of B-source inverters with RC delays",
+ "checks": [
+  {
+   "meas": "per",
+   "expect": 2.88727095036e-06,
+   "rtol": 0.01,
+   "atol": 1e-09,
+   "formula": "6 RC ln(1/y), y^3-2y+1=0 (ideal comparator inverters)"
+  }
+ ]
+}

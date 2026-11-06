@@ -1,0 +1,10 @@
+* noise: PSpice VSWITCH with VON<VOFF, and sharp VON=VOFF on
+V1 in 0 AC 1
+R1 in a 10k
+S1 a 0 c 0 SWA
+S2 a 0 c 0 SWB
+Vc c 0 0.3
+.model SWA VSWITCH(RON=1k ROFF=100k VON=0 VOFF=1)
+.model SWB VSWITCH(RON=20k ROFF=100k VON=0.2 VOFF=0.2)
+.noise V(a) V1 dec 1 1 1k
+.end

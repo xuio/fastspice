@@ -1,0 +1,10 @@
+* dn2 nested dc three levels, outer descending, current source
+V1 a 0 0
+V2 b 0 1
+I1 0 c 1m
+R1 a c 1k
+D1 c b dd
+R2 c 0 10k
+.model dd D(Is=1e-14)
+.dc V1 0 1 0.5 V2 2 1 0.5 I1 1m 2m 1m
+.end

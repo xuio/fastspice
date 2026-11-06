@@ -1,0 +1,6 @@
+* probe: ideal diode noise, instance n=2
+I1 0 a DC 1m AC 1
+D1 a 0 DM n=2
+.model DM D(Ron=10 Roff=1Meg Vfwd=0.5)
+.noise V(a) I1 dec 1 1 1k
+.end

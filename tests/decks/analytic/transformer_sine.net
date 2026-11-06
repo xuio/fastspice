@@ -1,0 +1,12 @@
+* transformer_sine: coupled inductors (K=0.9) with a resistive load, phasor solution
+V1 in 0 SIN(0 1 5k)
+R1 in a 10
+L1 a 0 1m
+L2 out 0 4m
+K1 L1 L2 0.9
+R2 out 0 100
+.tran 0 4m 0 1u
+.meas tran vpp PP V(out) FROM=3m
+.meas tran ipp PP I(L1) FROM=3m
+.options plotwinsize=0
+.end

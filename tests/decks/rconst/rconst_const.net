@@ -1,0 +1,13 @@
+* constant R across a V source
+V1 a 0 SIN(0 1 1k)
+R1 a 0 {if(p>1, 1k, 2k)}
+R2 a 0 2k
+B1 a 0 I=V(a)/4k
+.param p=0
+.step param p list 0 2
+.tran 1m
+.meas tran iv1 MAX I(V1)
+.meas tran ir1 MAX I(R1)
+.meas tran ir2 MAX I(R2)
+.meas tran pr1 MAX V(a)*I(R1)
+.end

@@ -1,0 +1,75 @@
+* VARISTOR breakdown voltage versus V(n1,n2): outputs at +20 and -20 V
+V1 c 0 0
+Vp p 0 20
+Vn n 0 -20
+Vmp0 p op0 0
+Ap0 c 0 0 0 0 0 op0 0 VARISTOR 
+Vmn0 n on0 0
+An0 c 0 0 0 0 0 on0 0 VARISTOR 
+Vmp1 p op1 0
+Ap1 0 c 0 0 0 0 op1 0 VARISTOR 
+Vmn1 n on1 0
+An1 0 c 0 0 0 0 on1 0 VARISTOR 
+Vmp2 p op2 0
+Ap2 c 0 0 0 0 0 op2 0 VARISTOR ref=-0.5
+Vmn2 n on2 0
+An2 c 0 0 0 0 0 on2 0 VARISTOR ref=-0.5
+Vmp3 p op3 0
+Ap3 c 0 0 0 0 0 op3 0 VARISTOR ref=0.5
+Vmn3 n on3 0
+An3 c 0 0 0 0 0 on3 0 VARISTOR ref=0.5
+Vmp4 p op4 0
+Ap4 c 0 0 0 0 0 op4 0 VARISTOR g=0.5
+Vmn4 n on4 0
+An4 c 0 0 0 0 0 on4 0 VARISTOR g=0.5
+Vmp5 p op5 0
+Ap5 c 0 0 0 0 0 op5 0 VARISTOR g=2 ref=-0.5
+Vmn5 n on5 0
+An5 c 0 0 0 0 0 on5 0 VARISTOR g=2 ref=-0.5
+Vmp6 p op6 0
+Ap6 c 0 0 0 0 0 op6 0 VARISTOR g=-1
+Vmn6 n on6 0
+An6 c 0 0 0 0 0 on6 0 VARISTOR g=-1
+Vmp7 p op7 0
+Ap7 c 0 0 0 0 0 op7 0 VARISTOR vt=1.4
+Vmn7 n on7 0
+An7 c 0 0 0 0 0 on7 0 VARISTOR vt=1.4
+Vmp8 p op8 0
+Ap8 c 0 0 0 0 0 op8 0 VARISTOR vt=1.5 ref=-0.5
+Vmn8 n on8 0
+An8 c 0 0 0 0 0 on8 0 VARISTOR vt=1.5 ref=-0.5
+Vmp9 p op9 0
+Ap9 c 0 0 0 0 0 op9 0 VARISTOR vt=1.5 ref=0.25 g=2
+Vmn9 n on9 0
+An9 c 0 0 0 0 0 on9 0 VARISTOR vt=1.5 ref=0.25 g=2
+Vmp10 p op10 0
+Ap10 c 0 0 0 0 0 op10 0 VARISTOR vt=-1 ref=-0.5
+Vmn10 n on10 0
+An10 c 0 0 0 0 0 on10 0 VARISTOR vt=-1 ref=-0.5
+Vmp11 p op11 0
+Ap11 c 0 0 0 0 0 op11 0 VARISTOR table(-10 -5 10 15)
+Vmn11 n on11 0
+An11 c 0 0 0 0 0 on11 0 VARISTOR table(-10 -5 10 15)
+Vmp12 p op12 0
+Ap12 0 c 0 0 0 0 op12 0 VARISTOR table(-10 -5 10 15)
+Vmn12 n on12 0
+An12 0 c 0 0 0 0 on12 0 VARISTOR table(-10 -5 10 15)
+Vmp13 p op13 0
+Ap13 c 0 0 0 0 0 op13 0 VARISTOR table(-10 -5 10 15) ref=1 g=2 vt=3
+Vmn13 n on13 0
+An13 c 0 0 0 0 0 on13 0 VARISTOR table(-10 -5 10 15) ref=1 g=2 vt=3
+Vmp14 p op14 0
+Ap14 c 0 0 0 0 0 op14 0 VARISTOR table(-2 1 2 3)
+Vmn14 n on14 0
+An14 c 0 0 0 0 0 on14 0 VARISTOR table(-2 1 2 3)
+Vmp15 p op15 0
+Ap15 c 0 0 0 0 0 op15 0 VARISTOR table(0 0 1 1 3 2)
+Vmn15 n on15 0
+An15 c 0 0 0 0 0 on15 0 VARISTOR table(0 0 1 1 3 2)
+Vmp16 p op16 0
+Ap16 c 0 0 0 0 0 op16 0 VARISTOR table(.5 0 10.5 10)
+Vmn16 n on16 0
+An16 c 0 0 0 0 0 on16 0 VARISTOR table(.5 0 10.5 10)
+.dc V1 -10 10 0.05
+.options numdgt=15 plotwinsize=0
+.end

@@ -1,0 +1,26 @@
+* probe: BJT C2/ISE ratio threshold between 0.5 and 1 (ISE >= 1 -> ISE*IS?)
+V1 b 0 0.5
+V2 c 0 2
+VmA b bA 0
+QA c bA 0 QA
+VmB b bB 0
+QB c bB 0 QB
+VmC b bC 0
+QC c bC 0 QC
+VmD b bD 0
+QD c bD 0 QD
+VmE b bE 0
+QE c bE 0 QE
+VmF b bF 0
+QF c bF 0 QF
+VmG b bG 0
+QG c bG 0 QG
+.model QA NPN(IS=1e-16 BF=100 C2=0.6 NE=2)
+.model QB NPN(IS=1e-16 BF=100 C2=0.9 NE=2)
+.model QC NPN(IS=1e-16 BF=100 C2=0.99 NE=2)
+.model QD NPN(IS=1e-16 BF=100 C2=0.999 NE=2)
+.model QE NPN(IS=1e-16 BF=100 ISE=1 NE=2)
+.model QF NPN(IS=1e-16 BF=100 ISE=1e-16 NE=2)
+.model QG NPN(IS=1e-16 BF=100 ISE=0.9999999 NE=2)
+.dc V1 0.3 0.8 0.05
+.end

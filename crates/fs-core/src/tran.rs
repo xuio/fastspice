@@ -1,0 +1,3725 @@
+//! Transient analysis: the step controller with its guards. Shared code
+//! it takes every numeric input from the engine, so all tiers step identically.
+//! Comments `// 4.2 n` refer to the numbered steps of the design.
+//!
+//! Decisions fixed here where the design text is silent (FSSPEC-1 base rules, normative as part
+//! of FSSPEC-2):
+//! - The source step rules (`steprules`: SIN and PWL caps) bound h at step 9 like maxstep; the
+//!   PULSE corner rule (step 9a) acts after the breakpoint restart and the step-10 drop, before
+//!   the step-11 cut.
+//! - Step 9 uses `span = bk[1] - bk[0]` and treats a non-positive span (degenerate table at the
+//!   end of the run) as +inf.
+//! - G3/G4 forced order 1 applies to whole steps (all attempts of the next N steps).
+//! - G6 = LTspice's "Heightened Def Con": steps are
+//!   never below `hmin(t) = max(G6_HMIN, G6_HMIN_REL * t)` (1e-18 s, LTspice's minimum step,
+//!   and 1e-15 t); there is no other step floor in the step control
+//!   (LTspice's LTE and Newton cuts go far below `1e-5*maxstep`). When step control asks for a
+//!   step below `hmin(t)` (a Newton failure's `h/8`, or an LTE estimate while `h` is already
+//!   `hmin(t)`), a Def Con raise: `h = min(G6_DEFCON_STEP = 1e-9 s,
+//!   maxstep, device and source caps, distance to the next breakpoint)`, order 1, and the next
+//!   converged point is accepted without the LTE test (like the first point of the run; an
+//!   *uncontrolled* point), then the same `h` again under normal control. A Newton failure of
+//!   the raise step cuts by 8 as usual and may raise again; raise `n > G6_ESCALATE_AFTER` (25)
+//!   of one interval uses `G6_DEFCON_STEP * 2^(n - 25)` (same caps)
+//!   The interval (from the first raise
+//!   to the first point accepted by the normal rule) is logged LTspice-style. Bounds: more than
+//!   `G6_MAX_RAISES` (50) raises in one interval ends the run with "Timestep too small" (LTspice:
+//!   50 '+' then "Time step too small"); safety net (no bound on the number of
+//!   uncontrolled points): uncontrolled simulated time 50 % of
+//!   tstop (`G6_UNCONTROLLED_FRACTION`; a warning above 2 % of the simulated time), one
+//!   interval at most 32 maxsteps, a *Def Con stall* (the last 1000 Def Con points advanced the
+//!   time by less than 10 x 1e-5 maxstep), Newton iterations per
+//!   analysis `max(G6_NW_MIN, G6_NW_PER_POINT x points)`; a crawl
+//!   (more than 50,000 normally accepted points in a row below `floor` = max(2 delmin, 1e-5
+//!   maxstep), rb's rescue threshold) ends it too, and so does a *noise crawl*:
+//!   `G6_NOISE_WINDOWS` (8) windows in a row of `G6_CRAWL_POINTS` normally accepted points, each
+//!   with a mean step below `1e-4 maxstep` and at least 5 % LTE rejections, when finishing at
+//!   that mean step would take more than `G6_NOISE_PROJ_POINTS` (1e8) further points.
+//!   `.options fs_crawl=0` turns both crawl bounds off. A *Newton-limited crawl*
+//!   (`FAST_CRAWL_NEWTON_FAILS` Newton failures below `floor`, or above it while a crawl is in
+//!   progress, within one crawl) is rescued by a
+//!   Def Con raise, as a Newton failure at the minimum step is
+//!   (was fast mode only; `.options fs_ncrawl=0` restores that).
+
+use fs_dev::api::{Init, Phase, StepCx};
+use fs_ir::Method;
+use fs_ir::output::{RowFlags, RowSink};
+use fs_spec::breakpoints::BreakTable;
+use fs_spec::guards as gc;
+use fs_spec::{almost_equal_ulps as aeu, defaults, fmax, fmin};
+
+use crate::coeffs::{LteMemo, coefficients};
+use crate::engine::{Engine, IterOut};
+use crate::guards::Guards;
+use crate::hooks::{AcceptHistory, FailHistory};
+use crate::ndiag::Outcome;
+use crate::newton::{Cycle, Lever, NFail, newton_v};
+use crate::op::op_checked;
+use crate::plan::Plan;
+use crate::sim::{OpPath, RunStats, SimError};
+use crate::steprules::StepRules;
+
+/// An open Def Con interval (G6).
+struct DefCon {
+    start: f64,
+    raises: u32,
+}
+
+fn fatal(f: NFail) -> Option<SimError> {
+    match f {
+        NFail::Mismatch => Some(SimError::Internal("check mismatch".into())),
+        NFail::Unwritten(i) => Some(SimError::Internal(format!(
+            "device instance {i} did not write a declared cell"
+        ))),
+        NFail::TooLarge(sz) => Some(SimError::LuTooLarge(sz)),
+        _ => None,
+    }
+}
+
+/// G6 Def Con crawl: the WARNING is due when the count first reaches
+/// `G6_DC_CRAWL_POINTS` in a run (`warned`: it was already given in this run).
+fn crawl_warn_due(count: u32, warned: bool) -> bool {
+    !warned && count >= gc::G6_DC_CRAWL_POINTS
+}
+
+/// The G6 crawl WARNING line (factual: it also fires on runs that finish correctly). The
+/// fuzz harness matches the prefix `WARNING: G6 crawl`; keep it stable.
+fn crawl_warning(count: u32, floor: f64, t: f64, h: f64, tstop: f64) -> String {
+    format!(
+        "WARNING: G6 crawl: {count} consecutive accepted points below the step floor {floor:.3e} s \
+         at t = {t:.6e} s (step {h:.3e} s, tstop {tstop:.6e} s); the run may not finish in \
+         reasonable time"
+    )
+}
+
+/// Run `.tran` on an engine whose plan has a transient analysis.
+pub(crate) fn run<E: Engine>(
+    p: &Plan,
+    e: &mut E,
+    sink: &mut dyn RowSink,
+    stats: &mut RunStats,
+    diag: crate::sim::Diag,
+    notice: Option<&dyn Fn(&str)>,
+) -> Result<(), SimError> {
+    let mut g1_cuts: Option<(u64, crate::sim::G1Cuts)> = None;
+    let mut r = run_inner(p, e, sink, stats, diag, notice, &mut g1_cuts);
+    // A step-failure stop names the G1 cuts since the last accepted point (message only)
+    if let Err(SimError::TimestepTooSmall { g1, .. } | SimError::RescueBudget { g1, .. }) = &mut r {
+        *g1 = g1_cuts.and_then(|(pts, c)| (pts == stats.points).then_some(c));
+    }
+    (stats.loads, stats.solves, stats.lu_fallbacks) = e.work();
+    (stats.lu_branch_moved, stats.lu_branch_risk) = e.lu_branch();
+    e.diagnostics(&mut stats.diagnostics);
+    // A device diagnostic that declines the run (after a complete analysis)
+    let r = r.and_then(|()| crate::sim::run_declined(stats));
+    // partial statistics of a failed run (`Sim::last_stats`): the failure time
+    match &r {
+        Err(SimError::TimestepTooSmall { t, .. })
+        | Err(SimError::RescueBudget { t, .. })
+        | Err(SimError::Diverged { t, .. }) => {
+            stats.final_time = *t;
+        }
+        _ => {}
+    }
+    r
+}
+
+fn run_inner<E: Engine>(
+    p: &Plan,
+    e: &mut E,
+    sink: &mut dyn RowSink,
+    stats: &mut RunStats,
+    diag: crate::sim::Diag,
+    notice: Option<&dyn Fn(&str)>,
+    g1_cuts: &mut Option<(u64, crate::sim::G1Cuts)>,
+) -> Result<(), SimError> {
+    let ts = p.tran.ok_or(SimError::NoAnalysis("tran"))?;
+    let o = p.opts;
+    let tstop = ts.tstop;
+    // 4.2 16 crossing cut: asked per converged point only on decks with an instance that can ask
+    // (fixed per run, Tier-L M4)
+    let xcut_on = o.xcut && e.xcut_possible();
+    // 4.2 16 crossing-cut prediction (`.options fs_xpred`, predicted form):
+    // after each accepted point a group whose crossing cut fired bounds the next step
+    // (`Group::xpred_step`), so the candidate is not solved only to be cut
+    // (only where some group can predict, fixed per run)
+    let xpred_on = xcut_on && o.xpred && e.xpred_possible();
+    // 4.2 16 driven-switch cut: only on decks where an A-device output controls a hard
+    // switch (fixed per run)
+    let xdrv_on = o.xdrv && e.xdrv_possible();
+    // 4.2 16 B-source trip cut: only on decks with a B V=/I= or E/G VALUE= source
+    // (fixed per run); a step at or below the smallest `tripdt` never cuts (asked per point
+    // only of longer steps: the rule costs one comparison per point otherwise)
+    let btrip_dt = e.btrip_mindt();
+    let btrip_on = o.btrip && btrip_dt < f64::INFINITY;
+    // armed until a driven-switch cut fires; re-armed when its flip is accepted
+    let mut xd_armed = true;
+    // free hard switches (4.2 13 no carry, `fs_xhard=2`; 4.2 16 cut, `fs_xhard=1`): only
+    // on decks with a hard switch no A-device output controls (fixed per run; marks them)
+    let xhard_on = o.xhard != 0 && e.xhard_possible();
+    // armed until a free hard-switch cut fires; re-armed when its flip is accepted
+    let mut xh_armed = true;
+
+    // 4.2 1-3: the smaller of Tmax and `.options maxstep` (probes
+    // step/pulse_tmax_opt, pulse_opt_tmax, pulse_opt_only), else tstop/1024
+    let maxstep = fs_spec::wave::lt_maxstep(Some(tstop), ts.tmax, o.maxstep);
+    let delmin = 1e-11 * maxstep;
+    let minbreak = 10.0 * delmin;
+    // 4.2 16 switch-crossing location (`.options fs_swloc`): only
+    // with free hard switches and the no-carry latch (`fs_xhard=2`: a retry decides the
+    // crossing from the accepted state, so the step that ends before it stays off). The jump
+    // step past the located crossing is `maxstep * 10^-fs_swlocj` (fixed per run).
+    let swloc_on = o.swloc && xhard_on && o.xhard == 2;
+    let swloc_hj = maxstep * SWLOC_JUMP_REL[usize::from(o.swlocj.clamp(1, 9)) - 1];
+    // armed until a located retry fires; re-armed when a flip is accepted (once per flip)
+    let mut sl_armed = true;
+    // the located crossing time the next steps must cross with a jump step
+    let mut sl_pending: Option<f64> = None;
+    // this point's step was planned as the jump step across a located crossing
+    let mut sl_jump: bool;
+    // (`fs_swloc`): the crossing of the planned jump step (valid while `sl_jump`) and
+    // the re-pends of this flip's crossing
+    let (mut sl_tc, mut sl_rj) = (0.0f64, 0u32);
+    // step fraction of the located crossing (set with a firing, read by its retry)
+    let mut sl_frac = 1.0;
+    // the firing retries to end before the crossing (else: the retry is the jump step)
+    let mut sl_before = true;
+    // one bit per accepted point of the last 64: a jump step across a located crossing
+    let mut sl_hist: u64 = 0;
+    // The end of the floor window of a located crossing (the crossing + `swloc_hj`),
+    // from its location on; the step-error tests do not cut a step there below `swloc_hf`
+    let mut sl_win: Option<f64> = None;
+    let swloc_hf = swloc_hj * SWLOC_FLOOR_REL;
+    // the margin by which the step before a located crossing ends short of it
+    let swloc_hb = swloc_hj * SWLOC_BEFORE_REL;
+    // `floor`: no longer a step limit (G6 / Def Con); it scales the
+    // breakpoint-restart guard, the G2 retry, where G9 looks for Newton 2-cycles and the G6
+    // crawl bound
+    let floor = fmax(2.0 * delmin, 1e-5 * maxstep);
+    let floor_eps = floor * 1.000001;
+    // fast mode: the step cap when the deck sets no maxstep (`fs_fmaxdiv`); every other use
+    // of maxstep (delmin, breakpoint tolerance, floor, G6 bounds) keeps LTspice's value
+    let step_cap = match (o.fast, o.ftune.maxdiv) {
+        (true, Some(d))
+            if ts.tmax.is_none_or(|m| m <= 0.0) && o.maxstep.is_none_or(|m| m <= 0.0) =>
+        {
+            fmax(maxstep, tstop / d)
+        }
+        _ => maxstep,
+    };
+    // G6: LTspice's minimum step, never below G6_HMIN_REL * t (guard: at t = 0.05 a step of
+    // 1e-18 s does not advance t at all; 1e-15 * t is ~4.5 ulps of t)
+    let hmin_at = |t: f64| fmax(gc::G6_HMIN, gc::G6_HMIN_REL * t);
+    // a breakpoint closer than the minimum step cannot be landed on: it counts as reached
+    // (steps 9 and 10; with G6 = Def Con)
+    let bk_tol_at = |t: f64| fmax(minbreak, hmin_at(t));
+    // PULSE corner rule tolerance (4.2 step 9a): LTspice's absolute 1e-12 s, never below minbreak
+    let ptol = fmax(defaults::PULSE_CORNER_TOL.value, minbreak);
+    // 4.2 9b: the step grid of a circuit whose matrix depends only on the step
+    let dtq = DtQuant::new(p, maxstep, floor);
+    let dtq = dtq.as_ref();
+    // G6: simulated time the rescue may accept without error control in this analysis
+    let uncontrolled_budget = gc::G6_UNCONTROLLED_FRACTION * tstop;
+    // unchecked-step counters: denominators (reporting only)
+    stats.unchecked.src_scale = p.src_scale;
+    stats.unchecked.tstop = tstop;
+    stats.unchecked.maxstep = maxstep;
+    let method = o.method;
+    let maxiter = if o.itl4 > 100 { o.itl4 } else { 100 };
+    // fast-mode feasibility (diagnostics only, NOT a spec; `Sim::set_fast_diag`)
+    let fast_lte = diag.fast_diag & 1 != 0;
+    let fast_nosrc = diag.fast_diag & 2 != 0 || (o.fast && o.ftune.nosrc);
+    // the next step's fraction of the LTE estimate under the LTE-only rule: fast mode's own
+    // (tunable) constant, or the diagnostic path's frozen one (the `xtask fsref` reference
+    // path; it must not follow fast-mode tuning)
+    // D35 fast mode (`.options fsmode=fast`): LTE-only acceptance while active;
+    // the fallback guards (`FastCtl::check`) switch to the LT-compat rules for the rest of the
+    // analysis. Off: every rule below is LT-compat FSSPEC-2, unchanged.
+    let mut fctl = FastCtl {
+        active: o.fast,
+        ..FastCtl::default()
+    };
+    let lte_only_safety = if o.fast {
+        o.ftune.safety.unwrap_or(FAST_SAFETY)
+    } else {
+        DIAG_SAFETY
+    };
+    // fast mode's acceptance threshold and growth cap (the diagnostic path keeps 1 and 2)
+    let (fast_accept, fast_grow) = if o.fast {
+        (
+            o.ftune.accept.unwrap_or(FAST_ACCEPT),
+            o.ftune.grow.unwrap_or(FAST_GROW),
+        )
+    } else {
+        (1.0, 2.0)
+    };
+    let mut fst = crate::sim::FastStats {
+        trtol_ignored: o.trtol_ignored,
+        ..Default::default()
+    };
+    // fast mode's node-voltage LTE (`VLte`; off at a tolerance multiplier of 0)
+    let vtrtol = if o.fast {
+        o.ftune.vtol.unwrap_or(FAST_VTOL)
+    } else {
+        0.0
+    };
+    // the node-voltage LTE's part in acceptance (0 steer only, 1 one veto per point, 2 always)
+    let vmode = o.ftune.vmode.unwrap_or(FAST_VMODE);
+    // `vmode` 1: the accepted-point count at which a VLte veto was spent, so the veto is spent
+    // once per point, not once per run (a plain flag set here was never reset). D35 v1
+    // only: unreachable while `options::fast` is false, as `vtrtol` is then 0 and `vl` None.
+    let mut vveto_at: Option<u64> = None;
+    // large-step node-voltage cuts spent on the point being attempted (`fs_vgrow`)
+    let mut vg_cuts = 0u32;
+    // consecutive accepted large steps whose node-voltage error was far below tolerance
+    // (`fs_vgrow`'s quiet stretch)
+    let mut vg_quiet = 0u32;
+    // a cut fired and no quiet checked point was accepted since (the excursion stays armed)
+    let mut vg_latch = false;
+    // the LTE's trtol: fast mode's, tightened to the LT-compat value at a fallback (the
+    // fallback runs the LT-compat rules never looser than LT-compat)
+    let mut trtol = o.trtol;
+    // the band-acceptance voltage guard (`Opts::band_vtol`) shares the history; only
+    // where the band exists (not under `accept09`)
+    let band_vtol = if o.accept09 { 0.0 } else { o.band_vtol };
+    // its rejections at the point being attempted (`band_vn`; reset when `points` moves)
+    let mut band_vlast = u64::MAX;
+    let mut band_vn = 0u32;
+    // G3 band vetoes at the point being attempted (`g3_vn`; reset when `points` moves)
+    let mut g3_vlast = u64::MAX;
+    let mut g3_vn = 0u32;
+    // `fs_vgrow`'s node flags per `VLte` column (`vgrow_free`); no checked node: the check never
+    // runs (and VLte is not kept for it)
+    let vg_free = if o.vgrow > 0.0 {
+        let (f, dl) = vgrow_free(p);
+        stats.guards.vgrow_dlnodes += dl;
+        f
+    } else {
+        Vec::new()
+    };
+    let vg_on = vg_free.iter().any(|&f| f & VG_FREE != 0);
+    let mut vl = (vtrtol > 0.0 || band_vtol > 0.0 || vg_on).then(|| {
+        let mut v = VLte::new(p);
+        v.use_scale = !o.ftune.vinst;
+        v
+    });
+
+    // 4.2 4
+    let mut bt = BreakTable::new(tstop, minbreak, 256 + 16 * p.groups.len());
+    let mut sc = StepCx {
+        // diagnostic bit 8 (the `xtask fsref` reference path): the devices' fast-mode
+        // error controls (T-line wave LTE) without fast mode itself
+        run: fs_dev::api::RunCx {
+            fast: p.run.fast || diag.fast_diag & 8 != 0,
+            ..p.run
+        },
+        t: 0.0,
+        h: 0.0,
+        order: 1,
+        method,
+        ag: [0.0; 7],
+        delta_old: [maxstep; 7],
+        minbreak,
+        src_fact: 1.0,
+        src_lt: false,
+    };
+    // tstart > 0 is a breakpoint: LTspice restarts the step there (probe core/tstart) and the
+    // first output row lies on it
+    if ts.tstart > 0.0 {
+        bt.set(0.0, ts.tstart);
+    }
+    let mut out = OutCx {
+        tstart: ts.tstart,
+        delmin,
+        minbreak,
+        started: ts.tstart <= 0.0,
+        g12_stop: o.g12_stop,
+        xhbe: if xhard_on && o.xhbe && !p.inds.br.is_empty() {
+            let sw = e.xhard_states();
+            (!sw.is_empty()).then(|| {
+                Box::new(Xhbe {
+                    br: p.inds.br.clone(),
+                    sw,
+                    abstol: o.abstol,
+                })
+            })
+        } else {
+            None
+        },
+    };
+    let mut cyc = Cycle::new(p.n_unk, p.n_decisions);
+    cyc.g7_off = diag.g7_off;
+    cyc.ptran_only = diag.ptran_only;
+    if let Some(n) = diag.ptran_max_steps {
+        cyc.ptran_max_steps = cyc.ptran_max_steps.min(n);
+    }
+    cyc.src0_only = diag.src0_only;
+    if let Some(n) = diag.src0_max_steps {
+        cyc.src0_max_steps = cyc.src0_max_steps.min(n);
+    }
+    cyc.g9_off = diag.g9_off;
+    cyc.g22_off = diag.g22_off;
+    cyc.ncut_on = o.ncut;
+    cyc.itl_w = o.itl_w;
+    let mut storm = Storm::default();
+    // fs_itlrej: a converged long full-limit attempt waits for its accept decision; holds the
+    // point count before it (the outcome is "failed" when no point was accepted)
+    let mut storm_pending: Option<u64> = None;
+
+    // fs_itl: the last attempt was cut by the soft limit (its retry keeps the full limit)
+    let mut last_cut = false;
+    // fs_itlb: soft-limit cuts in a row ending at this attempt
+    let mut cut_chain = 0u32;
+    // fs_nfcap (study): the step ceiling after a Newton failure and the
+    // accepted points it still holds for
+    let mut nf_cap: Option<(f64, u32)> = None;
+    // fs_nfcapw: accepted points at the last Newton failure
+    let mut nf_last: Option<u64> = None;
+    let mut guards = Guards::new(p);
+    guards.set_g3_units(o.g3units);
+    guards.set_g3_gear(method == Method::Gear);
+    if diag.fs2_ablation & 32 != 0 {
+        // diagnostics only (not a spec option): no G4 at all (no restart, no G5 event)
+        guards.disable_g4();
+    }
+    // diagnostics only: bit 64 = G4 flips never restart at order 1 (G5 event
+    // kept); bit 128 = G4 flips are no G5 event (restart kept)
+    guards.g4_no_restart = diag.fs2_ablation & 64 != 0;
+    let g4_no_event = diag.fs2_ablation & 128 != 0;
+    // diagnostics only (`Sim::set_g4_extra`): bit 1 = the decisions of behavioral
+    // sources (instances named B*/E*/G*) count as G5 events, bit 2 = they restart at order 1
+    if diag.g4_extra != 0 {
+        let behav: Vec<bool> = p
+            .decision_names()
+            .iter()
+            .map(|n| {
+                let last = n.rsplit('.').next().unwrap_or("");
+                matches!(last.chars().next(), Some('b' | 'B' | 'e' | 'E' | 'g' | 'G'))
+            })
+            .collect();
+        if diag.g4_extra & 1 != 0 {
+            guards.ev_extra = behav.clone();
+        }
+        if diag.g4_extra & 2 != 0 {
+            guards.rst_extra = behav;
+        }
+    }
+    guards.set_g18_quiet(o.ghost_q);
+    guards.set_valt_tol(o.reltol, o.vntol);
+    guards.valt_on = !diag.stats_off;
+    if !o.ghost_b {
+        guards.clear_g18_sync();
+    }
+    if o.ghost_j {
+        guards.set_g18_junctions(p, &mut stats.guards);
+    }
+    if o.g4_rate > 0 {
+        guards.set_g4_rate(o.g4_rate, o.g4_probe);
+        if !o.g4_probe_b {
+            guards.set_g4_noprobe(&p.dec_behav);
+        }
+        guards.set_g4_knee(&p.dec_knee, !o.g4_probe_k);
+    }
+    // (output only): switch-fed capacitance-free node groups and their switches' decisions
+    {
+        let f = crate::swpeak::switch_fed_free(&p.circuit);
+        if !f.switches.is_empty() {
+            let dec: Vec<u32> = (0..p.dec_inst.len() as u32)
+                .filter(|&d| f.switches.binary_search(&p.dec_inst[d as usize]).is_ok())
+                .collect();
+            guards.set_sw_decisions(dec);
+            stats.guards.sw_free = f
+                .nodes
+                .iter()
+                .map(|&(u, a)| (p.circuit.unknowns[u as usize].name.to_string(), a))
+                .collect();
+        }
+    }
+    let mut row = vec![0.0; p.saves.len()];
+    // the last accepted solution is `hist.x_n` (pushed at the OP and at every accepted point)
+    // FSSPEC-2 hooks, maintained in FSSPEC-1
+    let mut hist = AcceptHistory::new(p.n_unk);
+    let mut fails = FailHistory::default();
+    // FSSPEC-2: S1 iteration-1 acceptance with COOL, S2 predictor, S3 ELTE
+    let fs2 = p.spec == fs_spec::SpecVersion::Fs2;
+    // S3 self-check: the aborting estimate of the last ELTE abort (until the next converged
+    // attempt) and the end of an ELTE cool-off (accepted-point count)
+    let mut elte_pending: Option<f64> = None;
+    let mut elte_off_until: u64 = 0;
+
+    // 4.2 5
+    // when every OP method fails, LTspice logs "Trouble finding
+    // operating point....skipping operating point for Transient analysis." and runs the
+    // transient anyway. Its start state (public probes): the `.ic`
+    // node values dropped, C `ic=` held, every other C/L at ~0 (a solved point of a tiny
+    // implicit step from the zero state). Closest documented form: the `uic` start without the
+    // `.ic` node values (5a, parity backlog: the t = 0 row and first step differ).
+    let mut skipped = false;
+    if !ts.uic {
+        e.s2(Phase::TranOp).map_err(SimError::Internal)?;
+        let r = if crate::inspect::holds(&p.circuit, true) {
+            crate::op::inspection(e, &sc, p.opts.gshunt)
+        } else {
+            op_checked(e, &sc, Phase::TranOp, stats, &mut cyc)
+        };
+        match r {
+            Ok(path) => {
+                stats.op_path = path;
+                // G-OPPIN: read-only look at the OP solution
+                stats.oppin = crate::oppin::detect(&p.circuit, e.x(), o.abstol);
+            }
+            Err(SimError::OpFailed { reason }) => {
+                skipped = true;
+                stats.op_skipped += 1;
+                stats.op_skip_reason = Some(reason);
+                // fresh group histories, as a `uic` start (a transient keeps them only after
+                // its own transient OP)
+                e.s2(Phase::DcOp).map_err(SimError::Internal)?;
+                // and no output of the failed methods' last load
+                e.forget_loads();
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    let start_uic = ts.uic || skipped;
+    // the devices' view of the transient (`RunCx::uic`): a skipped OP starts it as `uic` does
+    // (BSIM4's `uic` initialization load at the t = 0 accept)
+    sc.run.uic = start_uic;
+    if start_uic {
+        e.s2(Phase::Tran).map_err(SimError::Internal)?;
+        let mut x_ic = vec![0.0; p.n_unk];
+        if ts.uic {
+            // A capacitor's Rser/Lser chain nodes follow its first terminal's `.ic`
+            for &(u, v) in p.circuit.ic_implied.iter().chain(&p.circuit.ic) {
+                if u != 0 {
+                    x_ic[u as usize] = v;
+                }
+            }
+        }
+        // inductor `ic=` sets its branch current (device IC wins over .ic)
+        for (k, &ic) in p.inds.ic.iter().enumerate() {
+            if !ic.is_nan() {
+                x_ic[p.inds.br[k] as usize] = ic;
+            }
+        }
+        e.zero();
+        e.set_x(&x_ic);
+        stats.op_path = if skipped {
+            OpPath::Skipped
+        } else {
+            OpPath::Uic
+        };
+    }
+    // the OP point: accept -> commit -> max_step -> breakpoints; then S1 = S0 (below). The
+    // linear C/L states are (re)initialized after `accept` (whose linear update would overwrite
+    // the `uic` IC charges with C*v).
+    e.accept(&sc);
+    e.lin_init(start_uic);
+    e.commit_point(&sc);
+    let mut h_dev = e.max_step(&sc);
+    if xpred_on {
+        h_dev = fmin(h_dev, e.xpred_step(&sc));
+    }
+    // the transient's start counts as a breakpoint landing (sources start there)
+    e.breakpoints(&sc, &mut bt, true);
+    if !start_uic {
+        // the transient phase: CONST cells may differ from the transient OP's (IC holds)
+        e.s2(Phase::Tran).map_err(SimError::Internal)?;
+    }
+    if let Some(m) = e.take_mismatch() {
+        return Err(SimError::Mismatch(m));
+    }
+
+    // 4.2 6-7
+    let mut ord: u32 = 1;
+    let mut delta_old = [maxstep; 7];
+    // the step's LTE constants, built once per distinct input (order 2 for the order test)
+    let (mut lte_memo, mut lte_memo2) = (LteMemo::default(), LteMemo::default());
+    let mut h = fmin(tstop / 100.0, maxstep) / 10.0;
+    // LTspice's first step after an explicit `uic` start (F2)
+    let uic_first = ts.uic && o.uic_first;
+    let uic_h0 = fmin(
+        defaults::FIRST_STEP_FACTOR.value * maxstep,
+        defaults::FIRST_STEP_MAX.value,
+    );
+    let mut save_delta = tstop / 50.0;
+    // source step rules (SIN and PWL caps, PULSE corners)
+    let rules = StepRules::new(p);
+    let src_cap = |t: f64| {
+        if fast_nosrc {
+            f64::INFINITY
+        } else {
+            rules.cap(t)
+        }
+    };
+    e.copy_state(0, 1);
+    let mut firsttime = true;
+    let mut t = 0.0f64;
+    let mut defcon: Option<DefCon> = None;
+    // fs_g6hold: further normally accepted points that keep the Def Con
+    // gmin after its interval closed (0 unless `fs_g6hold` > 1)
+    let mut g6_hold: u32 = 0;
+    // G6 "Def Con stall": ring of the times of the last
+    // G6_STALL_WINDOW Def Con points (allocated at the first one) and their count
+    let mut stall_ring: Vec<f64> = Vec::new();
+    let mut stall_n: usize = 0;
+    let stall_min = gc::G6_STALL_FLOORS * gc::G6_STALL_FLOOR_REL * maxstep;
+    // the next converged attempt is a Def Con point: accepted without the LTE test
+    let mut defcon_free = false;
+    // The current Def Con raise's gmin level is above `fs_g6gminlevel` (its point must
+    // pass the G6 law check)
+    let mut dc_above_cap = false;
+    // G6 crawl bound: normally accepted points in a row with a step below `floor`
+    let mut crawl: u32 = 0;
+    // G6 Newton-limited crawl: Newton failures below the floor, or at any step while `crawl > 0`,
+    // in the current crawl (`FAST_CRAWL_NEWTON_FAILS`)
+    let mut crawl_nf: u32 = 0;
+    // G6 Def Con crawl: below-floor normal points; the first normal point after a Def
+    // Con point (`after_dc`) neither counts nor resets it
+    let (mut crawl_dc, mut after_dc) = (0u32, false);
+    // G6 noise crawl: the current window of normally accepted points (start
+    // time, points, LTE rejections at its start) and the slow windows in a row
+    let (mut win_t0, mut win_pts, mut win_rej0, mut slow) = (0.0f64, 0u32, 0u64, 0u32);
+    // statistics only: points of the window below G6_NOISE_MEAN_REL maxstep and the
+    // median-rule slow windows in a row
+    // median-rule slow windows in a row, and the start of the first of them (NOTICE)
+    let (mut win_small, mut slow_med, mut med_t0) = (0u32, 0u32, 0.0f64);
+    let mut points: u64 = 0;
+    // G6 Newton-work bound: the iterations of this analysis start here (OP excluded)
+    let it_an0 = stats.iterations;
+    guards.set_bits(e.decisions());
+    hist.push(0.0, e.x());
+    guards.note_vmax(e.x());
+    if let Some(v) = vl.as_mut() {
+        v.push(0.0, &hist);
+    }
+    // fs_ldreuse: the accepted-point count seen by the previous attempt
+    let mut acc_seen = hist.count;
+    // fs_rpred (study): the last converged-but-LTE/G5-rejected solution and its
+    // step; `rej_h` is taken by the next attempt (set only by such a rejection)
+    let mut x_rej = vec![0.0; if o.rpred != 0 { e.x().len() } else { 0 }];
+    let mut rej_h: Option<f64> = None;
+    sink.begin("tran", &p.columns);
+    sink.meta(&p.meta);
+    if ts.tstart <= 0.0 {
+        if start_uic {
+            // LTspice writes no solution at t = 0 under `uic` (the .ic values appear from the
+            // next row on): the zero vector with the V sources' values (probes q3 u*_uic,
+            // an_op_tran_ic)
+            e.output_uic_row(&mut row);
+        } else {
+            e.output(&mut row);
+        }
+        sink.row_flags(0.0, &row, RowFlags { breakpoint: true });
+        stats.rows += 1;
+    }
+
+    'outer: loop {
+        if fctl.active
+            && let Some((guard, cause)) = fctl
+                .check(points, stats.guards.g6_points)
+                .or_else(|| FastCtl::crawl_check(crawl, slow))
+        {
+            fctl.active = false;
+            // device fast-mode controls (T-line wave LTE) end with the fallback too
+            sc.run.fast = false;
+            sc.run.bypass = 0.0;
+            trtol = fmin(trtol, o.trtol_ignored.unwrap_or(defaults::TRTOL.value));
+            sc.run.bypass_bsim3 =
+                fs_spec::fmin(sc.run.bypass_bsim3, fs_spec::guards::LTC_BSIM3_BYPASS_KAPPA);
+            sc.run.bypass_bjt =
+                fs_spec::fmin(sc.run.bypass_bjt, fs_spec::guards::LTC_BJT_BYPASS_KAPPA);
+            sc.run.bypass_diode =
+                fs_spec::fmin(sc.run.bypass_diode, fs_spec::guards::LTC_DIODE_BYPASS_KAPPA);
+            sc.run.bypass_mos1 =
+                fs_spec::fmin(sc.run.bypass_mos1, fs_spec::guards::LTC_MOS1_BYPASS_KAPPA);
+            fst.fallback = Some(crate::sim::FastFallback {
+                guard,
+                cause,
+                t,
+                trtol,
+            });
+        }
+        // 4.2 8 (the accept work of the point at t was done before jumping here)
+        if t > bt.first() {
+            bt.clear_first();
+        }
+        if aeu(t, tstop, 100) || t >= tstop {
+            break;
+        }
+        // 4.2 9 (devices' max_step bound and the source step rules apply with maxstep; the
+        // SIN cap is a, the PWL cap)
+        // step trace (diagnostics): what limited the planned step
+        let mut lim: u8 = 0;
+        // (fast mode's cap only while fast mode is in force: a fallback restores maxstep)
+        let cap1 = if fctl.active { step_cap } else { maxstep };
+        for (k, cap) in [(1u8, cap1), (2, h_dev), (3, src_cap(t))] {
+            if cap < h {
+                lim = k;
+            }
+            h = fmin(h, cap);
+        }
+        // at a breakpoint: within bktol(t) = max(minbreak, hmin(t)) of it counts (step 10
+        // drops it as passed; was delmin: a point minbreak short of a corner
+        // restarted nowhere); the step starts at a breakpoint (S2 does not extrapolate across it)
+        let bk_tol = bk_tol_at(t);
+        let from_bk = aeu(t, bt.first(), 100) || bt.first() - t <= bk_tol;
+        if from_bk {
+            ord = 1;
+            // the node-voltage LTE's history restarts at the breakpoint
+            if let Some(v) = vl.as_mut() {
+                v.reset();
+                v.push(t, &hist);
+            }
+            let span = bt.second() - bt.first();
+            let span = if span > 0.0 { span } else { f64::INFINITY };
+            // fast mode: its own restart fraction (LT-compat 0.1)
+            let rfrac = if fctl.active {
+                o.ftune.bkr.unwrap_or(FAST_BK_RESTART)
+            } else {
+                0.1
+            };
+            let restart = rfrac * fmin(save_delta, span);
+            if firsttime {
+                h = fmin(h, restart) / 10.0;
+                if uic_first {
+                    // F2 under `uic` (`fs_uicfirst=0` opts out): the t = 0 state is no
+                    // equilibrium, so the first step must resolve the fastest charging transient;
+                    // LTspice's `min(1e-5*maxstep, 1e-9)`, never above FSSPEC-1's step
+                    h = fmin(h, uic_h0);
+                }
+            } else {
+                // LTspice: no enlargement after a breakpoint; the
+                // restart is never below the floor (guard: a restart from a tiny landing step
+                // must not starve the step, the failure of the wave-3 attempt)
+                let r = fmax(restart, floor);
+                if r < h {
+                    lim = 4;
+                }
+                h = fmin(h, r);
+            }
+            lim |= 16;
+        }
+        if fctl.active && o.ftune.nobe {
+            // fast mode tuning: no forced BE steps (G3 damping, G4 restarts); the LTE decides
+            guards.force_be = 0;
+        }
+        let forced_step = guards.force_be > 0;
+        if forced_step {
+            lim |= 32;
+            ord = 1;
+            guards.force_be -= 1;
+        }
+        // 4.2 9b: rounded down to the step grid; the PULSE corner and breakpoint
+        // landings below stay exact
+        if let Some(q) = dtq {
+            h = q.round(h);
+        }
+        // 4.2 10
+        while (bt.first() <= t + bk_tol || aeu(bt.first(), t, 100)) && bt.first() < tstop {
+            bt.clear_first();
+        }
+        // 4.2 9a: PULSE corners; `split_from`: the step a remainder
+        // was taken from (step 17: its rejection retries that step, without remainders)
+        let mut split_from = None;
+        let mut no_split = false;
+        if rules.has_pulses() && !fast_nosrc {
+            let h0 = h;
+            (h, split_from) = rules.pulse_limit(t, h, ptol, true);
+            if h != h0 {
+                lim = (lim & !15) | 5;
+            }
+        }
+        // 4.2 11: land on the breakpoint with the remainder after full steps (LTspice; no
+        // SPICE 1.9 split), saveDelta = the step that reaches it (also an exact landing, and a
+        // step ending within the breakpoint tolerance short of it:
+        // accumulated rounding of t must not leave a stale saveDelta for the restart)
+        if t + h >= bt.first() - bk_tol_at(bt.first()) {
+            save_delta = h;
+            h = bt.first() - t;
+            lim = (lim & !15) | 6;
+        }
+        sl_jump = false;
+        let trace = diag.step_trace;
+        let (rn0, rl0) = (stats.rejected_newton, stats.rejected_lte);
+        // 4.2 12
+        for k in (1..7).rev() {
+            delta_old[k] = delta_old[k - 1];
+        }
+        delta_old[0] = h;
+        e.rotate();
+        let mut retry = false;
+        // a free hard switch flipped in a rejected attempt of this point and the latch kept it
+        let mut xh_latched = false;
+        // G2 floor rule (4.9): a Newton failure cut the step since the last accepted point
+        let mut nf_cut = false;
+
+        'attempt: loop {
+            // 4.2 13: a retry starts from the latched memories
+            // of the rejected attempt's last evaluation (a hysteresis switch keeps the state
+            // the rejected attempt switched it to, as LTspice; probes tests/decks/sw_interrupt)
+            if retry && !p.latch.is_empty() {
+                if xhard_on {
+                    // (`fs_xhard=2`, default): a free hard
+                    // switch's flip in a rejected attempt is not carried into the retry; the
+                    // retry decides the crossing from the accepted state (LTspice homes in on
+                    // the control crossing and closes at the threshold, probe xh_swspike).
+                    // `fs_xhard=1`: the free hard-switch cut sees a flip the latch carries.
+                    if o.xhard == 2 && e.xhard_unlatch() {
+                        stats.guards.xhunlatch += 1;
+                    } else if e.xhard_event() {
+                        stats.guards.xhlatched += 1;
+                        xh_latched = true;
+                    }
+                }
+                e.latch_retry();
+            }
+            retry = true;
+            // 4.2 16 (`fs_swloc`): the next attempt after a located switch crossing (the
+            // retry that ends just before it, then the next point's step; or the retry of the
+            // step it lies in) ends at most `swloc_hj` past the crossing; the attempt that
+            // reaches it runs at order 1 (the jump step).
+            // A jump attempt the step control rejected (no Newton failure) re-pends its
+            // crossing: the retry, if it still reaches the crossing, is again the order-1 jump
+            // step, else it ends before it and the next point's step reaching it is. Under the
+            // normal control the retry could end before the crossing and an order-2 step then
+            // crossed the flip (the failure the jump step exists for). Bound:
+            // SWLOC_REJUMP_MAX re-pends per located flip, then the normal control.
+            if sl_jump && sl_pending.is_none() && !nf_cut && sl_rj < SWLOC_REJUMP_MAX {
+                sl_rj += 1;
+                stats.guards.swloc_rejumps += 1;
+                sl_jump = false;
+                sl_pending = Some(sl_tc);
+            }
+            if let Some(tc) = sl_pending {
+                let cap = fmax(tc - t, 0.0) + swloc_hj;
+                if cap < h {
+                    h = cap;
+                    lim = (lim & !15) | 7;
+                }
+                if t + h >= tc {
+                    sl_pending = None;
+                    sl_jump = true;
+                    sl_tc = tc;
+                    ord = 1;
+                    lim |= 32;
+                    stats.guards.swloc_jumps += 1;
+                }
+            }
+            // G6 safety net: Newton work per analysis, checked before every attempt
+            let nw = stats.iterations - it_an0;
+            if nw > gc::G6_NW_MIN && nw as f64 > gc::G6_NW_PER_POINT * points as f64 {
+                return Err(SimError::RescueBudget {
+                    t,
+                    bound: "Newton work per analysis",
+                    g1: None,
+                });
+            }
+            t += h;
+            delta_old[0] = h;
+            sc.t = t;
+            sc.h = h;
+            sc.order = ord;
+            sc.delta_old = delta_old;
+            sc.ag = coefficients(method, ord, &delta_old);
+            // 4.2 14
+            let init = if firsttime { Init::Tran } else { Init::Pred };
+            // FSSPEC-2 levers of this attempt. S1 and S3 stay off at or below the step floor and
+            // in an open G6 Def Con interval (where convergence is in doubt and the Def Con
+            // point is accepted without LTE; was G6 rescue before) and within
+            // COOL_POINTS accepted points of a Newton failure (COOL); S3 also within
+            // COOL_POINTS points of an abort its own self-check found false.
+            let mut lv = Lever::default();
+            // fs_ldreuse: the previous attempt produced the last accepted point and ended at a
+            // load at that point
+            let reuse = o.ldreuse && cyc.at_x && hist.count >= 1 && hist.count != acc_seen;
+            acc_seen = hist.count;
+            let rp = rej_h.take();
+            if fs2 && !firsttime {
+                let ab = diag.fs2_ablation;
+                let calm = defcon.is_none() && h > floor_eps;
+                let cool = fails.cool(points) && ab & 16 == 0;
+                stats.cool_skips += (cool && calm) as u64;
+                lv.lda = calm && !cool && ab & 1 == 0;
+                let elte_cool = points < elte_off_until;
+                stats.elte_cool_skips += (calm && !cool && elte_cool) as u64;
+                lv.elte = (calm && !cool && !elte_cool && ab & 4 == 0).then(|| {
+                    lte_memo.get(method, ord, &delta_old, trtol, o.reltol, o.abstol, o.chgtol)
+                });
+                // S2: linear prediction from the last two accepted points (from the third
+                // point on; not on the first step after a breakpoint); S0 := S1
+                if reuse {
+                    // `.options fs_ldreuse=1` (default off, not a spec): after a
+                    // point accepted by an S1 test (its last load was at x_n), guess = x_n in
+                    // INITFLOAT (S0 := S1; LTspice's guess), also after a breakpoint: load 1 is
+                    // at the same x as that last load and reuses its exact-skip records
+                    e.copy_state(1, 0);
+                    e.set_x(&hist.x_n);
+                    lv.predicted = true;
+                } else if let Some(hr) = rp.filter(|_| ab & 2 == 0) {
+                    // `.options fs_rpred` (default off, not a spec): the retry of a
+                    // converged attempt rejected by the LTE test or G5 starts from the rejected
+                    // solution moved back to this attempt's time (also after a breakpoint: the
+                    // interpolation stays within this step)
+                    e.copy_state(1, 0);
+                    e.set_x_with(&mut |x| {
+                        retry_guess(o.rpred, &hist, &x_rej, h, hr, x);
+                    });
+                    lv.predicted = true;
+                    stats.predictions += 1;
+                } else if ab & 2 == 0 && (!from_bk || ab & 8 != 0) && hist.can_predict() {
+                    e.copy_state(1, 0);
+                    // the prediction written straight into x (no scratch vector)
+                    e.set_x_with(&mut |x| {
+                        hist.predict(t, x);
+                    });
+                    lv.predicted = true;
+                    stats.predictions += 1;
+                }
+            }
+            if let Some(p0) = storm_pending.take() {
+                storm.record(stats.points == p0);
+            }
+            let it0 = stats.iterations;
+            let forced = forced_step;
+            cyc.on = h <= floor_eps;
+            // fs_itl: the soft limit of this attempt (0 = the full limit)
+            cyc.itl = if o.itl == 0 {
+                0
+            } else if last_cut
+                && o.itl_b > 0
+                && cut_chain < crate::newton::ITLB_CHAIN
+                && h > hmin_at(t) * 1.000001
+                && defcon.is_none()
+            {
+                // fs_itlb: the retry after a single cut gets a soft limit at
+                // itl_b * itl4 (same contraction exemption); after ITLB_CHAIN cuts in a row the
+                // retry keeps the full limit (backstop a below)
+                stats.guards.itl_backstop += 1;
+                o.itl * o.itl_b
+            } else if h <= hmin_at(t) * 1.000001 || defcon.is_some() || last_cut {
+                // backstop: the retry after a cut, the last step before a Def Con raise and
+                // every attempt inside an open Def Con interval (its points included) keep the
+                // full limit
+                stats.guards.itl_backstop += 1;
+                0
+            } else if o.itl_adapt && !storm.armed() {
+                0
+            } else if o.itl_adapt && storm.probe_due() {
+                // armed: after the probe period of cuts, attempts run the full limit until one
+                // runs past the soft limit (a probe: it feeds the window again)
+                0
+            } else {
+                o.itl
+            };
+            cyc.itl_fired = false;
+            cyc.elte = (diag.elte_probe && !firsttime && h > floor_eps).then(|| {
+                lte_memo.get(method, ord, &delta_old, trtol, o.reltol, o.abstol, o.chgtol)
+            });
+            let res = match e.s3(&sc, o.gshunt) {
+                Ok(()) => newton_v(
+                    e,
+                    &sc,
+                    Phase::Tran,
+                    init,
+                    maxiter,
+                    o.gshunt,
+                    stats,
+                    &mut cyc,
+                    lv,
+                ),
+                Err(IterOut::Mismatch) => Err(NFail::Mismatch),
+                Err(IterOut::Unwritten(i)) => Err(NFail::Unwritten(i)),
+                Err(_) => {
+                    stats.guards.g1 += 1;
+                    Err(NFail::NonFinite)
+                }
+            };
+            last_cut = cyc.itl_fired;
+            cut_chain = if cyc.itl_fired { cut_chain + 1 } else { 0 };
+            if o.itl_adapt && o.itl > 0 {
+                // fs_itl=1 storm window: outcomes of the full-limit attempts that ran past the soft
+                // limit (fail = ended at a limit)
+                if cyc.itl_fired {
+                    storm.cut();
+                } else if cyc.itl == 0 && stats.iterations - it0 > o.itl as u64 {
+                    if storm.armed() && storm.probe_due() {
+                        stats.guards.itl_probes += 1;
+                    }
+                    let fail = matches!(res, Err(NFail::Limit));
+                    if o.itl_rej && res.is_ok() {
+                        storm_pending = Some(stats.points);
+                    } else {
+                        storm.record(fail);
+                    }
+                }
+            }
+            if firsttime {
+                e.copy_state(1, 2);
+                e.copy_state(1, 3);
+            }
+            if let Some(m) = e.take_mismatch() {
+                return Err(SimError::Mismatch(m));
+            }
+            // converged and passed G1 on the LTE: Some(estimate)
+            let mut converged = None;
+            // a Def Con point's G2 firing under the floor rule: the step it asks for
+            let mut floor_nf: Option<f64> = None;
+            match res {
+                Err(NFail::Elte(est)) => {
+                    // FSSPEC-2 S3: an LTE rejection decided at iteration 2 (order kept; not a
+                    // Newton failure, so no COOL)
+                    nd_attempt(e, Outcome::Elte, stats.iterations - it0, h > delta_old[1]);
+                    stats.elte_aborts += 1;
+                    if fctl.active {
+                        // an early LTE rejection (FSSPEC-2 S3) is an LTE decision
+                        fctl.attempt(false);
+                        fctl.lte(false);
+                    }
+                    elte_pending = Some(est);
+                    if diag.lte_trace {
+                        stats.lte_trace.push(crate::sim::LteRec {
+                            t,
+                            h,
+                            est,
+                            kind: 3,
+                            ord: ord as u8,
+                            who: u32::MAX,
+                        });
+                    }
+                    t -= h;
+                    stats.rejected += 1;
+                    stats.rejected_lte += 1;
+                    // `floor >= 2 delmin`: step 17's G6 branch cannot apply; its corner rules do
+                    // (an LTE rejection like any other)
+                    h = retry_step(
+                        &rules,
+                        t,
+                        fmax(est, floor),
+                        ptol,
+                        &mut split_from,
+                        &mut no_split,
+                        dtq,
+                    );
+                    continue;
+                }
+                Err(f) => {
+                    if let Some(err) = fatal(f) {
+                        return Err(err);
+                    }
+                    // What a G1 cut found, for a later step-failure stop's message (built
+                    // only on a G1 failure, which already cost a load; the trajectory is unchanged)
+                    let g1_last = match f {
+                        NFail::NonFinite => {
+                            Some(format!("non-finite value: {}", e.nonfinite_where()))
+                        }
+                        NFail::Eval(_) => {
+                            Some(format!("device evaluation error: {}", f.describe(p)))
+                        }
+                        _ => None,
+                    };
+                    if let Some(last) = g1_last {
+                        let count = match g1_cuts {
+                            Some((pts, c)) if *pts == stats.points => c.count + 1,
+                            _ => 1,
+                        };
+                        *g1_cuts = Some((stats.points, crate::sim::G1Cuts { count, last }));
+                    }
+                    nd_attempt(e, Outcome::Fail, stats.iterations - it0, h > delta_old[1]);
+                    stats.newton_failures += 1;
+                    if fs2 && !fails.cool(points) {
+                        stats.cool_periods += 1;
+                    }
+                    fails.record(points, t);
+                }
+                Ok(_) => 'ok: {
+                    // 4.2 16: S5 accept work before LTE
+                    e.accept(&sc);
+                    // G2 on a Def Con point (4.9): it is accepted
+                    // without the LTE test and widens the envelope like any accepted point, so a
+                    // jump on it disarmed G2 for its node unseen. A firing rejects and retries as
+                    // in the normal path (order 1, h/2, not below the floor); the retry is again
+                    // the Def Con point (its BE value confirms or is inside the envelope). The
+                    // first transient point stays exempt (4.9 G2: G2 on it moved 5 corpus decks
+                    // to worse LTspice deviation bands).
+                    if defcon_free {
+                        let (g2_fire, _) = guards.g2(e.x(), &hist.x_n, &mut stats.guards);
+                        if g2_fire {
+                            let grew = h > delta_old[1];
+                            nd_attempt(e, Outcome::RejectG2, stats.iterations - it0, grew);
+                            t -= h;
+                            stats.rejected += 1;
+                            // G2 floor rule (4.9), as in the normal path: an order-1
+                            // firing whose retry would repeat it exactly is handled as a
+                            // Newton failure (cut by 8; at the minimum step the next raise)
+                            let same = g2_retry_repeats(ord, h, floor);
+                            ord = 1;
+                            split_from = None;
+                            if same {
+                                stats.guards.g2_floor_dc += 1;
+                                if o.g2floor {
+                                    guards.g2_cancel_retry();
+                                    floor_nf = Some(h / 8.0);
+                                    break 'ok;
+                                }
+                            }
+                            h = g2_retry_step(h, floor);
+                            continue 'attempt;
+                        }
+                    }
+                    // G6 law check: a Def Con point solved above `fs_g6gminlevel` whose
+                    // heightened shunt current estimate breaks the device laws is rejected as a
+                    // Newton failure (cut by 8; at the minimum step the next raise)
+                    if defcon_free && dc_above_cap {
+                        let vmax = e.defcon_gmin_vmax().0;
+                        if g6_law_rejects(stats.guards.g6_gmin_boost, vmax) {
+                            stats.guards.g6_law_rejects += 1;
+                            nd_attempt(e, Outcome::Fail, stats.iterations - it0, false);
+                            t -= h;
+                            stats.rejected += 1;
+                            stats.rejected_newton += 1;
+                            ord = 1;
+                            split_from = None;
+                            floor_nf = Some(h / 8.0);
+                            break 'ok;
+                        }
+                    }
+                    if defcon_free {
+                        // G6: the Def Con point, accepted without the LTE test (uncontrolled)
+                        nd_attempt(e, Outcome::Accept, stats.iterations - it0, false);
+                        defcon_free = false;
+                        after_dc = true;
+                        stats.guards.g6_points += 1;
+                        stats.guards.g6_uncontrolled += 1;
+                        stats.guards.g6_uncontrolled_time += h;
+                        if trace {
+                            stats.step_trace.push(crate::sim::StepRec {
+                                t,
+                                h,
+                                lim: lim | 64,
+                                ord: ord as u8,
+                                rej_newton: (stats.rejected_newton - rn0) as u32,
+                                rej_lte: (stats.rejected_lte - rl0) as u32,
+                                iters: (stats.iterations - it0) as u32,
+                                est_ratio: f64::NAN,
+                            });
+                        }
+                        // G6 detector (diagnostics only: the point is accepted
+                        // either way): the LTE estimate the normal rule would have applied; an
+                        // unchecked step it would not accept (`est <= 0.9 h`) may have damped
+                        // resolved dynamics (LTspice holds such steps until the test passes)
+                        let l = lte_memo
+                            .get(method, ord, &delta_old, trtol, o.reltol, o.abstol, o.chgtol);
+                        if let Some(est) = e.lte(&sc, &l) {
+                            if est <= 0.9 * h {
+                                stats.guards.g6_lte_fail += 1;
+                                stats.guards.g6_lte_worst =
+                                    fmax(stats.guards.g6_lte_worst, h / est);
+                            }
+                        }
+                        // no bound on the number of Def Con points
+                        // each one takes a raise, so one interval has at most
+                        // G6_MAX_RAISES of them, and an interval closes only at a normally
+                        // accepted point (LTspice has no count bound: gen_98, ~95k intervals)
+                        // "Def Con stall": the last
+                        // G6_STALL_WINDOW Def Con points advanced the time by less than
+                        // G6_STALL_FLOORS floors (1e-5 maxstep); slot k % W holds the time of
+                        // Def Con point k, so before it is overwritten it holds point k - W
+                        // and the window is points k - W + 1 ..= k
+                        let w = gc::G6_STALL_WINDOW;
+                        if stall_ring.is_empty() {
+                            stall_ring = vec![0.0; w];
+                        }
+                        let slot = stall_n % w;
+                        let first = stall_ring[(stall_n + 1) % w];
+                        stall_ring[slot] = t;
+                        stall_n += 1;
+                        let stalled = stall_n >= w && t - first < stall_min;
+                        let start = defcon.as_ref().map_or(t, |d| d.start);
+                        let bound = if stalled {
+                            Some("Def Con stall")
+                        } else if stats.guards.g6_uncontrolled_time > uncontrolled_budget {
+                            Some("uncontrolled time per analysis")
+                        } else if t - start > gc::G6_MAX_SPAN_MAXSTEPS * maxstep {
+                            Some("Def Con interval length")
+                        } else {
+                            None
+                        };
+                        if let Some(bound) = bound {
+                            return Err(SimError::RescueBudget { t, bound, g1: None });
+                        }
+                        // unchecked-step counters (reporting only): the Def Con point is
+                        // accepted without the LTE test
+                        stats.unchecked.note(h);
+                        guards.cand_lte = f64::NAN; // Accepted without the LTE test
+                        accept_point(
+                            e,
+                            &sc,
+                            &mut guards,
+                            &mut hist,
+                            &mut h_dev,
+                            xpred_on,
+                            &mut bt,
+                            sink,
+                            &mut row,
+                            stats,
+                            &mut points,
+                            false,
+                            stats.iterations - it0,
+                            &mut out,
+                        )
+                        .map_err(|hit| diverged(p, hit))?;
+                        if let Some(v) = vl.as_mut() {
+                            v.push(t, &hist);
+                        }
+                        // LTspice: the same step again (thermal deck: 1e-9 three times, then
+                        // doubling), order 1
+                        ord = 1;
+                        continue 'outer;
+                    }
+                    if firsttime {
+                        nd_attempt(e, Outcome::Accept, stats.iterations - it0, false);
+                        firsttime = false;
+                        guards.cand_lte = f64::NAN; // Accepted without the LTE test
+                        accept_point(
+                            e,
+                            &sc,
+                            &mut guards,
+                            &mut hist,
+                            &mut h_dev,
+                            xpred_on,
+                            &mut bt,
+                            sink,
+                            &mut row,
+                            stats,
+                            &mut points,
+                            false,
+                            stats.iterations - it0,
+                            &mut out,
+                        )
+                        .map_err(|hit| diverged(p, hit))?;
+                        if let Some(v) = vl.as_mut() {
+                            v.push(t, &hist);
+                        }
+                        continue 'outer;
+                    }
+                    let l =
+                        lte_memo.get(method, ord, &delta_old, trtol, o.reltol, o.abstol, o.chgtol);
+                    let est_l = e.lte(&sc, &l);
+                    // G20: a state's divided difference at the roundoff floor was taken as
+                    // zero in this test
+                    stats.guards.lte_unresolved += u64::from(e.lte_unresolved());
+                    match (est_l, e.lte_strict(&sc)) {
+                        (Some(est), Some(strict)) => {
+                            // S3 self-check: the retry after an abort converged with an
+                            // estimate above twice the aborting one: a false abort
+                            if let Some(pe) = elte_pending.take() {
+                                if est > crate::hooks::ELTE_FALSE_FACTOR * pe {
+                                    stats.elte_false += 1;
+                                    elte_off_until = points + crate::hooks::COOL_POINTS;
+                                }
+                            }
+                            if let Some(pe) = cyc.elte_est {
+                                if let Some(d) = e.ndiag() {
+                                    d.elte(pe, est, h);
+                                }
+                            }
+                            converged = Some((est, strict, l))
+                        }
+                        _ => stats.guards.g1 += 1,
+                    }
+                }
+            }
+            if let Some(m) = e.take_mismatch() {
+                return Err(SimError::Mismatch(m));
+            }
+
+            // the step the controller asks for next (None: accepted, continue 'outer)
+            let want: f64;
+            let mut newton_crawl = false;
+            match converged {
+                None if floor_nf.is_some() => want = floor_nf.unwrap_or(h),
+                None => {
+                    // 4.2 15: not converged (or G1): cut by 8, order 1
+                    t -= h;
+                    split_from = None;
+                    stats.rejected += 1;
+                    stats.rejected_newton += 1;
+                    fctl.attempt(true);
+                    nf_cut = true;
+                    // G6 Newton-limited crawl: fast mode, and the LT-compat
+                    // path unless `.options fs_ncrawl=0`
+                    // (diagnostic bit 16 forces it on). A failure counts below the floor and,
+                    // while a crawl is in progress, above it too
+                    // a crawl whose regrowth fails just above the floor (accepted
+                    // h/8..h/2 below it) never failed below it and ran into the crawl bound.
+                    if (fctl.active || o.ncrawl || diag.fast_diag & 16 != 0)
+                        && (h < floor || crawl > 0)
+                    {
+                        crawl_nf += 1;
+                        newton_crawl = crawl_nf >= gc::FAST_CRAWL_NEWTON_FAILS;
+                    }
+                    if o.nfcap > 0 {
+                        let repeat = nf_last.is_some_and(|p0| points - p0 <= u64::from(o.nfcapw));
+                        if o.nfcapw == 0 || repeat {
+                            nf_cap = Some((o.nfcapf * h, o.nfcap));
+                            // the ceiling suppresses the regrowth attempts that converged past
+                            // itl4 and lost their point, the fs_itlrej evidence of a storm; the
+                            // repeated failure counts in the storm window in their place
+                            if o.itl_adapt && o.itl > 0 {
+                                storm.evidence();
+                            }
+                        }
+                        nf_last = Some(points);
+                    }
+                    want = if diag.fast_diag & 4 != 0 || (cyc.ncut_fired && cyc.ncut_on & 8 != 0) {
+                        h / 2.0
+                    } else {
+                        h / 8.0
+                    };
+                    ord = 1;
+                }
+                Some((est, strict, l)) => 'arm: {
+                    let mut newh = fmin(2.0 * h, fmin(est, strict));
+                    // (statistics only): read at accept by `Guards::mos_region`
+                    guards.cand_lte = fmin(est, strict) / h;
+                    // guards on the candidate (G2, G3, G4), then G5
+                    let (g2_fire, g2_event) = guards.g2(e.x(), &hist.x_n, &mut stats.guards);
+                    let st = [e.state(0), e.state(1), e.state(2), e.state(3)];
+                    // G3's hit is a band event (G5) at most `G3_VETO_MAX` times per accepted
+                    // point; past it the band candidate may be accepted (where G3 then
+                    // fires: order 1 next)
+                    let g3 = guards.g3(st, &p.lte, &l, points, &mut stats.guards) && {
+                        if g3_vlast != points {
+                            g3_vlast = points;
+                            g3_vn = 0;
+                        }
+                        g3_vn < gc::G3_VETO_MAX
+                    };
+                    let g4 = (guards.g4_flip(e.decisions())
+                        || guards.extra_flip(e.decisions(), &guards.ev_extra))
+                        && !g4_no_event;
+                    let lte_pass = newh > 0.5 * h;
+                    // device G5 events (smooth switch conductance moved a decade)
+                    // asked only where `event` decides the acceptance
+                    let band = !o.accept09 && lte_pass && newh <= 0.9 * h;
+                    // G5 Newton-loads event (`.options fs_g5itl`
+                    // G5): a band candidate whose Newton took more than itl4
+                    // loads (a step across a regenerative transition such as a comparator's
+                    // positive-feedback snap, which LTspice cuts both by its itl4 limit and by
+                    // its 0.9 h rule) is rejected, independent of the device type. Not under the
+                    // LTE-only fast rule, not at the minimum step. Bound: the retry's step is
+                    // the LTE's own (newh <= 0.9 h), so the band ends after a few firings as
+                    // est/h grows.
+                    // device estimates with the strict rule (4.2 16)
+                    let strict_pass = strict > defaults::STRICT_ACCEPT.value * h;
+                    // The G5 tests run only for a band candidate without a G2/G3/G4 event
+                    // (the only place either can decide), so a candidate outside the band pays
+                    // nothing for them. The device G5 calls are the same as before: none when the
+                    // Newton-loads event holds, except the one of the decision count.
+                    let event = g2_event
+                        || g3
+                        || g4
+                        || (band && {
+                            let g5itl = o.g5itl
+                                && !(fast_lte || fctl.active)
+                                && stats.iterations - it0 > u64::from(o.itl4)
+                                && h > hmin_at(t) * 1.000001;
+                            // counted where it decides (no other event, strict test passed)
+                            if g5itl && strict_pass && !e.g5_event(&sc) {
+                                stats.guards.g5_itl += 1;
+                            }
+                            g5itl || e.g5_event(&sc)
+                        });
+                    // `.options fs_accept09=1`: LTspice's rule, newh > 0.9 h always
+                    // (probes q6/q7: no LTE-limited LTspice point below 0.9; the lower
+                    // ratios in the step-control measurements are retries after rejections)
+                    let mut accept =
+                        strict_pass && (newh > 0.9 * h || (!o.accept09 && lte_pass && !event));
+                    // 4.2 16 band-acceptance voltage guard (`.options fs_bandv`)
+                    // a point only fs's band accepts (LTspice rejects
+                    // it) that moves a node by more than `band_move` of its scale (a regime
+                    // change: a latch flipping) also needs the node-voltage LTE; the charge LTE
+                    // misses a jump on a node with little capacitance. The estimate is computed
+                    // only for such a band acceptance: bit-identical elsewhere. The retry takes
+                    // `newh` (<= 0.9 h, the charge estimate), as LTspice's rejection does. Bound:
+                    // at most `BAND_VETO_MAX` rejections per accepted point (a true jump's
+                    // estimate shrinks with h, so an unbounded veto could collapse the step).
+                    // The cheap tests come first; the per-point veto count is reset only where it
+                    // is read (a non-firing deck pays nothing else per attempt).
+                    let mut band_vrej = false;
+                    if accept && newh <= 0.9 * h && band_vtol > 0.0 && !fast_lte && !fctl.active {
+                        if band_vlast != points {
+                            band_vlast = points;
+                            band_vn = 0;
+                        }
+                        if band_vn < BAND_VETO_MAX {
+                            let bt = BandTol {
+                                k: band_vtol,
+                                frac: o.band_move,
+                                reltol: o.reltol,
+                                vntol: o.vntol,
+                            };
+                            if vl.as_ref().is_some_and(|v| {
+                                v.band_jump(
+                                    &VShared {
+                                        hist: &hist,
+                                        vmax: &guards.vmax,
+                                    },
+                                    t,
+                                    h,
+                                    e.x(),
+                                    ord,
+                                    l.factor,
+                                    &bt,
+                                )
+                            }) {
+                                accept = false;
+                                band_vrej = true;
+                                band_vn += 1;
+                                stats.guards.band_vrej += 1;
+                            }
+                        }
+                    }
+                    let fast_rule = fast_lte || fctl.active;
+                    // A band candidate rejected for its G3 hit alone (no G2/G4 event) is
+                    // a G3 veto: counted, and its hit states take a slot of their firing window
+                    if g3 && band && strict_pass && !g2_event && !g4 && !fast_rule {
+                        guards.veto_g3(points, &mut stats.guards);
+                        g3_vn += 1;
+                    }
+                    // (`fs_swloc`): in the floor window of a located crossing, a converged
+                    // attempt at the floor step (`swloc_hj * SWLOC_FLOOR_REL`) is accepted
+                    // although a step-error test (charge or strict LTE, G5 band, band voltage
+                    // guard) rejected it. Across and right after the flip the estimates span the
+                    // switch discontinuity or sit at the solution's noise level on stiff islands
+                    // (a floating capacitor joined by the switch: the island's LU round-off grows
+                    // as the step falls), so they do not fall with the step: the step crawled to
+                    // 1e-18 s and G6 Def Con bridged the flip. The event cuts below and
+                    // Newton failures still cut below the floor. Bound: the window is
+                    // `swloc_hj` past the crossing, at most 1/SWLOC_FLOOR_REL + its part before
+                    // the crossing in floor steps, once per located flip.
+                    if swloc_on
+                        && !accept
+                        && !fast_rule
+                        && h <= swloc_hf * (1.0 + 1e-9)
+                        && sl_win.is_some_and(|w| t - h < w)
+                    {
+                        accept = true;
+                        stats.guards.swloc_ltex += 1;
+                    }
+                    // fast mode: the node-voltage LTE joins the charge estimates
+                    let est_v = match vl.as_ref() {
+                        Some(v) if fctl.active => v.est(
+                            &VShared {
+                                hist: &hist,
+                                vmax: &guards.vmax,
+                            },
+                            t,
+                            e.x(),
+                            ord,
+                            l.factor,
+                            o.reltol,
+                            o.vntol,
+                            vtrtol,
+                        ),
+                        _ => f64::INFINITY,
+                    };
+                    if fast_rule {
+                        // fast-mode feasibility: the LTE alone decides (error <= tolerance)
+                        let est_q = fmin(est, strict);
+                        let est_min = fmin(est_q, est_v);
+                        // the node-voltage estimate always steers the next step; it rejects
+                        // per `vmode` (a voltage jump is not resolved by shrinking the step:
+                        // its estimate falls with h, an unbounded veto collapses the step)
+                        let v_ok = est_v >= fast_accept * h
+                            || vmode == 0
+                            || (vmode == 1 && vveto_at == Some(points));
+                        // `fs_fevent`: a stricter threshold at an event point (G2/G3/G4)
+                        let acc_k = match (event, o.ftune.event) {
+                            (true, Some(k)) if fctl.active => fmax(fast_accept, k),
+                            _ => fast_accept,
+                        };
+                        accept = est_q >= acc_k * h && v_ok;
+                        if !v_ok && est_q >= fast_accept * h {
+                            vveto_at = Some(points);
+                        }
+                        newh = fmin(fast_grow * h, lte_only_safety * est_min);
+                    }
+                    // 4.2 16 crossing cut (`.options fs_xcut`):
+                    // an implicit A-device switched its output across a step longer than its
+                    // crossing bracket (a crossing the 5.4 extrapolation did not predict): the
+                    // point would place the transition up to a whole step late; retried as a
+                    // Newton failure (h/8, order 1) until the step across it is within the
+                    // bracket. Asked only of a point that would otherwise be accepted.
+                    let mut xcut = xcut_on && !fast_rule && accept && e.xcut_event(&sc);
+                    // 4.2 16 driven-switch cut (`.options fs_xdrv`):
+                    // an A-device output and a hard switch it controls both
+                    // switched inside the candidate. A trapezoidal step across the switch's
+                    // R*C << h leaves the whole charging current as companion history: the node
+                    // rings undamped and the next switch-off integrates the ring into a jump
+                    // (5 V). The trapezoidal candidate retries as a crossing cut (h/8,
+                    // order 1, as LTspice's cut pattern there), counted `xcuts` and `xdcuts`.
+                    // Once per flip: a cut disarms the rule
+                    // until a point is accepted across which such a flip happened (the flip it
+                    // was cut for, taken by the order-1 attempt or by a step that regrew to it).
+                    // Repeated cuts towards one flip home in on its instant, where a
+                    // self-resetting loop (a flop resetting the ramp that sets it) has no
+                    // solution at small steps: Newton crawls to the minimum step (1088
+                    // cuts, 629 Newton failures on a 20 us SAR-ADC deck; once per flip 241, 50).
+                    // Bound: at most one cut per accepted flip point; an order-1 candidate never
+                    // cuts.
+                    if xdrv_on
+                        && xd_armed
+                        && ord >= 2
+                        && !fast_rule
+                        && method != Method::Gear
+                        && accept
+                        && !xcut
+                        && e.xdrv_event(&sc)
+                    {
+                        xcut = true;
+                        xd_armed = false;
+                        stats.guards.xdcuts += 1;
+                    } else if xdrv_on && !xd_armed && accept && !xcut && e.xdrv_event(&sc) {
+                        xd_armed = true;
+                    }
+                    // 4.2 16 B-source trip cut (`.options fs_btrip`)
+                    // a B V=/I= or E/G VALUE= source whose value moved by
+                    // more than its `tripdv` from the last accepted point in a step longer than
+                    // its `tripdt` (LTspice 17.2.4 defaults 1 and 1 us): retried as a Newton
+                    // failure (h/8, order 1), as LTspice's cut pattern (probes devprobe/btrip_*).
+                    // In every step mode (an LTspice sampling rule, not an LTE estimate). Asked
+                    // only of a point that would otherwise be accepted. Bound: a step <= tripdt
+                    // never cuts, so at most ceil(log8(h / tripdt)) cuts per accepted point.
+                    let btrip =
+                        btrip_on && sc.h > btrip_dt && accept && !xcut && e.btrip_event(&sc);
+                    if btrip {
+                        xcut = true;
+                    }
+                    // 4.2 16 free hard-switch cut (`.options fs_xhard=1`, not the default)
+                    // a converged trapezoidal candidate holding a flip of a
+                    // hard switch no A-device output controls that the step-13 latch carried out
+                    // of a rejected attempt retries at h/8, order 1, once per flip with its own
+                    // arming flag. The default (`fs_xhard=2`) does not carry such a flip (step
+                    // 13 above), so this never fires there. Bound: at most one cut per accepted
+                    // flip point; an order-1 candidate never cuts.
+                    if xhard_on && o.xhard == 1 && !xcut {
+                        if xh_armed
+                            && ord >= 2
+                            && !fast_rule
+                            && method != Method::Gear
+                            && accept
+                            && xh_latched
+                        {
+                            xcut = true;
+                            xh_armed = false;
+                            stats.guards.xhcuts += 1;
+                        } else if !xh_armed && accept && xh_latched {
+                            xh_armed = true;
+                        }
+                    }
+                    // 4.2 16 switch-crossing location (`.options fs_swloc`)
+                    // a converged candidate on which a free hard switch flipped and whose
+                    // located crossing (`Engine::xhard_cross`, the control linear over the
+                    // step) lies more than `swloc_hj` before its end retries to end just before
+                    // the crossing; the next step crosses it as the order-1 jump step. Without
+                    // it the jump is integrated over the whole step at order 2 and the sample
+                    // after it misses the switched peak (v 24.1 V of 33.4 V at maxstep).
+                    // Bound: once per flip (`sl_armed`, re-armed at an accepted flip); held
+                    // while more than SWLOC_RATE_K of the last 64 points were jump steps.
+                    let mut swloc = false;
+                    if swloc_on && sl_armed && accept && !xcut && !fast_rule && !sl_jump {
+                        if let Some(f) = e.xhard_cross(&hist.x_n) {
+                            if sl_hist.count_ones() > SWLOC_RATE_K {
+                                stats.guards.swloc_held += 1;
+                            } else {
+                                // an order-1 step that ends within `swloc_hj` past the crossing
+                                // and starts within 2 `swloc_hb` before it is the jump step as
+                                // taken (no retry). Otherwise: a crossing more than 2 `swloc_hb`
+                                // after the step start -> retry to end `swloc_hb` before it
+                                // (unless that is below hmin), then the jump step; else retry
+                                // from the step start as the jump step.
+                                let (fh, rh) = (f * h, (1.0 - f) * h);
+                                let before = fh > 2.0 * swloc_hb && fh - swloc_hb >= hmin_at(t - h);
+                                if rh > swloc_hj || ord != 1 || fh > 2.0 * swloc_hb {
+                                    swloc = true;
+                                    xcut = true;
+                                    sl_armed = false;
+                                    sl_frac = f;
+                                    sl_before = before;
+                                    stats.guards.swlocs += 1;
+                                }
+                            }
+                        }
+                    }
+                    // large-step node-voltage check (`.options fs_vgrow=K`, default
+                    // VGROW_DEFAULT, 0 = off)
+                    // a candidate the charge LTE accepted at a step of
+                    // at least VGROW_MIN_REL x maxstep is retried at h/2 when (a) the node-voltage
+                    // LTE (`VLte`, trtol multiplier K) of a checked node asks for a step below h
+                    // and that node moved by more than `fs_vgrowj` x its tolerance at the
+                    // circuit's voltage scale in this step (`VLte::scan`), and (b) it follows a
+                    // quiet stretch: the last `fs_vgrowq` accepted points were large steps whose
+                    // every checked node's estimate was >= `fs_vgrowm` x the step, or a cut
+                    // already fired since the last quiet point (the excursion stays armed). The
+                    // charge estimates see only the charge states: a node no charge state follows
+                    // closely (an op-amp output leaving its rail after a quiet stretch) can move
+                    // fast inside a step whose endpoint the charges find smooth, and the next
+                    // maxstep steps then cross a short dip whole. (a) and (b) keep it off
+                    // ordinary maxstep-limited stepping and off kinks (an earlier unconditional
+                    // check changed 2820-deck LT point-count parity broadly). Bound:
+                    // VGROW_MAX_CUTS cuts per point; the scan runs only on such steps (O(nodes)).
+                    let scan =
+                        if accept && !xcut && !fast_rule && vg_on && h >= VGROW_MIN_REL * maxstep {
+                            vl.as_ref().map_or(VScan::Unknown, |v| {
+                                v.scan(
+                                    &VShared {
+                                        hist: &hist,
+                                        vmax: &guards.vmax,
+                                    },
+                                    t,
+                                    e.x(),
+                                    ord,
+                                    l.factor,
+                                    o.reltol,
+                                    o.vntol,
+                                    o.vgrow,
+                                    h,
+                                    o.vgrowm,
+                                    o.vgrowj,
+                                    &vg_free,
+                                )
+                            })
+                        } else {
+                            VScan::Unknown
+                        };
+                    let armed = vg_latch || vg_quiet >= o.vgrowq;
+                    // (c) no device event on the step: a candidate on which a device
+                    // decision flipped (G4, held or not) or G3 fired ends at an event the normal
+                    // control handles from the next step on (forced order 1, restart); cutting
+                    // it only moves the points around the event (an external deck: FIND AT= a
+                    // jump, the next step ran at h/100 order 1 anyway; gbar 0.016 -> 0.103).
+                    let vgrow = scan == VScan::Below
+                        && vg_cuts < VGROW_MAX_CUTS
+                        && armed
+                        && !(g3 || g4 || guards.g4_flips(e.decisions()).1);
+                    if vgrow {
+                        vg_cuts += 1;
+                        vg_latch = true;
+                        stats.guards.vgrows += 1;
+                    } else if accept && !xcut {
+                        // the point is accepted (`accept` is final below): a quiet large step
+                        // extends the quiet stretch and ends an excursion; any other point ends
+                        // the stretch (a small, unchecked step only outside an excursion)
+                        match scan {
+                            VScan::Quiet => {
+                                vg_quiet = vg_quiet.saturating_add(1);
+                                vg_latch = false;
+                            }
+                            VScan::Below | VScan::Active => vg_quiet = 0,
+                            VScan::Unknown if !vg_latch => vg_quiet = 0,
+                            VScan::Unknown => {}
+                        }
+                    }
+                    if xcut || vgrow {
+                        accept = false;
+                    }
+                    // (`fs_swloc`): an accepted point re-arms the location when a free hard
+                    // switch flipped across it (a pending crossing is then passed) and records
+                    // whether it was a jump step
+                    if swloc_on && accept {
+                        sl_hist = (sl_hist << 1) | u64::from(sl_jump);
+                        if e.xhard_event() {
+                            sl_armed = true;
+                            sl_pending = None;
+                        }
+                    }
+                    // G5 is not in force under the LTE-only rule: its rejections are not G5's
+                    if lte_pass
+                        && strict_pass
+                        && !accept
+                        && !o.accept09
+                        && !fast_rule
+                        && !xcut
+                        && !band_vrej
+                        && !vgrow
+                    {
+                        stats.guards.g5_blocked += 1;
+                    }
+                    let loads = stats.iterations - it0;
+                    let grew = h > delta_old[1];
+                    if diag.lte_trace && !g2_fire {
+                        // diagnostics only: no decision reads these records
+                        let em = fmin(est, strict);
+                        let kind = if band_vrej {
+                            Some(5)
+                        } else if !accept {
+                            Some(if lte_pass && strict_pass { 4 } else { 0 })
+                        } else if em < 2.0 * h {
+                            Some(1)
+                        } else {
+                            None
+                        };
+                        if let Some(kind) = kind {
+                            let who = if strict < est {
+                                u32::MAX - 1
+                            } else {
+                                e.lte_who(&sc, &l)
+                            };
+                            stats.lte_trace.push(crate::sim::LteRec {
+                                t,
+                                h,
+                                est: em,
+                                kind,
+                                ord: ord as u8,
+                                who,
+                            });
+                        }
+                        if accept {
+                            for i in guards.flipped(e.decisions()) {
+                                stats.lte_trace.push(crate::sim::LteRec {
+                                    t,
+                                    h,
+                                    est: f64::NAN,
+                                    kind: 2,
+                                    ord: ord as u8,
+                                    who: i as u32,
+                                });
+                            }
+                        }
+                    }
+                    if g2_fire {
+                        nd_attempt(e, Outcome::RejectG2, loads, grew);
+                        // G2: reject, retry once with order 1 and h/2 (not below the floor)
+                        t -= h;
+                        stats.rejected += 1;
+                        split_from = None;
+                        // G2 floor rule (4.9): an order-1 firing at or below the floor
+                        // would be retried with the same step and order, i.e. repeated exactly,
+                        // and the repeat confirms whatever it produced. When Newton failures cut
+                        // the step down to it (convergence in doubt), the firing is handled as
+                        // a Newton failure instead (cut by 8, order 1; at the minimum step a G6
+                        // Def Con raise, bounded by G6_MAX_RAISES). A floor step reached
+                        // without a Newton failure (breakpoints) keeps the confirming retry.
+                        let same = g2_retry_repeats(ord, h, floor);
+                        ord = 1;
+                        stats.guards.g2_floor += u64::from(same);
+                        if same && nf_cut {
+                            stats.guards.g2_floor_nf += 1;
+                            if o.g2floor {
+                                guards.g2_cancel_retry();
+                                want = h / 8.0;
+                                break 'arm;
+                            }
+                        }
+                        h = g2_retry_step(h, floor);
+                        continue 'attempt;
+                    }
+                    // G18 trap ghost current (4.9): a
+                    // trapezoidal candidate whose companion current of a charge state rings
+                    // without charge behind it while a junction or ideal diode on one of the
+                    // state's nodes crosses its knee (the ghost gets rectified into a real
+                    // charge / edge-time error) is rejected and the step retried at order 1 with
+                    // the same h (BE has no companion history: the ghost is gone). Not under Gear
+                    // (no ghost), not when fast-mode tuning turned the forced order-1 steps off.
+                    if ord == 2
+                        && o.ghost
+                        && method != Method::Gear
+                        && !(fctl.active && o.ftune.nobe)
+                        && guards.g18(
+                            [e.state(0), e.state(1), e.state(2), e.state(3)],
+                            &p.lte,
+                            &l,
+                            points,
+                            e.decisions(),
+                            &mut stats.guards,
+                        )
+                    {
+                        nd_attempt(e, Outcome::RejectG2, loads, grew);
+                        t -= h;
+                        stats.rejected += 1;
+                        ord = 1;
+                        split_from = None;
+                        continue 'attempt;
+                    }
+                    if fctl.active {
+                        fctl.attempt(false);
+                        fctl.lte(accept);
+                        if accept {
+                            // estimated LTE / tolerance of this point: (h / est)^(order + 1),
+                            // over the estimates that decide acceptance (the node-voltage LTE
+                            // only when it always rejects, `vmode` 2)
+                            let ev = if vmode == 2 { est_v } else { f64::INFINITY };
+                            let q = h / fmin(fmin(est, strict), ev);
+                            let r = if ord >= 2 { q * q * q } else { q * q };
+                            fst.lte_points += 1;
+                            fst.lte_sum += r;
+                            fst.lte_max = fmax(fst.lte_max, r);
+                        }
+                    }
+                    // hidden Newton diagnostics; the Def Con point is counted
+                    // where it is accepted
+                    if accept {
+                        nd_attempt(e, Outcome::Accept, loads, false);
+                        if let Some(d) = e.ndiag() {
+                            d.accept_ord[ord.min(2) as usize] += 1;
+                            d.forced_be += forced as u64;
+                        }
+                    } else if lte_pass {
+                        nd_attempt(e, Outcome::RejectG5, loads, grew);
+                    } else {
+                        nd_attempt(e, Outcome::RejectLte, loads, grew);
+                    }
+                    if accept && trace {
+                        stats.step_trace.push(crate::sim::StepRec {
+                            t,
+                            h,
+                            lim,
+                            ord: ord as u8,
+                            rej_newton: (stats.rejected_newton - rn0) as u32,
+                            rej_lte: (stats.rejected_lte - rl0) as u32,
+                            iters: loads as u32,
+                            est_ratio: fmin(est, strict) / h,
+                        });
+                    }
+                    if accept {
+                        // G6 safety net: a crawl; Def Con points do not count
+                        if h < floor && o.crawl_guard {
+                            crawl += 1;
+                            if crawl > gc::G6_CRAWL_POINTS {
+                                return Err(SimError::RescueBudget {
+                                    t,
+                                    bound: "points in a row below the step floor",
+                                    g1: None,
+                                });
+                            }
+                        } else {
+                            crawl = 0;
+                            crawl_nf = 0;
+                        }
+                        // G6 Def Con crawl: the crawl above restarts at every normal
+                        // point at the raise step; this count bridges that one point. Warn
+                        // only: finishing decks crawl as long as the ones
+                        // that never end, so the count cannot stop a run; it says so once.
+                        if h < floor {
+                            crawl_dc = crawl_dc.saturating_add(1);
+                            let g = &mut stats.guards;
+                            g.g6_crawl_dc_max = g.g6_crawl_dc_max.max(u64::from(crawl_dc));
+                            if crawl_warn_due(crawl_dc, g.g6_crawl_dc_t.is_some()) {
+                                g.g6_crawl_dc_t = Some(t);
+                                if o.dccrawl {
+                                    g.g6_crawl_dc_warned = true;
+                                    if let Some(say) = notice {
+                                        say(&crawl_warning(crawl_dc, floor, t, h, tstop));
+                                    }
+                                }
+                            }
+                        } else if after_dc {
+                            stats.guards.g6_crawl_dc_bridged += u64::from(crawl_dc > 0);
+                        } else {
+                            crawl_dc = 0;
+                        }
+                        after_dc = false;
+                        // G6 noise crawl: a window is slow when its mean step is below
+                        // G6_NOISE_MEAN_REL maxstep and LTE rejections were frequent in it
+                        win_pts += 1;
+                        if h < gc::G6_NOISE_MEAN_REL * maxstep {
+                            win_small += 1;
+                        }
+                        if win_pts >= gc::G6_CRAWL_POINTS {
+                            let n = f64::from(win_pts);
+                            let rej = (stats.rejected_lte - win_rej0) as f64;
+                            let span = t - win_t0;
+                            // statistics only: the median rule (no effect on the run)
+                            if 2 * win_small >= win_pts && rej >= gc::G6_NOISE_REJECT_FRAC * n {
+                                if slow_med == 0 {
+                                    med_t0 = win_t0;
+                                }
+                                slow_med += 1;
+                                if slow_med >= gc::G6_NOISE_WINDOWS
+                                    && stats.guards.g6_med_t.is_none()
+                                {
+                                    stats.guards.g6_med_t = Some(med_t0);
+                                }
+                                let proj = if span > 0.0 {
+                                    fmin((tstop - t) * n / span, 1e18)
+                                } else {
+                                    1e18
+                                };
+                                stats.guards.g6_med_proj_points =
+                                    stats.guards.g6_med_proj_points.max(proj as u64);
+                            } else {
+                                slow_med = 0;
+                            }
+                            stats.guards.g6_slow_windows_med =
+                                stats.guards.g6_slow_windows_med.max(u64::from(slow_med));
+                            win_small = 0;
+                            if span < gc::G6_NOISE_MEAN_REL * maxstep * n
+                                && rej >= gc::G6_NOISE_REJECT_FRAC * n
+                            {
+                                slow += 1;
+                            } else {
+                                slow = 0;
+                            }
+                            stats.guards.g6_slow_windows =
+                                stats.guards.g6_slow_windows.max(u64::from(slow));
+                            // Only a crawl whose finish is out of reach ends the run
+                            // (`span <= 0`: no progress, projects to infinity)
+                            if slow >= gc::G6_NOISE_WINDOWS
+                                && o.crawl_guard
+                                && (span <= 0.0
+                                    || (tstop - t) * n > gc::G6_NOISE_PROJ_POINTS * span)
+                            {
+                                return Err(SimError::RescueBudget {
+                                    t,
+                                    bound: "LTE-limited crawl (mean step below 1e-4 maxstep \
+                                            with frequent LTE rejections, over 1e8 points \
+                                            projected to tstop)",
+                                    g1: None,
+                                });
+                            }
+                            (win_t0, win_pts, win_rej0) = (t, 0, stats.rejected_lte);
+                        }
+                        if ord == 1 && o.maxord > 1 {
+                            ord = 2;
+                            let l2 = lte_memo2
+                                .get(method, 2, &delta_old, trtol, o.reltol, o.abstol, o.chgtol);
+                            // the order-2 query: devices estimate at order 2 too
+                            // (only the T-line wave LTE reads it, fast mode only)
+                            let sc2 = StepCx { order: 2, ..sc };
+                            match (e.lte(&sc2, &l2), e.lte_strict(&sc2)) {
+                                (Some(est2), Some(s2)) => {
+                                    let (f, g) = if fast_rule {
+                                        (lte_only_safety, fast_grow)
+                                    } else {
+                                        (1.0, 2.0)
+                                    };
+                                    let ev2 = match vl.as_ref() {
+                                        Some(v) if fast_rule && fctl.active => v.est(
+                                            &VShared {
+                                                hist: &hist,
+                                                vmax: &guards.vmax,
+                                            },
+                                            t,
+                                            e.x(),
+                                            2,
+                                            l2.factor,
+                                            o.reltol,
+                                            o.vntol,
+                                            vtrtol,
+                                        ),
+                                        _ => f64::INFINITY,
+                                    };
+                                    newh = fmin(g * h, f * fmin(fmin(est2, s2), ev2))
+                                }
+                                // G1 (4.9): a non-finite order-2
+                                // estimate is never used: the point stays accepted (its order-1
+                                // test passed); the next step keeps order 1 and the order-1 `newh`
+                                _ => {
+                                    stats.guards.g1 += 1;
+                                    ord = 1;
+                                }
+                            }
+                            if newh <= 1.05 * h {
+                                ord = 1;
+                            }
+                        }
+                        // (`fs_swloc`): in the floor window of a located crossing the
+                        // next step is not below the floor step (the window closes at the first
+                        // point past it); the Newton-failure ceiling below still applies
+                        if let Some(w) = sl_win {
+                            if t < w {
+                                newh = fmax(newh, swloc_hf);
+                            } else {
+                                sl_win = None;
+                            }
+                        }
+                        // fs_nfcap: the ceiling of the last Newton failure, for its points
+                        if let Some((c, n)) = nf_cap {
+                            stats.guards.nfcap_points += (newh > c) as u64;
+                            newh = fmin(newh, c);
+                            nf_cap = (n > 1).then_some((c, n - 1));
+                        }
+                        vg_cuts = 0;
+                        // the next step is never below G6_HMIN (LTspice's minimum step)
+                        h = fmax(newh, hmin_at(t));
+                        // a point accepted by the normal rule ends a Def Con interval
+                        let closed = defcon.take();
+                        if let Some(d) = &closed {
+                            stats.guards.log_rescue(d.start, t);
+                        }
+                        accept_point(
+                            e,
+                            &sc,
+                            &mut guards,
+                            &mut hist,
+                            &mut h_dev,
+                            xpred_on,
+                            &mut bt,
+                            sink,
+                            &mut row,
+                            stats,
+                            &mut points,
+                            true,
+                            stats.iterations - it0,
+                            &mut out,
+                        )
+                        .map_err(|hit| diverged(p, hit))?;
+                        if let Some(v) = vl.as_mut() {
+                            v.push(t, &hist);
+                        }
+                        if let Some(m) = e.take_mismatch() {
+                            return Err(SimError::Mismatch(m));
+                        }
+                        // G6 heightened gmin ends with the interval (after this point's output,
+                        // which was solved with it); `fs_g6hold=K` keeps it for K - 1 further
+                        // normally accepted (LTE-checked) points
+                        if closed.is_some() {
+                            g6_hold = o.g6_hold - 1;
+                            if g6_hold == 0 {
+                                e.defcon_gmin(o.gmin);
+                                stats.guards.g6_gmin_boost = 0.0;
+                            }
+                        } else if g6_hold > 0 {
+                            g6_hold -= 1;
+                            if g6_hold == 0 {
+                                e.defcon_gmin(o.gmin);
+                                stats.guards.g6_gmin_boost = 0.0;
+                            }
+                        }
+                        continue 'outer;
+                    }
+                    // reject
+                    // modes 3 and 4: only after a G5 rejection (the rejected solution passed
+                    // the LTE tests; after an LTE rejection it is no better anchor than S2)
+                    if o.rpred != 0
+                        && !xcut
+                        && !vgrow
+                        && (o.rpred <= 2 || (lte_pass && strict_pass))
+                    {
+                        x_rej.copy_from_slice(e.x());
+                        rej_h = Some(h);
+                    }
+                    t -= h;
+                    stats.rejected += 1;
+                    if xcut {
+                        stats.rejected_newton += 1;
+                    } else {
+                        stats.rejected_lte += 1;
+                    }
+                    // 4.2 16 limiting cut (`.options fs_limcut`): a
+                    // rejected attempt whose Newton limited a VDMOS (`NonconClass::CutLimit`) in
+                    // >= LIMCUT_ITERS iterations (turning on hard, the LTE estimate of it
+                    // unreliable) and flipped no switch region retries as a Newton failure: h/8,
+                    // order 1 (LTspice's cut at such points, probes
+                    // tests/decks/devprobe/swcut_c01p and its variants). Other limiting and
+                    // switch flips do not cut (gates; gen_22: cutting towards a self-controlled
+                    // hysteretic switch reaches an instant with no solution at small steps)
+                    let limcut = !fast_rule
+                        && !xcut
+                        && !vgrow
+                        && match o.limcut {
+                            0 => false,
+                            1 => cyc.cut_iters >= LIMCUT_ITERS && cyc.flip_iters == 0,
+                            2 => cyc.lim_iters >= LIMCUT_ITERS && !cyc.lim_k1 && grew,
+                            _ => cyc.lim_iters >= LIMCUT_ITERS,
+                        };
+                    // G21 frozen trapezoidal history (4.9):
+                    // a trapezoidal LTE rejection (the charge estimate below the strict one and
+                    // below 0.5 h) whose limiting charge state has a frozen history, q1 == q2
+                    // bitwise, with a nonzero history current i1 (zero: a state at rest, whose
+                    // next move is real). Its companion current then carries no charge (trap's
+                    // current error mode: i flips sign every step), the trial charge jumps by a
+                    // fraction and the estimate stops scaling with h: shrinking the step does
+                    // not resolve it (a crawl to the minimum step). The step is retried at
+                    // order 1 with the same h (BE has no companion current). Bound: one firing
+                    // per accepted point (order 2 returns only at an accepted point). Same
+                    // exclusions as G18: not under Gear, not when fast-mode tuning turned the
+                    // forced order-1 steps off.
+                    let g21 = !limcut
+                        && ord == 2
+                        && o.g21
+                        && method != Method::Gear
+                        && !(fctl.active && o.ftune.nobe)
+                        && !lte_pass
+                        && est <= strict
+                        && {
+                            let who = e.lte_who(&sc, &l);
+                            who & crate::engine::LTE_WHO_GROUP == 0 && {
+                                let (q, i) = p.lte[who as usize];
+                                let (q, i) = (q as usize, i as usize);
+                                e.state(1)[q].to_bits() == e.state(2)[q].to_bits()
+                                    && e.state(1)[i] != 0.0
+                            }
+                        };
+                    // 4.2 17: a rejected remainder
+                    // attempt retries the step it was taken from, without remainders at this
+                    // point; any other rejected step's estimate passes the corner rule again
+                    want = if swloc {
+                        // End `swloc_hb` before the located crossing, or retry the
+                        // step as the jump step (the attempt start caps it to end at most
+                        // `swloc_hj` past the crossing and sets order 1)
+                        split_from = None;
+                        let fh = sl_frac * h;
+                        sl_pending = Some(t + fh);
+                        sl_win = Some(t + fh + swloc_hj);
+                        sl_rj = 0;
+                        if sl_before { fh - swloc_hb } else { h }
+                    } else if xcut {
+                        if btrip {
+                            stats.guards.btrips += 1;
+                        } else {
+                            stats.guards.xcuts += 1;
+                        }
+                        split_from = None;
+                        ord = 1;
+                        h / 8.0
+                    } else if limcut {
+                        stats.guards.limcuts += 1;
+                        split_from = None;
+                        ord = 1;
+                        h / 8.0
+                    } else if vgrow {
+                        split_from = None;
+                        h / 2.0
+                    } else if g21 {
+                        stats.guards.g21 += 1;
+                        split_from = None;
+                        ord = 1;
+                        h
+                    } else if fast_nosrc {
+                        dtq.map_or(newh, |q| q.round(newh))
+                    } else {
+                        let w =
+                            retry_step(&rules, t, newh, ptol, &mut split_from, &mut no_split, dtq);
+                        // (`fs_swloc`): the step-error retry in the floor window of a
+                        // located crossing is not below the floor step (see the acceptance above)
+                        if swloc_on && sl_win.is_some_and(|win| t < win) {
+                            fmax(w, swloc_hf)
+                        } else {
+                            w
+                        }
+                    };
+                }
+            }
+            // below LTspice's minimum step: first try G6_HMIN itself, then a Def Con raise
+            let hmin = hmin_at(t);
+            if newton_crawl {
+                // G6 Newton-limited crawl (FAST_CRAWL_NEWTON_FAILS; fast mode and, unless
+                // fs_ncrawl=0, LT-compat): rescued like a Newton failure at the minimum step
+                crawl_nf = 0;
+                fst.newton_crawl_raises += 1;
+                stats.guards.g6_ncrawl_raises += 1;
+            } else {
+                if want >= hmin {
+                    h = want;
+                    continue;
+                }
+                if h > hmin * 1.000001 {
+                    split_from = None;
+                    h = hmin;
+                    continue;
+                }
+            }
+            split_from = None;
+            // fs_nfcap: the raise leaves the failing step scale; a
+            // ceiling from that failure (0.3 h with h near hmin) would pull the next normally
+            // controlled step straight back below hmin, fail again and raise again: every raise
+            // an uncontrolled point until the rescue budget ends the run
+            nf_cap = None;
+            // G6: Def Con raise
+            let d = match defcon.as_mut() {
+                Some(d) => d,
+                None => {
+                    stats.guards.g6_entries += 1;
+                    defcon.insert(DefCon {
+                        start: t,
+                        raises: 0,
+                    })
+                }
+            };
+            d.raises += 1;
+            stats.guards.g6_raises += 1;
+            if d.raises > gc::G6_MAX_RAISES {
+                return Err(SimError::TimestepTooSmall {
+                    t,
+                    h: want,
+                    g1: None,
+                });
+            }
+            // heightened gmin (LTspice probe q-dcsw: at n '+' the gmin across a switch is
+            // gmin * 2^(n+1)); exact powers of two, kept until the interval closes
+            // an unbounded level reaches Siemens and the accepted point solves a circuit
+            // with shorted switches. Above `fs_g6gminlevel` (default G6_GMIN_MAX_LEVEL) a level
+            // is used only when every boosted group estimates its shunt current
+            // (`Group::defcon_gmin_vmax`); the Def Con point is then accepted only if
+            // `boost * vmax <= G6_GMIN_LAW_I` (else rejected as a Newton failure: the next raise,
+            // finally "Timestep too small"). Without an estimate the level is capped at
+            // `fs_g6gminlevel` and raises above it only escalate the step.
+            let level = if d.raises <= o.g6_gmin_max_level || e.defcon_gmin_vmax().1 {
+                d.raises
+            } else {
+                stats.guards.g6_gmin_capped += 1;
+                o.g6_gmin_max_level
+            };
+            dc_above_cap = level > o.g6_gmin_max_level;
+            stats.guards.g6_gmin_level = stats.guards.g6_gmin_level.max(level);
+            let boost = (0..=level).fold(1.0f64, |f, _| f * 2.0);
+            e.defcon_gmin(o.gmin * boost);
+            stats.guards.g6_gmin_boost = o.gmin * boost - o.gmin;
+            // a raise during an fs_g6hold hold starts a new interval: the hold ends
+            g6_hold = 0;
+            ord = 1;
+            defcon_free = true;
+            // raise escalation: past G6_ESCALATE_AFTER raises in
+            // one interval the raise step doubles per raise (exact powers of two; the caps
+            // below still apply): an identical retry differs from the failed one only by gmin
+            let esc = d.raises.saturating_sub(gc::G6_ESCALATE_AFTER);
+            let raise = (0..esc).fold(gc::G6_DEFCON_STEP, |s, _| s * 2.0);
+            h = fmin(raise, maxstep);
+            h = fmin(h, h_dev);
+            h = fmin(h, src_cap(t));
+            // G6 breakpoint sliver: a breakpoint closer than G6_BK_SLIVER_REL * h counts
+            // as reached at t, handled as a landing there (step 10 drops it; the next point is
+            // the step from a breakpoint: order 1 (set above), the node-voltage LTE's history
+            // restarts at t; the sources' corners within it are passed, step 9a's tolerance),
+            // and the raise steps across it instead of retrying the failed sliver step
+            let sliver = gc::G6_BK_SLIVER_REL * h;
+            if bt.first() - t <= sliver && bt.first() > t + bk_tol_at(t) && bt.first() < tstop {
+                while bt.first() - t <= sliver && bt.first() < tstop {
+                    bt.clear_first();
+                    stats.guards.g6_bk_cross += 1;
+                }
+                stats.guards.g6_bk_cross_first.get_or_insert(t);
+                if let Some(v) = vl.as_mut() {
+                    v.reset();
+                    v.push(t, &hist);
+                }
+            }
+            let to_bk = bt.first() - t;
+            if to_bk > bk_tol_at(t) && to_bk < h {
+                h = to_bk;
+            }
+            if h.is_nan() || h < hmin {
+                h = hmin;
+            }
+        }
+    }
+    if let Some(d) = defcon.take() {
+        stats.guards.log_rescue(d.start, t);
+    }
+    stats.elte_probes = cyc.elte_probes;
+    stats.lda_off = cyc.lda_off;
+    debug_assert_eq!(fails.failures, stats.newton_failures);
+    stats.final_time = t;
+    if o.fast {
+        fst.defcon_points = stats.guards.g6_points;
+        stats.fast = Some(fst);
+    }
+    sink.end();
+    Ok(())
+}
+
+/// D35 fast mode node-voltage LTE: an error estimate for the
+/// voltage unknowns themselves, so a node no charge state sees (an ideal-diode rectifier, a
+/// resistive divider behind a switch) is still error-controlled. Per voltage unknown, the
+/// divided difference of order `ord + 1` over the attempt and the last `ord + 1` accepted
+/// points (the history restarts at every breakpoint), the integrator's error constant
+/// `factor * (ord + 1)!` (BE 1, trapezoidal 1/2, Gear-2 4/3), tolerance
+/// `vtrtol * (reltol * max(|v0|, |v1|, vmax) + vntol)` with `vmax` the unknown's largest |v| at
+/// an accepted point so far (the signal's scale); the step estimate is the root of order
+/// `ord + 1` of the smallest ratio `tol / (c |d|)`; +inf without enough history.
+/// The band voltage-jump test's parameters (`Opts::band_vtol`, `Opts::band_move`).
+struct BandTol {
+    k: f64,
+    frac: f64,
+    reltol: f64,
+    vntol: f64,
+}
+
+/// The band-acceptance voltage guard's rejections per accepted point (4.2 16): each
+/// retries at `newh <= 0.9 h`, so the guard shrinks a step by at most 0.9^3 = 0.73 before the
+/// band acceptance stands.
+const BAND_VETO_MAX: u32 = 3;
+
+/// What `VLte` reads besides its own state: the accepted solutions and the voltage
+/// scale `Guards::vmax`, both kept per accepted point by `run_inner` anyway.
+struct VShared<'a> {
+    hist: &'a AcceptHistory,
+    vmax: &'a [f64],
+}
+
+// cache-line (64 B) alignment; recovers an M4 wall-time loss from layout shifts (bit-identical).
+#[repr(align(64))]
+struct VLte {
+    /// The voltage unknowns (`Plan::venv0 > 0`).
+    idx: Vec<u32>,
+    /// The times of the last three accepted points since the last `reset`, newest first; their
+    /// values are the solution history's `x_n`, `x_nm1`, `x_nm2` (shared, not copied:
+    /// every `AcceptHistory::push` is followed by a `push` here before any estimate).
+    ts: [f64; 3],
+    n: usize,
+    /// `AcceptHistory::count` at the last `push`: the shared history matches only while equal
+    /// (checked where the history is read; without a match there is no history).
+    seen: u64,
+    /// `fs_fvinst=1` (diagnostic): the tolerance is relative to the instantaneous |v|.
+    use_scale: bool,
+}
+
+impl VLte {
+    fn new(p: &Plan) -> Self {
+        let idx: Vec<u32> = (0..p.venv0.len())
+            .filter(|&u| p.venv0[u] > 0.0)
+            .map(|u| u as u32)
+            .collect();
+        Self::with_idx(idx)
+    }
+
+    fn with_idx(idx: Vec<u32>) -> Self {
+        VLte {
+            idx,
+            ts: [0.0; 3],
+            n: 0,
+            seen: u64::MAX,
+            use_scale: true,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.n = 0;
+    }
+
+    /// The solution `age` accepted points back (0 = the newest), from the shared history.
+    fn slot<'a>(sh: &VShared<'a>, age: usize) -> &'a [f64] {
+        match age {
+            0 => &sh.hist.x_n,
+            1 => &sh.hist.x_nm1,
+            _ => &sh.hist.x_nm2,
+        }
+    }
+
+    /// The history points available to an estimate: `n`, or 0 when the shared history moved
+    /// without a `push` here (never in `run_inner`; a guard against a future call site).
+    fn avail(&self, sh: &VShared) -> usize {
+        let count = sh.hist.count;
+        debug_assert!(
+            self.n == 0 || self.seen == count,
+            "VLte history out of step"
+        );
+        if self.seen == count { self.n } else { 0 }
+    }
+
+    /// Runs at every accepted point whenever the band guard is on (the default), right after
+    /// `AcceptHistory::push` (or at a history restart), so it stays cheap: it records
+    /// the time only; the values stay in the shared history and the scale (the largest |v| at
+    /// an accepted point so far, the tolerance's reference as in the reference gate's error
+    /// measures) is kept by the guards' pass over the point (`Guards::vmax`); bit-identical to
+    /// own copies.
+    #[inline]
+    fn push(&mut self, t: f64, hs: &AcceptHistory) {
+        self.ts = [t, self.ts[0], self.ts[1]];
+        self.seen = hs.count;
+        self.n = (self.n + 1).min(3);
+    }
+
+    /// Whether the attempt `x` moves some voltage unknown by more than `frac` of its scale
+    /// (`max(|v0|, |v1|, vmax)`) plus `vntol` against the last accepted point: a regime change
+    /// (a node leaving or reaching a rail inside one step), not a smooth signal's step. False
+    /// without history.
+    fn moved(&self, sh: &VShared, x: &[f64], frac: f64, vntol: f64) -> bool {
+        if self.avail(sh) == 0 {
+            return false;
+        }
+        let s0 = Self::slot(sh, 0);
+        self.idx.iter().any(|&u| {
+            let u = u as usize;
+            let (v0, v1) = (x[u], s0[u]);
+            let mag = fmax(fmax(v0.abs(), v1.abs()), sh.vmax[u]);
+            (v0 - v1).abs() > frac * mag + vntol
+        })
+    }
+
+    /// The band voltage-jump test (4.2 16) of a band acceptance ending at `t` after a
+    /// step `h`: some node moved by more than `bt.frac` of its scale (any band step when
+    /// `bt.frac` is 0) and the node-voltage LTE estimate with tolerance multiplier `bt.k` is
+    /// `<= 0.5 h`. False without the history the estimate needs.
+    #[allow(clippy::too_many_arguments)]
+    fn band_jump(
+        &self,
+        sh: &VShared,
+        t: f64,
+        h: f64,
+        x: &[f64],
+        ord: u32,
+        factor: f64,
+        bt: &BandTol,
+    ) -> bool {
+        (bt.frac <= 0.0 || self.moved(sh, x, bt.frac, bt.vntol))
+            && self.est(sh, t, x, ord, factor, bt.reltol, bt.vntol, bt.k) <= 0.5 * h
+    }
+
+    /// The step estimate of an attempt ending at `t` with solution `x`, order `ord` (1 or 2).
+    #[allow(clippy::too_many_arguments)]
+    fn est(
+        &self,
+        sh: &VShared,
+        t: f64,
+        x: &[f64],
+        ord: u32,
+        factor: f64,
+        reltol: f64,
+        vntol: f64,
+        vtrtol: f64,
+    ) -> f64 {
+        let need = ord as usize + 1;
+        if self.avail(sh) < need || vtrtol <= 0.0 {
+            return f64::INFINITY;
+        }
+        let [t1, t2, t3] = self.ts;
+        let (s0, s1, s2) = (Self::slot(sh, 0), Self::slot(sh, 1), Self::slot(sh, 2));
+        // the error constant times (ord + 1)! (divided differences carry 1/(ord + 1)!)
+        let c = if ord == 1 { 2.0 * factor } else { 6.0 * factor };
+        let mut rmin = f64::INFINITY;
+        for &u in &self.idx {
+            let u = u as usize;
+            let v0 = x[u];
+            let (v1, v2) = (s0[u], s1[u]);
+            let a = (v0 - v1) / (t - t1);
+            let b = (v1 - v2) / (t1 - t2);
+            let d = if ord == 1 {
+                (a - b) / (t - t2)
+            } else {
+                let v3 = s2[u];
+                let cc = (v2 - v3) / (t2 - t3);
+                let ab = (a - b) / (t - t2);
+                let bc = (b - cc) / (t1 - t3);
+                (ab - bc) / (t - t3)
+            };
+            let mag = fmax(v0.abs(), v1.abs());
+            let mag = if self.use_scale {
+                fmax(mag, sh.vmax[u])
+            } else {
+                mag
+            };
+            let tol = vtrtol * (reltol * mag + vntol);
+            let den = c * d.abs();
+            if den > 0.0 {
+                rmin = fmin(rmin, tol / den);
+            }
+        }
+        if !rmin.is_finite() {
+            return f64::INFINITY;
+        }
+        if ord == 1 {
+            rmin.sqrt()
+        } else {
+            fs_libm::cbrt(rmin)
+        }
+    }
+
+    /// The large-step node-voltage check (`fs_vgrow`; M4 cost) without
+    /// `est`'s per-node divisions and root: `Below` iff some voltage unknown's tolerance is below
+    /// `h^(ord+1)` times its error term (its own root estimate is below `h`; the scan stops
+    /// there), `Quiet` iff every unknown's estimate is at least `m x h`, else `Active`;
+    /// `Unknown` without enough history. The time differences are inverted once per call. Same
+    /// terms as `est` (divided differences as products with the reciprocals, so not
+    /// bit-identical to `est`; `est` itself is unchanged for fast mode).
+    #[allow(clippy::too_many_arguments)]
+    fn scan(
+        &self,
+        sh: &VShared,
+        t: f64,
+        x: &[f64],
+        ord: u32,
+        factor: f64,
+        reltol: f64,
+        vntol: f64,
+        vtrtol: f64,
+        h: f64,
+        m: f64,
+        jump: f64,
+        free: &[u8],
+    ) -> VScan {
+        let need = ord as usize + 1;
+        if self.avail(sh) < need || vtrtol <= 0.0 {
+            return VScan::Unknown;
+        }
+        let [t1, t2, t3] = self.ts;
+        let (s0, s1, s2) = (Self::slot(sh, 0), Self::slot(sh, 1), Self::slot(sh, 2));
+        let (c, hp, mp) = if ord == 1 {
+            (2.0 * factor, h * h, m * m)
+        } else {
+            (6.0 * factor, h * h * h, m * m * m)
+        };
+        // the error term's factor and the tolerance's scale folded once: tol < hp c |d|; quiet:
+        // tol >= (m h)^(ord+1) c |d|
+        let k = hp * c;
+        let kq = k * mp;
+        let mut quiet = true;
+        let (r1, r2, r3) = (1.0 / (t - t1), 1.0 / (t1 - t2), 1.0 / (t - t2));
+        let (r4, r5, r6) = if ord == 1 {
+            (0.0, 0.0, 0.0)
+        } else {
+            (1.0 / (t2 - t3), 1.0 / (t1 - t3), 1.0 / (t - t3))
+        };
+        // the largest step change of a node below its tolerance, and the circuit's voltage
+        // scale (largest |v| of any voltage unknown so far): a node counts as below only when
+        // the step moved it by more than `jump` x reltol x scale (an excursion, not a kink or a
+        // node leaving 0 V)
+        let mut dv_below = f64::NEG_INFINITY;
+        let mut scale = 0.0f64;
+        for (j, &u) in self.idx.iter().enumerate() {
+            let u = u as usize;
+            let v0 = x[u];
+            let f = free[j];
+            if f & VG_SCALE != 0 {
+                scale = fmax(scale, fmax(v0.abs(), sh.vmax[u]));
+            }
+            if f & VG_FREE == 0 {
+                continue;
+            }
+            let (v1, v2) = (s0[u], s1[u]);
+            let a = (v0 - v1) * r1;
+            let b = (v1 - v2) * r2;
+            let d = if ord == 1 {
+                (a - b) * r3
+            } else {
+                let cc = (v2 - s2[u]) * r4;
+                ((a - b) * r3 - (b - cc) * r5) * r6
+            };
+            let mag = fmax(v0.abs(), v1.abs());
+            let mag = if self.use_scale {
+                fmax(mag, sh.vmax[u])
+            } else {
+                mag
+            };
+            let tol = vtrtol * (reltol * mag + vntol);
+            let e = d.abs();
+            if tol < k * e {
+                dv_below = fmax(dv_below, (v0 - v1).abs());
+            }
+            // NaN-safe: a non-finite term is never quiet
+            quiet &= tol >= kq * e;
+        }
+        if dv_below > jump * vtrtol * (reltol * scale + vntol) {
+            VScan::Below
+        } else if quiet {
+            VScan::Quiet
+        } else {
+            VScan::Active
+        }
+    }
+}
+
+/// `fs_vgrow`'s node flags, per [`VLte`] column (the voltage unknowns of `VLte::new`, same
+/// order). `VG_FREE`: the node is checked, i.e. it is no terminal or internal unknown of an
+/// instance with its own step control for its outputs (A-device: the slew state's strict
+/// estimate; transmission line: delay breakpoints; machine: its state timing; switch: its
+/// region flips and G5 conductance events). Their edges are timed by those rules and LTspice's
+/// point counts on them match without the check (the large-step check cut A-device
+/// output edges that LTspice crosses in maxstep steps; it also cut SW/CSW/VSWITCH output
+/// edges, k1_e2e_sw, nm_model_dd, nfcap_defcon). Nor a terminal of a behavioural source whose
+/// expression holds a `delay()` (a replay of recorded history; use_if_dl); the second
+/// value counts the voltage unknowns only this rule takes out (`vgrow_dlnodes`).
+/// `VG_SCALE`: the node sets the voltage scale of the jump test (a terminal of an independent
+/// voltage source: the supply and signal levels; every voltage unknown when there is none).
+fn vgrow_free(p: &Plan) -> (Vec<u8>, u64) {
+    use crate::plan::Decl;
+    use fs_ir::InstKind as K;
+    let n = p.venv0.len();
+    let stateful: Vec<fs_ir::InstId> = p
+        .circuit
+        .instances
+        .iter()
+        .enumerate()
+        .filter(|(_, x)| {
+            matches!(
+                x.kind,
+                K::LtADevice
+                    | K::TLine
+                    | K::LtMachine
+                    | K::LtSwitch
+                    | K::LtCSwitch
+                    | K::PSwitch
+                    | K::PCSwitch
+            )
+        })
+        .map(|(i, _)| i as fs_ir::InstId)
+        .collect();
+    let mut owned = vec![false; n];
+    let mut mark = |u: fs_ir::UnknownId| {
+        if let Some(c) = owned.get_mut(u as usize) {
+            *c = true;
+        }
+    };
+    for &i in &stateful {
+        if let Some(x) = p.circuit.instances.get(i as usize) {
+            x.terminals.iter().for_each(|&u| mark(u));
+        }
+    }
+    for g in &p.groups {
+        for d in &g.log {
+            if let Decl::Internal(i, _, _, u) = *d
+                && stateful.binary_search(&i).is_ok()
+            {
+                mark(u);
+            }
+        }
+    }
+    // terminals of a behavioural source whose expression holds a delay(): the output replays
+    // recorded history, so a jump it replays (use_if_dl: the history starts at the select edge)
+    // was timed when it was recorded; LTspice crosses it in maxstep steps
+    let mut dl = vec![false; n];
+    let mut memo = Vec::new();
+    for x in p.circuit.instances.iter() {
+        let key = match x.kind {
+            K::BehavioralV => "v",
+            K::BehavioralI => "i",
+            _ => continue,
+        };
+        let e = x.params.iter().find_map(|q| match q.value {
+            fs_ir::Value::Expr(e) if q.key.eq_ignore_ascii_case(key) => Some(e),
+            _ => None,
+        });
+        if e.is_some_and(|e| holds_delay(&p.circuit.exprs, e, &mut memo)) {
+            for &u in &x.terminals {
+                if let Some(c) = dl.get_mut(u as usize) {
+                    *c = true;
+                }
+            }
+        }
+    }
+    // the scale nodes: terminals of independent voltage sources (the supply and signal levels);
+    // every voltage unknown when the circuit has none
+    let mut src = vec![false; n];
+    for x in p.circuit.instances.iter() {
+        if matches!(x.kind, K::Vsource) {
+            for &u in &x.terminals {
+                if let Some(c) = src.get_mut(u as usize) {
+                    *c = u != fs_ir::GROUND;
+                }
+            }
+        }
+    }
+    let any_src = (0..n).any(|u| src[u] && p.venv0[u] > 0.0);
+    // the voltage unknowns only the delay() rule takes out (`vgrow_dlnodes`)
+    let n_dl = (0..n)
+        .filter(|&u| p.venv0[u] > 0.0 && dl[u] && !owned[u])
+        .count() as u64;
+    let flags = (0..n)
+        .filter(|&u| p.venv0[u] > 0.0)
+        .map(|u| {
+            let f = if owned[u] || dl[u] { 0 } else { VG_FREE };
+            if src[u] || !any_src { f | VG_SCALE } else { f }
+        })
+        .collect();
+    (flags, n_dl)
+}
+
+/// Does expression `e` hold a `delay()` anywhere ([`vgrow_free`])? Iterative over the pool DAG;
+/// `memo` (per pool node: 0 unseen, 1 no, 2 yes, 3 open) is shared across calls, so all calls
+/// together visit each pool node once.
+fn holds_delay(pool: &fs_ir::ExprPool, e: fs_ir::ExprId, memo: &mut Vec<u8>) -> bool {
+    use fs_ir::{ExprNode, Op};
+    if memo.len() < pool.nodes.len() {
+        memo.resize(pool.nodes.len(), 0);
+    }
+    let mut stack = vec![e as usize];
+    while let Some(&i) = stack.last() {
+        match memo.get(i).copied() {
+            None => {
+                stack.pop();
+            }
+            Some(1 | 2) => {
+                stack.pop();
+            }
+            Some(0) => {
+                memo[i] = 3;
+                if let ExprNode::Op(op, a) = &pool.nodes[i] {
+                    if *op == Op::Delay {
+                        memo[i] = 2;
+                        stack.pop();
+                    } else {
+                        stack.extend(a.iter().map(|&c| c as usize));
+                    }
+                } else {
+                    memo[i] = 1;
+                    stack.pop();
+                }
+            }
+            _ => {
+                // all children are done (an open child would be a cycle: not delay)
+                let yes = match &pool.nodes[i] {
+                    ExprNode::Op(_, a) => a.iter().any(|&c| memo.get(c as usize) == Some(&2)),
+                    _ => false,
+                };
+                memo[i] = if yes { 2 } else { 1 };
+                stack.pop();
+            }
+        }
+    }
+    memo.get(e as usize) == Some(&2)
+}
+
+/// [`vgrow_free`] flags: the node is checked / the node sets the voltage scale.
+const VG_FREE: u8 = 1;
+const VG_SCALE: u8 = 2;
+
+/// [`VLte::scan`]'s verdict (`fs_vgrow`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum VScan {
+    Unknown,
+    Below,
+    Active,
+    Quiet,
+}
+
+/// D35 fast mode fallback guards of one analysis (bounds `fs_spec::guards`
+/// `FAST_*`): sliding windows of the last `FAST_WINDOW` (64) events as bit histories.
+#[derive(Default)]
+struct FastCtl {
+    /// Fast-mode rules in force (false after a fallback).
+    active: bool,
+    /// LTE decisions (1 = accepted) and how many of the window are filled.
+    lte_win: u64,
+    lte_n: u32,
+    /// Attempts (1 = Newton failure).
+    nwt_win: u64,
+    nwt_n: u32,
+}
+
+impl FastCtl {
+    fn push(win: &mut u64, n: &mut u32, bit: bool) {
+        *win = (*win << 1) | u64::from(bit);
+        if *n < gc::FAST_WINDOW {
+            *n += 1;
+        }
+    }
+
+    fn lte(&mut self, accepted: bool) {
+        Self::push(&mut self.lte_win, &mut self.lte_n, accepted);
+    }
+
+    fn attempt(&mut self, newton_failed: bool) {
+        Self::push(&mut self.nwt_win, &mut self.nwt_n, newton_failed);
+    }
+
+    /// (e) A G6 crawl in progress (F0, Tier 1 slices: LTE-only acceptance ran into the crawl
+    /// bounds where LT-compat finishes): fall back at a quarter of either bound, so the
+    /// LT-compat rules get the rest of it and fast mode never fails where LT-compat would not.
+    fn crawl_check(crawl: u32, slow: u32) -> Option<(char, &'static str)> {
+        (crawl > gc::G6_CRAWL_POINTS / 4 || slow * 4 > gc::G6_NOISE_WINDOWS).then_some((
+            'e',
+            "a G6 crawl (steps below the floor or an LTE-limited noise crawl) is in progress",
+        ))
+    }
+
+    /// The guard that fires (a = rescue fraction, b = LTE oscillation, d = Newton trouble) and
+    /// its cause, given the accepted points and the G6 Def Con points so far.
+    fn check(&self, points: u64, defcon: u64) -> Option<(char, &'static str)> {
+        let w = u64::from(gc::FAST_WINDOW);
+        let full = |n: u32| n >= gc::FAST_WINDOW;
+        if points >= w && defcon as f64 > gc::FAST_RESCUE_FRACTION * points as f64 {
+            return Some((
+                'a',
+                "more than 5 % of the accepted points were Def Con rescues",
+            ));
+        }
+        if full(self.lte_n)
+            && f64::from(self.lte_win.count_ones()) < gc::FAST_MIN_ACCEPT_RATIO * w as f64
+        {
+            return Some((
+                'b',
+                "the LTE estimate oscillates (under half of the last 64 LTE decisions accepted)",
+            ));
+        }
+        if full(self.nwt_n)
+            && f64::from(self.nwt_win.count_ones()) > gc::FAST_MAX_NEWTON_FAIL_RATIO * w as f64
+        {
+            return Some((
+                'd',
+                "Newton fails on most steps (over half of the last 64 attempts)",
+            ));
+        }
+        None
+    }
+}
+
+// D35 fast mode (`.options fsmode=fast`): the next step is this fraction of the LTE estimate
+use fs_spec::guards::{
+    FAST_ACCEPT, FAST_BK_RESTART, FAST_GROW, FAST_SAFETY, FAST_VMODE, FAST_VTOL,
+};
+
+/// Fast-mode feasibility (`Sim::set_fast_diag` bit 1, the `xtask fsref` reference path): the
+/// next step is this fraction of the LTE estimate (diagnostics only, NOT a spec). Frozen:
+/// changing it changes every fsref reference (the store is keyed on the engine's source hash).
+const DIAG_SAFETY: f64 = 0.9;
+
+/// G2 (4.9): the retry step after a firing: order 1, `h/2`, not below the floor.
+fn g2_retry_step(h: f64, floor: f64) -> f64 {
+    if h / 2.0 >= floor {
+        h / 2.0
+    } else {
+        fmin(h, floor)
+    }
+}
+
+/// G6 law check: a Def Con point solved above `fs_g6gminlevel` is rejected when its
+/// heightened shunt current estimate `boost * vmax` exceeds `G6_GMIN_LAW_I`.
+fn g6_law_rejects(boost: f64, vmax: f64) -> bool {
+    boost * vmax > gc::G6_GMIN_LAW_I
+}
+
+/// G2 floor rule (4.9): the G2 retry of an attempt at order `ord` and step `h` would
+/// repeat it exactly (order 1 already, and the retry step is `h` itself: `h` at or below the
+/// floor), so it can only confirm the fired value.
+fn g2_retry_repeats(ord: u32, h: f64, floor: f64) -> bool {
+    ord == 1 && g2_retry_step(h, floor) == h
+}
+
+/// `fs_itl=1` (the LT-compat default): the soft limit applies only while at
+/// least `ITL_ARM` of the last `ITL_WIN` full-limit attempts that ran past it ended at a limit
+/// (a Newton storm: long attempts fail anyway). While armed, one attempt runs the full limit
+/// after `ITL_PROBE_EVERY` cuts; a probe that fails doubles that period (up to
+/// `ITL_PROBE_MAX`), one that converges resets it. Firing bound: cuts only while armed, at most
+/// `ITL_PROBE_MAX` between two full-limit probes. With `fs_itlrej` (default on)
+/// a converged attempt's outcome is recorded at the next attempt: failed when its
+/// point was not accepted.
+/// `fs_limcut`: limited loads of a rejected attempt that make its retry a
+/// Newton-failure cut (probes: 1-5 where LTspice cut, 0 where it did not).
+const LIMCUT_ITERS: u32 = 1;
+/// `fs_vgrow`: the check runs on
+/// steps of at least this fraction of maxstep (0.25 and 0.125 left misses in the
+/// grid-phase variants; steps below it are bounded well inside a dip's width), at most
+/// `VGROW_MAX_CUTS` times per point (1 left 2 of 60 maxstep variants missing: the h/2 retry of a
+/// maxstep candidate is itself still a large step).
+const VGROW_MIN_REL: f64 = 0.5;
+const VGROW_MAX_CUTS: u32 = 2;
+/// `fs_swloc`: the jump step past a located switch crossing,
+/// `maxstep * SWLOC_JUMP_REL[fs_swlocj - 1]` (literal decades: no `powi` in the step rules).
+const SWLOC_JUMP_REL: [f64; 9] = [1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9];
+/// `fs_swloc`: the floor step in the window of a located crossing, as a fraction of the
+/// jump step `swloc_hj`.
+const SWLOC_FLOOR_REL: f64 = 1e-4;
+/// `fs_swloc` (accuracy): the step before a located crossing ends this
+/// fraction of the jump step `swloc_hj` short of it. The order-1 jump step integrates its
+/// whole length with the switched state, so the part before the crossing is an error of the
+/// switched quantity (an inductor's current: `dV * margin / L` per flip; at a margin of
+/// `swloc_hj / 2` a 614 kHz boost at maxstep 20 ns lost 0.3 % of its peak current and 1.2 % of
+/// its ripple against the converged answer, base 0.04 %). Kept above the floor step so a
+/// control that is not linear over the step still mostly crosses in the jump step.
+const SWLOC_BEFORE_REL: f64 = 1e-2;
+/// `fs_swloc`: re-pends of a located crossing after rejected jump attempts, per flip.
+/// Sized so the re-pended jump steps can fall from `swloc_hj` into the floor window
+/// (1/SWLOC_FLOOR_REL = 1e4 ~ 2^13.3 below it) where a converged attempt is accepted. At 4 the
+/// budget ran out on the way down and an order-2 step crossed the flip: 45dc0ba1 peaks 1.8 %
+/// low (fix round, 16 and 64 identical, peaks within 0.03 % of converged).
+const SWLOC_REJUMP_MAX: u32 = 16;
+/// `fs_swloc`: a flip is not located while more than this many of the last 64 accepted points
+/// were jump steps (a chattering switch keeps the previous behaviour).
+const SWLOC_RATE_K: u32 = 16;
+const ITL_WIN: u32 = 8;
+const ITL_ARM: u32 = 6;
+const ITL_PROBE_EVERY: u32 = 16;
+const ITL_PROBE_MAX: u32 = 256;
+
+#[derive(Default)]
+struct Storm {
+    /// The last `ITL_WIN` outcomes, newest in bit 0 (1 = failed at a limit).
+    ring: u32,
+    /// Outcomes recorded (saturates at `ITL_WIN`).
+    n: u32,
+    /// Cuts since the last recorded outcome.
+    cuts: u32,
+    /// The probe period (0 = `ITL_PROBE_EVERY`).
+    every: u32,
+}
+
+impl Storm {
+    fn armed(&self) -> bool {
+        self.n >= ITL_WIN && (self.ring & ((1 << ITL_WIN) - 1)).count_ones() >= ITL_ARM
+    }
+    fn period(&self) -> u32 {
+        self.every.max(ITL_PROBE_EVERY)
+    }
+    fn probe_due(&self) -> bool {
+        self.cuts >= self.period()
+    }
+    fn cut(&mut self) {
+        self.cuts += 1;
+    }
+    /// A failed outcome pushed into the window without touching the probe cadence (the repeated
+    /// Newton failure that sets the `fs_nfcap` ceiling).
+    fn evidence(&mut self) {
+        self.ring = ((self.ring << 1) | 1) & ((1 << ITL_WIN) - 1);
+        self.n = (self.n + 1).min(ITL_WIN);
+    }
+    fn record(&mut self, fail: bool) {
+        if !fail {
+            self.every = ITL_PROBE_EVERY;
+        } else if self.probe_due() {
+            self.every = (self.period() * 2).min(ITL_PROBE_MAX);
+        }
+        self.ring = ((self.ring << 1) | fail as u32) & ((1 << ITL_WIN) - 1);
+        self.n = (self.n + 1).min(ITL_WIN);
+        self.cuts = 0;
+    }
+}
+
+/// Hidden Newton diagnostics: one attempt's outcome and loads.
+/// The step after an LTE (or strict, or FSSPEC-2 S3 early) rejection at `t`
+/// with estimate `newh`: a rejected step-9a remainder retries the
+/// step it was taken from and takes no further remainder at this point; any other rejection's
+/// estimate passes the PULSE corner rule again (landing and, unless reverted, remainder).
+/// The estimate is first rounded down to the step grid when step 9b applies.
+#[allow(clippy::too_many_arguments)]
+fn retry_step(
+    rules: &StepRules,
+    t: f64,
+    newh: f64,
+    ptol: f64,
+    split_from: &mut Option<f64>,
+    no_split: &mut bool,
+    dtq: Option<&DtQuant>,
+) -> f64 {
+    let newh = dtq.map_or(newh, |q| q.round(newh));
+    if let Some(hs) = split_from.take() {
+        *no_split = true;
+        hs
+    } else if rules.has_pulses() {
+        let (h, from) = rules.pulse_limit(t, newh, ptol, !*no_split);
+        *split_from = from;
+        h
+    } else {
+        newh
+    }
+}
+
+/// The step grid `maxstep * 2^(-k/4)`, k any
+/// integer. Active only with `Opts::dt_quant` (fast mode, or `.options fs_dtq=1`;
+/// off in LT-compat: it gives up LTspice's step sequence) and when the plan's transient matrix is a
+/// function of the step alone (`Plan::step_matrix_dt_only`: linear circuits) with, in fast
+/// mode, a big enough LU (`Plan::step_grid`): there the matrices of equal steps (and
+/// orders) are bitwise equal, so the LU step cache reuses their factorizations. `round` only lowers a step (never above what step control asked for) and
+/// never below `lo` (the floor): a step whose grid value would fall below it is kept.
+pub(crate) struct DtQuant {
+    /// `maxstep * 2^(-j/4)`, j = 0..3 (one IEEE product each: identical on every platform).
+    base: [f64; 4],
+    lo: f64,
+}
+
+impl DtQuant {
+    /// 2^(-j/4), j = 0..3 (correctly rounded decimal literals; 2^(-1/2) is the std constant).
+    const FRAC: [f64; 4] = [
+        1.0,
+        0.840_896_415_253_714_5,
+        std::f64::consts::FRAC_1_SQRT_2,
+        0.594_603_557_501_360_5,
+    ];
+
+    fn new(p: &Plan, maxstep: f64, lo: f64) -> Option<DtQuant> {
+        let ok = maxstep.is_finite() && maxstep > 0.0 && p.step_grid();
+        ok.then(|| DtQuant {
+            base: Self::FRAC.map(|f| maxstep * f),
+            lo,
+        })
+    }
+
+    /// Grid value k: `base[k mod 4] * 2^-(k div 4)` (an exact power-of-two scale), None outside
+    /// the normal exponent range.
+    fn grid(&self, k: i32) -> Option<f64> {
+        let (q, j) = (k.div_euclid(4), k.rem_euclid(4));
+        if !(-1000..=1000).contains(&q) {
+            return None;
+        }
+        let x = self.base[j as usize] * f64::from_bits(((1023 - q) as u64) << 52);
+        x.is_normal().then_some(x)
+    }
+
+    /// The largest grid value `<= h`, or `h` itself if that is below `lo` or `h` is not a
+    /// positive finite step. The index comes from a log2 estimate, then exact comparisons of
+    /// grid values with `h` decide (the result does not depend on the platform's log2).
+    pub(crate) fn round(&self, h: f64) -> f64 {
+        if !(h.is_finite() && h > 0.0) {
+            return h;
+        }
+        // binary exponent e of h/maxstep (exact, from the bits): grid(-4e) = maxstep*2^e <= h
+        // is within 3 levels below the answer
+        let r = h / self.base[0];
+        if !r.is_normal() {
+            return h;
+        }
+        let e = ((r.to_bits() >> 52) & 0x7ff) as i32 - 1023;
+        let mut k = -4 * e;
+        // bounded: the estimate is within one or two grid levels of the answer
+        for _ in 0..8 {
+            match self.grid(k) {
+                Some(x) if x > h => k += 1,
+                Some(_) => break,
+                None => return h,
+            }
+        }
+        for _ in 0..8 {
+            match self.grid(k - 1) {
+                Some(x) if x <= h => k -= 1,
+                _ => break,
+            }
+        }
+        match self.grid(k) {
+            Some(x) if x <= h && x >= self.lo => x,
+            _ => h,
+        }
+    }
+}
+
+fn nd_attempt<E: Engine>(e: &mut E, o: Outcome, loads: u64, grew: bool) {
+    if let Some(d) = e.ndiag() {
+        d.attempt(o, loads);
+        if o != Outcome::Accept && grew {
+            d.reject_after_growth += 1;
+        }
+    }
+}
+
+/// The accept work of an accepted point (4.2 step 8 except the breakpoint clearing): devices'
+/// `accepted`, guard commits, breakpoints, output row.
+#[allow(clippy::too_many_arguments)]
+fn accept_point<E: Engine>(
+    e: &mut E,
+    sc: &StepCx,
+    guards: &mut Guards,
+    hist: &mut AcceptHistory,
+    h_dev: &mut f64,
+    xpred: bool,
+    bt: &mut BreakTable,
+    sink: &mut dyn RowSink,
+    row: &mut [f64],
+    stats: &mut RunStats,
+    points: &mut u64,
+    commit_guards: bool,
+    loads: u64,
+    out: &mut OutCx,
+) -> Result<(), crate::sim::G12Hit> {
+    // order: accept (before LTE) -> LTE -> commit -> max_step -> breakpoints -> (rotate at 4.2 12)
+    e.commit_point(sc);
+    *h_dev = e.max_step(sc);
+    // 4.2 16 crossing-cut prediction (`.options fs_xpred`, predicted form): the next step
+    // is bounded so a group whose crossing cut fired is predicted not to cut it again
+    if xpred {
+        *h_dev = fmin(*h_dev, e.xpred_step(sc));
+    }
+    // (stats only): the point was solved with a large heightened gmin
+    if stats.guards.g6_gmin_boost > fs_spec::guards::G6_GMIN_HI_BOOST {
+        stats.guards.g6_gmin_hi_points += 1;
+    }
+    // G6 law notice (stats only): the heightened shunt current estimate at this point
+    if stats.guards.g6_gmin_boost > 0.0 {
+        let i = stats.guards.g6_gmin_boost * e.defcon_gmin_vmax().0;
+        if i > fs_spec::guards::G6_GMIN_LAW_I {
+            let g = &mut stats.guards;
+            if g.g6_law_points == 0 {
+                g.g6_law_first_t = sc.t;
+            }
+            g.g6_law_points += 1;
+            g.g6_law_worst = fs_spec::fmax(g.g6_law_worst, i);
+        }
+    }
+    // (stats only): the accepted iterate carried an unresolved inaccurate solve
+    if let Some(om) = stats.guards.g17_last.take() {
+        stats.guards.g17_acc_points += 1;
+        // a NaN backward error (non-finite residual) counts as unbounded
+        let om = if om.is_nan() { f64::INFINITY } else { om };
+        stats.guards.g17_acc_worst = fs_spec::fmax(stats.guards.g17_acc_worst, om);
+    }
+    if e.ndiag().is_some() {
+        let bits = e.decisions().to_vec();
+        if let Some(d) = e.ndiag() {
+            d.bits(&bits);
+        }
+    }
+    // G16 (warn only): against the previous point's bits, before commit_g4
+    guards.g16(e.decisions(), sc.t, sc.h, loads, &mut stats.guards);
+    // (statistics only): a MOSFET region change across the step, LTE-blind or not
+    guards.mos_region(e.decisions(), &mut stats.guards);
+    // One scan for (flip, any); a diagnostic `rst_extra` flip (empty by
+    // default) counts as both
+    let flips = {
+        let (f, a) = guards.g4_flips(e.decisions());
+        let x = guards.extra_flip(e.decisions(), &guards.rst_extra);
+        (f || x, a || x)
+    };
+    if commit_guards {
+        // same point index the candidate's G3 evaluation used
+        guards.commit_g3(*points, &mut stats.guards);
+    }
+    *points += 1;
+    stats.points += 1;
+    // (output only): a switch state jump into a capacitance-free node group
+    if guards.sw_flipped(e.decisions()) {
+        stats.guards.sw_jump_count += 1;
+        if stats.guards.sw_jumps.len() < fs_spec::guards::SW_JUMP_KEEP {
+            stats.guards.sw_jumps.push(sc.t);
+        }
+    }
+    guards.commit_g4_with(e.decisions(), flips, &mut stats.guards);
+    let g12_before = stats.guards.g12_points;
+    // round-off jump notice (warn only): a pending jump's return, then a new jump
+    if guards.jump_pending() {
+        guards.commit_jump_return(e.x(), &mut stats.guards);
+    }
+    if sc.h <= g12_stop_step(sc.t) {
+        guards.commit_roundoff_jump(e.x(), &hist.x_n, sc.t, sc.h);
+    }
+    // (stats only): voltage alternation runs against the previous accepted point, in the
+    // same pass
+    // (only while the stats counters are read)
+    let x_last = guards.valt_on.then_some(&hist.x_n[..]);
+    let vmax = guards.commit_g2_g12_valt(e.x(), x_last, sc.t, sc.h, &mut stats.guards);
+    stats.unchecked.node_abs_max = fmax(stats.unchecked.node_abs_max, vmax);
+    // G12 stop: a G12 hit that jumped beyond its limit within
+    // one round-off-scale step ends the run (before this point is output)
+    if out.g12_stop && stats.guards.g12_points != g12_before && sc.h <= g12_stop_step(sc.t) {
+        if let Some(hit) = guards.g12_stop(e.x(), &hist.x_n, sc.t, sc.h) {
+            stats.guards.g12_stop = Some(hit);
+            return Err(hit);
+        }
+    }
+    // 4.2 16 (`.options fs_xhbe`, default on): a free hard
+    // switch turned off at this point and a linear inductor's current changed by more than
+    // half: the next step runs at order 1 (backward Euler is L-stable; the trapezoidal step
+    // across the interruption rings the stiff L||Rpar mode, tau = 1 ps for the default Rpar,
+    // for hundreds of points; LTspice collapses the step there, probe tests/decks/crawl/
+    // island_crser.net). The inductor test runs only at such an off-flip. Bound: one order-1
+    // step per accepted off-flip point.
+    if let Some(xh) = out.xhbe.as_deref() {
+        xhbe_rule(e, xh, &hist.x_n, guards, stats);
+    }
+    hist.push(sc.t, e.x());
+    // on a breakpoint: the step-9 test of 4.2 against the table this point was stepped with
+    // (before the devices post new breakpoints)
+    let t = sc.t;
+    let bk_tol = fmax(out.minbreak, fmax(gc::G6_HMIN, gc::G6_HMIN_REL * t));
+    let on_bk = aeu(t, bt.first(), 100) || bt.first() - t <= bk_tol;
+    e.breakpoints(sc, bt, on_bk);
+    let mut scale = t;
+    if !out.started && (t >= out.tstart || out.tstart - t <= out.delmin) {
+        out.started = true;
+        // the landing point of the tstart breakpoint is reported exactly at tstart
+        if (t - out.tstart).abs() <= out.delmin {
+            scale = out.tstart;
+        }
+    }
+    if out.started {
+        e.output(row);
+        sink.row_flags(scale, row, RowFlags { breakpoint: on_bk });
+        stats.rows += 1;
+    }
+    Ok(())
+}
+
+/// Output state of the transient (tstart handling, / fs-ir `output`).
+struct OutCx {
+    tstart: f64,
+    delmin: f64,
+    /// With the G6 minimum step: the breakpoint test tolerance of step 9 (row flags).
+    minbreak: f64,
+    /// Rows are being written (t reached tstart).
+    started: bool,
+    /// G12 stop in force (`.options fs_g12stop=0` turns it off).
+    g12_stop: bool,
+    /// order-1 step after an inductor-current interruption (`.options fs_xhbe`)
+    /// `None` when the rule is off for the run (no free hard switch, no linear
+    /// inductor, or `fs_xhbe=0`). Boxed out of line.
+    xhbe: Option<Box<Xhbe>>,
+}
+
+/// rule data, fixed per run (`OutCx::xhbe`).
+struct Xhbe {
+    /// The linear inductors' branch unknowns.
+    br: Vec<u32>,
+    /// The on/off states of the free hard switches (`Engine::xhard_states`).
+    sw: Vec<u32>,
+    /// `abstol`: an inductor current at or below it is never "interrupted".
+    abstol: f64,
+}
+
+/// At an accepted point where a free hard switch turned off and
+/// a linear inductor's current was interrupted, the next step runs at order 1. Out of line
+/// and cold: decks with the rule on pay one call per accepted point, the others nothing.
+#[cold]
+#[inline(never)]
+fn xhbe_rule<E: Engine>(
+    e: &mut E,
+    xh: &Xhbe,
+    x_n: &[f64],
+    guards: &mut Guards,
+    stats: &mut RunStats,
+) {
+    if e.xhard_opened(&xh.sw) && ind_interrupted(&xh.br, e.x(), x_n, xh.abstol) {
+        guards.force_be = guards.force_be.max(1);
+        stats.guards.xhbe += 1;
+    }
+}
+
+/// (`.options fs_xhbe`): some linear inductor's branch current
+/// changed by more than half of its magnitude at the last accepted point (`|i1 - i0| >
+/// 0.5 |i0|`, `|i0| > abstol`). Asked only at an accepted point where a free hard switch
+/// turned off.
+fn ind_interrupted(br: &[u32], x: &[f64], x_n: &[f64], abstol: f64) -> bool {
+    br.iter().any(|&b| {
+        let (i1, i0) = (x[b as usize], x_n[b as usize]);
+        i0.abs() > abstol && (i1 - i0).abs() > 0.5 * i0.abs()
+    })
+}
+
+/// The G12 stop's error: the hit with its node name.
+fn diverged(p: &Plan, hit: crate::sim::G12Hit) -> SimError {
+    let node = p.unknown_names().get(hit.unknown as usize).map_or_else(
+        || format!("unknown #{}", hit.unknown),
+        |n| format!("V({n})"),
+    );
+    SimError::Diverged {
+        t: hit.t,
+        h: hit.h,
+        node,
+        value: hit.value,
+        limit: hit.limit,
+        step_limit: g12_stop_step(hit.t),
+    }
+}
+
+/// G12 stop: the largest step at time `t` on which a jump beyond the G12 limit
+/// stops the run, `G12_STOP_HMIN_FACTOR * hmin(t)`.
+fn g12_stop_step(t: f64) -> f64 {
+    gc::G12_STOP_HMIN_FACTOR * fmax(gc::G6_HMIN, gc::G6_HMIN_REL * t)
+}
+
+#[cfg(test)]
+mod storm_tests {
+    use super::*;
+
+    #[test]
+    fn storm_arms_probes_and_disarms() {
+        let mut s = Storm::default();
+        // not armed before the window is full, even if every long attempt failed
+        for _ in 0..ITL_WIN - 1 {
+            s.record(true);
+        }
+        assert!(!s.armed());
+        s.record(true);
+        assert!(s.armed());
+        // armed: a probe after ITL_PROBE_EVERY cuts; a recorded probe resets the count
+        for _ in 0..ITL_PROBE_EVERY - 1 {
+            s.cut();
+        }
+        assert!(!s.probe_due());
+        s.cut();
+        assert!(s.probe_due());
+        s.record(false);
+        assert!(!s.probe_due());
+        // ITL_ARM of ITL_WIN still armed; one more converging long attempt disarms
+        s.record(false);
+        assert!(s.armed());
+        s.record(false);
+        assert!(!s.armed());
+        // converging long attempts (Tier-1-like) never arm it
+        let mut t = Storm::default();
+        for i in 0..100 {
+            t.record(i % 4 == 0);
+        }
+        assert!(!t.armed());
+    }
+}
+
+#[cfg(test)]
+mod storm_backoff_tests {
+    use super::*;
+
+    #[test]
+    fn failing_probes_back_off_and_a_converging_one_resets() {
+        let mut s = Storm::default();
+        for _ in 0..ITL_WIN {
+            s.record(true);
+        }
+        let mut period = ITL_PROBE_EVERY;
+        for _ in 0..8 {
+            for _ in 0..period {
+                assert!(!s.probe_due());
+                s.cut();
+            }
+            assert!(s.probe_due());
+            s.record(true);
+            period = (period * 2).min(ITL_PROBE_MAX);
+            assert_eq!(s.period(), period);
+        }
+        assert_eq!(s.period(), ITL_PROBE_MAX);
+        s.record(false);
+        assert_eq!(s.period(), ITL_PROBE_EVERY);
+    }
+}
+
+#[cfg(test)]
+mod fast_ctl_tests {
+    use super::{FastCtl, gc};
+
+    fn ctl(lte: &[bool], nwt: &[bool]) -> FastCtl {
+        let mut c = FastCtl {
+            active: true,
+            ..FastCtl::default()
+        };
+        for &a in lte {
+            c.lte(a);
+        }
+        for &f in nwt {
+            c.attempt(f);
+        }
+        c
+    }
+
+    fn guard(c: &FastCtl, points: u64, defcon: u64) -> Option<char> {
+        c.check(points, defcon).map(|g| g.0)
+    }
+
+    /// Each fallback guard at its bound (one event below: quiet; at the
+    /// bound: fires), and only over a full window.
+    #[test]
+    fn fallback_guards_at_their_bounds() {
+        let w = gc::FAST_WINDOW as usize;
+        let none = ctl(&[], &[]);
+        // (a) Def Con rescues: > 5 % of the points, from FAST_WINDOW points on
+        assert_eq!(guard(&none, 64, 3), None);
+        assert_eq!(guard(&none, 64, 4), Some('a'));
+        assert_eq!(guard(&none, 63, 63), None);
+        assert_eq!(guard(&none, 1000, 50), None);
+        assert_eq!(guard(&none, 1000, 51), Some('a'));
+        // (b) LTE oscillation: under half of the last 64 LTE decisions accepted
+        let half: Vec<bool> = (0..w).map(|i| i % 2 == 0).collect();
+        assert_eq!(guard(&ctl(&half, &[]), 0, 0), None);
+        let mut under = half.clone();
+        under[0] = false;
+        assert_eq!(guard(&ctl(&under, &[]), 0, 0), Some('b'));
+        assert_eq!(
+            guard(&ctl(&vec![false; w - 1], &[]), 0, 0),
+            None,
+            "window not full"
+        );
+        // the window slides: 64 accepts after any history are quiet
+        let mut slid = vec![false; 200];
+        slid.extend(vec![true; w]);
+        assert_eq!(guard(&ctl(&slid, &[]), 0, 0), None);
+        // (d) Newton trouble: over half of the last 64 attempts failed
+        assert_eq!(guard(&ctl(&[], &half), 0, 0), None);
+        let mut over = half.clone();
+        over[1] = true;
+        assert_eq!(guard(&ctl(&[], &over), 0, 0), Some('d'));
+        assert_eq!(
+            guard(&ctl(&[], &vec![true; w - 1]), 0, 0),
+            None,
+            "window not full"
+        );
+        // (e) a G6 crawl past a quarter of either bound
+        let (cp, nw) = (gc::G6_CRAWL_POINTS, gc::G6_NOISE_WINDOWS);
+        assert_eq!(FastCtl::crawl_check(cp / 4, 0), None);
+        assert_eq!(FastCtl::crawl_check(cp / 4 + 1, 0).map(|g| g.0), Some('e'));
+        assert_eq!(nw % 4, 0, "the bound below assumes a multiple of 4");
+        assert_eq!(FastCtl::crawl_check(0, nw / 4), None);
+        assert_eq!(FastCtl::crawl_check(0, nw / 4 + 1).map(|g| g.0), Some('e'));
+    }
+}
+
+/// `.options fs_rpred` (study): the Newton guess of the retry with step `h` after
+/// a converged attempt with step `h_rej` (solution `x_rej`) was rejected, both from the last
+/// accepted point `t_n`. Modes 1, 4: linear interpolation between `x_n` and `x_rej`; modes 2,
+/// 3: the quadratic through `x_{n-1}`, `x_n`, `x_rej` (linear with fewer than two accepted
+/// points). Modes 3, 4 are used only after G5 rejections (decided at the rejection).
+fn retry_guess(
+    mode: u32,
+    hist: &AcceptHistory,
+    x_rej: &[f64],
+    h: f64,
+    h_rej: f64,
+    out: &mut [f64],
+) {
+    let s = h;
+    let d = hist.t_n - hist.t_nm1;
+    if (mode == 2 || mode == 3) && hist.can_predict() && d > 0.0 {
+        let w_m1 = s * (s - h_rej) / (d * (d + h_rej));
+        let w_n = -(s + d) * (s - h_rej) / (d * h_rej);
+        let w_r = (s + d) * s / ((d + h_rej) * h_rej);
+        for (k, o) in out.iter_mut().enumerate() {
+            *o = w_m1 * hist.x_nm1[k] + w_n * hist.x_n[k] + w_r * x_rej[k];
+        }
+    } else {
+        let r = s / h_rej;
+        for (k, o) in out.iter_mut().enumerate() {
+            *o = hist.x_n[k] + r * (x_rej[k] - hist.x_n[k]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod rpred_tests {
+    use super::*;
+
+    #[test]
+    fn retry_guess_interpolates() {
+        // x(t) = 1 + 2t + 3t^2 at t_{n-1} = 1, t_n = 2, rejected attempt at 2 + 0.5
+        let f = |t: f64| 1.0 + 2.0 * t + 3.0 * t * t;
+        let mut hist = AcceptHistory::new(1);
+        hist.push(1.0, &[f(1.0)]);
+        hist.push(2.0, &[f(2.0)]);
+        let mut out = [0.0];
+        retry_guess(2, &hist, &[f(2.5)], 0.2, 0.5, &mut out);
+        assert!((out[0] - f(2.2)).abs() < 1e-12);
+        retry_guess(1, &hist, &[f(2.5)], 0.2, 0.5, &mut out);
+        let lin = f(2.0) + 0.4 * (f(2.5) - f(2.0));
+        assert!((out[0] - lin).abs() < 1e-12);
+    }
+}
+
+#[cfg(test)]
+mod vlte_tests {
+    use super::{AcceptHistory, BandTol, VLte, VScan, VShared, fmax};
+
+    /// A `VLte` with the solution history and the scale it shares, pushed together as
+    /// `run_inner` does (`vmax` as `Guards::vmax` keeps it: every unknown is a voltage here).
+    struct T {
+        v: VLte,
+        h: AcceptHistory,
+        vmax: Vec<f64>,
+    }
+
+    impl T {
+        fn push(&mut self, t: f64, x: &[f64]) {
+            self.h.push(t, x);
+            for (m, &a) in self.vmax.iter_mut().zip(x) {
+                *m = fmax(*m, a.abs());
+            }
+            self.v.push(t, &self.h);
+        }
+        fn reset(&mut self) {
+            self.v.reset();
+        }
+        fn sh(&self) -> VShared<'_> {
+            VShared {
+                hist: &self.h,
+                vmax: &self.vmax,
+            }
+        }
+        #[allow(clippy::too_many_arguments)]
+        fn est(&self, t: f64, x: &[f64], ord: u32, f: f64, rl: f64, vn: f64, k: f64) -> f64 {
+            self.v.est(&self.sh(), t, x, ord, f, rl, vn, k)
+        }
+        fn band_jump(&self, t: f64, h: f64, x: &[f64], ord: u32, f: f64, bt: &BandTol) -> bool {
+            self.v.band_jump(&self.sh(), t, h, x, ord, f, bt)
+        }
+        #[allow(clippy::too_many_arguments)]
+        fn scan(
+            &self,
+            t: f64,
+            x: &[f64],
+            ord: u32,
+            f: f64,
+            rl: f64,
+            vn: f64,
+            k: f64,
+            h: f64,
+            m: f64,
+            jump: f64,
+            free: &[u8],
+        ) -> VScan {
+            self.v
+                .scan(&self.sh(), t, x, ord, f, rl, vn, k, h, m, jump, free)
+        }
+    }
+
+    fn vl(scale: bool) -> T {
+        let mut v = VLte::with_idx(vec![0]);
+        v.use_scale = scale;
+        T {
+            v,
+            h: AcceptHistory::new(1),
+            vmax: vec![0.0],
+        }
+    }
+
+    #[test]
+    fn reads_the_shared_history() {
+        let mut t = vl(true);
+        for i in 0..5 {
+            t.push(i as f64, &[(i * i) as f64]);
+            assert_eq!(t.v.avail(&t.sh()), (i + 1).min(3));
+            for age in 0..t.v.n {
+                let want = ((i - age) * (i - age)) as f64;
+                assert_eq!(VLte::slot(&t.sh(), age), &[want][..]);
+                assert_eq!(t.v.ts[age], (i - age) as f64);
+            }
+        }
+        // a restart keeps the newest point only
+        t.reset();
+        t.v.push(4.0, &t.h);
+        assert_eq!(t.v.avail(&t.sh()), 1);
+    }
+
+    /// The history moving without a `push` here leaves no history (release; debug asserts).
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn out_of_step_history_is_no_history() {
+        let mut t = vl(true);
+        t.push(0.0, &[0.0]);
+        t.push(1.0, &[1.0]);
+        t.h.push(2.0, &[2.0]);
+        assert_eq!(t.v.avail(&t.sh()), 0);
+        assert_eq!(t.est(3.0, &[9.0], 1, 0.5, 1e-3, 1e-6, 1.0), f64::INFINITY);
+    }
+
+    #[test]
+    fn needs_history_and_restarts() {
+        let mut v = vl(true);
+        v.push(0.0, &[0.0]);
+        // order 1 needs two accepted points, order 2 three
+        assert_eq!(v.est(1.0, &[1.0], 1, 0.5, 1e-3, 1e-6, 1.0), f64::INFINITY);
+        v.push(1.0, &[1.0]);
+        assert!(v.est(2.0, &[4.0], 1, 0.5, 1e-3, 1e-6, 1.0).is_finite());
+        assert_eq!(
+            v.est(2.0, &[4.0], 2, 1.0 / 12.0, 1e-3, 1e-6, 1.0),
+            f64::INFINITY
+        );
+        v.reset();
+        assert_eq!(v.est(2.0, &[4.0], 1, 0.5, 1e-3, 1e-6, 1.0), f64::INFINITY);
+    }
+
+    /// `scan(.., h, m)` (fs_vgrow, division-free) decides as `est(..)` against `h` and `m h`
+    /// away from the boundaries (Below iff est < h, Quiet iff est >= m h), for both orders, both
+    /// scale modes and several unknowns; Unknown without enough history or with trtol 0.
+    #[test]
+    fn scan_matches_est() {
+        for scale in [false, true] {
+            let mut lte = VLte::with_idx(vec![0, 2]);
+            lte.use_scale = scale;
+            let mut v = T {
+                v: lte,
+                h: AcceptHistory::new(3),
+                vmax: vec![0.0; 3],
+            };
+            let (rt, vn) = (1e-3, 1e-6);
+            v.push(0.0, &[0.3, 9.0, -1.0]);
+            let s0 = v.scan(
+                0.5,
+                &[0.4, 9.0, -1.2],
+                1,
+                0.5,
+                rt,
+                vn,
+                2.0,
+                1e9,
+                4.0,
+                0.0,
+                &[3, 3],
+            );
+            assert_eq!(s0, VScan::Unknown);
+            v.push(0.5, &[0.4, 9.0, -1.2]);
+            v.push(0.75, &[0.41, 9.0, -1.5]);
+            let x = [0.2, 9.0, -1.1];
+            for (ord, f) in [(1u32, 0.5), (2, 1.0 / 12.0)] {
+                let e = v.est(1.0, &x, ord, f, rt, vn, 2.0);
+                assert!(e.is_finite() && e > 0.0);
+                for k in [0.1, 0.2, 0.3, 0.5, 0.9, 0.999, 1.001, 1.1, 2.0] {
+                    let want = if k > 1.0 {
+                        VScan::Below
+                    } else if 4.0 * k < 1.0 {
+                        VScan::Quiet
+                    } else {
+                        VScan::Active
+                    };
+                    let got = v.scan(1.0, &x, ord, f, rt, vn, 2.0, k * e, 4.0, 0.0, &[3, 3]);
+                    assert_eq!(got, want, "{ord} {k}");
+                }
+            }
+            // a node outside the checked set is never Below; a jump below J x scale is no
+            // excursion (steps of 0.21 and 0.4 at scale 1.5: threshold J x 3e-3)
+            let e0 = v.est(1.0, &x, 1, 0.5, rt, vn, 2.0);
+            let sc = |jump: f64, fl: &[u8]| {
+                v.scan(1.0, &x, 1, 0.5, rt, vn, 2.0, 2.0 * e0, 4.0, jump, fl)
+            };
+            assert_eq!(sc(0.0, &[3, 3]), VScan::Below);
+            assert_eq!(sc(0.0, &[2, 2]), VScan::Quiet);
+            assert_eq!(sc(1.0, &[3, 3]), VScan::Below);
+            assert_eq!(sc(1e6, &[3, 3]), VScan::Active);
+            let s1 = v.scan(1.0, &x, 1, 0.5, rt, vn, 0.0, 1e9, 4.0, 0.0, &[3, 3]);
+            assert_eq!(s1, VScan::Unknown);
+        }
+    }
+
+    #[test]
+    fn order1_estimate_of_a_parabola() {
+        // v = t^2: second divided difference 1, BE error constant 1/2 * 2! = 1
+        let mut v = vl(false);
+        v.push(0.0, &[0.0]);
+        v.push(1.0, &[1.0]);
+        let (rl, vn) = (1e-3, 1e-6);
+        let tol = rl * 4.0 + vn;
+        let e = v.est(2.0, &[4.0], 1, 0.5, rl, vn, 1.0);
+        assert!((e - tol.sqrt()).abs() <= 1e-15 * fmax(tol.sqrt(), 1.0));
+        // a straight line has no order-1 error; a parabola none at order 2
+        assert_eq!(v.est(2.0, &[2.0], 1, 0.5, rl, vn, 1.0), f64::INFINITY);
+        v.push(2.0, &[4.0]);
+        assert_eq!(
+            v.est(3.0, &[9.0], 2, 1.0 / 12.0, rl, vn, 1.0),
+            f64::INFINITY
+        );
+    }
+
+    #[test]
+    fn band_jump_judges_only_a_regime_change() {
+        // shape: a node held at 7 V (a latched reference) drops to 0.4 mV inside one
+        // band step: the default (k 3, frac 0.5) rejects it (estimate ~0.08 h)
+        let bt = BandTol {
+            k: 3.0,
+            frac: 0.5,
+            reltol: 1e-3,
+            vntol: 1e-6,
+        };
+        let mut v = vl(true);
+        v.push(0.0, &[7.0]);
+        v.push(1.0, &[7.0]);
+        assert!(v.band_jump(2.0, 1.0, &[4e-4], 1, 0.5, &bt));
+        // the same jump at order 2 needs three points of history
+        assert!(!v.band_jump(2.0, 1.0, &[4e-4], 2, 1.0 / 12.0, &bt));
+        // a step that keeps the node (within half its scale) is never judged
+        assert!(!v.band_jump(2.0, 1.0, &[6.0], 1, 0.5, &bt));
+        // judged but smooth (a straight line continues): estimate infinite
+        let mut r = vl(true);
+        r.push(0.0, &[0.0]);
+        r.push(1.0, &[3.0]);
+        assert!(!r.band_jump(2.0, 1.0, &[6.0], 1, 0.5, &bt));
+        // frac 0 judges every band step: the 6 V point is a 1 V kink, estimate ~0.2 h
+        let all = BandTol { frac: 0.0, ..bt };
+        assert!(v.band_jump(2.0, 1.0, &[6.0], 1, 0.5, &all));
+    }
+
+    #[test]
+    fn tolerance_follows_the_signal_scale() {
+        // a node that swung to 10 V earlier keeps a 10 V scale near 0 V
+        let mut a = vl(true);
+        let mut b = vl(false);
+        for v in [&mut a, &mut b] {
+            v.push(0.0, &[10.0]);
+            v.push(1.0, &[0.0]);
+            v.push(2.0, &[0.001]);
+        }
+        let ea = a.est(3.0, &[0.0], 1, 0.5, 1e-3, 1e-6, 1.0);
+        let eb = b.est(3.0, &[0.0], 1, 0.5, 1e-3, 1e-6, 1.0);
+        assert!(ea > 10.0 * eb);
+    }
+}
+
+#[cfg(test)]
+mod dtq_tests {
+    use super::DtQuant;
+
+    fn q(maxstep: f64, lo: f64) -> DtQuant {
+        DtQuant {
+            base: DtQuant::FRAC.map(|f| maxstep * f),
+            lo,
+        }
+    }
+
+    /// The step grid (4.2 step 9b): the result is the largest grid value <= h (never above
+    /// the step asked for, less than a factor 2^(1/4) below it), idempotent, maxstep itself on
+    /// the grid, and a step whose grid value would fall below `lo` is kept.
+    #[test]
+    fn rounds_down_to_the_largest_grid_value() {
+        for &ms in &[1e-9, 3.3e-7, 1e-3, 0.37] {
+            let g = q(ms, 1e-5 * ms);
+            assert_eq!(g.round(ms), ms);
+            let mut h = 1.1e-5 * ms;
+            while h < 40.0 * ms {
+                let r = g.round(h);
+                assert!(r <= h, "ms {ms} h {h} r {r}");
+                assert!(
+                    r * 1.189_207_115_002_721 > h,
+                    "not the largest: ms {ms} h {h} r {r}"
+                );
+                assert_eq!(g.round(r), r, "idempotent");
+                assert_eq!(g.round(f64::from_bits(r.to_bits() + 1)), r);
+                assert!(g.round(f64::from_bits(r.to_bits() - 1)) < r);
+                h *= 1.0371;
+            }
+            assert_eq!(g.round(0.5e-5 * ms), 0.5e-5 * ms, "below lo: kept");
+            assert!(g.round(f64::NAN).is_nan());
+            assert_eq!(g.round(0.0), 0.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod g2_floor_tests {
+    use super::{g2_retry_repeats, g2_retry_step};
+
+    #[test]
+    fn retry_repeats_only_at_order_1_at_or_below_the_floor() {
+        let floor = 2e-12;
+        // above twice the floor: the retry halves the step
+        assert_eq!(g2_retry_step(1e-11, floor), 5e-12);
+        assert!(!g2_retry_repeats(1, 1e-11, floor));
+        // between the floor and twice the floor: the retry uses the floor (a different step)
+        assert_eq!(g2_retry_step(3e-12, floor), floor);
+        assert!(!g2_retry_repeats(1, 3e-12, floor));
+        // at or below the floor: the retry is the same step
+        assert!(g2_retry_repeats(1, floor, floor));
+        assert!(g2_retry_repeats(1, 1e-18, floor));
+        // order 2: the retry differs in order
+        assert!(!g2_retry_repeats(2, 1e-18, floor));
+    }
+}
+
+#[cfg(test)]
+mod crawl_warn_tests {
+    use super::{crawl_warn_due, crawl_warning};
+    use fs_spec::guards::G6_DC_CRAWL_POINTS;
+
+    #[test]
+    fn due_once_at_the_bound() {
+        assert_eq!(G6_DC_CRAWL_POINTS, 50_000);
+        assert!(!crawl_warn_due(G6_DC_CRAWL_POINTS - 1, false));
+        assert!(crawl_warn_due(G6_DC_CRAWL_POINTS, false));
+        assert!(crawl_warn_due(u32::MAX, false));
+        // once per run: never again after the first
+        assert!(!crawl_warn_due(G6_DC_CRAWL_POINTS, true));
+        assert!(!crawl_warn_due(u32::MAX, true));
+    }
+
+    #[test]
+    fn warning_text_is_stable() {
+        let w = crawl_warning(50_000, 1e-14, 2.5e-6, 3e-19, 1e-4);
+        assert!(w.starts_with("WARNING: G6 crawl: 50000 consecutive accepted points"));
+        assert!(w.contains("t = 2.500000e-6 s"));
+        assert!(w.contains("tstop 1.000000e-4 s"));
+        assert!(!w.to_lowercase().contains("wrong"));
+    }
+}
+
+#[cfg(test)]
+mod g6_law_tests {
+    use super::*;
+
+    /// A Def Con point above `G6_GMIN_MAX_LEVEL` is accepted while its shunt current
+    /// estimate stays at or below `G6_GMIN_LAW_I` and rejected above it.
+    #[test]
+    fn law_check_accepts_small_and_rejects_large_shunt_current() {
+        let gmin = 1e-12;
+        let level = gc::G6_GMIN_MAX_LEVEL + 1;
+        let boost = gmin * (0..=level).fold(1.0f64, |f, _| f * 2.0) - gmin;
+        // level 31: boost ~4.3e-3 S
+        assert!(!g6_law_rejects(boost, 1.0), "4.3 mA must pass");
+        assert!(!g6_law_rejects(boost, 0.0), "no voltage, no shunt current");
+        assert!(g6_law_rejects(boost, 10.0), "43 mA must be rejected");
+        assert!(
+            !g6_law_rejects(1.0, gc::G6_GMIN_LAW_I),
+            "the limit itself passes"
+        );
+        assert!(g6_law_rejects(1.0, gc::G6_GMIN_LAW_I * 1.000_001));
+    }
+}

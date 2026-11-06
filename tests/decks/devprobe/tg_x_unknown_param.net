@@ -1,0 +1,10 @@
+* X1 passes foo=3; the subckt declares only k; foo is also a global .param
+.param foo=1
+X1 o sub foo=3
+R1 o 0 1k
+.subckt sub out params: k=2
+B1 out 0 V={foo*k}
+.ends
+.op
+.options plotwinsize=0 numdgt=15
+.end

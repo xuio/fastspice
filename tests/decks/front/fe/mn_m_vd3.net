@@ -1,0 +1,8 @@
+* VDMOS 3 nodes, numeric name
+V1 d 0 1
+Vg g 0 0
+M1 d g 0 3V
+.model 3V VDMOS(Kp=200m Vto=-3)
+.op
+.meas op x FIND I(V1)
+.end

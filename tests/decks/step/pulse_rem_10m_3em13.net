@@ -1,0 +1,6 @@
+* PULSE corner 3e-13 s after the doubling lands (tstop 10m)
+V1 a 0 PULSE(0 1 1.6000003186977559e-06 1u 1u 5u)
+R1 a 0 1k
+.tran 0 10m
+.options plotwinsize=0 numdgt=15
+.end

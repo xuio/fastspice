@@ -1,0 +1,25 @@
+[package]
+name = "fs-core"
+description = "Planner, assembly, step controller, Newton, guards, OP, T0/T1 runtimes, check mode"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs-ir.workspace = true
+fs-spec.workspace = true
+fs-libm.workspace = true
+fs-expr.workspace = true
+fs-dev.workspace = true
+fs-lu.workspace = true
+fs-jit.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+fs-testkit.workspace = true
+fs-front.workspace = true
+serde_json.workspace = true

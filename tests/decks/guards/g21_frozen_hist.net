@@ -1,0 +1,20 @@
+* G21 frozen trapezoidal history (G21): fs-testgen gen_39 (seed 39), kept as a
+* guard deck. Trapezoidal LTE rejections whose limiting charge state has a frozen history
+* (q1 == q2 bitwise, nonzero companion current) are retried at order 1 (g21 >= 1); the run
+* takes fewer attempts than with .options fs_g21=0 (e2e_crawl.rs g21_*).
+.param p1=67
+.param p2=630m
+V1 0 n1 PULSE(-1.2 1.2 32u 5u 3u 67u 100u)
+R1 n2 n1 18k
+D1 n3 n2 DM1
+B1 0 n2 V=limit(abs(V(n3)),-95,95)
+C1 n2 n1 2.2n
+R2 n3 n1 39k
+.model DM1 D(Is=150f N=1.3 Cjo=10p)
+.options method=trap
+.options plotwinsize=0
+.tran 0 1m 0 7u
+.meas tran m1 INTEG V(n3)
+.meas tran m2 MAX V(n2)
+.meas tran m3 RMS V(n2) FROM=500u
+.end

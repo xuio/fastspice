@@ -1,0 +1,36 @@
+{
+"deck": "g7_island.net",
+"returncode": 255,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Per .tran options, skipping operating point for transient analysis.",
+"Changing Tseed to 3.41797e-13",
+"Changing Tseed to 3.41797e-15",
+"Singular matrix:  Check node ph",
+"Iteration No. 5",
+"Fatal Error: Singular matrix:  check node ph",
+"Iteration No. 5"
+],
+"plot": "Transient Analysis",
+"flags": "real double forward nocompression",
+"names": [
+"time",
+"v(drv)",
+"v(x)",
+"v(boot)",
+"v(ph)",
+"i(b1)",
+"i(b2)",
+"i(c1)",
+"i(cb)",
+"i(r1)",
+"i(rph)",
+"i(rbt)",
+"i(v1)"
+],
+"rows": []
+}

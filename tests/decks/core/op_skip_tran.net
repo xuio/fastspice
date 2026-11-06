@@ -1,0 +1,23 @@
+* synthetic (no LTspice fixture; LTspice 17.2.4 probe on the same
+* circuit): saturating table() clamps on nodes n/m whose only other DC paths are 500k/1G; every OP
+* method fails (LTspice too: "Trouble finding operating point....skipping operating point for
+* Transient analysis."), the transient runs from the `uic` start without the .ic node values
+* V(q) charges from 0 (the .ic V(q)=2 is dropped), C3 ic=3 is held.
+.param S=1 I=5m
+VIN vin 0 5
+G1 0 n vin 0 {I/5}
+RDC n 0 500k
+B1 0 n I=table(v(0)-v(n),-5.5,-1n,0,0,10u,{S})
+B2 n vin I=table(v(n)-v(vin),-5.5,-1n,0,0,10u,{S})
+B3 0 m I=table(v(0)-v(m),-5.5,-1n,0,0,10u,{S})
+B4 m n I=table(v(m)-v(n),-5.5,-1n,0,0,10u,{S})
+RM m 0 1G
+CN n 0 1p
+CM m 0 1p
+R2 vin q 1k
+C2 q 0 1n
+.ic V(q)=2
+C3 s 0 1n ic=3
+R4 s vin 1k
+.tran 0 5u 0 1n
+.end

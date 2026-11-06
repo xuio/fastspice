@@ -1,0 +1,8 @@
+* G VALUE={delay(...)}
+B2 a 0 V=cos(2*pi*1k*time)
+R2 a 0 1k
+G1 0 y VALUE={1m*delay(V(a), 50u)}
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

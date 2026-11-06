@@ -1,0 +1,11 @@
+* an_e2e_tran_op: every point kept for an end-to-end comparison
+V1 a 0 SINE(0 1 1k)
+R1 a b 1k
+C1 b 0 100n
+.tran 2m
+.op
+.options plotwinsize=0
+.meas tran vmax MAX V(a)
+.meas tran bavg AVG V(b)
+.meas tran bmax MAX V(b)
+.end

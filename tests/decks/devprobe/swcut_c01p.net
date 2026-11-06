@@ -1,0 +1,22 @@
+* swcut_c01p: smooth-switch driven VDMOS gates into 301 ohm || 36 pF; true v(d) turn-on peak 9.71074 V (0.05 ns fine runs of LTspice 17.2.4 and fastspice agree)
+V1 vp 0 15
+V2 vn 0 -15
+V3 vs 0 10
+Vin in 0 PULSE(0 5 0 20n 20n 10u 20u)
+A1 in 0 0 0 0 c 0 0 SCHMITT Vt=1.4 Vh=0.6 Trise=650n Tfall=700n tripdt=300n
+S1 gn vp 0 c TN
+S2 vn gn c 0 BN
+S3 vp gp c 0 BN
+S4 gp vn 0 c TN
+M1 d gn s s NX
+M2 s gp d d PX
+R0 s vs 1m
+R1 d 0 301
+C1 d 0 36p
+.model TN SW(Ron=1m Roff=1G Vt=-.4 Vh=-.1)
+.model BN SW(Ron=1m Roff=1G Vt=.6 Vh=-.1)
+.model NX VDMOS(Is=0 Kp=0.5 Vto=1.2 Cgs=0.1p Ksubthres=10m RD=10 RS=10 mtriode=2)
+.model PX VDMOS(Is=0 Kp=0.5 Vto=-1.4 pchan Cgs=0.1p Ksubthres=10m RD=8 RS=8)
+.options plotwinsize=0
+.tran 40u
+.end

@@ -1,0 +1,17 @@
+LTspice 17.2.4 for MacOS
+Circuit: * laplace1: E LAPLACE=1/(1+s tau) step response (LTspice: FFT impulse response)
+Start Time: Thu Oct  8 15:17:05 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Laplace(e1): Window=5.0374218ms Nfft=16384
+.OP point found by inspection.
+
+v1: v(out)=0.632703 at 0.00011
+v3: v(out)=0.951142 at 0.00031
+t50: v(out)=0.5 AT 7.9218e-05
+
+Total elapsed time: 0.005 seconds.
+

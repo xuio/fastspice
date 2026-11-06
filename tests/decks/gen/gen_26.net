@@ -1,0 +1,28 @@
+* fs-testgen behavioral circuit
+* fs-testgen v1 seed=26 cfg=b57474c0f62c6287 topology=behavioral attempt=0
+.param p1=9.7
+.param p2=19
+.param p3=3.7
+V1 s1 0 -68
+R1 s1 0 3.3k
+B1 b2 0 V=limit(inv(V(b5)),-10,10)
+R2 b2 f6 1.8k
+C1 f6 0 4.7u
+B2 0 b3 I=limit(68m,-90,90)/270
+R3 b3 0 68
+R4 b3 f7 18
+C2 f7 0 33n
+B3 b4 0 V=limit(min(400m*46.6,V(f6)<V(s1,b2)-(V(f6)<I(V1))),-60,60)
+R5 b4 f8 100
+C3 f8 0 1.8u
+B4 0 b5 I=limit(asin(990m*tanh(pwrs(abs(limit(V(s1),-100,100))+800m,limit(I(V1),-3,3)))),-60,60)/820
+R6 b5 0 100
+R7 b5 f9 68
+C4 f9 0 33n
+.options plotwinsize=0
+.tran 0 300u
+.meas tran m1 FIND I(V1) AT=231u
+.meas tran m2 AVG I(V1) FROM=150u
+.meas tran m3 RMS V(b5) FROM=150u
+.meas tran m4 PP I(V1) FROM=150u
+.end

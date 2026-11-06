@@ -1,0 +1,107 @@
+* tl_filtbank_b3: 8-band audio spectrum-analyser front end, transistor-level CMOS (Tier-L long analog deck)
+* Purpose: fastspice Tier-L full-length timing deck: continuous analog, no switching,
+*   no digital logic. two channels x 8 Tow-Thomas band-pass sections (Q = 5, f0 = 1 kHz .. 11.3 kHz, half-octave
+*   spacing), 3 two-stage Miller op-amps each (48 op-amps, 384 BSIM3 MOSFETs) plus a passive diode
+*   peak detector per band, driven by beating tone pairs from power-on for many periods.
+* Author: fastspice project. Licence: the fastspice repository licence.
+* Models: synthetic generic BSIM3v3 cards (level 8, parameter values written for this deck, not
+*   from any foundry or vendor) and a generic diode .model card.
+.param vs=1.65
+VDD vdd 0 {vs}
+VSS vss 0 {-vs}
+* inputs: per channel three beating tone pairs (beat 23-71 Hz, so the band envelopes move), landing
+* in bands 2, 5, 7 (left) and 1, 4, 6, 8 (right)
+VL1 l1 0 SINE(0 0.45 1.41k)
+VL2 l2 l1 SINE(0 0.35 1.45k)
+VL3 l3 l2 SINE(0 0.40 3.98k)
+VL4 l4 l3 SINE(0 0.30 4.05k)
+VL5 inl l4 SINE(0 0.50 7.94k)
+VR1 r1 0 SINE(0 0.50 1.00k)
+VR2 r2 r1 SINE(0 0.30 1.023k)
+VR3 r3 r2 SINE(0 0.45 2.83k)
+VR4 r4 r3 SINE(0 0.40 5.66k)
+VR5 r5 r4 SINE(0 0.25 5.71k)
+VR6 inr r5 SINE(0 0.45 11.3k)
+*
+* two-stage Miller op-amp: NMOS input pair, PMOS mirror, PMOS common-source second stage
+.subckt oa inp inn out vdd vss
+RB vdd nb 120k
+M8 nb nb vss vss nch W=10u L=1u
+M5 tail nb vss vss nch W=20u L=1u
+M1 d1 inn tail vss nch W=20u L=1u
+M2 d2 inp tail vss nch W=20u L=1u
+M3 d1 d1 vdd vdd pch W=10u L=1u
+M4 d2 d1 vdd vdd pch W=10u L=1u
+M6 out d2 vdd vdd pch W=80u L=1u
+M7 out nb vss vss nch W=80u L=1u
+RZ d2 cz 6k
+CC cz out 2p
+.ends oa
+*
+* Tow-Thomas biquad: bp = band-pass (centre gain RQ/RIN), lp = low-pass; f0 = 1/(2 pi R C)
+.subckt tt vin bp lp vdd vss params: c=1n
+RIN vin n1 100k
+RQ n1 bp 100k
+C1 n1 bp {c}
+XU1 0 n1 bp vdd vss oa
+R2 bp n2 20k
+C2 n2 lp {c}
+XU2 0 n2 lp vdd vss oa
+R3 lp n3 20k
+R4 n3 lpn 20k
+XU3 0 n3 lpn vdd vss oa
+RF lpn n1 20k
+.ends tt
+*
+* peak detector per band
+.subckt pk bp env
+D1 bp env dsig
+CE env 0 10n
+RE env 0 220k
+.ends pk
+*
+* one 8-band channel
+.subckt bank in env1 env2 env3 env4 env5 env6 env7 env8 bp5 vdd vss
+XB1 in bp1 lp1 vdd vss tt params: c=7.958n
+XB2 in bp2 lp2 vdd vss tt params: c=5.627n
+XB3 in bp3 lp3 vdd vss tt params: c=3.979n
+XB4 in bp4 lp4 vdd vss tt params: c=2.813n
+XB5 in bp5 lp5 vdd vss tt params: c=1.989n
+XB6 in bp6 lp6 vdd vss tt params: c=1.407n
+XB7 in bp7 lp7 vdd vss tt params: c=0.995n
+XB8 in bp8 lp8 vdd vss tt params: c=0.703n
+XP1 bp1 env1 pk
+XP2 bp2 env2 pk
+XP3 bp3 env3 pk
+XP4 bp4 env4 pk
+XP5 bp5 env5 pk
+XP6 bp6 env6 pk
+XP7 bp7 env7 pk
+XP8 bp8 env8 pk
+.ends bank
+*
+XL inl envl1 envl2 envl3 envl4 envl5 envl6 envl7 envl8 bpl5 vdd vss bank
+XR inr envr1 envr2 envr3 envr4 envr5 envr6 envr7 envr8 bpr5 vdd vss bank
+*
+.model nch nmos level=8 version=3.1 tox=7.6n vth0=0.52 k1=0.6 k2=-0.02 nch=1.7e17 xj=0.15u
++ u0=420 ua=1e-9 ub=1.5e-18 uc=-4e-11 vsat=1.1e5 rdsw=700 pclm=1.2 pdiblc1=0.03 pdiblc2=0.002
++ dvt0=2.5 dvt1=0.55 eta0=0.02 etab=-0.02 nfactor=1.1 voff=-0.09 delta=0.01
++ cgso=1.8e-10 cgdo=1.8e-10 cgbo=1e-10 cj=9e-4 cjsw=2.8e-10 mj=0.36 mjsw=0.26 pb=0.9 pbsw=0.9
++ js=1e-6 capmod=3
+.model pch pmos level=8 version=3.1 tox=7.6n vth0=-0.62 k1=0.55 k2=-0.01 nch=9e16 xj=0.15u
++ u0=140 ua=2e-9 ub=1e-18 uc=-5e-11 vsat=9e4 rdsw=1500 pclm=1.0 pdiblc1=0.03 pdiblc2=0.001
++ dvt0=2.2 dvt1=0.5 eta0=0.02 etab=-0.02 nfactor=1.2 voff=-0.1 delta=0.01
++ cgso=2.2e-10 cgdo=2.2e-10 cgbo=1e-10 cj=1.2e-3 cjsw=3.2e-10 mj=0.45 mjsw=0.3 pb=0.92 pbsw=0.92
++ js=1e-6 capmod=3
+.model dsig D(Is=4n Rs=0.6 N=1.9 Cjo=4p M=0.33 Vj=0.75 Tt=6n Bv=100)
+.save V(inl) V(inr) V(bpl5) V(bpr5) V(envl1) V(envl2) V(envl3) V(envl4) V(envl5) V(envl6) V(envl7) V(envl8) V(envr1) V(envr2) V(envr3) V(envr4) V(envr5) V(envr6) V(envr7) V(envr8)
+.tran 0 200m 0
+.meas tran envl2_end FIND V(envl2) AT 200m
+.meas tran envl5_end FIND V(envl5) AT 200m
+.meas tran envl7_end FIND V(envl7) AT 200m
+.meas tran envr1_end FIND V(envr1) AT 200m
+.meas tran envr6_end FIND V(envr6) AT 200m
+.meas tran envr8_end FIND V(envr8) AT 200m
+.meas tran envl3_max MAX V(envl3)
+.meas tran bpl5_rms RMS V(bpl5) FROM 100m TO 200m
+.end

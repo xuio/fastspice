@@ -1,0 +1,11 @@
+* BSIM4 default columns
+V1 vdd 0 3
+Vg g 0 1.5 AC 1
+R1 vdd d 1k
+M1 d g s b N4 L=1u W=10u
+Rs s 0 10
+Vb b 0 -0.5
+.model N4 nmos(level=14 toxe=3n)
+.op
+.options plotwinsize=0 numdgt=15
+.end

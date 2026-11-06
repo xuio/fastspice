@@ -1,0 +1,11 @@
+* oneway flag at level 1
+V1 a 0 0
+Vc1 c1 0 1
+S1 a 0 c1 0 M1
+.model M1 SW(Ron=10 Roff=100 Vt=0.5 Vh=0 oneway)
+Vc2 c2 0 0.5
+S2 a 0 c2 0 M2
+.model M2 SW(Ron=10 Roff=1k Vt=0.5 Vh=-0.2 oneway)
+.dc V1 -2 2 0.1
+.options numdgt=15 plotwinsize=0
+.end

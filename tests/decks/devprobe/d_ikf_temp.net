@@ -1,0 +1,14 @@
+* diode IKF at .temp 100 (backlog C12): does the knee current scale with temperature?
+* D1 IKF=1m, D2 IKF=1m with EG/XTI, D3 plain reference.
+V1 a 0 0
+D1 a 0 MB
+D2 a 0 MC
+D3 a 0 MA
+.model MA D(Is=1e-14)
+.model MB D(Is=1e-14 Ikf=1m)
+.model MC D(Is=1e-14 Ikf=1m Eg=0.69 Xti=2)
+.temp 100
+.dc V1 0 1.2 0.01
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

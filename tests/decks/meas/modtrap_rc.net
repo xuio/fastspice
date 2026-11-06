@@ -1,0 +1,7 @@
+* modified trap on a reactive node: does V(out) satisfy the plain trap recurrence? (fastspice fs-out)
+V1 in 0 SINE(0 1 1k)
+R1 in out 1k
+C1 out 0 10n
+.tran 0 2m 0 2u
+.options plotwinsize=0 numdgt=15
+.end

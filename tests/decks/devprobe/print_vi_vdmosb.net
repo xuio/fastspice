@@ -1,0 +1,14 @@
+* probe vi_vdmosb: .print V(*) VDMOS body node with the body diode conducting through Rb (n- and p-channel, source off ground, channel off: Vto)
+V1 a 0 SINE(0 5 1k)
+Ra a d4 100
+M4 d4 0 s4 MN
+Rs4 s4 0 10
+V2 a2 0 SINE(0 5 1k)
+Rb2 a2 d5 100
+M5 d5 0 s5 MP
+Rs5 s5 0 10
+.model MN VDMOS(Vto=3 Rd=10 Rs=5 Rg=3 Rb=10)
+.model MP VDMOS(pchan Vto=-3 Rd=10 Rs=5 Rg=3 Rb=10)
+.tran 2m
+.print tran V(*)
+.end

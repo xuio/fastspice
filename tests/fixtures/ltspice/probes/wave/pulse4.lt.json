@@ -1,0 +1,25 @@
+{
+  "deck": "probes/wave/pulse4.net",
+  "deck_fnv64": "3338c517de0c0daf",
+  "error": "Fatal Error: v1: requires a minimum of 5 parameters.  Only 4 specified.",
+  "exit_code": 255,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": null,
+    "errors": [
+      "Fatal Error: v1: requires a minimum of 5 parameters.  Only 4 specified."
+    ],
+    "meas": {},
+    "meas_errors": [],
+    "method": "modified trap",
+    "op": [],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": null,
+  "raw": null,
+  "timed_out": false,
+  "wall_s": 0.035
+}

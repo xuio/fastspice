@@ -1,0 +1,19 @@
+* default order: W and A devices against C F H D L
+V1 vdd 0 5
+R1 vdd n1 1k
+A1 n1 0 0 0 0 0 ab 0 BUF
+Rab ab 0 1k
+W1 n1 0 V1 CSW
+L1 vdd x1 1u
+R2 x1 0 1k
+D1 n1 0 DD
+H1 h1 0 V1 1
+Rh h1 0 1k
+F1 0 f1 V1 1
+Rf f1 0 1k
+C1 n1 0 1p
+.model CSW csw(it=1m ih=0.1m ron=1 roff=1meg)
+.model DD d
+.op
+.options plotwinsize=0 numdgt=15
+.end

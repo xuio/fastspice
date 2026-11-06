@@ -1,0 +1,2 @@
+* library including a file with an element
+.include lbn.inc

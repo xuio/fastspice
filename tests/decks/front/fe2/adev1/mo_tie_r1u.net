@@ -1,0 +1,7 @@
+* MODULATOR tied-output boundary: mo_tie_r1u
+A1 0 0 0 0 0 o1c x 0 MODULATOR space=1Meg mark=3.4Meg
+Rx x 0 1u
+R1 o1c 0 1k
+.tran 0 20u 0 1u
+.options numdgt=15 plotwinsize=0
+.end

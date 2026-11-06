@@ -1,0 +1,31 @@
+* m03 two outputs on one node, two machines on one node
+V1 in 0 PWL(0 0 1m 1 2m 0)
+R1 o1 0 1k
+R2 o2 0 1k
+R3 o3 0 1k
+.machine
+.state s1 3
+.state s0 0
+.rule s0 s1 V(in) > .5
+.rule s1 s0 V(in) < .3
+.output (o1) state
+.output (o1) state+10
+.output (o3) state
+.endmachine
+.machine
+.state a0 0
+.state a1 1
+.rule a0 a1 V(in) > .5
+.rule a1 a0 V(in) < .3
+.output (o2) state
+.endmachine
+.machine
+.state b0 100
+.state b1 200
+.rule b0 b1 V(in) > .5
+.rule b1 b0 V(in) < .3
+.output (o2) state
+.endmachine
+.tran 2m
+.options plotwinsize=0
+.end

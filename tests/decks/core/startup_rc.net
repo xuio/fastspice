@@ -1,0 +1,11 @@
+* startup with an RC load on a DC source and a current source; PULSE untouched
+V1 a 0 3
+R1 a b 1k
+C1 b 0 10n
+I1 0 c 2m
+R2 c 0 1k
+V2 d 0 PULSE(0 1 10u 1u 1u 5u 20u)
+R3 d 0 1k
+.tran 0 60u startup
+.options plotwinsize=0 numdgt=15
+.end

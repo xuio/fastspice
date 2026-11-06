@@ -1,0 +1,10 @@
+* i_charge: current source charging a capacitor (1 mA into 1 uF, 1 GOhm leak)
+I1 0 out 1m
+C1 out 0 1u
+R1 out 0 1G
+.tran 0 2m uic
+.meas tran v1 FIND V(out) AT=1m
+.meas tran v2 FIND V(out) AT=2m
+.meas tran t1v WHEN V(out)=1 RISE=1
+.options plotwinsize=0
+.end

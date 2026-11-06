@@ -1,0 +1,13 @@
+* LTspice CSW conductance vs control current (DC sweep; smooth and sharp, no hysteresis memory check)
+Va a 0 1
+I1 0 x 0
+Vs x 0 0
+W1 a 0 Vs CWN
+W2 a 0 Vs CWZ
+W3 a 0 Vs CWD
+.model CWN CSW(Ron=1 Roff=1meg It=0.5m Ih=-0.2m)
+.model CWZ CSW(Ron=2 Roff=10k It=0.4m)
+.model CWD CSW
+.dc I1 -2m 2m 5u
+.options plotwinsize=0 numdgt=15
+.end

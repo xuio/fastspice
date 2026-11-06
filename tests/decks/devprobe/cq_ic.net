@@ -1,0 +1,12 @@
+* ic= on a Q= capacitor: held in the transient OP like a linear C? (k2c)
+V1 a 0 1
+R1 a b 1k
+C1 b 0 Q=1n*x+0.2n*x**2 ic=2
+R2 b 0 1k
+V3 a c 0
+R3 c d 1k
+C3 d 0 1n ic=2
+R4 d 0 1k
+.tran 0 6u 0 5n
+.options plotwinsize=0 numdgt=15
+.end

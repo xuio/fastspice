@@ -1,0 +1,1619 @@
+{
+  "analytic/boost_sync.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.112,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.155
+  },
+  "analytic/buck_sync.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.019,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.058
+  },
+  "analytic/ctrl_linear.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.039
+  },
+  "analytic/i_charge.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.038
+  },
+  "analytic/laplace1.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.039
+  },
+  "analytic/laplace2.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "analytic/rc_ic_op.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.034
+  },
+  "analytic/rc_ic_uic.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.028
+  },
+  "analytic/rc_sine.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.033
+  },
+  "analytic/rc_step.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 6,
+    "wall_s": 0.033
+  },
+  "analytic/rect_diode.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.012,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.056
+  },
+  "analytic/rect_ideal.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.013,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.048
+  },
+  "analytic/rl_sine.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.043
+  },
+  "analytic/rl_step.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.046
+  },
+  "analytic/rlc_step.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.044
+  },
+  "analytic/transformer_sine.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.045
+  },
+  "bench/bench_e1200_900001.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.21,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.704
+  },
+  "bench/bench_e1200_900002.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.171,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.67
+  },
+  "bench/bench_e1200_900003.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 1.128,
+    "error": null,
+    "meas": 2,
+    "wall_s": 1.166
+  },
+  "bench/bench_e1600_900001.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.343,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.393
+  },
+  "bench/bench_e1600_900002.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.319,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.37
+  },
+  "bench/bench_e1600_900003.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 3.289,
+    "error": null,
+    "meas": 3,
+    "wall_s": 3.333
+  },
+  "bench/bench_e800_900001.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.037,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.085
+  },
+  "bench/bench_e800_900002.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.048,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.106
+  },
+  "bench/bench_e800_900003.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 1.539,
+    "error": null,
+    "meas": 4,
+    "wall_s": 1.6
+  },
+  "gen/gen_1.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.044,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.085
+  },
+  "gen/gen_10.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.019,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.062
+  },
+  "gen/gen_100.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.006,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.045
+  },
+  "gen/gen_11.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.041
+  },
+  "gen/gen_12.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.037
+  },
+  "gen/gen_13.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.034
+  },
+  "gen/gen_14.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.007,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "gen/gen_15.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.037
+  },
+  "gen/gen_16.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.036
+  },
+  "gen/gen_17.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.032
+  },
+  "gen/gen_18.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.014,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.045
+  },
+  "gen/gen_19.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.032
+  },
+  "gen/gen_2.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.041
+  },
+  "gen/gen_20.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.037
+  },
+  "gen/gen_21.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.011,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.052
+  },
+  "gen/gen_22.net": {
+    "defcon_lines": 29070,
+    "elapsed_s": null,
+    "error": "Heightened Def Con from 0.000735526 ++++++++++++++++++++++++++++++++++++++++++++++++++Fatal Error: Analysis:  Time step too small; time = 0.000735526, timestep = 1.25e-19: trouble with dm3-instance d3",
+    "meas": 0,
+    "wall_s": 5.21
+  },
+  "gen/gen_23.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.033
+  },
+  "gen/gen_24.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.009,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.042
+  },
+  "gen/gen_25.net": {
+    "defcon_lines": 88247,
+    "elapsed_s": null,
+    "error": "timeout",
+    "meas": 0,
+    "wall_s": 120.007
+  },
+  "gen/gen_26.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.007,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.045
+  },
+  "gen/gen_27.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.035,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.065
+  },
+  "gen/gen_28.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.037
+  },
+  "gen/gen_29.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "gen/gen_3.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.006,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.039
+  },
+  "gen/gen_30.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.458,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.49
+  },
+  "gen/gen_31.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.036
+  },
+  "gen/gen_32.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.034
+  },
+  "gen/gen_33.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.029
+  },
+  "gen/gen_34.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.037
+  },
+  "gen/gen_35.net": {
+    "defcon_lines": 0,
+    "elapsed_s": null,
+    "error": "timeout",
+    "meas": 0,
+    "wall_s": 120.006
+  },
+  "gen/gen_36.net": {
+    "defcon_lines": 211775,
+    "elapsed_s": null,
+    "error": "timeout",
+    "meas": 0,
+    "wall_s": 120.003
+  },
+  "gen/gen_37.net": {
+    "defcon_lines": 1,
+    "elapsed_s": null,
+    "error": "Heightened Def Con from 0.00705963 ++++++++++++++++++++++++++++++++++++++++++++++++++Fatal Error: Analysis:  Time step too small; time = 0.00705963, timestep = 1.26097e-18: trouble with node \"b5\"",
+    "meas": 0,
+    "wall_s": 0.044
+  },
+  "gen/gen_38.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.034
+  },
+  "gen/gen_39.net": {
+    "defcon_lines": 10,
+    "elapsed_s": 0.003,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.031
+  },
+  "gen/gen_4.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.034
+  },
+  "gen/gen_40.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.013,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.042
+  },
+  "gen/gen_41.net": {
+    "defcon_lines": 0,
+    "elapsed_s": null,
+    "error": "timeout",
+    "meas": 0,
+    "wall_s": 300.007
+  },
+  "gen/gen_42.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.061,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.091
+  },
+  "gen/gen_43.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.04
+  },
+  "gen/gen_44.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.012,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.04
+  },
+  "gen/gen_45.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.248,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.283
+  },
+  "gen/gen_46.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.042
+  },
+  "gen/gen_47.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.006,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.036
+  },
+  "gen/gen_48.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.036
+  },
+  "gen/gen_49.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.013,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.04
+  },
+  "gen/gen_5.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.033
+  },
+  "gen/gen_50.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.036
+  },
+  "gen/gen_51.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.037
+  },
+  "gen/gen_52.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.044
+  },
+  "gen/gen_53.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.035
+  },
+  "gen/gen_54.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.01,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.039
+  },
+  "gen/gen_55.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.013,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.048
+  },
+  "gen/gen_56.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.034,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.062
+  },
+  "gen/gen_57.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.016,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.05
+  },
+  "gen/gen_58.net": {
+    "defcon_lines": 462449,
+    "elapsed_s": null,
+    "error": "timeout",
+    "meas": 0,
+    "wall_s": 300.008
+  },
+  "gen/gen_59.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.039
+  },
+  "gen/gen_6.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.006,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.035
+  },
+  "gen/gen_60.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.036
+  },
+  "gen/gen_61.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.034,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.067
+  },
+  "gen/gen_62.net": {
+    "defcon_lines": 288405,
+    "elapsed_s": null,
+    "error": "timeout",
+    "meas": 0,
+    "wall_s": 300.004
+  },
+  "gen/gen_63.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.007,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.045
+  },
+  "gen/gen_64.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.026,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.055
+  },
+  "gen/gen_65.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.009,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.044
+  },
+  "gen/gen_66.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.013,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.044
+  },
+  "gen/gen_67.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.016,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.05
+  },
+  "gen/gen_68.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.006,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.039
+  },
+  "gen/gen_69.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.041
+  },
+  "gen/gen_7.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.035
+  },
+  "gen/gen_70.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.038,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.077
+  },
+  "gen/gen_71.net": {
+    "defcon_lines": 1,
+    "elapsed_s": null,
+    "error": "Fatal Error: Analysis:  Time step too small; initial timepoint: trouble with node \"b2\"",
+    "meas": 0,
+    "wall_s": 0.046
+  },
+  "gen/gen_72.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.006,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.037
+  },
+  "gen/gen_73.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.347,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.377
+  },
+  "gen/gen_74.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "gen/gen_75.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.01,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.047
+  },
+  "gen/gen_76.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.013,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.042
+  },
+  "gen/gen_77.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.01,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.042
+  },
+  "gen/gen_78.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.006,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.034
+  },
+  "gen/gen_79.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.007,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.037
+  },
+  "gen/gen_8.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.032
+  },
+  "gen/gen_80.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.007,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.041
+  },
+  "gen/gen_81.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.037
+  },
+  "gen/gen_82.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.301,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.328
+  },
+  "gen/gen_83.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.035
+  },
+  "gen/gen_84.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.162,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.193
+  },
+  "gen/gen_85.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.001,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.033
+  },
+  "gen/gen_86.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.008,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.044
+  },
+  "gen/gen_87.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.007,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.04
+  },
+  "gen/gen_88.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "gen/gen_89.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "gen/gen_9.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "gen/gen_90.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.006,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.041
+  },
+  "gen/gen_91.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.036
+  },
+  "gen/gen_92.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.017,
+    "error": null,
+    "meas": 5,
+    "wall_s": 0.046
+  },
+  "gen/gen_93.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.036,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.063
+  },
+  "gen/gen_94.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.035
+  },
+  "gen/gen_95.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.001,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.03
+  },
+  "gen/gen_96.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.036
+  },
+  "gen/gen_97.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.023,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.054
+  },
+  "gen/gen_98.net": {
+    "defcon_lines": 94982,
+    "elapsed_s": 10.946,
+    "error": null,
+    "meas": 4,
+    "wall_s": 10.978
+  },
+  "gen/gen_99.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.005,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.039
+  },
+  "guards/charge_pump.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.17,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.205
+  },
+  "guards/clamp_latch.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.006,
+    "error": null,
+    "meas": 4,
+    "wall_s": 0.047
+  },
+  "guards/doubler.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.011,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.043
+  },
+  "guards/flyback_kick.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.043,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.072
+  },
+  "guards/highq_lc.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.103,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.133
+  },
+  "guards/lc_osc.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.013,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.044
+  },
+  "guards/lc_ring_q50.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.011,
+    "error": null,
+    "meas": 2,
+    "wall_s": 0.056
+  },
+  "guards/relax_osc.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.015,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.051
+  },
+  "guards/ring_osc.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.129,
+    "error": null,
+    "meas": 1,
+    "wall_s": 0.157
+  },
+  "probes/expr/fn_abs.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.032
+  },
+  "probes/expr/fn_acos.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/expr/fn_acosh.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/fn_asin.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/fn_asinh.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/fn_atan.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.033
+  },
+  "probes/expr/fn_atan2.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.032
+  },
+  "probes/expr/fn_atanh.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/expr/fn_buf.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/expr/fn_ceil.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/expr/fn_cos.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/fn_cosh.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/expr/fn_edge_acos.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.038
+  },
+  "probes/expr/fn_edge_div.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/fn_edge_log.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.004,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.036
+  },
+  "probes/expr/fn_edge_pow.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/expr/fn_edge_sqrt.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.028
+  },
+  "probes/expr/fn_exp.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/fn_floor.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/expr/fn_hypot.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.028
+  },
+  "probes/expr/fn_if.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.033
+  },
+  "probes/expr/fn_int.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/expr/fn_inv.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.033
+  },
+  "probes/expr/fn_ivsrc.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/fn_limit.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.028
+  },
+  "probes/expr/fn_limit_rev.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.033
+  },
+  "probes/expr/fn_ln.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.03
+  },
+  "probes/expr/fn_log.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.033
+  },
+  "probes/expr/fn_log10.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.032
+  },
+  "probes/expr/fn_max.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.032
+  },
+  "probes/expr/fn_min.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.032
+  },
+  "probes/expr/fn_param.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/fn_pow.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.03
+  },
+  "probes/expr/fn_pwr.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/expr/fn_pwrs.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/expr/fn_round.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/expr/fn_sgn.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/expr/fn_sin.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/expr/fn_sinh.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/fn_sqrt.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.036
+  },
+  "probes/expr/fn_table.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/fn_tan.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/fn_tanh.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/fn_u.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.038
+  },
+  "probes/expr/fn_uramp.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/expr/fn_vdiff.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/op_add.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.036
+  },
+  "probes/expr/op_and.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/expr/op_andand.net": {
+    "defcon_lines": 0,
+    "elapsed_s": null,
+    "error": "Fatal Error: -- Grammatical Error --",
+    "meas": 0,
+    "wall_s": 0.034
+  },
+  "probes/expr/op_andnot.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/op_div.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/expr/op_e_num.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/op_eq.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.028
+  },
+  "probes/expr/op_eq_paren.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/expr/op_ge.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.033
+  },
+  "probes/expr/op_ge_paren.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.028
+  },
+  "probes/expr/op_gt.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.03
+  },
+  "probes/expr/op_le.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.033
+  },
+  "probes/expr/op_le_paren.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/op_lt.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/expr/op_mul.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.028
+  },
+  "probes/expr/op_ne.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.037
+  },
+  "probes/expr/op_ne_cmp.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.036
+  },
+  "probes/expr/op_ne_fn.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/expr/op_ne_paren.net": {
+    "defcon_lines": 0,
+    "elapsed_s": null,
+    "error": "Fatal Error: Unexpected equal sign in behavioral expression",
+    "meas": 0,
+    "wall_s": 0.028
+  },
+  "probes/expr/op_neg.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.033
+  },
+  "probes/expr/op_negpow.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/expr/op_nested_cmp.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/op_not.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/op_notnot.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/op_or.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/op_oror.net": {
+    "defcon_lines": 0,
+    "elapsed_s": null,
+    "error": "Fatal Error: -- Grammatical Error --",
+    "meas": 0,
+    "wall_s": 0.03
+  },
+  "probes/expr/op_pi.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/op_plainneg.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/op_plus.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.032
+  },
+  "probes/expr/op_pow.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/op_powchain.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/op_powneg.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/expr/op_si.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/expr/op_sub.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/expr/op_subneg.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/expr/op_ternary.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.003,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.04
+  },
+  "probes/expr/op_time.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/expr/op_unary_minus_lit.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/expr/op_xor.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/expr/op_xorchain.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.028
+  },
+  "probes/wave/exp2.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/wave/exp3.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/wave/exp4.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/wave/exp5.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.03
+  },
+  "probes/wave/pulse2.net": {
+    "defcon_lines": 0,
+    "elapsed_s": null,
+    "error": "Fatal Error: v1: requires a minimum of 5 parameters.  Only 2 specified.",
+    "meas": 0,
+    "wall_s": 0.029
+  },
+  "probes/wave/pulse3.net": {
+    "defcon_lines": 0,
+    "elapsed_s": null,
+    "error": "Fatal Error: v1: requires a minimum of 5 parameters.  Only 3 specified.",
+    "meas": 0,
+    "wall_s": 0.029
+  },
+  "probes/wave/pulse4.net": {
+    "defcon_lines": 0,
+    "elapsed_s": null,
+    "error": "Fatal Error: v1: requires a minimum of 5 parameters.  Only 4 specified.",
+    "meas": 0,
+    "wall_s": 0.035
+  },
+  "probes/wave/pulse5.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  },
+  "probes/wave/pulse6.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.034
+  },
+  "probes/wave/sin2.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.035
+  },
+  "probes/wave/sin3.net": {
+    "defcon_lines": 0,
+    "elapsed_s": 0.002,
+    "error": null,
+    "meas": 3,
+    "wall_s": 0.029
+  }
+}

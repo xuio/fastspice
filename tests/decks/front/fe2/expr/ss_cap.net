@@ -1,0 +1,7 @@
+* capacitor value with softstart(), charged from 0
+I1 0 x 1u
+C1 x 0 {100p*softstart(.1,1)}
+R1 x 0 1G
+.tran 2m uic
+.options plotwinsize=0 numdgt=15
+.end

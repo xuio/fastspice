@@ -1,0 +1,10 @@
+* BJT junction conductance cap at gmin 1e-10: the cap slope is 1/gmin
+Vb b 0 0
+Vc c 0 0
+Q1 c b 0 QA
+Q2 c b 0 QD 10
+.model QA npn(is=1e-15 bf=100 br=2 nr=2)
+.model QD npn(is=1e-16 bf=50 bvbe=5 ibvbe=1m nbvbe=1)
+.dc Vb -10 3 0.1 Vc -3 3 3
+.options plotwinsize=0 numdgt=15 gmin=1e-10
+.end

@@ -1,0 +1,4 @@
+fs-testgen GEN_VERSION=1
+seeds=1..101
+hash=b57474c0f62c6287
+dev=RCLKVIEFGHBDS topo=ladder,graph,converter,behavioral nodes=3-12 dens=0.8 waves=WaveSet { dc: true, pulse: true, sin: true, pwl: true, exp: true, omit_trailing: true } ops=OpSet { binops: [Or, Xor, And, Lt, Gt, Le, Ge, Eq, Add, Sub, Mul, Div, Pow], funcs: [Abs, Acos, Acosh, Asin, Asinh, Atan, Atan2, Atanh, Buf, Ceil, Cos, Cosh, Exp, Floor, Hypot, If, Int, Inv, Limit, Ln, Log, Log10, Max, Min, Pow, Pwr, Pwrs, Round, Sgn, Sin, Sinh, Sqrt, Table, Tan, Tanh, U, Uramp], ternary: false, unary_not: true } depth=4 edges=false parens=false styles=[Si, Exp, Plain] ic=0.2 uic=0.1 methods=[ModTrap, Trap, Gear] meas=2-5 pws0=true params=true tstart=0.05 dcm=true att=64

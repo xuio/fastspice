@@ -1,0 +1,6 @@
+* B source I=2e6*time into 1k
+B1 0 y I=2e6*time
+R1 y 0 1k
+.tran 0 1m 0 1m
+.options plotwinsize=0 numdgt=15
+.end

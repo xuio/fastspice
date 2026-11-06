@@ -1,0 +1,7 @@
+* $ after a .param
+.param x=1k $ y=2k
+V1 a 0 1
+R1 a 0 {x}
+.op
+.meas op x FIND I(V1)
+.end

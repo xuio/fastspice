@@ -1,0 +1,217 @@
+* BJT small-signal matrix (AC on b, c, s separately): charges, transit time (xtf/vtf/itf), excess phase, rb/xcjc, substrate (vertical/lateral/subs), pnp
+Vba1b ba1b 0 0.7 ac 1
+Vca1b ca1b 0 3
+Qa1b ca1b ba1b 0 QA 1
+Vba1c ba1c 0 0.7
+Vca1c ca1c 0 3 ac 1
+Qa1c ca1c ba1c 0 QA 1
+Vba2b ba2b 0 0.75 ac 1
+Vca2b ca2b 0 0.2
+Qa2b ca2b ba2b 0 QA 1
+Vba2c ba2c 0 0.75
+Vca2c ca2c 0 0.2 ac 1
+Qa2c ca2c ba2c 0 QA 1
+Vba3b ba3b 0 -0.5 ac 1
+Vca3b ca3b 0 2
+Qa3b ca3b ba3b 0 QA 1
+Vba3c ba3c 0 -0.5
+Vca3c ca3c 0 2 ac 1
+Qa3c ca3c ba3c 0 QA 1
+Vba4b ba4b 0 0.3 ac 1
+Vca4b ca4b 0 -0.4
+Qa4b ca4b ba4b 0 QA 1
+Vba4c ba4c 0 0.3
+Vca4c ca4c 0 -0.4 ac 1
+Qa4c ca4c ba4c 0 QA 1
+Vbb1b bb1b 0 0.75 ac 1
+Vcb1b cb1b 0 3
+Qb1b cb1b bb1b 0 QB 1
+Vbb1c bb1c 0 0.75
+Vcb1c cb1c 0 3 ac 1
+Qb1c cb1c bb1c 0 QB 1
+Vbb2b bb2b 0 0.85 ac 1
+Vcb2b cb2b 0 3
+Qb2b cb2b bb2b 0 QB 1
+Vbb2c bb2c 0 0.85
+Vcb2c cb2c 0 3 ac 1
+Qb2c cb2c bb2c 0 QB 1
+Vbb3b bb3b 0 0.8 ac 1
+Vcb3b cb3b 0 0.3
+Qb3b cb3b bb3b 0 QB 2
+Vbb3c bb3c 0 0.8
+Vcb3c cb3c 0 0.3 ac 1
+Qb3c cb3c bb3c 0 QB 2
+Vbc1b bc1b 0 0.72 ac 1
+Vcc1b cc1b 0 3
+Qc1b cc1b bc1b 0 QC 1
+Vbc1c bc1c 0 0.72
+Vcc1c cc1c 0 3 ac 1
+Qc1c cc1c bc1c 0 QC 1
+Vbd1b bd1b 0 0.75 ac 1
+Vcd1b cd1b 0 3
+Vsd1b sd1b 0 -2
+Qd1b cd1b bd1b 0 sd1b QD 1
+Vbd1c bd1c 0 0.75
+Vcd1c cd1c 0 3 ac 1
+Vsd1c sd1c 0 -2
+Qd1c cd1c bd1c 0 sd1c QD 1
+Vbd1s bd1s 0 0.75
+Vcd1s cd1s 0 3
+Vsd1s sd1s 0 -2 ac 1
+Qd1s cd1s bd1s 0 sd1s QD 1
+Vbd2b bd2b 0 0.8 ac 1
+Vcd2b cd2b 0 0.4
+Vsd2b sd2b 0 -2
+Qd2b cd2b bd2b 0 sd2b QD 1
+Vbd2c bd2c 0 0.8
+Vcd2c cd2c 0 0.4 ac 1
+Vsd2c sd2c 0 -2
+Qd2c cd2c bd2c 0 sd2c QD 1
+Vbd2s bd2s 0 0.8
+Vcd2s cd2s 0 0.4
+Vsd2s sd2s 0 -2 ac 1
+Qd2s cd2s bd2s 0 sd2s QD 1
+Vbd3b bd3b 0 0.75 ac 1
+Vcd3b cd3b 0 3
+Vsd3b sd3b 0 1
+Qd3b cd3b bd3b 0 sd3b QD 1
+Vbd3c bd3c 0 0.75
+Vcd3c cd3c 0 3 ac 1
+Vsd3c sd3c 0 1
+Qd3c cd3c bd3c 0 sd3c QD 1
+Vbd3s bd3s 0 0.75
+Vcd3s cd3s 0 3
+Vsd3s sd3s 0 1 ac 1
+Qd3s cd3s bd3s 0 sd3s QD 1
+Vbe1b be1b 0 0.7 ac 1
+Vce1b ce1b 0 2
+Vse1b se1b 0 -1
+Qe1b ce1b be1b 0 se1b QE 1
+Vbe1c be1c 0 0.7
+Vce1c ce1c 0 2 ac 1
+Vse1c se1c 0 -1
+Qe1c ce1c be1c 0 se1c QE 1
+Vbe1s be1s 0 0.7
+Vce1s ce1s 0 2
+Vse1s se1s 0 -1 ac 1
+Qe1s ce1s be1s 0 se1s QE 1
+Vbe2b be2b 0 0.7 ac 1
+Vce2b ce2b 0 2
+Vse2b se2b 0 0.3
+Qe2b ce2b be2b 0 se2b QE 1
+Vbe2c be2c 0 0.7
+Vce2c ce2c 0 2 ac 1
+Vse2c se2c 0 0.3
+Qe2c ce2c be2c 0 se2c QE 1
+Vbe2s be2s 0 0.7
+Vce2s ce2s 0 2
+Vse2s se2s 0 0.3 ac 1
+Qe2s ce2s be2s 0 se2s QE 1
+Vbe3b be3b 0 0.7 ac 1
+Vce3b ce3b 0 2
+Vse3b se3b 0 2.5
+Qe3b ce3b be3b 0 se3b QE 1
+Vbe3c be3c 0 0.7
+Vce3c ce3c 0 2 ac 1
+Vse3c se3c 0 2.5
+Qe3c ce3c be3c 0 se3c QE 1
+Vbe3s be3s 0 0.7
+Vce3s ce3s 0 2
+Vse3s se3s 0 2.5 ac 1
+Qe3s ce3s be3s 0 se3s QE 1
+Vbf1b bf1b 0 -0.7 ac 1
+Vcf1b cf1b 0 -3
+Vsf1b sf1b 0 2
+Qf1b cf1b bf1b 0 sf1b QF 1
+Vbf1c bf1c 0 -0.7
+Vcf1c cf1c 0 -3 ac 1
+Vsf1c sf1c 0 2
+Qf1c cf1c bf1c 0 sf1c QF 1
+Vbf1s bf1s 0 -0.7
+Vcf1s cf1s 0 -3
+Vsf1s sf1s 0 2 ac 1
+Qf1s cf1s bf1s 0 sf1s QF 1
+Vbf2b bf2b 0 -0.75 ac 1
+Vcf2b cf2b 0 -0.2
+Vsf2b sf2b 0 2
+Qf2b cf2b bf2b 0 sf2b QF 1
+Vbf2c bf2c 0 -0.75
+Vcf2c cf2c 0 -0.2 ac 1
+Vsf2c sf2c 0 2
+Qf2c cf2c bf2c 0 sf2c QF 1
+Vbf2s bf2s 0 -0.75
+Vcf2s cf2s 0 -0.2
+Vsf2s sf2s 0 2 ac 1
+Qf2s cf2s bf2s 0 sf2s QF 1
+Vbg1b bg1b 0 -0.7 ac 1
+Vcg1b cg1b 0 -3
+Vsg1b sg1b 0 2
+Qg1b cg1b bg1b 0 sg1b QG 1
+Vbg1c bg1c 0 -0.7
+Vcg1c cg1c 0 -3 ac 1
+Vsg1c sg1c 0 2
+Qg1c cg1c bg1c 0 sg1c QG 1
+Vbg1s bg1s 0 -0.7
+Vcg1s cg1s 0 -3
+Vsg1s sg1s 0 2 ac 1
+Qg1s cg1s bg1s 0 sg1s QG 1
+Vbg2b bg2b 0 -0.7 ac 1
+Vcg2b cg2b 0 -3
+Vsg2b sg2b 0 -1.5
+Qg2b cg2b bg2b 0 sg2b QG 1
+Vbg2c bg2c 0 -0.7
+Vcg2c cg2c 0 -3 ac 1
+Vsg2c sg2c 0 -1.5
+Qg2c cg2c bg2c 0 sg2c QG 1
+Vbg2s bg2s 0 -0.7
+Vcg2s cg2s 0 -3
+Vsg2s sg2s 0 -1.5 ac 1
+Qg2s cg2s bg2s 0 sg2s QG 1
+Vbh1b bh1b 0 0.7 ac 1
+Vch1b ch1b 0 3
+Vsh1b sh1b 0 -2
+Qh1b ch1b bh1b 0 sh1b QH 1
+Vbh1c bh1c 0 0.7
+Vch1c ch1c 0 3 ac 1
+Vsh1c sh1c 0 -2
+Qh1c ch1c bh1c 0 sh1c QH 1
+Vbh1s bh1s 0 0.7
+Vch1s ch1s 0 3
+Vsh1s sh1s 0 -2 ac 1
+Qh1s ch1s bh1s 0 sh1s QH 1
+Vbh2b bh2b 0 0.7 ac 1
+Vch2b ch2b 0 3
+Vsh2b sh2b 0 1.2
+Qh2b ch2b bh2b 0 sh2b QH 1
+Vbh2c bh2c 0 0.7
+Vch2c ch2c 0 3 ac 1
+Vsh2c sh2c 0 1.2
+Qh2c ch2c bh2c 0 sh2c QH 1
+Vbh2s bh2s 0 0.7
+Vch2s ch2s 0 3
+Vsh2s sh2s 0 1.2 ac 1
+Qh2s ch2s bh2s 0 sh2s QH 1
+Vbi1b bi1b 0 0.78 ac 1
+Vci1b ci1b 0 2
+Qi1b ci1b bi1b 0 QI 1
+Vbi1c bi1c 0 0.78
+Vci1c ci1c 0 2 ac 1
+Qi1c ci1c bi1c 0 QI 1
+Vbi2b bi2b 0 0.85 ac 1
+Vci2b ci2b 0 1.0
+Qi2b ci2b bi2b 0 QI 1
+Vbi2c bi2c 0 0.85
+Vci2c ci2c 0 1.0 ac 1
+Qi2c ci2c bi2c 0 QI 1
+.model QA npn(is=1e-16 bf=100 vaf=50 tf=0.3n cje=1p vje=0.8 mje=0.4 cjc=0.5p vjc=0.6 mjc=0.35 tr=5n)
+.model QB npn(is=1e-16 bf=100 vaf=50 ikf=5m tf=0.3n xtf=3 vtf=2 itf=2m cje=1p cjc=0.5p tr=5n fc=0.6)
+.model QC npn(is=1e-16 bf=100 tf=0.3n ptf=40 cje=1p cjc=0.5p)
+.model QD npn(is=1e-16 bf=100 rb=200 rbm=20 rc=10 re=2 tf=0.3n cje=1p cjc=0.5p xcjc=0.3 cjs=0.4p vjs=0.7 mjs=0.4)
+.model QE npn(is=1e-16 bf=100 cjs=0.4p iss=1e-15)
+.model QF pnp(is=1e-16 bf=60 vaf=30 tf=0.5n cje=0.8p cjc=0.6p cjs=0.3p tr=8n)
+.model QG lpnp(is=1e-16 bf=60 cjs=0.3p iss=1e-15)
+.model QH npn(is=1e-16 bf=100 cjs=0.3p iss=1e-15 subs=-1)
+.model QI npn(is=1e-16 bf=100 tf=0.3n xtf=1 itf=0 vtf=0 cje=1p cjc=0.5p xcjc=0.5 rb=100)
+.ac list 1 1e6
+.options plotwinsize=0 numdgt=15
+.end

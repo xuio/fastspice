@@ -1,0 +1,9 @@
+* .step over td
+B2 a 0 V=cos(2*pi*1k*time)
+R2 a 0 1k
+B1 y 0 V=delay(V(a), {td})
+R1 y 0 1k
+.step param td list 50u 100u
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

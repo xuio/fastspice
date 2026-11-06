@@ -1,0 +1,8 @@
+* four probe: gain at harmonic 10 (two series sine sources, double raw)
+V1 a m SIN(0 1 1k)
+V2 m 0 SIN(0 0.5 10k)
+R1 a 0 1k
+.tran 0 5m 4m 1u
+.four 1k 10 V(a)
+.options plotwinsize=0 numdgt=15
+.end

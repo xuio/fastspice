@@ -1,0 +1,417 @@
+"""run / run_many / plan and their result types (see README.md of crates/fs-py)."""
+from __future__ import annotations
+
+import os
+import shutil
+from dataclasses import dataclass, field
+from typing import Any, Iterable, Optional, Sequence, Union
+
+from . import _native
+from ._errors import FastspiceError, classify
+
+try:  # numpy is optional: vectors are numpy arrays when it is importable, else lists
+    import numpy as _np
+except ImportError:  # pragma: no cover - depends on the environment
+    _np = None
+
+SPEC_VERSION: str = _native.SPEC_VERSION
+
+PathLike = Union[str, "os.PathLike[str]"]
+
+_DTYPES = {"f8": ("=f8", "d"), "f4": ("=f4", "f"), "c16": ("=c16", "d")}
+
+#: Counters that legitimately differ between runs of the same deck in one process (the T2 LU
+#: code cache is shared by all runs; background compiles attach at a nondeterministic step).
+#: `lu_step_reused` / `lu_step_cache_hits`: attaching T2 clears the step-factorization reuse.
+NONDETERMINISTIC_STATS = frozenset({"lu_t2_iterations", "lu_jit_compiles", "lu_jit_errors",
+                                    "lu_step_reused", "lu_step_cache_hits"})
+
+
+def _array(dtype: str, buf: bytes):
+    """A vector from the native bytes: numpy array (read-only view of `buf`) or list."""
+    np_dtype, code = _DTYPES[dtype]
+    if _np is not None:
+        return _np.frombuffer(buf, dtype=np_dtype)
+    values = memoryview(buf).cast(code).tolist()
+    if dtype == "c16":
+        return [complex(values[i], values[i + 1]) for i in range(0, len(values), 2)]
+    return values
+
+
+@dataclass
+class Step:
+    """One `.step` point (the only one when the deck is not stepped)."""
+
+    index: int
+    #: swept names and values (empty when not stepped)
+    params: dict = field(default_factory=dict)
+    #: `.meas` name (lower case) -> value (float; complex for AC); FAILed ones are absent
+    meas: dict = field(default_factory=dict)
+    #: names of FAILed or erroneous `.meas`, card order
+    failed_meas: list = field(default_factory=list)
+    #: name -> why it failed (`fail: NoCrossing`, `error: <message>`)
+    meas_errors: dict = field(default_factory=dict)
+    #: requested vectors: name -> numpy array (or list), values as the `.raw` stores them
+    vectors: dict = field(default_factory=dict)
+    missing_vectors: list = field(default_factory=list)
+    #: engine counters of this point (the per-step objects of the CLI's `deck.stats.json`)
+    stats: dict = field(default_factory=dict)
+    #: the line `fastspice -b --stats` prints for this point
+    summary: str = ""
+    #: run messages (OP status, Def Con lines), as in the `.log`
+    messages: list = field(default_factory=list)
+
+
+@dataclass
+class Result:
+    """Outcome of one deck. Failed decks (`ok=False`) carry the error fields and are only
+    returned with `raise_on_error=False` (`run_many` default); otherwise the exception holds
+    the result in `.result`."""
+
+    deck: str
+    ok: bool
+    #: error class: parse, declined, convergence, mismatch, timeout, unavailable, internal, io,
+    #: cancelled (None when ok)
+    error: Optional[str] = None
+    #: specific label: `timestep too small`, `op failed`, `rescue budget`, `parse error`,
+    #: `declined`, `timeout`, `internal error`, ... (None when ok)
+    failure: Optional[str] = None
+    #: the exit status `fastspice -b` returns for this deck
+    exit_code: int = 0
+    #: the CLI's error text
+    message: Optional[str] = None
+    #: unstepped: name -> value; stepped: name -> [value or None per step]
+    meas: dict = field(default_factory=dict)
+    failed_meas: list = field(default_factory=list)
+    #: unstepped: name -> array; stepped: name -> [array per step]
+    vectors: dict = field(default_factory=dict)
+    missing_vectors: list = field(default_factory=list)
+    #: counters summed over the steps (the CLI's `deck.stats.json` totals) and `nsteps`
+    stats: dict = field(default_factory=dict)
+    steps: list = field(default_factory=list)
+    stepped: bool = False
+    mode: str = "run"
+    spec_version: str = SPEC_VERSION
+    #: feature keys of a parse error or decline (deck order)
+    decline_keys: list = field(default_factory=list)
+    #: findings of a parse error or decline: {key, severity, loc, message, text}
+    declines: list = field(default_factory=list)
+    #: front-end warnings (same dicts) and unparseable `.meas` cards ({key, card, message})
+    warnings: list = field(default_factory=list)
+    meas_diags: list = field(default_factory=list)
+    #: True when the `.raw` (and so the vectors) hold double values
+    raw_double: bool = False
+    #: precision `.meas` saw: "f32" (LTspice default) or "f64"
+    meas_precision: str = "f32"
+    tstart: float = 0.0
+    #: the `.log` text (only with `log=True`)
+    log: str = ""
+    #: wall time of the job (load, simulation, outputs), queueing excluded
+    wall_s: float = 0.0
+    #: `run_many(..., hosts=...)`: the host that produced the result (`HostSpec` name such as
+    #: "local", "user@box", "10.0.0.2:47800", or "this process"); None for local runs
+    host: Optional[str] = None
+    #: `raw_dir=`: the `.raw` this run wrote (`<raw_dir>/<deck stem>.raw`); None otherwise and
+    #: for a failed run
+    raw_path: Optional[str] = None
+
+    def __bool__(self) -> bool:
+        return self.ok
+
+    def exception(self) -> Optional[FastspiceError]:
+        """The exception `run` raises for this result (None when ok)."""
+        if self.ok:
+            return None
+        cls, _, _ = classify(self._info)
+        return cls(self.message or self.failure or "failed", self, self._info)
+
+    def raise_for_error(self) -> "Result":
+        """Raise the matching exception if the deck failed; return self otherwise."""
+        e = self.exception()
+        if e is not None:
+            raise e
+        return self
+
+    def to_dict(self, vectors: bool = False, log: bool = False) -> dict:
+        """JSON-friendly summary (vectors as lists only on request)."""
+        d = {k: getattr(self, k) for k in (
+            "deck", "ok", "error", "failure", "exit_code", "message", "meas", "failed_meas",
+            "stats", "stepped", "mode", "spec_version", "decline_keys", "wall_s")}
+        if self.host is not None:
+            d["host"] = self.host
+        if vectors:
+            def lst(v):
+                v = v.tolist() if hasattr(v, "tolist") else list(v)
+                return [{"re": z.real, "im": z.imag} if isinstance(z, complex) else z for z in v]
+            d["vectors"] = {k: ([lst(x) for x in v] if self.stepped else lst(v))
+                            for k, v in self.vectors.items()}
+        if log:
+            d["log"] = self.log
+        return d
+
+    _info: dict = field(default_factory=dict, repr=False, compare=False)
+
+
+def _finding_keys(findings: list) -> list:
+    return [f["key"] for f in findings]
+
+
+def _step(index: int, s: dict) -> Step:
+    st = Step(index=index, params=dict(s["params"]), stats=dict(s["counters"]),
+              summary=s["summary"], messages=list(s["messages"]),
+              missing_vectors=list(s["missing"]))
+    for name, status, value in s["meas"]:
+        if status == "ok":
+            st.meas[name] = value
+        else:
+            st.failed_meas.append(name)
+            st.meas_errors[name] = f"{status}: {value}"
+    for name, dtype, buf in s["vectors"]:
+        st.vectors[name] = _array(dtype, buf)
+    return st
+
+
+def _result(deck: str, d: dict, mode: str, spec: Optional[str]) -> Result:
+    r = _result0(deck, d, mode, spec)
+    r.host = d.get("host")
+    rp = d.get("raw_path")
+    r.raw_path = None if rp is None else os.fspath(rp)
+    return r
+
+
+def _result0(deck: str, d: dict, mode: str, spec: Optional[str]) -> Result:
+    spec_version = spec.upper() if spec else SPEC_VERSION
+    if not d["ok"]:
+        info = dict(d["error"])
+        _, error, failure = classify(info)
+        findings = list(info.get("findings", []))
+        return Result(deck=deck, ok=False, error=error, failure=failure,
+                      exit_code=d["exit_code"], message=info.get("message"), mode=mode,
+                      spec_version=spec_version, decline_keys=_finding_keys(findings),
+                      declines=findings, _info=info)
+    steps = [_step(k, s) for k, s in enumerate(d["steps"])]
+    stepped = bool(d["stepped"])
+    r = Result(deck=deck, ok=True, steps=steps, stepped=stepped, mode=mode,
+               spec_version=spec_version, warnings=list(d["warnings"]),
+               meas_diags=list(d["meas_diags"]), raw_double=d["raw_double"],
+               meas_precision=d["meas_precision"], tstart=d["tstart"], log=d["log"] or "",
+               wall_s=d["wall_s"], _info={"exit_code": 0})
+    # totals as the CLI's deck.stats.json has them (computed by fs-cli), then nsteps
+    totals = dict(d["totals"])
+    totals["nsteps"] = len(steps)
+    r.stats = totals
+    names: list = []
+    for st in steps:
+        for n in list(st.meas) + st.failed_meas:
+            if n not in names:
+                names.append(n)
+    failed: list = []
+    for st in steps:
+        failed += [n for n in st.failed_meas if n not in failed]
+    r.failed_meas = failed
+    if stepped:
+        r.meas = {n: [st.meas.get(n) for st in steps] for n in names}
+        r.vectors = {n: [st.vectors.get(n) for st in steps] for n in steps[0].vectors}
+    else:
+        r.meas = dict(steps[0].meas) if steps else {}
+        r.vectors = dict(steps[0].vectors) if steps else {}
+    r.missing_vectors = list(steps[0].missing_vectors) if steps else []
+    return r
+
+
+def _vector_args(vectors) -> tuple:
+    if vectors is None:
+        return None, False
+    if isinstance(vectors, str):
+        return (None, True) if vectors.lower() == "all" else ([vectors], False)
+    vs = [str(v) for v in vectors]
+    return vs, False
+
+
+def _run(paths: Sequence, jobs: Optional[int], mode: str, spec: Optional[str], vectors,
+         timeout: Optional[float], lib_dirs: Iterable, meas_precision: Optional[str],
+         raw_double: bool, log: bool, notices: str = "all", raw_dir=None, **hosts) -> list:
+    names, all_vectors = _vector_args(vectors)
+    decks = [os.fspath(p) for p in paths]
+    raw = _native.run_many(
+        decks, jobs=jobs, mode=mode, spec=spec, vectors=names, all_vectors=all_vectors,
+        timeout=None if timeout is None else float(timeout),
+        lib_dirs=[os.fspath(p) for p in lib_dirs], meas_precision=meas_precision,
+        raw_double=bool(raw_double), log=bool(log), notices=str(notices),
+        raw_dir=None if raw_dir is None else os.fspath(raw_dir), **hosts)
+    return [_result(deck, d, mode, spec) for deck, d in zip(decks, raw)]
+
+
+def _host_args(decks: list, hosts, ssh_cmd, exe, estimates, progress, cancel) -> dict:
+    """The native multi-host keywords (none without `hosts`)."""
+    if hosts is None:
+        if any(x is not None for x in (ssh_cmd, exe, estimates, progress, cancel)):
+            raise ValueError("ssh_cmd, exe, estimates, progress and cancel need hosts=")
+        return {}
+    hosts = [hosts] if isinstance(hosts, str) else [str(h) for h in hosts]
+    if isinstance(ssh_cmd, str):
+        ssh_cmd = ssh_cmd.split()
+    elif ssh_cmd is not None:
+        ssh_cmd = [str(a) for a in ssh_cmd]
+    if exe is None:
+        exe = os.environ.get("FASTSPICE_EXE") or shutil.which("fastspice")
+    est = None
+    if estimates is not None:
+        by = {}
+        for k, v in dict(estimates).items():
+            by[os.path.abspath(os.fspath(k))] = None if v is None else float(v)
+        est = [by.get(os.path.abspath(d)) for d in decks]
+    return dict(hosts=hosts, ssh_cmd=ssh_cmd, exe=None if exe is None else os.fspath(exe),
+                estimates=est, progress=progress, cancel=cancel)
+
+
+def run(path: PathLike, *, mode: str = "run", spec: Optional[str] = None, vectors=None,
+        timeout: Optional[float] = None, lib_dirs: Iterable[PathLike] = (),
+        meas_precision: Optional[str] = None, raw_double: bool = False, log: bool = False,
+        raise_on_error: bool = True, notices: str = "all",
+        raw_dir: Optional[PathLike] = None) -> Result:
+    """Simulate one deck like `fastspice -b` (no files written unless `raw_dir`) and return
+    its `Result`.
+
+    mode      "run" (fast tier), "ref" (reference tier T0) or "check" (both in lockstep).
+    spec      spec version name (default: the latest, `fastspice.SPEC_VERSION`).
+    vectors   None (only .meas), "all", or names such as ["time", "V(out)", "I(R1)"]
+              (case-insensitive); values as the `.raw` stores them: time as float64, the other
+              columns float32 unless the deck sets `.options numdgt>=7` or `raw_double=True`.
+    timeout   seconds of wall time for this deck (checked at every Newton iteration; see the README).
+    lib_dirs  LTspice library directories (the CLI's `--lib`).
+    meas_precision  None (LTspice's rule), "f32" or "f64" (the CLI's --meas-f32/--meas-f64).
+    log       also return the `.log` text the CLI would write.
+    notices   "all" (default): every NOTICE line on stderr as it comes; "summary": counted per
+              kind, one line per kind on stderr when the call ends (the CLI's --notices; the
+              log keeps every line). Process-wide while the call runs.
+    raw_dir   an existing directory: also write the `.raw` there as `<deck stem>.raw` (FRA raws
+              as `<stem>.fra_<dev>.raw`), the bytes `fastspice -b` writes except the `Date:`
+              line; an earlier one goes first (a failed run leaves none). `Result.raw_path`.
+    raise_on_error  raise the matching `FastspiceError` if the deck fails (default);
+              False: return the failed `Result` (ok=False) instead.
+
+    The GIL is released while the deck runs; Ctrl-C cancels the run (KeyboardInterrupt).
+    """
+    (r,) = _run([path], 1, mode, spec, vectors, timeout, lib_dirs, meas_precision,
+                raw_double, log, notices, raw_dir)
+    if raise_on_error and not r.ok:
+        raise r.exception()
+    return r
+
+
+def run_many(paths: Iterable[PathLike], jobs: Optional[int] = None, *, mode: str = "run",
+             spec: Optional[str] = None, vectors=None, timeout: Optional[float] = None,
+             lib_dirs: Iterable[PathLike] = (), meas_precision: Optional[str] = None,
+             raw_double: bool = False, log: bool = False,
+             raise_on_error: bool = False, hosts=None, ssh_cmd=None, exe=None,
+             estimates: Optional[dict] = None, progress=None, cancel=None,
+             notices: str = "all", raw_dir: Optional[PathLike] = None) -> list:
+    """Run many decks on `jobs` threads (default: the available CPUs), results in input order.
+
+    Same options as `run` (applied to every deck; `timeout` per deck; `raw_dir`: one `.raw` per
+    deck, so two decks with the same stem raise ValueError). A failed deck gives a
+    `Result` with ok=False (`raise_on_error=True`: raise the first failure in input order after
+    all decks finished). Results do not depend on `jobs`.
+
+    hosts     run the decks on worker hosts like `fastspice batch --hosts`: a list of host
+              entries (or one comma-separated string) such as "local?jobs=4",
+              "ssh://user@box?jobs=16&bin=/opt/fastspice", "tcp://10.0.0.2?fp=sha256:..."; every
+              host must run this build. No deck simulates in this process unless "local" is
+              listed. `jobs` is refused (per host: `?jobs=N`). Each `Result` gets `.host`.
+              `?qos=utility|background` on a host entry runs its deck processes at a lower
+              priority (nice 10 / 19; macOS QoS; Windows below normal / idle); results do not
+              change. With `raw_dir` the hosts return the `.raw` files (as the CLI fetches them).
+    ssh_cmd   the ssh command (string or argv list; the CLI's --ssh-cmd), default "ssh".
+    exe       the `fastspice` executable of this build for a "local" host (default:
+              $FASTSPICE_EXE, else `fastspice` on PATH).
+    estimates {deck path: expected seconds}: decks with an estimate start first, longest first
+              (the rest by size as the CLI orders them).
+    progress  callable(event: dict) called on this thread: {"event": "start"|"end", "index",
+              "deck", "host"} and at "end" also "wall_s", "ok", "exit_code". An exception in it
+              stops the batch (remote units are killed) and is raised.
+    cancel    an object with is_set() (threading.Event): set -> the batch stops, unfinished decks
+              come back as `cancelled` results. Ctrl-C stops it too and raises KeyboardInterrupt.
+    """
+    paths = list(paths)
+    extra = _host_args([os.fspath(p) for p in paths], hosts, ssh_cmd, exe, estimates, progress,
+                       cancel)
+    results = _run(paths, jobs, mode, spec, vectors, timeout, lib_dirs, meas_precision,
+                   raw_double, log, notices, raw_dir, **extra)
+    if raise_on_error:
+        for r in results:
+            r.raise_for_error()
+    return results
+
+
+@dataclass
+class PlanPoint:
+    """One `.step` point of a plan."""
+
+    params: dict
+    #: fs-ir hash_structure / hash_values, 16 hex digits
+    structure_hash: str
+    values_hash: str
+    #: the decline of this point ({key, severity, loc, message, text}) or None
+    decline: Optional[dict] = None
+
+
+@dataclass
+class Plan:
+    """What `plan` found without simulating."""
+
+    deck: str
+    #: True when neither the front end nor the planner declines anything
+    ok: bool
+    #: front-end keys (deck order), else the keys of the declining points (deduplicated)
+    decline_keys: list = field(default_factory=list)
+    declines: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+    #: structure hash of the first `.step` point (None if the front end declined)
+    structure_hash: Optional[str] = None
+    points: list = field(default_factory=list)
+    spec_version: str = SPEC_VERSION
+    #: the include closure: every file the loader opened ({path, canonical, sha256, size}, load
+    #: order; the table a `hosts=` bundle carries; a missing include is absent); None if a
+    #: file of it cannot be read
+    inputs: Optional[list] = None
+    #: sha256 (hex) over the inputs' contents in load order (paths and options excluded): equal
+    #: for decks with byte-identical deck and include files; None with `inputs`
+    content_hash: Optional[str] = None
+
+    def __bool__(self) -> bool:
+        return self.ok
+
+
+def plan(path: PathLike, *, spec: Optional[str] = None,
+         lib_dirs: Iterable[PathLike] = ()) -> Plan:
+    """Load and plan a deck (front end + fs-core S1 per `.step` point) without simulating.
+
+    Returns the decline keys the CLI would report and the IR structure hash. Raises
+    `DeckNotFoundError`/`FastspiceIOError` for unreadable decks and `InternalError` for bugs;
+    parse errors and declines are results (`ok=False`), not exceptions.
+    """
+    deck = os.fspath(path)
+    d = _native.plan(deck, spec=spec, lib_dirs=[os.fspath(p) for p in lib_dirs])
+    if d.get("error"):
+        info = dict(d["error"])
+        cls, _, _ = classify(info)
+        if info.get("kind") not in ("parse", "declined"):
+            raise cls(info.get("message", "plan failed"), None, info)
+        findings = list(info.get("findings", []))
+        return Plan(deck=deck, ok=False, decline_keys=_finding_keys(findings),
+                    declines=findings, spec_version=spec.upper() if spec else SPEC_VERSION,
+                    inputs=d.get("inputs"), content_hash=d.get("content_hash"))
+    points = [PlanPoint(params=dict(p["params"]), structure_hash=p["structure_hash"],
+                        values_hash=p["values_hash"], decline=p["decline"])
+              for p in d["points"]]
+    declines = list(d["declines"])
+    if not declines:
+        for p in points:
+            if p.decline is not None and p.decline["key"] not in _finding_keys(declines):
+                declines.append(p.decline)
+    return Plan(deck=deck, ok=not declines, decline_keys=_finding_keys(declines),
+                declines=declines, warnings=list(d["warnings"]),
+                structure_hash=points[0].structure_hash if points else None, points=points,
+                spec_version=spec.upper() if spec else SPEC_VERSION,
+                inputs=d.get("inputs"), content_hash=d.get("content_hash"))

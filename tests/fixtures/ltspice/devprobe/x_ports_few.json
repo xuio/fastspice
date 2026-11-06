@@ -1,0 +1,8 @@
+{
+"deck": "x_ports_few.net",
+"returncode": 255,
+"log": [
+"Fatal Error: Port(pin) count mismatch between the definition of subcircuit \"div3\" and instance: \"x1\"",
+"The instance has fewer connection terminals than the definition."
+]
+}

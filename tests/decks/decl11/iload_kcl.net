@@ -1,0 +1,7 @@
+* probe k1_load
+V2 s2 0 2
+R2 s2 b 1k
+I2 b 0 PWL(0 -1m 200u -1m 210u 3m) load
+.options numdgt=15
+.tran 0 0.3m 0 1u
+.end

@@ -1,0 +1,15 @@
+* OTA probe d_ic: a .dc source sweep ignores ic=0 at every point, the first included
+VS s 0 0
+VE e 0 1
+Vm8 0 o8 0
+A1 0 s e 0 0 0 o1 0 OTA g=1m iout=100u rout=10k ic=0
+A2 0 s e 0 0 0 o2 0 OTA g=1m iout=100u rout=10k ic=0 ioffset=5u
+A3 0 s e 0 0 0 o3 0 OTA g=1m isrc=90u isink=-120u rout=10k ic=0
+A4 0 s e 0 0 0 o4 0 OTA g=1m linear rout=10k ic=0 rmux=1k
+A5 0 s e 0 0 0 o5 0 OTA g=1m iout=100u rout=10k cout=1n ic=0
+A6 0 s e 0 0 0 o6 0 OTA g=1m iout=100u rout=10k ic=0 powerup=0 ioffset=5u
+A7 0 s e 0 0 0 o7 0 OTA g=1m iout=100u rout=10k
+A8 0 s 0 0 0 0 o8 0 OTA tbl=(-1 -2 0 0.5 1 3) ic=0
+.dc VS -0.2 0.2 0.05
+.options numdgt=15
+.end

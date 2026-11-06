@@ -1,0 +1,15 @@
+* adp_asf: VARISTOR, SAMPLEHOLD (edge), MODULATOR, DAC5 pin currents
+Vu u 0 SIN(0 2 1Meg)
+Vk k 0 PULSE(0 1 100n 5n 5n 100n 300n)
+V1 vv 0 5
+R1 vv v1 100
+A1 u 0 0 0 0 0 v1 0 VARISTOR Rclamp=10 Vt=1
+A2 u 0 k 0 0 0 s2 0 SAMPLEHOLD
+R2 s2 0 1k
+A3 u 0 0 0 0 m3b m3 0 MODULATOR mark=2Meg space=1Meg
+R3a m3b 0 1k
+R3b m3 0 2k
+R4 vv d4 1k
+A4 k 0 k 0 0 0 d4 0 DAC5 table(100 200 300 400)
+.tran 1u
+.end

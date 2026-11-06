@@ -1,0 +1,33 @@
+* I(L)/I(C) of elements with Rpar/Cpar: is the reported current the whole element's?
+* V2/V3/V4/V5 are ammeters in series with each element
+V1 in 0 PULSE(0 50 1u 10n 10n 2u 5u)
+R1 in a 1
+V2 a a1 0
+L1 a1 0 400u Rser=1 Rpar=100k Cpar=10p
+L2 b 0 8u Rser=55m Cpar=1p
+R2 b 0 10
+K1 L1 L2 0.998
+V3 a c 0
+R3 c c1 1
+L3 c1 0 400u Rpar=1k Cpar=10p
+V4 a d 0
+R4 d d1 10
+C4 d1 0 1n Rser=1 Rpar=1k Cpar=10p
+V5 a e 0
+R5 e e1 10
+C5 e1 0 1n Rpar=1k
+.tran 0 12u 0 1n
+.meas tran dk MAX abs(I(L1)-I(V2))
+.meas tran ik MAX abs(I(V2))
+.meas tran du MAX abs(I(L3)-I(V3))
+.meas tran iu MAX abs(I(V3))
+.meas tran dc MAX abs(I(C4)-I(V4))
+.meas tran ic MAX abs(I(V4))
+.meas tran dr MAX abs(I(C5)-I(V5))
+.meas tran ir MAX abs(I(V5))
+.meas tran l3a FIND I(L3) AT 2u
+.meas tran v3a FIND I(V3) AT 2u
+.meas tran c5a FIND I(C5) AT 2u
+.meas tran v5a FIND I(V5) AT 2u
+.options numdgt=15
+.end

@@ -1,0 +1,8 @@
+* .dc branch probe, x^3-2x=vs, jump -3 -> 0.5 V (continued Newton 5 its to -1.267; full OP from 0: -0.2587) itl2=2
+V1 vs 0 -3
+R1 vs x 1
+B1 x 0 I=V(x)**3-3*V(x)
+.options gminsteps=0 itl2=2
+.dc V1 -3 0.5 3.5
+.meas dc vx find V(x) at 0.5
+.end

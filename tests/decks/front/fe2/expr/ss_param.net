@@ -1,0 +1,7 @@
+* softstart() in .param
+.param p=softstart(.1,1)
+V1 a 0 1
+R1 a 0 1k
+.op
+.meas op m param p
+.end

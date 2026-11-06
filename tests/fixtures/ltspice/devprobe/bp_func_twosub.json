@@ -1,0 +1,39 @@
+{
+"deck": "bp_func_twosub.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded.",
+"Operating Bias Point Solution:",
+"V(p)                             3   voltage",
+"V(q)                             4   voltage",
+"I(R1)                        0.003   device_current",
+"I(R2)                        0.004   device_current",
+"Ix(1:OUT)                   -0.003   subckt_current",
+"Ix(2:OUT)                   -0.004   subckt_current"
+],
+"plot": "Operating Point",
+"flags": "real double nocompression",
+"names": [
+"v(p)",
+"v(q)",
+"i(r1)",
+"i(r2)",
+"ix(1:out)",
+"ix(2:out)"
+],
+"rows": [
+[
+3.0,
+4.0,
+0.003,
+0.004,
+-0.003,
+-0.004
+]
+]
+}

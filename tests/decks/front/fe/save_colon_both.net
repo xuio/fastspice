@@ -1,0 +1,12 @@
+* save_colon both: literal node a:b and subckt node xa.b
+V1 a:b 0 1
+R1 a:b 0 1k
+Xa n1 sub
+V2 n1 0 2
+.subckt sub p
+R1 p b 1k
+R2 b 0 3k
+.ends
+.save v(a:b)
+.op
+.end

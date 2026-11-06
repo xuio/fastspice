@@ -1,0 +1,38 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=62 cfg=b57474c0f62c6287 topology=graph attempt=0
+.param p1=4.5e-1
+V1 n1 0 EXP(0 4.7e0 1e-3 6.8e-4 2.55e-3 4.7e-4)
+S1 0 n2 n11 n8 SM1
+R1 n3 n1 8.2e2
+R2 n3 n4 3.3e0
+R3 n5 n1 1e1
+R4 n2 n6 1.8e2
+D1 n6 n7 DM2
+L1 n7 n8 1.5e-2
+R5 n9 n6 1.5e1
+H1 n9 n10 V1 1e1
+D2 n5 n11 DM3
+R6 n12 n5 1e0
+D3 n7 n12 DM4
+S2 n3 n7 n12 n10 SM5
+C1 n8 n7 8.2e-5
+B1 n10 n3 V=limit(V(n5),-5e1,5e1)
+C2 n1 n9 1e-6
+I1 n10 n3 PULSE(0 3.3e0 1.476e-4 1.64e-5 1.64e-5 2.788e-4 8.2e-4)
+C3 n5 n3 2.2e-6
+B2 0 n2 I=limit(6.3e0*V(n7),-7.5e1,7.5e1)/2.2e1
+C4 n9 n4 5.6e-5
+R7 n2 n8 5.6e2
+.model SM1 SW(Ron=1.2e-1 Roff=3.3e8 Vt=1e0 Vh=0)
+.model DM2 D(Is=4.7e-9 N=1e0 Tt=4.7e-7)
+.model DM3 D(Is=3.9e-10 N=1.7e0 Rs=8.2e-2 Cjo=1e-11)
+.model DM4 D(Is=1.5e-14 N=1.8e0 Rs=8.2e-1 Cjo=1.8e-12 Tt=1.8e-7)
+.model SM5 SW(Ron=1e0 Roff=5.6e8 Vt=1.7e0 Vh=0)
+.options plotwinsize=0
+.tran 5e-6 5e-3
+.meas tran m1 INTEG V(n2)
+.meas tran m2 MIN I(V1)
+.meas tran m3 MIN V(n7)
+.meas tran m4 RMS V(n10) FROM=2.5e-3
+.meas tran m5 MAX V(n10)
+.end

@@ -1,0 +1,7 @@
+* q7 l_tran
+V1 s 0 0
+R9 s q 1k
+L9 q 0 1m ic=1m
+.tran 0 1u 0 0.1u
+.options plotwinsize=0 numdgt=15
+.end

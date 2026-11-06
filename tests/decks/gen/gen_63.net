@@ -1,0 +1,36 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=63 cfg=b57474c0f62c6287 topology=graph attempt=0
+V1 n1 0 PULSE(-18 18 12.48u 2.73u 780n 5.85u 39u)
+S1 0 n2 n12 n6 SM1
+R1 0 n3 100
+R2 n1 n4 470
+R3 n5 0 12
+H1 n6 n3 V1 56
+R4 0 n7 1.2
+L1 n8 n4 2.7m
+S2 n8 n9 n1 n7 SM2
+R5 n4 n10 820
+E1 n11 n3 n7 n12 -700m
+R6 n8 n12 2.7
+C1 n2 n3 2.2u
+C2 n8 n9 180n
+S3 n11 n3 0 n6 SM3
+R7 n2 n9 560
+C3 n7 n6 180n
+C4 n12 n3 4.7u
+G1 n3 n11 n5 n3 470m
+B1 n6 n5 V=limit(uramp(pi),-45,45)
+C5 n3 n9 2.7u
+I1 n12 n9 SIN(0 6.8 22k)
+R8 n10 n4 560
+.model SM1 SW(Ron=1 Roff=100meg Vt=1.4 Vh=0)
+.model SM2 SW(Ron=15m Roff=22meg Vt=1.2 Vh=0)
+.model SM3 SW(Ron=220m Roff=1.2meg Vt=1.8 Vh=180m)
+.ic V(n8)=-4.5 V(n2)=-2.3
+.options plotwinsize=0
+.tran 500n 500u
+.meas tran m1 RMS V(n12) FROM=250u
+.meas tran m2 PP V(n4) FROM=250u
+.meas tran m3 FIND V(n4) AT=395u
+.meas tran m4 FIND I(V1) AT=250u
+.end

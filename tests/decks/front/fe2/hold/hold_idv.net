@@ -1,0 +1,12 @@
+* held if() probe: condition is no comparison (Id(M1)-0.1 as truth value)
+Ven en 0 PWL(0 0 10u 0 10.001u 1)
+B1 0 n I=if((Id(M1)-0.1)*1e3,-1,1)*V(en) Rpar=1
+G1 0 c n 0 1m
+C1 c 0 1n
+Rc c 0 1G
+M1 d c 0 0 NM
+Vd d 0 1
+.model NM VDMOS(Vto=0 Kp=1)
+.tran 0 20u 0 0.5u
+.options plotwinsize=0 method=gear
+.end

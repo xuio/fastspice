@@ -1,0 +1,31 @@
+{
+"deck": "float_rc.net",
+"returncode": 255,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"WARNING: Node Y is floating.",
+".OP point found by inspection.",
+"Singular matrix:  Check node x",
+"Iteration No. 1",
+"Fatal Error: Singular matrix:  check node x",
+"Iteration No. 1",
+"This circuit has floating nodes."
+],
+"plot": "Transient Analysis",
+"flags": "real double forward nocompression",
+"names": [
+"time",
+"v(a)",
+"v(x)",
+"v(y)",
+"i(c2)",
+"i(r1)",
+"i(r2)",
+"i(v1)"
+],
+"rows": []
+}

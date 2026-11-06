@@ -1,0 +1,45 @@
+* .meas angle units probe: inverse/forward trig in .meas PARAM and FIND expressions,
+* a .param angle and a behavioral source angle (B source = node value, not a .meas function)
+V1 a 0 PWL(0 0 10u 1)
+V2 b 0 1
+R1 a 0 1k
+R2 b 0 1k
+B1 c 0 V=atan2(1,1)
+R3 c 0 1k
+.tran 1u 10u
+.options plotwinsize=0
+.param pa=atan2(1,1)
+.meas tran t01 param atan2(1,1)
+.meas tran t02 param atan2(-1,-1)
+.meas tran t03 param atan(1)
+.meas tran t04 param arctan(1)
+.meas tran t05 param asin(0.5)
+.meas tran t06 param acos(0.5)
+.meas tran t07 param arcsin(0.5)
+.meas tran t08 param arccos(0.5)
+.meas tran t09 param sin(30)
+.meas tran t10 param cos(60)
+.meas tran t11 param tan(45)
+.meas tran t12 param pa
+.meas tran t13 find atan2(V(a),V(b)) at=5u
+.meas tran t14 find atan(V(a)) at=5u
+.meas tran x1 find V(a) at=5u
+.meas tran t15 param atan2(x1,1)
+.meas tran t16 param atan2(0,-1)
+.meas tran t17 param atan2(1,0)
+.meas tran t18 max atan2(V(a),V(b))
+.meas tran t19 find V(c) at=5u
+.meas tran t20 param asinh(1)
+.meas tran t21 param atan2(-x1,-1)
+.meas tran t22 find sin(V(a)) at=5u
+.func fs1(x)=sin(x)
+.func fa2(x,y)=atan2(x,y)
+.param pb=fa2(1,1)
+.meas tran t23 param fs1(30)
+.meas tran t24 param fa2(1,1)
+.meas tran t25 param pb
+.meas tran t26 param pi
+.meas tran t27 param cos(pi)
+.meas tran t28 find cos(V(a)*120) at=5u
+.meas tran t29 param tanh(1)
+.end

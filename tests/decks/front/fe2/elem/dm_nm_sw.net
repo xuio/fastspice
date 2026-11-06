@@ -1,0 +1,12 @@
+* NMOS then SW model of one name
+Vg g 0 2
+V1 d 0 1
+M1 d g 0 0 Q
+V2 a 0 1
+S1 a 0 g 0 Q
+.model Q NMOS(Vto=1 Kp=2m)
+.model Q SW(Ron=10 Roff=1Meg Vt=0.5 Vh=0)
+.op
+.meas op m0 FIND I(V1)
+.meas op m1 FIND I(V2)
+.end

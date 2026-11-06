@@ -1,0 +1,5 @@
+* resistor with a bare multiplier token x2 (may be an error)
+V1 p 0 1
+R1 p 0 1k x2
+.op
+.end

@@ -1,0 +1,25 @@
+{
+  "deck": "gen/gen_41.net",
+  "deck_fnv64": "cadd252092e52429",
+  "error": "timeout",
+  "exit_code": null,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": null,
+    "errors": [],
+    "meas": {},
+    "meas_errors": [],
+    "method": "modified trap",
+    "op": [
+      "Direct Newton iteration failed to find .op point.  (Use \".option noopiter\" to skip.)"
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": null,
+  "raw": null,
+  "timed_out": true,
+  "wall_s": 300.007
+}

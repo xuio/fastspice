@@ -1,0 +1,15 @@
+* stepped divisor in .param and B sources
+.param z=1
+.param q=1/z
+B1 b1 0 V=1/z
+B2 b2 0 V=q
+R1 b1 0 1k
+R2 b2 0 1k
+.tran 0 1u 0 0.1u
+.meas tran m1 find V(b1) at=0.5u
+.meas tran m2 find V(b2) at=0.5u
+.meas tran mq param q
+.meas tran mz param 1/z
+.step param z list 0 1 -0
+.options plotwinsize=0 numdgt=15
+.end

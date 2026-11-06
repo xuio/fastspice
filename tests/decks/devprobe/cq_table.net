@@ -1,0 +1,12 @@
+* Q=table(x,...) with a kink at 1 V, swept beyond both table ends through a resistor (k2c)
+V1 in 0 PWL(0 -4 4u 5 8u -4)
+R1 in a 1k
+V2 a a1 0
+C1 a1 0 Q=table(x, -2,-3n, 0,0, 1,1n, 3,5n)
+V3 in3 0 SIN(0.5 1.5 500k)
+R3 in3 c 1k
+V4 c c1 0
+C3 c1 0 Q=table(x, 3,5n, -2,-3n, 1,1n, 0,0)
+.tran 0 8u 0 5n
+.options plotwinsize=0 numdgt=15
+.end

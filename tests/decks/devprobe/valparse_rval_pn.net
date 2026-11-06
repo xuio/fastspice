@@ -1,0 +1,8 @@
+* probe: plain R value token 2N3904 while an NPN model of that name exists
+V1 a 0 1
+R1 a 0 2N3904
+.model 2N3904 NPN
+.op
+.meas OP i1 FIND I(V1)
+.options numdgt=15
+.end

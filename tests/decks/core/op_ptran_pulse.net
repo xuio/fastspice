@@ -1,0 +1,12 @@
+* synthetic (no LTspice fixture): op_ptran_rcd with V1 a PULSE whose t = 0 value is the DC 5 V
+* of op_ptran_rcd: the pseudo-transient OP holds it at 5 V (ptran.rs)
+.model DX D(Is=1e-14 Cjo=2p)
+V1 in 0 PULSE(5 0 1n 1n 1n 10n 20n)
+R1 in a 1k
+D1 a 0 DX
+C1 a 0 10n
+R2 a b 2k
+C2 b 0 100n
+R3 b 0 10k
+.tran 1u 10u
+.end

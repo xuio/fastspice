@@ -1,0 +1,5 @@
+* frequency axis: dec, fstop not on the grid
+V1 a 0 AC 1
+R1 a 0 1k
+.ac dec 7 3 1e5
+.end

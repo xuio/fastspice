@@ -1,0 +1,8 @@
+* reference: a capacitor driven by the cosine
+B2 a 0 V=cos(2*pi*1k*time)
+R2 a 0 1k
+R1 a y 1k
+C1 y 0 100n
+.tran 0 1m 0 1m
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,11 @@
+* LTspice ideal diode DC I-V near small Vfwd with small epsilon (fine sweep)
+V1 a 0 0
+D1 a 0 DI13
+D2 a 0 DI9
+D3 a 0 DI15
+.model DI13 D(Ron=0.05 Roff=1e12 epsilon=1m Vfwd=0.00714674)
+.model DI9 D(Ron=0.5 Roff=1k Vfwd=0 epsilon=0.1)
+.model DI15 D(Ron=1m Roff=1g Vfwd=0)
+.dc V1 -0.01 0.02 50u
+.options plotwinsize=0 numdgt=15
+.end

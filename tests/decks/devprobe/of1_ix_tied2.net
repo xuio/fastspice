@@ -1,0 +1,38 @@
+* Ix with ports tied to one net (or a port tied to ground and a global 0 inside) where an
+* element inside is not a resistor or capacitor: I source, BJT substrate, A-device com,
+* switch control, MOS bulk
+V1 in 0 1
+R1 in a 1k
+X1 a a 0 isrc
+V2 vcc 0 5
+RC vcc c 1k
+RB vcc b 100k
+X2 c b 0 qsub
+X3 in o 0 buf
+RL o 0 10k
+RD vcc d 1k
+X4 vcc d 0 sw
+RM vcc dm 1k
+X5 vcc dm 0 nm
+.subckt isrc A B G
+I1 A B 1m
+R2 B G 2k
+.ends
+.subckt qsub C B E
+Q1 C B E 0 qn
+.model qn npn bf=100 is=1e-14
+.ends
+.subckt buf IN Q GND
+A1 IN 0 0 0 0 0 Q GND BUF Vhigh=1 Rout=1k
+.ends
+.subckt sw A D G
+S1 D G A 0 swm
+.model swm sw vt=1 ron=10 roff=1meg
+.ends
+.subckt nm G D S
+M1 D G S 0 nmos1
+.model nmos1 nmos vto=1 kp=1m
+.ends
+.op
+.options plotwinsize=0 numdgt=15
+.end

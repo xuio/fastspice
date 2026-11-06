@@ -1,0 +1,7 @@
+* OTA probe s_icnz: ic=0.3 sets an OP current 2*ic*w/g (refused)
+VS s 0 0.1
+A1 0 s 0 0 0 0 o1 0 OTA g=1m iout=100u Rout=10k ic=0.3 vhigh=1e308 vlow=-1e308
+A2 0 s 0 0 0 0 o2 0 OTA g=1m linear Rout=10k ic=0.3 vhigh=1e308 vlow=-1e308
+.op
+.options numdgt=15
+.end

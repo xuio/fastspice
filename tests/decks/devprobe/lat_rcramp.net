@@ -1,0 +1,29 @@
+* LAT-1 probe: slow ramps under weak drivers. A long-channel inverter charges
+* 2 pF (a ramp of tens of ns) and an RC (100k, 1p) ramps a gate; each drives a chain of
+* minimum inverters whose first gate crosses its threshold slowly: a latent lane's inputs drift
+* by small amounts every step, so the record ages until the wake test fires.
+.subckt inv in out vdd
+MP out in vdd vdd pch W=0.8u L=0.18u AS=0.4p AD=0.4p PS=1.8u PD=1.8u
+MN out in 0 0 nch W=0.4u L=0.18u AS=0.2p AD=0.2p PS=1.4u PD=1.4u
+.ends
+Vdd vdd 0 1.8
+Vin in 0 PWL(0 0 1n 0 1.05n 1.8 60n 1.8 60.05n 0)
+MPW w in vdd vdd pch W=0.3u L=4u
+MNW w in 0 0 nch W=0.3u L=4u
+CW w 0 2p
+X1 w w1 vdd inv
+X2 w1 w2 vdd inv
+X3 w2 w3 vdd inv
+X4 w3 w4 vdd inv
+Vst st 0 PWL(0 0 2n 0 2.01n 1.8)
+R1 st r 100k
+C1 r 0 1p
+X5 r r1 vdd inv
+X6 r1 r2 vdd inv
+X7 r2 r3 vdd inv
+X8 r3 r4 vdd inv
+.model nch nmos level=8 version=3.3 tox=4n vth0=0.42 u0=400 xj=1.5e-7 nch=1.7e17 cgso=3e-10 cgdo=3e-10 cj=1e-3 cjsw=2e-10 mj=0.5 mjsw=0.33 pb=0.8 pbsw=0.8
+.model pch pmos level=8 version=3.3 tox=4n vth0=-0.45 u0=120 xj=1.5e-7 nch=1.7e17 cgso=3e-10 cgdo=3e-10 cj=1.2e-3 cjsw=2.2e-10 mj=0.5 mjsw=0.33 pb=0.8 pbsw=0.8
+.tran 0 120n 0 0.2n
+.options plotwinsize=0 numdgt=15
+.end

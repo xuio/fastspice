@@ -1,0 +1,10 @@
+* synthetic (no LTspice fixture): source stepping's srcfact-0 cold start needs ~71 Newton
+* iterations: the B source (not scaled by srcfact) drives a breakdown junction 8 V past its
+* knee with no series resistance, so junction limiting advances only a little per iterate.
+* itl1=100 given: the direct Newton's limit is then max(itl1, 50) - 1 = 99 (default 49)
+.options noopiter gminsteps=0 itl1=100
+.model DZ D(Is=1e-14 BV=50 IBV=1m)
+B1 a 0 V=-58
+D1 a 0 DZ
+.tran 1u 2u
+.end

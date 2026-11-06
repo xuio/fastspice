@@ -1,0 +1,29 @@
+* VDMOS operating points: saturation, linear, pchan, body diode forward, 4th node,
+* subthreshold, series resistances (M7: 4-node form with bulk = source)
+V1 vdd 0 12
+R1 vdd d1 100
+M1 d1 g1 0 MA
+V2 g1 0 3
+R2 vdd d2 10
+M2 d2 g2 0 MB
+V3 g2 0 6
+V4 vn 0 -12
+R4 vn d4 50
+M4 d4 g4 0 PA
+V5 g4 0 -4.5
+I6 d6 0 0.5
+M6 d6 0 0 MB
+R7 vdd d7 20
+M7 d7 g7 s7 s7 MB
+V7 g7 0 4
+R7s s7 0 0.5
+R8 vdd d8 1k
+M8 d8 g8 0 MC
+V8 g8 0 2.3
+.model MA VDMOS(Vto=2 Kp=5 Lambda=0.02)
+.model MB VDMOS(Vto=1.8 Kp=8 Lambda=0.01 mtriode=1.5 Rd=0.1 Rs=0.05 Rg=5 Is=1e-12 N=1.2 Rb=0.1)
+.model PA VDMOS(pchan Vto=-2.2 Kp=4 Lambda=0.02 Rd=0.2 Is=1e-12 BV=20)
+.model MC VDMOS(Vto=2.5 Kp=8 ksubthres=0.2 Lambda=0.01)
+.op
+.options plotwinsize=0 numdgt=15
+.end

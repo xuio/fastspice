@@ -1,0 +1,6 @@
+* semicolon inside braces: comment or expression text?
+V1 c 0 1
+R1 c 0 {2k;3}
+.tran 0 1u 0 10n
+.meas tran r1 FIND 1/I(R1) AT=0.5u
+.end

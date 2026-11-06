@@ -1,0 +1,6 @@
+* B-source tripdv/tripdt rule: B R= (out of scope; LTspice 17.2.4 has no `pi` in B R=)
+V1 a 0 1
+B1 a 0 R=1k+100*cos(6.283185307179586*1k*time)
+.tran 0 0.3m 0 0.3m
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,25 @@
+* A-device probe 4: output resistance defaults (with/without Trise), BUF pin 2 driven high, SCHMITT input pins 3..5
+V1 in 0 PWL(0 0 10u 5)
+Vh hi 0 5
+A1 in 0 0 0 0 nb1 o1 0 BUF Vhigh=5 Vlow=0
+R1 o1 0 100
+A2 in 0 0 0 0 nb2 o2 0 BUF Vhigh=5 Vlow=0 Trise=10n Tfall=10n
+R2 o2 0 100
+A3 in 0 0 0 0 nb3 o3 0 BUF Vhigh=5 Vlow=0 Rout=10 Trise=10n Tfall=10n
+R3 o3 0 100
+A4 in hi 0 0 0 nb4 o4 0 BUF Vhigh=5 Vlow=0
+R4 o4 0 1k
+A5 in 0 hi 0 0 nb5 o5 0 SCHMITT Vhigh=5 Vlow=0 Vt=2.5 Vh=0.1
+R5 o5 0 1k
+A6 in 0 0 0 0 nb6 o6 0 AND Vhigh=5 Vlow=0 Trise=10n Tfall=10n
+R6 o6 0 100
+* loads so every output node exists in both simulators
+RL_nb1 nb1 0 1Meg
+RL_nb2 nb2 0 1Meg
+RL_nb3 nb3 0 1Meg
+RL_nb4 nb4 0 1Meg
+RL_nb5 nb5 0 1Meg
+RL_nb6 nb6 0 1Meg
+.tran 0 10u 0 5n
+.options plotwinsize=0
+.end

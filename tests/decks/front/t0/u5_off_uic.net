@@ -1,0 +1,8 @@
+* q3 u5_off_uic
+V1 a 0 SINE(0.2 1 1k)
+R1 a b 1k
+C1 b 0 100n
+.ic V(b)=0.5
+.tran 0 20u 0 0.1u uic
+.options plotwinsize=0 numdgt=15
+.end

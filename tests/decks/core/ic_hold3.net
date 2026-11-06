@@ -1,0 +1,10 @@
+* .ic without uic on an RC node and on a V-source node
+V1 a 0 5
+R1 a out 1
+C1 out 0 1u
+V2 b 0 3
+R3 b 0 1k
+.ic V(out)=2 V(b)=1
+.tran 0 20u
+.options plotwinsize=0 numdgt=15
+.end

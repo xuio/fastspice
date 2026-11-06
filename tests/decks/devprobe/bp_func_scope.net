@@ -1,0 +1,13 @@
+* duplicate .func probe scope
+.func f(x) {x}
+B1 o 0 V=f(1)
+R1 o 0 1k
+X1 p sub
+R2 p 0 1k
+.subckt sub out
+.func f(x) {3*x}
+B2 out 0 V=f(1)
+.ends
+.op
+.options plotwinsize=0 numdgt=15
+.end

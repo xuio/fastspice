@@ -1,0 +1,25 @@
+* probe 3: MAX/MIN/PP over NaN samples (all NaN; NaN first then numbers; numbers then NaN)
+vn n 0 -3
+vu u 0 pwl(0 -1 10u 1)
+vd d 0 pwl(0 1 10u -1)
+r1 n 0 1k
+r2 u 0 1k
+r3 d 0 1k
+.tran 0 10u 0 0.1u
+.options plotwinsize=0
+.meas tran a01 max sqrt(v(n))
+.meas tran a02 min sqrt(v(n))
+.meas tran a03 pp sqrt(v(n))
+.meas tran a04 max sqrt(v(u))
+.meas tran a05 min sqrt(v(u))
+.meas tran a06 max sqrt(v(d))
+.meas tran a07 min sqrt(v(d))
+.meas tran a08 pp sqrt(v(u))
+.meas tran a09 max log(v(u))
+.meas tran a10 min log(v(d))
+.meas tran a11 max acos(v(u)*2)
+.meas tran a12 find tan(v(u)*90) at 7.5u
+.meas tran a13 param log10(0)
+.meas tran a14 param tan(45)
+.meas tran a15 param atan2(-1,-1)
+.end

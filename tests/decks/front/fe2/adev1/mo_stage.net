@@ -1,0 +1,18 @@
+* MODULATOR output stage (.op): Rout, loads, cos output, com offset, n3 on ground
+Vfm fm 0 0
+Vh h 0 1
+Vk k 0 1
+A1 fm 0 0 0 0 0 o1 0 MODULATOR space=1k mark=3k vlow=0 vhigh=1
+R1 o1 0 1k
+A2 fm 0 0 0 0 0 o2 0 MODULATOR space=1k mark=3k vlow=0 vhigh=1 rout=10
+R2 o2 0 1k
+A3 fm 0 h 0 0 0 o3 0 MODULATOR space=1k mark=3k vlow=0 vhigh=1
+A4 fm 0 0 0 0 0 o4 0 MODULATOR space=1k mark=3k vlow=0 vhigh=1
+R4 o4 0 1
+A5 fm 0 0 0 0 o5c o5 0 MODULATOR space=1k mark=3k
+R5 o5c 0 1
+A6 fm 0 0 k k k o6 k MODULATOR space=1k mark=3k vlow=0 vhigh=1
+A7 fm h 0 0 0 0 o7 0 MODULATOR space=1k mark=3k vlow=-2 vhigh=4
+.op
+.options numdgt=15 plotwinsize=0
+.end

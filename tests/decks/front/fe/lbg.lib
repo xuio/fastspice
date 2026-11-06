@@ -1,0 +1,3 @@
+* .global and .ic in a library file
+.global gg
+.ic V(b)=0.3

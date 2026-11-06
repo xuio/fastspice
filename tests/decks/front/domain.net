@@ -1,0 +1,27 @@
+* domain rules in .param, .meas param and B sources (sqrt of a negative number, log, division by 0)
+.param ps=sqrt(-4)
+.param ps1=sqrt(-4)+1
+.param pl=log(-1)
+.param pd=1/0
+V1 m 0 -4
+B1 b1 0 V=sqrt(V(m))
+B2 b2 0 V=sqrt(-4)
+B3 b3 0 V=ps1
+B4 b4 0 V=1/(V(m)+4)
+B5 b5 0 V=log(V(m))
+R1 b1 0 1k
+R2 b2 0 1k
+R3 b3 0 1k
+R4 b4 0 1k
+R5 b5 0 1k
+.tran 1u
+.meas tran mps param ps
+.meas tran mps1 param ps1
+.meas tran mpl param pl
+.meas tran mpd param pd
+.meas tran mb1 find V(b1) at=0.5u
+.meas tran mb2 find V(b2) at=0.5u
+.meas tran mb3 find V(b3) at=0.5u
+.meas tran mb4 find V(b4) at=0.5u
+.meas tran mb5 find V(b5) at=0.5u
+.end

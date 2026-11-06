@@ -1,0 +1,7 @@
+* .tf voltage output, voltage source input
+V1 a 0 1
+R1 a b 1k
+R2 b 0 3k
+R3 b c 2k
+.tf V(c) V1
+.end

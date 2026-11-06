@@ -1,0 +1,10 @@
+* rl_sine: RL with a sine source: |I| = A/|R + jwL|
+V1 in 0 SIN(0 1 2k)
+R1 in a 10
+L1 a 0 1m
+.tran 0 5m
+.meas tran ipp PP I(L1) FROM=4m
+.meas tran irms RMS I(L1) FROM=4m
+.meas tran vpp PP V(a) FROM=4m
+.options plotwinsize=0
+.end

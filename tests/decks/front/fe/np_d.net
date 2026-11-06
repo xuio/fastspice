@@ -1,0 +1,9 @@
+* D (a,o)
+V1 a 0 1
+V2 b 0 0.5
+R2 o 0 1k
+D1 (a,o) dd
+.model dd D(Is=1e-14)
+.op
+.meas op x FIND V(o)
+.end

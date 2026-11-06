@@ -1,0 +1,7 @@
+* B source with a missing parenthesis
+V1 a 0 1
+B1 o 0 V=2*(V(a)+1
+R1 o 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

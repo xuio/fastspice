@@ -1,0 +1,14 @@
+* smooth switch Ilimit, sweep V at Vc = 0.5, 0.6, 0.3
+V1 a 0 0
+Vc1 c1 0 0.5
+S1 a 0 c1 0 M1
+.model M1 SW(Ron=10 Roff=1k Vt=0.5 Vh=-0.2 Ilimit=12m)
+Vc2 c2 0 0.6
+S2 a 0 c2 0 M2
+.model M2 SW(Ron=10 Roff=1k Vt=0.5 Vh=-0.2 Ilimit=12m)
+Vc3 c3 0 0.3
+S3 a 0 c3 0 M3
+.model M3 SW(Ron=10 Roff=1k Vt=0.5 Vh=-0.2 Ilimit=12m)
+.dc V1 -2 2 0.01
+.options numdgt=15 plotwinsize=0
+.end

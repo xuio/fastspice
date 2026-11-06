@@ -1,0 +1,76 @@
+{
+"deck": "nz_r.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+".OP point found by inspection.",
+"n1: INTEG(v(onoise))=1.11443e-07 FROM 1 TO 1000",
+"n2: INTEG(v(onoise))=3.34498e-08 FROM 10 TO 100",
+"n3: v(onoise)=3.52591e-09 at 10",
+"n4: v(inoise)=4.70122e-09 at 10",
+"n5: MAX(v(onoise))=3.52591e-09 FROM 1 TO 1000",
+"n6: AVG(v(onoise))=3.52591e-09 FROM 1 TO 1000",
+"n7: RMS(v(onoise))=3.52591e-09 FROM 1 TO 1000",
+"n8: INTEG(v(inoise))=1.48591e-07 FROM 1 TO 1000",
+"n9: n1*2=2.22887e-07"
+],
+"plot": "Noise Spectral Density - (V/Hz\u00bd or A/Hz\u00bd)",
+"flags": "real forward log",
+"header": [
+"Output: out"
+],
+"names": [
+"frequency",
+"gain",
+"v(r1)",
+"v(r2)",
+"v(onoise)",
+"v(inoise)"
+],
+"types": [
+"frequency",
+"gain",
+"voltage",
+"voltage",
+"voltage",
+"voltage"
+],
+"rows": [
+[
+1.0,
+0.75,
+3.0535305395318346e-09,
+1.7629566695376298e-09,
+3.5259133390752595e-09,
+4.7012180814931526e-09
+],
+[
+10.000000000000002,
+0.75,
+3.0535305395318346e-09,
+1.7629566695376298e-09,
+3.5259133390752595e-09,
+4.7012180814931526e-09
+],
+[
+100.00000000000004,
+0.75,
+3.0535305395318346e-09,
+1.7629566695376298e-09,
+3.5259133390752595e-09,
+4.7012180814931526e-09
+],
+[
+1000.0,
+0.75,
+3.0535305395318346e-09,
+1.7629566695376298e-09,
+3.5259133390752595e-09,
+4.7012180814931526e-09
+]
+]
+}

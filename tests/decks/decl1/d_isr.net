@@ -1,0 +1,10 @@
+* diode Isr/Nr recombination
+V1 a 0 0
+D1 a 0 DR1
+D2 a 0 DR2
+D3 a 0 DR3
+.model DR1 D(Is=1e-14 Isr=1e-10 Nr=2)
+.model DR2 D(Is=1e-14 Isr=1e-10 Nr=2 Cjo=10p M=0.4 Vj=0.6)
+.model DR3 D(Is=181.3f Isr=1.747p N=1 Nr=2 Xti=3 Rs=0.5 Bv=50 Ibv=10u Cjo=20p M=.3 Vj=.4)
+.dc V1 -2 1 2m
+.end

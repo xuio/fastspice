@@ -1,0 +1,9 @@
+* softstart() as a source value in a transient
+.param p2=softstart(.5,2)
+V1 a 0 {p2}
+R1 a 0 1k
+B1 o 0 V=softstart(.1,1)
+R2 o 0 1k
+.tran 2m
+.options plotwinsize=0 numdgt=15
+.end

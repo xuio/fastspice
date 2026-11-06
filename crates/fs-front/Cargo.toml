@@ -1,0 +1,21 @@
+[package]
+name = "fs-front"
+description = "LTspice/PSpice netlist front end: lexer, dialects, includes, params, elaboration, IR emission"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs-expr.workspace = true
+fs-ir.workspace = true
+fs-libm.workspace = true
+fs-spec.workspace = true
+fs-va.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

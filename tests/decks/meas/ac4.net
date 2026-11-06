@@ -1,0 +1,13 @@
+* .ac AVG/RMS/INTEG of signed real-valued expressions take |value|
+V1 a 0 AC 1 150
+R1 a out 1k
+C1 out 0 40n
+.ac lin 10 1k 10k
+.meas AC ar AVG re(V(out))
+.meas AC ri RMS im(V(out))
+.meas AC ip INTEG ph(V(out))
+.meas AC ap AVG ph(V(out)) FROM 2k TO 9k
+.meas AC am AVG mag(V(out))
+.meas AC ad AVG db(V(out))
+.options plotwinsize=0
+.end

@@ -1,0 +1,8 @@
+* nested .step order: which .step varies fastest
+.step param a list 1 2 3
+.step param b list 10 20
+V1 n 0 {a*100+b}
+R1 n 0 1
+.tran 1u
+.meas tran x find V(n) at=0.5u
+.end

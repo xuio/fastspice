@@ -1,0 +1,26 @@
+* ltadev synthetic s4: output stages under 100 Ohm and 1 nF loads, with and without explicit Rout
+Vt t 0 PWL(0 0 1u 0 1.0001u 5 3u 5 3.0001u 0)
+A1 t 0 0 0 0 qn1 q1 0 BUF Vhigh=5 Ref=2.5 Trise=100n
+R1 q1 0 100
+A2 t 0 0 0 0 qn2 q2 0 BUF Vhigh=5 Ref=2.5 Trise=100n
+C2 q2 0 1n
+A3 t 0 0 0 0 qn3 q3 0 BUF Vhigh=5 Ref=2.5 Trise=100n Rout=10
+R3 q3 0 100
+A4 t 0 0 0 0 qn4 q4 0 BUF Vhigh=5 Ref=2.5 Trise=100n Rout=10
+C4 q4 0 1n
+A5 t 0 0 0 0 qn5 q5 0 BUF Vhigh=5 Ref=2.5 Rout=100
+C5 q5 0 1n
+A6 t 0 0 0 0 qn6 q6 0 BUF Vhigh=5 Ref=2.5 Cout=1n Rout=100
+R6 q6 0 1k
+A7 t 0 0 0 0 qn7 q7 0 BUF Vhigh=5 Ref=2.5 Tau=50n Rout=100
+R7 q7 0 1k
+RL_qn7 qn7 0 1Meg
+RL_qn1 qn1 0 1Meg
+RL_qn2 qn2 0 1Meg
+RL_qn3 qn3 0 1Meg
+RL_qn4 qn4 0 1Meg
+RL_qn5 qn5 0 1Meg
+RL_qn6 qn6 0 1Meg
+.tran 0 5u 0 1n
+.options plotwinsize=0 numdgt=15
+.end

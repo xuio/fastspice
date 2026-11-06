@@ -1,0 +1,7 @@
+* .param with a missing closing parenthesis
+.param p=if(1>0,2,if(1<0,3,4)
+V1 a 0 {p}
+R1 a 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

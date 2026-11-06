@@ -1,0 +1,24 @@
+* diode breakdown with the IBV default (LTspice 1e-10 A): reverse current 1n..5m
+* into BV-only models, against explicit IBV, area 10, NBV=2 and a large-IS model
+I1 0 x 0
+V1 x a 0
+Da 0 a MA
+Fb 0 b V1 1
+Db 0 b MB
+Fc 0 c V1 1
+Dc 0 c MC
+Fd 0 d V1 1
+Dd 0 d MA 10
+Fe 0 e V1 1
+De 0 e ME
+Fh 0 h V1 1
+Dh 0 h MH
+.model MA D(BV=5)
+.model MB D(BV=5 IBV=1m)
+.model MC D(BV=5 IBV=1e-10)
+.model ME D(BV=5 NBV=2)
+.model MH D(Is=1e-9 N=2 BV=12 Rs=1)
+.dc I1 1n 5m 50u
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

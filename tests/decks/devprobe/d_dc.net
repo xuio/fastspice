@@ -1,0 +1,17 @@
+* diode DC I-V: defaults, n/is, breakdown, series resistance
+V1 a 0 0
+D1 a 0 DDEF
+
+D2 a 0 DA
+
+D3 a 0 DB
+
+D4 a 0 DC 2
+.model DDEF D
+.model DA D(Is=2e-14 N=1.1 BV=5 IBV=1m)
+.model DB D(Is=1e-12 N=1.8 Rs=0.5 BV=30 IBV=10u)
+.model DC D(Is=5e-15 N=1.0 BV=2.5 IBV=100u Rs=0.1)
+.dc V1 -6 0.9 0.01
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,8 @@
+* PSpice C model value, transient
+V1 a 0 PULSE(0 1 0 1n 1n 1 2)
+R1 a b 1k
+C1 b 0 CM 1n
+.model CM CAP(C=2)
+.tran 3u
+.meas tran x FIND V(b) AT=1u
+.end

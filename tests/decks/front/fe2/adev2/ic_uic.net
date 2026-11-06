@@ -1,0 +1,27 @@
+* adev2 probe ic_uic: ic with .tran uic
+Vz z 0 0
+Vh h 0 5
+Vm m 0 2.5
+
+A1 z 0 0 0 0 qb1 q1 0 AND ic=1
+A2 m 0 0 0 0 qb2 q2 0 SCHMITT Vhigh=5 Vt=2.5 Vh=1 ic=5
+A3 z 0 0 0 0 qb3 q3 0 DFLOP Vhigh=5 ic=5
+A4 h 0 0 0 0 qb4 q4 0 BUF ic=0 Td=100n
+A5 z 0 0 0 0 qb5 q5 0 BUF ic=1 Td=100n
+A6 z z 0 0 0 qb6 q6 0 SRFLOP ic=1 Td=100n
+RL_qb1 qb1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qb2 qb2 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qb3 qb3 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qb4 qb4 0 1Meg
+RL_q4 q4 0 1Meg
+RL_qb5 qb5 0 1Meg
+RL_q5 q5 0 1Meg
+RL_qb6 qb6 0 1Meg
+RL_q6 q6 0 1Meg
+.tran 0 1u 0 5n uic
+.options plotwinsize=0
+.save V(qb1) V(q1) V(qb2) V(q2) V(qb3) V(q3) V(qb4) V(q4) V(qb5) V(q5) V(qb6) V(q6)
+.end

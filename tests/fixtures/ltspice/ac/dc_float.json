@@ -1,0 +1,53 @@
+{
+"deck": "dc_float.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"WARNING: Node B is floating.",
+".OP point found by inspection."
+],
+"plot": "DC transfer characteristic",
+"flags": "real double forward nocompression",
+"names": [
+"v1",
+"v(a)",
+"v(b)",
+"i(c1)",
+"i(c2)",
+"i(r1)",
+"i(v1)"
+],
+"rows": [
+[
+0.0,
+0.0,
+0.0,
+0.0,
+0.0,
+0.0,
+0.0
+],
+[
+1.0,
+1.0,
+9.99996000016e-07,
+9.99999000004e-19,
+2.999988000048e-24,
+0.001,
+-0.001000000000000001
+],
+[
+2.0,
+2.0,
+1.999992000032e-06,
+1.999998000008e-18,
+5.999976000096e-24,
+0.002,
+-0.002000000000000002
+]
+]
+}

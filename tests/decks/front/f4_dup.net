@@ -1,0 +1,20 @@
+* F4: duplicate .subckt/.model across two included libraries, and a .subckt defined twice in the deck
+.include f4_a.lib
+.include f4_b.lib
+V1 n 0 1
+X1 n foo
+V2 m 0 0.5
+D1 m 0 dm
+.subckt bar a
+R1 a 0 10k
+.ends bar
+.subckt bar a
+R1 a 0 20k
+.ends bar
+V3 k 0 1
+X3 k bar
+.tran 1u
+.meas tran ifoo find I(V1) at=0.5u
+.meas tran idm find I(V2) at=0.5u
+.meas tran ibar find I(V3) at=0.5u
+.end

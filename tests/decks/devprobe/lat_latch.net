@@ -1,0 +1,41 @@
+* LAT-1 probe: sram-style latches released into metastability. Each latch is
+* equalized (EQ high), then released with a small imbalance current into q; the resolution time
+* grows with -ln(imbalance), so a charge or current error near the metastable point shifts it.
+* Six idle cross-coupled cells hold their state (latent most of the time).
+.subckt latch q qb eq vdd
+MP1 q qb vdd vdd pch W=0.4u L=0.18u AS=0.2p AD=0.2p PS=1.4u PD=1.4u
+MN1 q qb 0 0 nch W=0.3u L=0.18u AS=0.15p AD=0.15p PS=1.3u PD=1.3u
+MP2 qb q vdd vdd pch W=0.4u L=0.18u AS=0.2p AD=0.2p PS=1.4u PD=1.4u
+MN2 qb q 0 0 nch W=0.3u L=0.18u AS=0.15p AD=0.15p PS=1.3u PD=1.3u
+MEQ q eq qb 0 nch W=0.6u L=0.18u AS=0.3p AD=0.3p PS=1.6u PD=1.6u
+Cq q 0 4f
+Cqb qb 0 4f
+.ends
+Vdd vdd 0 1.8
+Veq eq 0 PWL(0 1.8 2n 1.8 2.05n 0 14n 0 14.05n 1.8 16n 1.8 16.05n 0)
+Voff off 0 0
+X1 q1 qb1 eq vdd latch
+I1 0 q1 2n
+X2 q2 qb2 eq vdd latch
+I2 0 q2 10n
+X3 q3 qb3 eq vdd latch
+I3 0 q3 50n
+X4 q4 qb4 eq vdd latch
+I4 0 q4 300n
+X5 q5 qb5 eq vdd latch
+I5 q5 0 5n
+X6 q6 qb6 eq vdd latch
+I6 q6 0 1u
+* idle cells (EQ off): hold their power-up state
+XI1 a1 ab1 off vdd latch
+XI2 a2 ab2 off vdd latch
+XI3 a3 ab3 off vdd latch
+XI4 a4 ab4 off vdd latch
+XI5 a5 ab5 off vdd latch
+XI6 a6 ab6 off vdd latch
+.ic V(a1)=1.8 V(ab1)=0 V(a2)=0 V(ab2)=1.8 V(a3)=1.8 V(ab3)=0 V(a4)=0 V(ab4)=1.8 V(a5)=1.8 V(ab5)=0 V(a6)=0 V(ab6)=1.8
+.model nch nmos level=8 version=3.3 tox=4n vth0=0.42 u0=400 xj=1.5e-7 nch=1.7e17 cgso=3e-10 cgdo=3e-10 cj=1e-3 cjsw=2e-10 mj=0.5 mjsw=0.33 pb=0.8 pbsw=0.8
+.model pch pmos level=8 version=3.3 tox=4n vth0=-0.45 u0=120 xj=1.5e-7 nch=1.7e17 cgso=3e-10 cgdo=3e-10 cj=1.2e-3 cjsw=2.2e-10 mj=0.5 mjsw=0.33 pb=0.8 pbsw=0.8
+.tran 0 26n 0 20p
+.options plotwinsize=0 numdgt=15
+.end

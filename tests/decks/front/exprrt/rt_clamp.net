@@ -1,0 +1,63 @@
+* q1 d_a op
+Vz z 0 0
+Vz2 z2 0 0
+Vone one 0 1
+Vt1 t1 0 1e-300
+Vt2 t2 0 1e-200
+Vt3 t3 0 2e-201
+Vt4 t4 0 5e-201
+Vb b250 0 1e250
+Ve10 e10 0 1e10
+Vem em100 0 1e-100
+.param pbig=1e250 z0=0 pinf=1/0 pninf=-1/0
+.func fdiv(a)=a/a
+.func f2(a,b)=a/b
+Ba01 a01 0 V=1e250
+Ra01 a01 0 1k
+Ba02 a02 0 V=-1e250
+Ra02 a02 0 1k
+Ba03 a03 0 V=1e300*1e5
+Ra03 a03 0 1k
+Ba04 a04 0 V=1e200*1e10
+Ra04 a04 0 1k
+Ba05 a05 0 V=pbig
+Ra05 a05 0 1k
+Ba06 a06 0 V={pbig}
+Ra06 a06 0 1k
+Ba07 a07 0 V=1e300+0*V(z)
+Ra07 a07 0 1k
+Ba08 a08 0 V=1e300*V(one)
+Ra08 a08 0 1k
+Ba09 a09 0 V=V(one)*1e250
+Ra09 a09 0 1k
+Ba10 a10 0 V=-V(one)*1e250
+Ra10 a10 0 1k
+Ba11 a11 0 V=1e250+V(z)
+Ra11 a11 0 1k
+Ba12 a12 0 I=1e250
+Ra12 a12 0 1
+Ba13 a13 0 I=V(one)*1e250
+Ra13 a13 0 1
+Ba14 a14 0 V=exp(500)
+Ra14 a14 0 1k
+Ba15 a15 0 V=exp(500*V(one))
+Ra15 a15 0 1k
+Ba16 a16 0 V=if(V(one)>0,1e250,0)
+Ra16 a16 0 1k
+Ba17 a17 0 V=1e199*V(one)*10
+Ra17 a17 0 1k
+Ba18 a18 0 V=1.5e200
+Ra18 a18 0 1k
+Ba19 a19 0 V=V(one)*1.5e200
+Ra19 a19 0 1k
+Ba20 a20 0 V=V(one)*1e250*1e-100
+Ra20 a20 0 1k
+Ba21 a21 0 I=-1e250
+Ra21 a21 0 1
+Ba22 a22 0 V=1e300+0*V(one)
+Ra22 a22 0 1k
+Ba23 a23 0 V=1/1e-300
+Ra23 a23 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,8 @@
+* uses the encrypted subckt
+V1 a 0 1
+X1 a 0 encsub
+R1 a 0 1k
+.lib enc_cdn.lib
+.op
+.meas op x FIND I(V1)
+.end

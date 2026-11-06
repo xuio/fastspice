@@ -1,0 +1,18 @@
+* MOS1 temperature: kp, vto/phi (process params), junction IS at 85 C; one instance temp=
+Vd d 0 0
+Vg g 0 0
+Vb b 0 -0.5
+M1 d g 0 0 MA L=2u W=20u
+M2 d g 0 b MC L=2u W=20u
+M3 d g 0 b ME L=2u W=20u
+M4 d g 0 b MJ L=2u W=20u
+M5 d g 0 b MC L=2u W=20u temp=0
+.model MA nmos(level=1 vto=0.8 kp=50u)
+.model MC nmos(level=1 vto=0.7 kp=60u gamma=0.5 phi=0.7 lambda=0.02)
+.model ME nmos(level=1 tox=20n nsub=1e16 uo=500 lambda=0.01)
+.model MJ nmos(level=1 vto=0.8 kp=50u is=1e-9 tnom=50)
+.temp 85
+.dc Vd -1 5 0.05 Vg 0 5 1
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

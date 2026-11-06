@@ -1,0 +1,74 @@
+/* Netlist editor (CodeMirror 6). Colours via custom properties; dark mode overrides them. */
+.left > .cm-editor {
+  flex: 1;
+  min-height: 0;
+  font-size: 13px;
+  color: var(--fg, #1d1f23);
+  background: var(--bg, #fff);
+}
+.left > .cm-editor.cm-focused { outline: none; }
+.left > .cm-editor .cm-scroller {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  line-height: 1.45;
+}
+.left > .cm-editor .cm-content { caret-color: var(--fg, #1d1f23); }
+.left > .cm-editor .cm-gutters {
+  background: var(--bg2, #f5f6f8);
+  color: var(--muted, #646a73);
+  border-right: 1px solid var(--line, #d9dce1);
+}
+.left > .cm-editor .cm-activeLine { background: var(--cm-active-line, rgba(31, 95, 191, 0.05)); }
+.left > .cm-editor .cm-activeLineGutter { background: var(--cm-active-line, rgba(31, 95, 191, 0.08)); }
+/* CodeMirror's base theme paints the focused selection light lavender with a more specific
+   selector (`.ͼ1.cm-focused > .cm-scroller > .cm-selectionLayer ...`), also in dark mode: match it. */
+.left > .cm-editor > .cm-scroller > .cm-selectionLayer .cm-selectionBackground,
+.left > .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: var(--cm-selection, rgba(31, 95, 191, 0.2));
+}
+.left > .cm-editor .cm-tooltip {
+  background: var(--bg, #fff);
+  color: var(--fg, #1d1f23);
+  border: 1px solid var(--line, #d9dce1);
+}
+.left > .cm-editor .cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--accent, #1f5fbf); color: var(--on-accent, #fff); }
+/* Caret: CodeMirror's default is a 1.2 px black border, invisible on the dark background. */
+.left > .cm-editor .cm-cursor,
+.left > .cm-editor .cm-dropCursor { border-left: 2px solid var(--cm-caret, #1f5fbf); margin-left: -1px; }
+.left > .cm-editor .cm-fat-cursor { background: var(--cm-caret, #1f5fbf) !important; color: var(--bg, #fff) !important; }
+.left > .cm-editor .cm-content ::selection { background: var(--cm-selection, rgba(31, 95, 191, 0.2)); }
+/* Bracket matching */
+.left > .cm-editor .cm-matchingBracket,
+.left > .cm-editor.cm-focused .cm-matchingBracket {
+  background: var(--cm-bracket-bg, rgba(29, 122, 58, 0.18));
+  outline: 1px solid var(--cm-bracket, #1d7a3a);
+  color: inherit;
+}
+.left > .cm-editor .cm-nonmatchingBracket,
+.left > .cm-editor.cm-focused .cm-nonmatchingBracket {
+  background: var(--cm-bracket-bad-bg, rgba(180, 35, 24, 0.18));
+  outline: 1px solid var(--err, #b42318);
+  color: inherit;
+}
+/* Lint: underlines and the diagnostic tooltip follow the theme's error/warning colours. */
+.left > .cm-editor .cm-lintRange-error {
+  background-image: none;
+  text-decoration: underline wavy var(--err, #b42318);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+.left > .cm-editor .cm-lintRange-warning {
+  background-image: none;
+  text-decoration: underline wavy var(--warn, #9a6700);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+.left > .cm-editor .cm-diagnostic-error { border-left-color: var(--err, #b42318); }
+.left > .cm-editor .cm-diagnostic-warning { border-left-color: var(--warn, #9a6700); }
+.left > .cm-editor .cm-tooltip-lint { background: var(--bg2, #f5f6f8); }
+/* Autocomplete popup */
+.left > .cm-editor .cm-tooltip.cm-tooltip-autocomplete { background: var(--bg2, #f5f6f8); box-shadow: 0 4px 12px var(--shadow, rgba(0, 0, 0, 0.15)); }
+.left > .cm-editor .cm-tooltip-autocomplete > ul > li { color: var(--fg, #1d1f23); }
+.left > .cm-editor .cm-completionDetail { color: var(--muted, #646a73); }
+.left > .cm-editor .cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionDetail { color: inherit; opacity: 0.85; }
+.left > .cm-editor .cm-completionMatchedText { text-decoration: none; font-weight: 700; }
+.left > .cm-editor .cm-completionIcon { opacity: 0.8; }

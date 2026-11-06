@@ -1,0 +1,7 @@
+* C MTBF metadata with Rser/Lser and vendor fields
+V1 a 0 PULSE(0 1 0 1u 1u 0.5m 1m)
+R1 a b 1k
+C1 b 0 330n V=4 Irms=4.1 Rser=0.009 MTBF=0 Lser=0 mfg="X" pn="Y" type="Tantalum"
+C2 b 0 100n MTBF=1000
+.tran 2m
+.end

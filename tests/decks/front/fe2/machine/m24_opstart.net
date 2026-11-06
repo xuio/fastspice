@@ -1,0 +1,14 @@
+* m24 first point after the OP
+V1 in 0 0.7
+R1 o1 0 1k
+R2 o2 0 1k
+.machine
+.state s0 1
+.state s1 2
+.rule s0 s1 V(in) > .5
+.output (o1) state
+.output (o2) V(in)*V(o1)
+.endmachine
+.tran 1u
+.options plotwinsize=0 numdgt=15
+.end

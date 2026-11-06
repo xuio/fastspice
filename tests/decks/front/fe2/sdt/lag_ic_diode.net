@@ -1,0 +1,10 @@
+* idt(1, 0.5) next to a decoupled diode (Newton iterates every step)
+V9 d 0 SINE(0 1 3k)
+D9 d e dd
+.model dd D
+R9 e 0 1k
+B1 y 0 V=idt(1, 0.5)
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

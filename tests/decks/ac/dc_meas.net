@@ -1,0 +1,12 @@
+* .dc with .step and .meas dc
+.param RL=1k
+V1 a 0 0
+R1 a b {RL}
+D1 b 0 DX
+.model DX D(Is=1e-14 N=1.5)
+.step param RL list 1k 3k
+.dc V1 0 3 0.1
+.meas DC vb FIND V(b) AT 2
+.meas DC on WHEN I(D1)=1m
+.meas DC mx MAX I(R1)
+.end

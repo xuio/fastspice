@@ -1,0 +1,17 @@
+LTspice 17.2.4 for MacOS
+Circuit: * fs-testgen converter circuit
+Start Time: Thu Oct  8 16:28:34 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+Direct Newton iteration for .op point succeeded.
+
+m1: v(sec)=0.0631556 at 0.00012956
+m2: AVG(v(sw))=33.2673 FROM 8.2e-05 TO 0.000164
+m3: v(out)=20.2679 at 0.00015744
+m4: AVG(v(snub))=33.0235 FROM 8.2e-05 TO 0.000164
+
+Total elapsed time: 0.010 seconds.
+

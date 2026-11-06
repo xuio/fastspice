@@ -1,0 +1,6 @@
+* probe p3 e_zm
+R1 X 0 1k
+C1 X 0 159.155n
+@1 X 0 zm fstart=100 fend=10k oct=1 pp0=1m tsettle=1m
+.fra
+.end

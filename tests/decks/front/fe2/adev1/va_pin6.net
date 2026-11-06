@@ -1,0 +1,9 @@
+* VARISTOR n6 connected: conducts like a second clamp output (fastspice refuses)
+Vc c 0 2.5
+Vx x 0 3
+Vs s 0 4.25
+Vm6 s a6 0
+A6 c 0 0 0 0 x a6 0 VARISTOR
+.op
+.options numdgt=15 plotwinsize=0
+.end

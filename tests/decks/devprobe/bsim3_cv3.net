@@ -1,0 +1,57 @@
+* BSIM3 C-V probe (capmod 3: df (default, xpart 0), m3 (xpart 1)): AC at w = 1e6 rad/s, imag(I)/w = C; stepped gate bias; synthetic cards
+.param vg=0
+Vg1 g1 0 {vg} ac 1
+Vd1 d1 0 0.1
+Vb1 b1 0 -0.5
+m1 d1 g1 0 b1 df W=10u L=1u
+Vg2 g2 0 {vg}
+Vd2 d2 0 0.1 ac 1
+Vb2 b2 0 -0.5
+m2 d2 g2 0 b2 df W=10u L=1u
+Vg3 g3 0 {vg}
+Vd3 d3 0 0.1
+Vb3 b3 0 -0.5 ac 1
+m3 d3 g3 0 b3 df W=10u L=1u
+Vg4 g4 0 {vg} ac 1
+Vd4 d4 0 2
+Vb4 b4 0 -0.5
+m4 d4 g4 0 b4 df W=10u L=1u
+Vg5 g5 0 {vg}
+Vd5 d5 0 2 ac 1
+Vb5 b5 0 -0.5
+m5 d5 g5 0 b5 df W=10u L=1u
+Vg6 g6 0 {vg}
+Vd6 d6 0 2
+Vb6 b6 0 -0.5 ac 1
+m6 d6 g6 0 b6 df W=10u L=1u
+Vg7 g7 0 {vg} ac 1
+Vd7 d7 0 0.1
+Vb7 b7 0 -0.5
+m7 d7 g7 0 b7 m3 W=2u L=0.18u
+Vg8 g8 0 {vg}
+Vd8 d8 0 0.1 ac 1
+Vb8 b8 0 -0.5
+m8 d8 g8 0 b8 m3 W=2u L=0.18u
+Vg9 g9 0 {vg}
+Vd9 d9 0 0.1
+Vb9 b9 0 -0.5 ac 1
+m9 d9 g9 0 b9 m3 W=2u L=0.18u
+Vg10 g10 0 {vg} ac 1
+Vd10 d10 0 2
+Vb10 b10 0 -0.5
+m10 d10 g10 0 b10 m3 W=2u L=0.18u
+Vg11 g11 0 {vg}
+Vd11 d11 0 2 ac 1
+Vb11 b11 0 -0.5
+m11 d11 g11 0 b11 m3 W=2u L=0.18u
+Vg12 g12 0 {vg}
+Vd12 d12 0 2
+Vb12 b12 0 -0.5 ac 1
+m12 d12 g12 0 b12 m3 W=2u L=0.18u
+.model df nmos level=8
+.model m3 nmos level=49 mobmod=3 capmod=3 xpart=1 tox=9e-9 vth0=0.38 u0=380 ua=2e-9 ub=1.2e-18 uc=-0.04 nch=2.5e17 dvt0=3 dvt1=0.4 eta0=0.1 etab=-0.1 pdiblc1=0.2 pdiblc2=0.002 acde=0.8 moin=12 clc=0.2u cle=0.5
+.save Id(m1) Ig(m1) Ib(m1) Id(m2) Ig(m2) Ib(m2) Id(m3) Ig(m3) Ib(m3) Id(m4) Ig(m4) Ib(m4) Id(m5) Ig(m5) Ib(m5) Id(m6) Ig(m6) Ib(m6) Id(m7) Ig(m7) Ib(m7) Id(m8) Ig(m8) Ib(m8) Id(m9) Ig(m9) Ib(m9) Id(m10) Ig(m10) Ib(m10) Id(m11) Ig(m11) Ib(m11) Id(m12) Ig(m12) Ib(m12)
+.step param vg -1.5 4 0.05
+.ac list 159154.94309189535
+.options plotwinsize=0 numdgt=15
+.end

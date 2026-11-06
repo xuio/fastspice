@@ -1,0 +1,9 @@
+* ddt with trtol=5
+B2 a 0 V=cos(2*pi*1k*time)
+R2 a 0 1k
+B1 y 0 V=ddt(V(a))
+R1 y 0 1k
+.tran 0 1m 0 1m
+.options trtol=5
+.options plotwinsize=0 numdgt=15
+.end

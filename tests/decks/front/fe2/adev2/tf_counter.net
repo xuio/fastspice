@@ -1,0 +1,9 @@
+* adev2 probe tf_counter: COUNTER tripdt=1n: CLK crossings (10.05u up, 30.05u down)
+Vc c 0 PWL(0 0 10.0006u 0 10.1006u 1 30.0006u 1 30.1006u 0)
+A1 c 0 0 0 0 qb1 q1 0 COUNTER cycles=2 tripdt=1n
+RL_qb1 qb1 0 1Meg
+RL_q1 q1 0 1Meg
+.tran 0 60u 0 100n
+.options plotwinsize=0
+.save V(qb1) V(q1)
+.end

@@ -1,0 +1,58 @@
+* small-signal forms of ddt/idt/sdt/delay in .ac (nesting, ic, rst, outputs)
+V1 in 0 0.5 AC 1
+R0 in a 1k
+Ra a 0 1k
+B01 n01 0 V=idt(V(a),1)
+B02 n02 0 V=idt(V(a),V(a))
+B03 n03 0 V=idt(V(a),0,1)
+B04 n04 0 V=idt(V(a),V(a),V(a)>0.1)
+B05 n05 0 V=1m*ddt(V(a)**2)
+B06 n06 0 V=1m*V(a)*ddt(V(a))
+B07 n07 0 V=1u*ddt(1m*ddt(V(a)))
+B08 n08 0 V=ddt(idt(V(a)))
+B09 n09 0 V=exp(1m*ddt(V(a)))
+B10 n10 0 V=delay(V(a),1u*(1+V(a)))
+B11 n11 0 V=delay(V(a)**2,1u)
+B12 n12 0 V=if(V(a)>0.1,1m*ddt(V(a)),0)
+B13 n13 0 V=if(V(a)<0.1,1m*ddt(V(a)),V(a))
+B14 n14 0 V=1m*ddt(g(V(a)))
+B15 0 n15 I=1u*ddt(V(a))
+B16 n16 0 R=1k+ddt(V(a))
+B17 n17 0 V=delay(V(a),V(a)-1)
+B18 n18 0 V=idt(1m*ddt(V(a)))
+B19 n19 0 V=sdt(V(a),1)
+B20 n20 0 V=abs(1m*ddt(V(a)))
+B21 n21 0 V=1k*idt(V(a))*V(a)
+B22 n22 0 V=sdt(V(a),0,0)
+B23 n23 0 V=delay(V(a),1u,10u)
+B24 n24 0 V=idt(V(a)-0.25)
+B25 n25 0 V=V(n05)+1m*ddt(V(n01))
+.func g(y) {y*y}
+R01 n01 0 1k
+R02 n02 0 1k
+R03 n03 0 1k
+R04 n04 0 1k
+R05 n05 0 1k
+R06 n06 0 1k
+R07 n07 0 1k
+R08 n08 0 1k
+R09 n09 0 1k
+R10 n10 0 1k
+R11 n11 0 1k
+R12 n12 0 1k
+R13 n13 0 1k
+R14 n14 0 1k
+R15 n15 0 1k
+I16 0 n16 1m AC 1m
+R17 n17 0 1k
+R18 n18 0 1k
+R19 n19 0 1k
+R20 n20 0 1k
+R21 n21 0 1k
+R22 n22 0 1k
+R23 n23 0 1k
+R24 n24 0 1k
+R25 n25 0 1k
+.ac dec 1 1k 100k
+.options plotwinsize=0 numdgt=15
+.end

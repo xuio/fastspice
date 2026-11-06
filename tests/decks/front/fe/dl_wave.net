@@ -1,0 +1,6 @@
+* $ after a waveform
+V1 a 0 PULSE(0 1 0 1u 1u 1m 2m) $ comment
+R1 a 0 1k
+.tran 1m
+.meas tran x FIND I(V1) AT=0.5m
+.end

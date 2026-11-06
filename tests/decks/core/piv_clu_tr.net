@@ -1,0 +1,12 @@
+* cancellation cluster, transient from the OP
+V1 s 0 PULSE(0 1 1u 1u 1u 5u 20u)
+I1 0 a 1u
+R7 a b 10u
+R1 a c 1T
+R2 b c 1T
+Rc c 0 1
+D1 a s DX
+C1 b 0 1n
+.model DX D(Is=1e-14)
+.tran 40u
+.end

@@ -1,0 +1,5 @@
+* lin axis with fstart > fstop
+V1 a 0 AC 1
+R1 a 0 1k
+.ac lin 4 1k 100
+.end

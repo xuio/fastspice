@@ -1,0 +1,16 @@
+* op_latch_tr: op_latch with .tran (the transient's OP is checked the same way); foldback latch (class; probe m_100_10_5k_100k): a 1 A load current into OUT is sunk by M1 while
+* its gate is held high; M2 pulls the gate low when OUT is high (foldback). DC solutions:
+* regulating (OUT low) and latched (M1 off, OUT = 1 A * Rleak). The direct Newton lands in the
+* latch (OUT ~4.8 kV, beyond 10x the G2 envelope), gmin stepping inside it: declined core:op:envelope.
+V1 vg 0 10
+Rg vg g 100
+I1 0 out 1
+Rleak out 0 5k
+M1 out g 0 0 NM
+R3 out x 100k
+R4 x 0 1k
+M2 g x 0 0 NM2
+.model NM NMOS(Vto=2 Kp=1)
+.model NM2 NMOS(Vto=2 Kp=10)
+.tran 1u
+.end

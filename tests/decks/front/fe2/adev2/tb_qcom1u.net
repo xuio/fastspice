@@ -1,0 +1,7 @@
+* slow3x6 l_qcom_r10n_f20u_t1u_ms10u (own probe): Q tied to com, _Q has the band (given tripdt)
+V1 IN 0 PULSE(0 1 1u 10n 10n 50u 100u)
+VC C 0 0
+A1 IN C C C C QB C C SCHMITT Vt=0.5 Vh=0.1 Trise=10n Tfall=20u tripdt=1u
+.options plotwinsize=0
+.tran 0 120u 0 10u
+.end

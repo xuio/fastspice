@@ -1,0 +1,31 @@
+* G18 junction link (fs_ghostj): RC phase network + BJT-latch DIAC (own
+* models, Cj 100p) into a resistive gate load. Trapezoidal companion flows of the latch's BJT
+* junction charges freeze as ghosts after each snap; without fs_ghostj the latch fires wrongly.
+V1 a 0 SIN(0 166 60)
+R1 n2 a 200k
+C1 n2 0 62n
+X1 n2 g mydiac
+Rg g 0 100
+B1 pw 0 V=I(Rg)*I(Rg)*1e6
+R2 lp pw 50k
+C3 lp 0 1u
+.subckt mydiac t1 t2
+Q1 g1 b1 t1 0 PX
+Q2 b1 g1 t2 0 NX
+Rk1 g1 t2 100k
+Ra1 t1 d1 480k
+Rb1 d1 t2 10k
+Q5 b1 d1 t2 0 NX
+Q3 g2 b2 t2 0 PX
+Q4 b2 g2 t1 0 NX
+Rk2 g2 t1 100k
+Ra2 t2 d2 480k
+Rb2 d2 t1 10k
+Q6 b2 d2 t1 0 NX
+.model NX NPN(Bf=50 Cjc=100p Cje=100p)
+.model PX PNP(Bf=20 Cjc=100p Cje=100p)
+.ends
+.tran 0.3
+.meas tran pavg AVG V(lp) FROM 0.15
+.options plotwinsize=0
+.end

@@ -1,0 +1,14 @@
+* VARISTOR transient: static law at every point (control and output moving)
+V1 c 0 PWL(0 0 1u 10 2u 0 3u 5 3.5u -3 4u 4)
+V2 s 0 SINE(0 12 1.3Meg)
+R1 s o1 10
+A1 c 0 0 0 0 0 o1 0 VARISTOR rclamp=2 roff=1k
+R2 s o2 10
+A2 c 0 0 0 0 0 o2 0 VARISTOR g=.7 ref=-.4 vt=.5 rclamp=.5
+R3 s o3 10
+A3 c 0 0 0 0 0 o3 0 VARISTOR table(-10 8 0 1 10 3)
+R4 s o4 100
+A4 o4 0 0 0 0 0 o4 0 VARISTOR g=.5 rclamp=10
+.tran 0 5u 0 10n
+.options numdgt=15 plotwinsize=0
+.end

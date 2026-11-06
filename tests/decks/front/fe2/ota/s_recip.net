@@ -1,0 +1,243 @@
+* OTA probe s_recip: reciprocal=R: the multiplier is R/(n3-n4), |n3-n4| clipped to 1m
+V1_1 n1_1 0 0.3
+V1_3 n1_3 0 -2.0
+V1_7 n1_7 0 0.5
+A1 n1_1 0 n1_3 0 0 0 n1_7 0 OTA g=1m linear reciprocal=-1m
+V2_1 n2_1 0 0.3
+V2_3 n2_3 0 -1.0
+V2_7 n2_7 0 0.5
+A2 n2_1 0 n2_3 0 0 0 n2_7 0 OTA g=1m linear reciprocal=-1m
+V3_1 n3_1 0 0.3
+V3_3 n3_3 0 -0.002
+V3_7 n3_7 0 0.5
+A3 n3_1 0 n3_3 0 0 0 n3_7 0 OTA g=1m linear reciprocal=-1m
+V4_1 n4_1 0 0.3
+V4_3 n4_3 0 -0.001
+V4_7 n4_7 0 0.5
+A4 n4_1 0 n4_3 0 0 0 n4_7 0 OTA g=1m linear reciprocal=-1m
+V5_1 n5_1 0 0.3
+V5_3 n5_3 0 -0.0005
+V5_7 n5_7 0 0.5
+A5 n5_1 0 n5_3 0 0 0 n5_7 0 OTA g=1m linear reciprocal=-1m
+V6_1 n6_1 0 0.3
+V6_3 n6_3 0 -1e-09
+V6_7 n6_7 0 0.5
+A6 n6_1 0 n6_3 0 0 0 n6_7 0 OTA g=1m linear reciprocal=-1m
+V7_1 n7_1 0 0.3
+V7_3 n7_3 0 0.0
+V7_7 n7_7 0 0.5
+A7 n7_1 0 n7_3 0 0 0 n7_7 0 OTA g=1m linear reciprocal=-1m
+V8_1 n8_1 0 0.3
+V8_3 n8_3 0 1e-09
+V8_7 n8_7 0 0.5
+A8 n8_1 0 n8_3 0 0 0 n8_7 0 OTA g=1m linear reciprocal=-1m
+V9_1 n9_1 0 0.3
+V9_3 n9_3 0 0.0005
+V9_7 n9_7 0 0.5
+A9 n9_1 0 n9_3 0 0 0 n9_7 0 OTA g=1m linear reciprocal=-1m
+V10_1 n10_1 0 0.3
+V10_3 n10_3 0 0.001
+V10_7 n10_7 0 0.5
+A10 n10_1 0 n10_3 0 0 0 n10_7 0 OTA g=1m linear reciprocal=-1m
+V11_1 n11_1 0 0.3
+V11_3 n11_3 0 0.002
+V11_7 n11_7 0 0.5
+A11 n11_1 0 n11_3 0 0 0 n11_7 0 OTA g=1m linear reciprocal=-1m
+V12_1 n12_1 0 0.3
+V12_3 n12_3 0 0.2
+V12_7 n12_7 0 0.5
+A12 n12_1 0 n12_3 0 0 0 n12_7 0 OTA g=1m linear reciprocal=-1m
+V13_1 n13_1 0 0.3
+V13_3 n13_3 0 0.7
+V13_7 n13_7 0 0.5
+A13 n13_1 0 n13_3 0 0 0 n13_7 0 OTA g=1m linear reciprocal=-1m
+V14_1 n14_1 0 0.3
+V14_3 n14_3 0 2.0
+V14_7 n14_7 0 0.5
+A14 n14_1 0 n14_3 0 0 0 n14_7 0 OTA g=1m linear reciprocal=-1m
+V15_1 n15_1 0 0.3
+V15_3 n15_3 0 -1.0
+V15_7 n15_7 0 0.5
+A15 n15_1 0 n15_3 0 0 0 n15_7 0 OTA g=1m linear reciprocal=1m
+V16_1 n16_1 0 0.3
+V16_3 n16_3 0 0.0
+V16_7 n16_7 0 0.5
+A16 n16_1 0 n16_3 0 0 0 n16_7 0 OTA g=1m linear reciprocal=1m
+V17_1 n17_1 0 0.3
+V17_3 n17_3 0 0.2
+V17_7 n17_7 0 0.5
+A17 n17_1 0 n17_3 0 0 0 n17_7 0 OTA g=1m linear reciprocal=1m
+V18_1 n18_1 0 0.3
+V18_3 n18_3 0 2.0
+V18_7 n18_7 0 0.5
+A18 n18_1 0 n18_3 0 0 0 n18_7 0 OTA g=1m linear reciprocal=1m
+V19_1 n19_1 0 0.3
+V19_3 n19_3 0 -0.002
+V19_7 n19_7 0 0.5
+A19 n19_1 0 n19_3 0 0 0 n19_7 0 OTA g=1m linear reciprocal=2
+V20_1 n20_1 0 0.3
+V20_3 n20_3 0 -0.001
+V20_7 n20_7 0 0.5
+A20 n20_1 0 n20_3 0 0 0 n20_7 0 OTA g=1m linear reciprocal=2
+V21_1 n21_1 0 0.3
+V21_3 n21_3 0 -0.0001
+V21_7 n21_7 0 0.5
+A21 n21_1 0 n21_3 0 0 0 n21_7 0 OTA g=1m linear reciprocal=2
+V22_1 n22_1 0 0.3
+V22_3 n22_3 0 0.0
+V22_7 n22_7 0 0.5
+A22 n22_1 0 n22_3 0 0 0 n22_7 0 OTA g=1m linear reciprocal=2
+V23_1 n23_1 0 0.3
+V23_3 n23_3 0 0.0001
+V23_7 n23_7 0 0.5
+A23 n23_1 0 n23_3 0 0 0 n23_7 0 OTA g=1m linear reciprocal=2
+V24_1 n24_1 0 0.3
+V24_3 n24_3 0 0.0009
+V24_7 n24_7 0 0.5
+A24 n24_1 0 n24_3 0 0 0 n24_7 0 OTA g=1m linear reciprocal=2
+V25_1 n25_1 0 0.3
+V25_3 n25_3 0 0.001
+V25_7 n25_7 0 0.5
+A25 n25_1 0 n25_3 0 0 0 n25_7 0 OTA g=1m linear reciprocal=2
+V26_1 n26_1 0 0.3
+V26_3 n26_3 0 0.0015
+V26_7 n26_7 0 0.5
+A26 n26_1 0 n26_3 0 0 0 n26_7 0 OTA g=1m linear reciprocal=2
+V27_1 n27_1 0 0.3
+V27_3 n27_3 0 0.5
+V27_7 n27_7 0 0.5
+A27 n27_1 0 n27_3 0 0 0 n27_7 0 OTA g=1m linear reciprocal=2
+V28_1 n28_1 0 0.3
+V28_3 n28_3 0 -0.002
+V28_7 n28_7 0 0.5
+A28 n28_1 0 n28_3 0 0 0 n28_7 0 OTA g=1m linear reciprocal=-0.9m
+V29_1 n29_1 0 0.3
+V29_3 n29_3 0 -0.001
+V29_7 n29_7 0 0.5
+A29 n29_1 0 n29_3 0 0 0 n29_7 0 OTA g=1m linear reciprocal=-0.9m
+V30_1 n30_1 0 0.3
+V30_3 n30_3 0 -0.0001
+V30_7 n30_7 0 0.5
+A30 n30_1 0 n30_3 0 0 0 n30_7 0 OTA g=1m linear reciprocal=-0.9m
+V31_1 n31_1 0 0.3
+V31_3 n31_3 0 0.0
+V31_7 n31_7 0 0.5
+A31 n31_1 0 n31_3 0 0 0 n31_7 0 OTA g=1m linear reciprocal=-0.9m
+V32_1 n32_1 0 0.3
+V32_3 n32_3 0 0.0001
+V32_7 n32_7 0 0.5
+A32 n32_1 0 n32_3 0 0 0 n32_7 0 OTA g=1m linear reciprocal=-0.9m
+V33_1 n33_1 0 0.3
+V33_3 n33_3 0 0.0009
+V33_7 n33_7 0 0.5
+A33 n33_1 0 n33_3 0 0 0 n33_7 0 OTA g=1m linear reciprocal=-0.9m
+V34_1 n34_1 0 0.3
+V34_3 n34_3 0 0.001
+V34_7 n34_7 0 0.5
+A34 n34_1 0 n34_3 0 0 0 n34_7 0 OTA g=1m linear reciprocal=-0.9m
+V35_1 n35_1 0 0.3
+V35_3 n35_3 0 0.0015
+V35_7 n35_7 0 0.5
+A35 n35_1 0 n35_3 0 0 0 n35_7 0 OTA g=1m linear reciprocal=-0.9m
+V36_1 n36_1 0 0.3
+V36_3 n36_3 0 0.5
+V36_7 n36_7 0 0.5
+A36 n36_1 0 n36_3 0 0 0 n36_7 0 OTA g=1m linear reciprocal=-0.9m
+V37_1 n37_1 0 0.3
+V37_3 n37_3 0 -0.002
+V37_7 n37_7 0 0.5
+A37 n37_1 0 n37_3 0 0 0 n37_7 0 OTA g=1m linear reciprocal=10u
+V38_1 n38_1 0 0.3
+V38_3 n38_3 0 -0.001
+V38_7 n38_7 0 0.5
+A38 n38_1 0 n38_3 0 0 0 n38_7 0 OTA g=1m linear reciprocal=10u
+V39_1 n39_1 0 0.3
+V39_3 n39_3 0 -0.0001
+V39_7 n39_7 0 0.5
+A39 n39_1 0 n39_3 0 0 0 n39_7 0 OTA g=1m linear reciprocal=10u
+V40_1 n40_1 0 0.3
+V40_3 n40_3 0 0.0
+V40_7 n40_7 0 0.5
+A40 n40_1 0 n40_3 0 0 0 n40_7 0 OTA g=1m linear reciprocal=10u
+V41_1 n41_1 0 0.3
+V41_3 n41_3 0 0.0001
+V41_7 n41_7 0 0.5
+A41 n41_1 0 n41_3 0 0 0 n41_7 0 OTA g=1m linear reciprocal=10u
+V42_1 n42_1 0 0.3
+V42_3 n42_3 0 0.0009
+V42_7 n42_7 0 0.5
+A42 n42_1 0 n42_3 0 0 0 n42_7 0 OTA g=1m linear reciprocal=10u
+V43_1 n43_1 0 0.3
+V43_3 n43_3 0 0.001
+V43_7 n43_7 0 0.5
+A43 n43_1 0 n43_3 0 0 0 n43_7 0 OTA g=1m linear reciprocal=10u
+V44_1 n44_1 0 0.3
+V44_3 n44_3 0 0.0015
+V44_7 n44_7 0 0.5
+A44 n44_1 0 n44_3 0 0 0 n44_7 0 OTA g=1m linear reciprocal=10u
+V45_1 n45_1 0 0.3
+V45_3 n45_3 0 0.5
+V45_7 n45_7 0 0.5
+A45 n45_1 0 n45_3 0 0 0 n45_7 0 OTA g=1m linear reciprocal=10u
+V46_1 n46_1 0 0.3
+V46_3 n46_3 0 -0.002
+V46_7 n46_7 0 0.5
+A46 n46_1 0 n46_3 0 0 0 n46_7 0 OTA g=1m linear reciprocal=-5
+V47_1 n47_1 0 0.3
+V47_3 n47_3 0 -0.001
+V47_7 n47_7 0 0.5
+A47 n47_1 0 n47_3 0 0 0 n47_7 0 OTA g=1m linear reciprocal=-5
+V48_1 n48_1 0 0.3
+V48_3 n48_3 0 -0.0001
+V48_7 n48_7 0 0.5
+A48 n48_1 0 n48_3 0 0 0 n48_7 0 OTA g=1m linear reciprocal=-5
+V49_1 n49_1 0 0.3
+V49_3 n49_3 0 0.0
+V49_7 n49_7 0 0.5
+A49 n49_1 0 n49_3 0 0 0 n49_7 0 OTA g=1m linear reciprocal=-5
+V50_1 n50_1 0 0.3
+V50_3 n50_3 0 0.0001
+V50_7 n50_7 0 0.5
+A50 n50_1 0 n50_3 0 0 0 n50_7 0 OTA g=1m linear reciprocal=-5
+V51_1 n51_1 0 0.3
+V51_3 n51_3 0 0.0009
+V51_7 n51_7 0 0.5
+A51 n51_1 0 n51_3 0 0 0 n51_7 0 OTA g=1m linear reciprocal=-5
+V52_1 n52_1 0 0.3
+V52_3 n52_3 0 0.001
+V52_7 n52_7 0 0.5
+A52 n52_1 0 n52_3 0 0 0 n52_7 0 OTA g=1m linear reciprocal=-5
+V53_1 n53_1 0 0.3
+V53_3 n53_3 0 0.0015
+V53_7 n53_7 0 0.5
+A53 n53_1 0 n53_3 0 0 0 n53_7 0 OTA g=1m linear reciprocal=-5
+V54_1 n54_1 0 0.3
+V54_3 n54_3 0 0.5
+V54_7 n54_7 0 0.5
+A54 n54_1 0 n54_3 0 0 0 n54_7 0 OTA g=1m linear reciprocal=-5
+V55_1 n55_1 0 0.3
+V55_7 n55_7 0 0.5
+A55 n55_1 0 0 0 0 0 n55_7 0 OTA g=1m linear reciprocal=-1m
+V56_1 n56_1 0 0.3
+V56_4 n56_4 0 0.2
+V56_7 n56_7 0 0.5
+A56 n56_1 0 0 n56_4 0 0 n56_7 0 OTA g=1m linear reciprocal=-1m
+V57_1 n57_1 0 0.3
+V57_3 n57_3 0 0.5
+V57_7 n57_7 0 0.5
+A57 n57_1 0 n57_3 0 0 0 n57_7 0 OTA g=1m iout=100u reciprocal=-1m
+V58_1 n58_1 0 0.3
+V58_3 n58_3 0 0.5
+V58_7 n58_7 0 0.5
+A58 n58_1 0 n58_3 0 0 0 n58_7 0 OTA g=1m iout=100u reciprocal=2
+V59_1 n59_1 0 0.3
+V59_3 n59_3 0 0.5
+V59_7 n59_7 0 0.5
+A59 n59_1 0 n59_3 0 0 0 n59_7 0 OTA g=1m linear reciprocal=0
+V60_1 n60_1 0 0.3
+V60_3 n60_3 0 0.0
+V60_7 n60_7 0 0.5
+A60 n60_1 0 n60_3 0 0 0 n60_7 0 OTA g=1m linear reciprocal=0
+.op
+.options numdgt=15
+.end

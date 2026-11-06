@@ -1,0 +1,31 @@
+* LTspice ideal diode DC I-V: Ron/Roff/Vfwd, epsilon, Vrev/Rrev, revepsilon, Ilimit, Revilimit, defaults, area, m
+V1 a 0 0
+D1 a 0 DI1
+D2 a 0 DI2
+D3 a 0 DI3
+D4 a 0 DI4
+D5 a 0 DI5
+D6 a 0 DI6
+D7 a 0 DI7
+D8 a 0 DI8
+D9 a 0 DI9
+D10 a 0 DI10
+D11 a 0 DI1 2
+D12 a 0 DI1 m=3
+D13 a 0 DI13
+D14 a 0 DI14
+.model DI1 D(Ron=0.1 Roff=1Meg Vfwd=0.7)
+.model DI2 D(Ron=0.1 Roff=1Meg Vfwd=0.7 epsilon=0.2)
+.model DI3 D(Ron=0.1 Roff=100k Vfwd=0.5 Vrev=5 Rrev=1)
+.model DI4 D(Ron=0.1 Roff=100k Vfwd=0.5 Vrev=5 Rrev=2 revepsilon=0.5)
+.model DI5 D(Ron=0.1 Roff=1Meg Vfwd=0.5 Ilimit=1)
+.model DI6 D(Ron=0.1 Roff=1Meg Vfwd=0.5 Vrev=5 Revilimit=0.5)
+.model DI7 D(Ron=1)
+.model DI8 D(Ron=0.2 Roff=10k Vfwd=0.6 epsilon=0.3 Ilimit=3 Vrev=4 Rrev=0.5 revepsilon=0.4 Revilimit=2)
+.model DI9 D(Ron=0.5 Roff=1k Vfwd=0 epsilon=0.1)
+.model DI10 D(Ron=1 Vrev=3)
+.model DI13 D(Ron=0.05 Roff=1e12 epsilon=1m Vfwd=0.00714674)
+.model DI14 D(Roff=1k Vfwd=1)
+.dc V1 -8 3 5m
+.options plotwinsize=0 numdgt=15
+.end

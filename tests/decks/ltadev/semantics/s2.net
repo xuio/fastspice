@@ -1,0 +1,31 @@
+* ltadev synthetic s2: DFLOP D with CLK in one step, PRE/CLR overlap and release order, clock during PRE+CLR; SRFLOP release order
+Vd d 0 PWL(0 0 1u 0 1.0001u 5)
+Vck ck 0 PWL(0 0 1u 0 1.0001u 5 1.5u 5 1.5001u 0 2.3u 0 2.3001u 5 2.8u 5 2.8001u 0)
+Vlo lo 0 0
+Vpre pre 0 PWL(0 0 2u 0 2.0001u 5 2.4u 5 2.4001u 0)
+Vclr clr 0 PWL(0 0 2.2u 0 2.2001u 5 2.6u 5 2.6001u 0)
+Vpre2 pre2 0 PWL(0 0 2u 0 2.0001u 5 2.6u 5 2.6001u 0)
+A1 d 0 ck 0 0 qn1 q1 0 DFLOP Vhigh=5 Ref=2.5
+A2 lo 0 ck pre clr qn2 q2 0 DFLOP Vhigh=5 Ref=2.5
+A3 lo 0 ck pre clr qn3 q3 0 DFLOP Vhigh=5 Ref=2.5 Td=30n
+A4 lo 0 ck pre2 clr qn4 q4 0 DFLOP Vhigh=5 Ref=2.5
+Vs1 s1 0 PWL(0 0 4u 0 4.0001u 5 4.4u 5 4.4001u 0)
+Vr1 r1 0 PWL(0 0 4.2u 0 4.2001u 5 4.6u 5 4.6001u 0)
+Vr2 r2 0 PWL(0 0 4.2u 0 4.2001u 5 4.3u 5 4.3001u 0)
+A5 s1 r1 0 0 0 qn5 q5 0 SRFLOP Vhigh=5 Ref=2.5
+A6 s1 r2 0 0 0 qn6 q6 0 SRFLOP Vhigh=5 Ref=2.5 Td=20n
+RL_qn1 qn1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qn2 qn2 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qn3 qn3 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qn4 qn4 0 1Meg
+RL_q4 q4 0 1Meg
+RL_qn5 qn5 0 1Meg
+RL_q5 q5 0 1Meg
+RL_qn6 qn6 0 1Meg
+RL_q6 q6 0 1Meg
+.tran 0 5u 0 0.5n
+.options plotwinsize=0 numdgt=15
+.end

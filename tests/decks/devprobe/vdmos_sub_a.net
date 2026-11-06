@@ -1,0 +1,213 @@
+* VDMOS subthres alone: cutoff, lambda, W/L, m, pchan, real Kp; 27 C
+VG g 0 0
+VD d 0 5
+VDN dn 0 -5
+EGN gn 0 g 0 -1
+* M1 c0_3.7000e-06
+M1 d g 0 M1m
+.model M1m VDMOS(Vto=1 Kp=1 subthres=3.7e-06)
+* M2 c0_3.7050e-06
+M2 d g 0 M2m
+.model M2m VDMOS(Vto=1 Kp=1 subthres=3.705e-06)
+* M3 c0_3.7100e-06
+M3 d g 0 M3m
+.model M3m VDMOS(Vto=1 Kp=1 subthres=3.71e-06)
+* M4 c0_3.7150e-06
+M4 d g 0 M4m
+.model M4m VDMOS(Vto=1 Kp=1 subthres=3.715e-06)
+* M5 c0_3.7200e-06
+M5 d g 0 M5m
+.model M5m VDMOS(Vto=1 Kp=1 subthres=3.72e-06)
+* M6 c0_3.7250e-06
+M6 d g 0 M6m
+.model M6m VDMOS(Vto=1 Kp=1 subthres=3.725e-06)
+* M7 c0_3.7300e-06
+M7 d g 0 M7m
+.model M7m VDMOS(Vto=1 Kp=1 subthres=3.73e-06)
+* M8 c0_3.7350e-06
+M8 d g 0 M8m
+.model M8m VDMOS(Vto=1 Kp=1 subthres=3.735e-06)
+* M9 c0_3.7400e-06
+M9 d g 0 M9m
+.model M9m VDMOS(Vto=1 Kp=1 subthres=3.74e-06)
+* M10 c0_3.7450e-06
+M10 d g 0 M10m
+.model M10m VDMOS(Vto=1 Kp=1 subthres=3.745e-06)
+* M11 c0_3.7500e-06
+M11 d g 0 M11m
+.model M11m VDMOS(Vto=1 Kp=1 subthres=3.75e-06)
+* M12 c0_3.7550e-06
+M12 d g 0 M12m
+.model M12m VDMOS(Vto=1 Kp=1 subthres=3.755e-06)
+* M13 c0_3.7600e-06
+M13 d g 0 M13m
+.model M13m VDMOS(Vto=1 Kp=1 subthres=3.76e-06)
+* M14 c0_3.7650e-06
+M14 d g 0 M14m
+.model M14m VDMOS(Vto=1 Kp=1 subthres=3.765e-06)
+* M15 c0_3.7700e-06
+M15 d g 0 M15m
+.model M15m VDMOS(Vto=1 Kp=1 subthres=3.77e-06)
+* M16 c0_3.7750e-06
+M16 d g 0 M16m
+.model M16m VDMOS(Vto=1 Kp=1 subthres=3.775e-06)
+* M17 c0_3.7800e-06
+M17 d g 0 M17m
+.model M17m VDMOS(Vto=1 Kp=1 subthres=3.78e-06)
+* M18 c0_3.7850e-06
+M18 d g 0 M18m
+.model M18m VDMOS(Vto=1 Kp=1 subthres=3.785e-06)
+* M19 c0_3.7900e-06
+M19 d g 0 M19m
+.model M19m VDMOS(Vto=1 Kp=1 subthres=3.79e-06)
+* M20 c0_3.7950e-06
+M20 d g 0 M20m
+.model M20m VDMOS(Vto=1 Kp=1 subthres=3.795e-06)
+* M21 c0_3.8000e-06
+M21 d g 0 M21m
+.model M21m VDMOS(Vto=1 Kp=1 subthres=3.8e-06)
+* M22 c0.1_3.700e-6
+M22 d g 0 M22m
+.model M22m VDMOS(Vto=1 Kp=1 subthres=3.7e-06 lambda=0.1)
+* M23 c0.1_3.750e-6
+M23 d g 0 M23m
+.model M23m VDMOS(Vto=1 Kp=1 subthres=3.75e-06 lambda=0.1)
+* M24 c0.1_3.800e-6
+M24 d g 0 M24m
+.model M24m VDMOS(Vto=1 Kp=1 subthres=3.8e-06 lambda=0.1)
+* M25 c0.1_3.900e-6
+M25 d g 0 M25m
+.model M25m VDMOS(Vto=1 Kp=1 subthres=3.9e-06 lambda=0.1)
+* M26 c0.1_4.000e-6
+M26 d g 0 M26m
+.model M26m VDMOS(Vto=1 Kp=1 subthres=4e-06 lambda=0.1)
+* M27 c0.1_4.050e-6
+M27 d g 0 M27m
+.model M27m VDMOS(Vto=1 Kp=1 subthres=4.05e-06 lambda=0.1)
+* M28 c0.1_4.100e-6
+M28 d g 0 M28m
+.model M28m VDMOS(Vto=1 Kp=1 subthres=4.1e-06 lambda=0.1)
+* M29 c0.1_4.150e-6
+M29 d g 0 M29m
+.model M29m VDMOS(Vto=1 Kp=1 subthres=4.15e-06 lambda=0.1)
+* M30 c0.1_4.200e-6
+M30 d g 0 M30m
+.model M30m VDMOS(Vto=1 Kp=1 subthres=4.2e-06 lambda=0.1)
+* M31 c0.1_4.300e-6
+M31 d g 0 M31m
+.model M31m VDMOS(Vto=1 Kp=1 subthres=4.3e-06 lambda=0.1)
+* M32 c0.5_3.700e-6
+M32 d g 0 M32m
+.model M32m VDMOS(Vto=1 Kp=1 subthres=3.7e-06 lambda=0.5)
+* M33 c0.5_3.750e-6
+M33 d g 0 M33m
+.model M33m VDMOS(Vto=1 Kp=1 subthres=3.75e-06 lambda=0.5)
+* M34 c0.5_3.800e-6
+M34 d g 0 M34m
+.model M34m VDMOS(Vto=1 Kp=1 subthres=3.8e-06 lambda=0.5)
+* M35 c0.5_5.400e-6
+M35 d g 0 M35m
+.model M35m VDMOS(Vto=1 Kp=1 subthres=5.4e-06 lambda=0.5)
+* M36 c0.5_5.500e-6
+M36 d g 0 M36m
+.model M36m VDMOS(Vto=1 Kp=1 subthres=5.5e-06 lambda=0.5)
+* M37 c0.5_5.550e-6
+M37 d g 0 M37m
+.model M37m VDMOS(Vto=1 Kp=1 subthres=5.55e-06 lambda=0.5)
+* M38 c0.5_5.600e-6
+M38 d g 0 M38m
+.model M38m VDMOS(Vto=1 Kp=1 subthres=5.6e-06 lambda=0.5)
+* M39 c0.5_5.650e-6
+M39 d g 0 M39m
+.model M39m VDMOS(Vto=1 Kp=1 subthres=5.65e-06 lambda=0.5)
+* M40 c0.5_5.700e-6
+M40 d g 0 M40m
+.model M40m VDMOS(Vto=1 Kp=1 subthres=5.7e-06 lambda=0.5)
+* M41 c0.5_5.800e-6
+M41 d g 0 M41m
+.model M41m VDMOS(Vto=1 Kp=1 subthres=5.8e-06 lambda=0.5)
+* M42 ckp4_3.70e-06
+M42 d g 0 M42m
+.model M42m VDMOS(Vto=1 Kp=4 subthres=1.48e-05)
+* M43 ckp4_3.80e-06
+M43 d g 0 M43m
+.model M43m VDMOS(Vto=1 Kp=4 subthres=1.52e-05)
+* M44 wl2_0.0005
+M44 d g 0 M44m
+.model M44m VDMOS(Vto=1 Kp=1 subthres=0.0005 W=2u L=1u)
+* M45 wl1_0.0005
+M45 d g 0 M45m
+.model M45m VDMOS(Vto=1 Kp=1 subthres=0.0005 W=1 L=1)
+* M46 m2_0.0005
+M46 d g 0 M46m m=2
+.model M46m VDMOS(Vto=1 Kp=1 subthres=0.0005)
+* M47 mtr_0.0005
+M47 d g 0 M47m
+.model M47m VDMOS(Vto=1 Kp=1 subthres=0.0005 mtriode=0.25)
+* M48 p_0.0005
+M48 dn gn 0 M48m
+.model M48m VDMOS(pchan Vto=-1 Kp=1 subthres=0.0005)
+* M49 wl2_0.01
+M49 d g 0 M49m
+.model M49m VDMOS(Vto=1 Kp=1 subthres=0.01 W=2u L=1u)
+* M50 wl1_0.01
+M50 d g 0 M50m
+.model M50m VDMOS(Vto=1 Kp=1 subthres=0.01 W=1 L=1)
+* M51 m2_0.01
+M51 d g 0 M51m m=2
+.model M51m VDMOS(Vto=1 Kp=1 subthres=0.01)
+* M52 mtr_0.01
+M52 d g 0 M52m
+.model M52m VDMOS(Vto=1 Kp=1 subthres=0.01 mtriode=0.25)
+* M53 p_0.01
+M53 dn gn 0 M53m
+.model M53m VDMOS(pchan Vto=-1 Kp=1 subthres=0.01)
+* M54 wl2_0.1
+M54 d g 0 M54m
+.model M54m VDMOS(Vto=1 Kp=1 subthres=0.1 W=2u L=1u)
+* M55 wl1_0.1
+M55 d g 0 M55m
+.model M55m VDMOS(Vto=1 Kp=1 subthres=0.1 W=1 L=1)
+* M56 m2_0.1
+M56 d g 0 M56m m=2
+.model M56m VDMOS(Vto=1 Kp=1 subthres=0.1)
+* M57 mtr_0.1
+M57 d g 0 M57m
+.model M57m VDMOS(Vto=1 Kp=1 subthres=0.1 mtriode=0.25)
+* M58 p_0.1
+M58 dn gn 0 M58m
+.model M58m VDMOS(pchan Vto=-1 Kp=1 subthres=0.1)
+* M59 r40_2
+M59 d g 0 M59m
+.model M59m VDMOS(Vto=2 Kp=2 subthres=40u lambda=.002)
+* M60 r40_1.5
+M60 d g 0 M60m
+.model M60m VDMOS(Vto=2 Kp=1.5 subthres=40u lambda=.002)
+* M61 r40_0.0362
+M61 d g 0 M61m
+.model M61m VDMOS(Vto=2 Kp=0.0362 subthres=40u lambda=.002)
+* M62 r40_0.0223
+M62 d g 0 M62m
+.model M62m VDMOS(Vto=2 Kp=0.0223 subthres=40u lambda=.002)
+* M63 r40_0.12
+M63 d g 0 M63m
+.model M63m VDMOS(Vto=2 Kp=0.12 subthres=40u lambda=.002)
+* M64 r40_0.09
+M64 d g 0 M64m
+.model M64m VDMOS(Vto=2 Kp=0.09 subthres=40u lambda=.002)
+* M65 r40_0.027
+M65 d g 0 M65m
+.model M65m VDMOS(Vto=2 Kp=0.027 subthres=40u lambda=.002)
+* M66 r40_0.019
+M66 d g 0 M66m
+.model M66m VDMOS(Vto=2 Kp=0.019 subthres=40u lambda=.002)
+* M67 r100_0.01
+M67 d g 0 M67m
+.model M67m VDMOS(Vto=2 Kp=0.01 subthres=100u lambda=.002 mtriode=.25)
+* M68 r100_0.03
+M68 d g 0 M68m
+.model M68m VDMOS(Vto=2 Kp=0.03 subthres=100u lambda=.002 mtriode=.25)
+.dc VG 0 3 0.01
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

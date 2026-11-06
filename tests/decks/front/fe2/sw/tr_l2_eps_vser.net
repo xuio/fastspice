@@ -1,0 +1,11 @@
+* level 2 epsilon + Vser, transient
+V1 s 0 SIN(0 2 1k)
+R1 s a 10
+C1 a 0 1u
+S1 a 0 c 0 M
+Vc c 0 PWL(0 0 1m 1 2m 0)
+.model M SW(level=2 Ron=1 Roff=1Meg Vt=0.5 Vh=-0.1 Ilimit=50m epsilon=0.2 Vser=0.3)
+.tran 0 2m 0 2u
+.save V(a) V(c) I(S1)
+.options numdgt=15 plotwinsize=0
+.end

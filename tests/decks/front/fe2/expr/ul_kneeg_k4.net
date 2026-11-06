@@ -1,0 +1,5 @@
+* uplim(x,1,1m) around the knee, x = time+0.996, Gear
+B1 o 0 V=uplim(time+0.996,1,1m)
+.tran 0 6m 0 1u
+.options plotwinsize=0 numdgt=15 method=gear
+.end

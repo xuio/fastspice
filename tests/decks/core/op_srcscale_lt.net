@@ -1,0 +1,10 @@
+* synthetic (no LTspice fixture; / OP method 9): a B source drives a
+* breakdown junction 50 V past its knee with no series resistance. Direct Newton, gmin stepping
+* and the pseudo transient exhaust their iteration limits; FSSPEC-1's source scaling does not
+* scale the B output, so its source-stepping ramps (methods 3, 7, 8) repeat the full-scale
+* solve. Only LTspice's scaling (B outputs scaled by srcfact, op.rs 9.) ramps the drive.
+.model DZ D(Is=1e-14 BV=50 IBV=1m)
+B1 a 0 V=-100
+D1 a 0 DZ
+.tran 1u 2u
+.end

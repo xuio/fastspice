@@ -1,0 +1,17 @@
+* Ilimit zero and negative, level 1 and 2
+V1 a 0 0
+Vc1 c1 0 1
+S1 a 0 c1 0 M1
+.model M1 SW(Ron=10 Roff=100 Vt=0.5 Vh=0 Ilimit=0)
+Vc2 c2 0 1
+S2 a 0 c2 0 M2
+.model M2 SW(Ron=10 Roff=100 Vt=0.5 Vh=0 Ilimit=-12m)
+Vc3 c3 0 1
+S3 a 0 c3 0 M3
+.model M3 SW(level=2 Ron=10 Roff=1Meg Vt=0.5 Vh=-0.2 Ilimit=0)
+Vc4 c4 0 1
+S4 a 0 c4 0 M4
+.model M4 SW(level=2 Ron=10 Roff=1Meg Vt=0.5 Vh=-0.2 Ilimit=-12m)
+.dc V1 -2 2 0.1
+.options numdgt=15 plotwinsize=0
+.end

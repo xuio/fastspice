@@ -1,0 +1,7 @@
+* EXP defaults with Tmax = 1u: h = 1u*1e-3 = 1e-9 (1u/1000 = 9.999999999999999e-10 is off)
+V1 a 0 EXP(0 1)
+V2 b 0 EXP(0 1 100u)
+V3 c 0 EXP(1 -2 100u 50u)
+.tran 0 1m 0 1u
+.options plotwinsize=0 numdgt=15
+.end

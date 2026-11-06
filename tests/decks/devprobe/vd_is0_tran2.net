@@ -1,0 +1,15 @@
+* VDMOS Is<0 and N=0 with Cjo/Tt: drain pulsed below the source, gate off
+VP p 0 PULSE(10 -5 10n 20n 20n 200n 500n 2)
+R1 p d1 10
+M1 d1 0 0 MA
+R2 p d2 10
+M2 d2 0 0 MB
+R3 p d3 10
+M3 d3 0 0 MC
+.model MA VDMOS(Vto=2 Kp=5 Cjo=1n M=0.4 Vj=0.7 Tt=50n Is=-1e-14)
+.model MB VDMOS(Vto=2 Kp=5 Cjo=1n M=0.4 Vj=0.7 Tt=50n N=0)
+.model MC VDMOS(Vto=2 Kp=5 Cjo=1n M=0.4 Vj=0.7 Tt=50n Is=0 oneway)
+.tran 0 1u 0 1n
+.options reltol=1e-6 abstol=1e-15 vntol=1e-9
+.options plotwinsize=0 numdgt=15
+.end

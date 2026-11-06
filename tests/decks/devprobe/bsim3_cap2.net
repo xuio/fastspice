@@ -1,0 +1,111 @@
+* p1 b3cap capmod=2: AC terminal currents, AC 1 on one terminal per copy
+.param vd=0.5
+Vg_refg g_refg 0 1 AC 1
+Vd_refg d_refg 0 {vd}
+Vs_refg s_refg 0 0
+Vb_refg b_refg 0 0
+m_refg d_refg g_refg s_refg b_refg q0 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_refd g_refd 0 1
+Vd_refd d_refd 0 {vd} AC 1
+Vs_refd s_refd 0 0
+Vb_refd b_refd 0 0
+m_refd d_refd g_refd s_refd b_refd q0 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_refs g_refs 0 1
+Vd_refs d_refs 0 {vd}
+Vs_refs s_refs 0 0 AC 1
+Vb_refs b_refs 0 0
+m_refs d_refs g_refs s_refs b_refs q0 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_refb g_refb 0 1
+Vd_refb d_refb 0 {vd}
+Vs_refb s_refb 0 0
+Vb_refb b_refb 0 0 AC 1
+m_refb d_refb g_refb s_refb b_refb q0 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_ttg g_ttg 0 1 AC 1
+Vd_ttg d_ttg 0 {vd}
+Vs_ttg s_ttg 0 0
+Vb_ttg b_ttg 0 0
+m_ttg d_ttg g_ttg s_ttg b_ttg q1 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_ttd g_ttd 0 1
+Vd_ttd d_ttd 0 {vd} AC 1
+Vs_ttd s_ttd 0 0
+Vb_ttd b_ttd 0 0
+m_ttd d_ttd g_ttd s_ttd b_ttd q1 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_tts g_tts 0 1
+Vd_tts d_tts 0 {vd}
+Vs_tts s_tts 0 0 AC 1
+Vb_tts b_tts 0 0
+m_tts d_tts g_tts s_tts b_tts q1 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_ttb g_ttb 0 1
+Vd_ttb d_ttb 0 {vd}
+Vs_ttb s_ttb 0 0
+Vb_ttb b_ttb 0 0 AC 1
+m_ttb d_ttb g_ttb s_ttb b_ttb q1 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_dcvg g_dcvg 0 1 AC 1
+Vd_dcvg d_dcvg 0 {vd}
+Vs_dcvg s_dcvg 0 0
+Vb_dcvg b_dcvg 0 0
+m_dcvg d_dcvg g_dcvg s_dcvg b_dcvg q2 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_dcvd g_dcvd 0 1
+Vd_dcvd d_dcvd 0 {vd} AC 1
+Vs_dcvd s_dcvd 0 0
+Vb_dcvd b_dcvd 0 0
+m_dcvd d_dcvd g_dcvd s_dcvd b_dcvd q2 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_dcvs g_dcvs 0 1
+Vd_dcvs d_dcvs 0 {vd}
+Vs_dcvs s_dcvs 0 0 AC 1
+Vb_dcvs b_dcvs 0 0
+m_dcvs d_dcvs g_dcvs s_dcvs b_dcvs q2 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_dcvb g_dcvb 0 1
+Vd_dcvb d_dcvb 0 {vd}
+Vs_dcvb s_dcvb 0 0
+Vb_dcvb b_dcvb 0 0 AC 1
+m_dcvb d_dcvb g_dcvb s_dcvb b_dcvb q2 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_toxg g_toxg 0 1 AC 1
+Vd_toxg d_toxg 0 {vd}
+Vs_toxg s_toxg 0 0
+Vb_toxg b_toxg 0 0
+m_toxg d_toxg g_toxg s_toxg b_toxg q3 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_toxd g_toxd 0 1
+Vd_toxd d_toxd 0 {vd} AC 1
+Vs_toxd s_toxd 0 0
+Vb_toxd b_toxd 0 0
+m_toxd d_toxd g_toxd s_toxd b_toxd q3 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_toxs g_toxs 0 1
+Vd_toxs d_toxs 0 {vd}
+Vs_toxs s_toxs 0 0 AC 1
+Vb_toxs b_toxs 0 0
+m_toxs d_toxs g_toxs s_toxs b_toxs q3 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_toxb g_toxb 0 1
+Vd_toxb d_toxb 0 {vd}
+Vs_toxb s_toxb 0 0
+Vb_toxb b_toxb 0 0 AC 1
+m_toxb d_toxb g_toxb s_toxb b_toxb q3 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_dcvng g_dcvng 0 1 AC 1
+Vd_dcvng d_dcvng 0 {vd}
+Vs_dcvng s_dcvng 0 0
+Vb_dcvng b_dcvng 0 0
+m_dcvng d_dcvng g_dcvng s_dcvng b_dcvng q4 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_dcvnd g_dcvnd 0 1
+Vd_dcvnd d_dcvnd 0 {vd} AC 1
+Vs_dcvnd s_dcvnd 0 0
+Vb_dcvnd b_dcvnd 0 0
+m_dcvnd d_dcvnd g_dcvnd s_dcvnd b_dcvnd q4 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_dcvns g_dcvns 0 1
+Vd_dcvns d_dcvns 0 {vd}
+Vs_dcvns s_dcvns 0 0 AC 1
+Vb_dcvns b_dcvns 0 0
+m_dcvns d_dcvns g_dcvns s_dcvns b_dcvns q4 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+Vg_dcvnb g_dcvnb 0 1
+Vd_dcvnb d_dcvnb 0 {vd}
+Vs_dcvnb s_dcvnb 0 0
+Vb_dcvnb b_dcvnb 0 0 AC 1
+m_dcvnb d_dcvnb g_dcvnb s_dcvnb b_dcvnb q4 W=10u L=1u AS=20p AD=20p PS=24u PD=24u
+.model q0 nmos level=8 tox=1e-8 vth0=0.5 u0=0.04 js=1e-4 cj=1e-3 cjsw=1e-9 mj=0.5 mjsw=0.33 pb=0.8 capmod=2 
+.model q1 nmos level=8 tox=1e-8 vth0=0.5 u0=0.04 js=1e-4 cj=1e-3 cjsw=1e-9 mj=0.5 mjsw=0.33 pb=0.8 capmod=2 tt=1e-7
+.model q2 nmos level=8 tox=1e-8 vth0=0.5 u0=0.04 js=1e-4 cj=1e-3 cjsw=1e-9 mj=0.5 mjsw=0.33 pb=0.8 capmod=2 dtoxcv=5e-9
+.model q3 nmos level=8 tox=1e-8 vth0=0.5 u0=0.04 js=1e-4 cj=1e-3 cjsw=1e-9 mj=0.5 mjsw=0.33 pb=0.8 capmod=2 tox=1.5e-8
+.model q4 nmos level=8 tox=1e-8 vth0=0.5 u0=0.04 js=1e-4 cj=1e-3 cjsw=1e-9 mj=0.5 mjsw=0.33 pb=0.8 capmod=2 dtoxcv=-3e-9
+.step param vd list -0.6 0.5 1.5
+.ac list 1Meg
+.options plotwinsize=0 numdgt=15
+.end

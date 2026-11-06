@@ -1,0 +1,8 @@
+* .options method=modtrap
+V1 a 0 PULSE(0 1 0 1u 1u 2u 5u)
+R1 a b 1k
+C1 b 0 1n
+.tran 0 20u
+.meas tran mb find V(b) at=10u
+.options plotwinsize=0 method=modtrap
+.end

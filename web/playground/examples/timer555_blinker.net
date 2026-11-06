@@ -1,0 +1,55 @@
+* 555 timer LED blinker (astable), with a home-made 555
+* What it is: the classic 555 astable. Inside the subcircuit: a 5k-5k-5k divider sets
+*   1/3 and 2/3 of Vcc, two comparators (voltage-controlled switches) set and reset a
+*   latch (a node held by a regenerative B-source), the latch drives the output stage and,
+*   when low, the discharge switch. Outside: C charges through R1 + R2 up to 2/3 Vcc, the
+*   latch flips, C discharges through R2 alone down to 1/3 Vcc, and so on:
+*   f = 1.44 / ((R1 + 2*R2) * C), duty = (R1 + R2) / (R1 + 2*R2).
+* What to look at: V(cap), a sawtooth between 3 V and 6 V (1/3 and 2/3 of 9 V); V(out),
+*   the square wave; I(D1), the LED current (about 12 mA). The .step on R2 gives three
+*   blink rates: R2 = 22k, 47k, 100k -> about 3.2, 1.5 and 0.7 Hz (see .meas freq, duty).
+* Try this: put a diode across R2 (D2 dis cap DS with .model DS D) so C charges through
+*   R1 only: the duty cycle drops below 50 % and the LED flashes briefly instead of blinking.
+.subckt T555 trig out reset ctrl thr dis vcc
+* divider: ctrl = 2/3 Vcc, lo = 1/3 Vcc
+Ra vcc ctrl 5k
+Rb ctrl lo 5k
+Rc lo 0 5k
+* set when trig < 1/3 Vcc, reset when thr > 2/3 Vcc or reset pin low
+Sset m one lo trig SC
+Sres m 0 thr ctrl SC
+Srst m 0 rlo 0 SL
+Vone one 0 1
+Brlo rlo 0 V=if(V(reset)<0.7, 1, 0)
+* latch: the B-source amplifies m and feeds it back through Rk (overridden by the switches)
+Bq q 0 V=0.5+0.5*tanh(20*(V(m)-0.5))
+Rk q m 100k
+Cm m 0 1p
+* output stage (high = Vcc - 1.5 V, 10 ohm) and discharge transistor (on while q low)
+Bo o 0 V=V(q)*(V(vcc)-1.5)
+Ro o out 10
+Bqn qn 0 V=1-V(q)
+Sdis dis 0 qn 0 SL
+.model SC SW(Ron=10 Roff=1G Vt=0 Vh=0)
+.model SL SW(Ron=10 Roff=1G Vt=0.5 Vh=0)
+.ends T555
+.param R2=47k
+.step param R2 list 22k 47k 100k
+Vcc vcc 0 PWL(0 0 1m 9)
+X1 cap out vcc ctl cap dis vcc T555
+Cctl ctl 0 10n
+R1 vcc dis 1k
+R2 dis cap {R2}
+C1 cap 0 10u
+* LED with its series resistor
+Rled out led 470
+D1 led 0 LED
+.model LED D(Is=1e-17 N=2 Rs=2)
+.tran 0 4 0 1m
+.meas tran t1 WHEN V(out)=4 RISE=2
+.meas tran t2 WHEN V(out)=4 RISE=3
+.meas tran tf WHEN V(out)=4 FALL=2
+.meas tran freq PARAM 1/(t2-t1)
+.meas tran duty PARAM (tf-t1)/(t2-t1)
+.meas tran iled MAX I(D1)
+.end

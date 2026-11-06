@@ -1,0 +1,6 @@
+* noise: resistor multiplier m
+V1 in 0 AC 1
+R1 in out 1k m=2
+R2 out 0 3k
+.noise V(out) V1 dec 1 1 1k
+.end

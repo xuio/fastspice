@@ -1,0 +1,10 @@
+* table with node-dependent x points in a loop
+V1 a 0 SINE(0 2 1k)
+V2 c 0 1.5
+R1 a x 1k
+B1 x 0 I=table(V(x),0,0,V(c),1m,3,1.2m)
+B2 y 0 I=Table((V(c)-V(x)), 0, 0, V(c), 10e-6)
+R2 y 0 10k
+.tran 2m
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,15 @@
+* .meas over a nested downward .dc sweep: signed INTEG, per outer step
+V1 a 0 1
+R1 a 0 1k
+B1 o 0 V=V(a)*V(a)
+R2 o 0 1k
+V2 b 0 2
+R3 a b 1
+.dc V1 5 1 -1 V2 2 5 3
+.meas dc i31 INTEG V(o) FROM=3 TO=1
+.meas dc i13 INTEG V(o) FROM=1 TO=3
+.meas dc ia INTEG V(o)
+.meas dc aa AVG V(o)
+.meas dc ab AVG I(R3)
+.options plotwinsize=0 numdgt=15
+.end

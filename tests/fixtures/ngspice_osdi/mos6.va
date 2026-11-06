@@ -1,0 +1,31 @@
+`include "disciplines.vams"
+// va6 oracle MOSFET: square law with channel-length modulation, symmetric drain/source, linear caps
+module vmos6(d, g, s, b);
+  inout d, g, s, b;
+  electrical d, g, s, b;
+  parameter real vto = 0.5;
+  parameter real kp = 2e-4 from (0:inf);
+  parameter real w = 1e-6 from (0:inf);
+  parameter real l = 1e-6 from (0:inf);
+  parameter real lambda = 0.02 from [0:inf);
+  parameter real cgs = 1f from [0:inf);
+  parameter real cgd = 0.5f from [0:inf);
+  real beta, vds, vov, sgn, ids;
+  analog begin
+    beta = kp * w / l;
+    if (V(d, s) >= 0) begin
+      vds = V(d, s); vov = V(g, s) - vto; sgn = 1;
+    end else begin
+      vds = V(s, d); vov = V(g, d) - vto; sgn = -1;
+    end
+    if (vov <= 0)
+      ids = 0;
+    else if (vds < vov)
+      ids = beta * (vov - 0.5 * vds) * vds * (1 + lambda * vds);
+    else
+      ids = 0.5 * beta * vov * vov * (1 + lambda * vds);
+    I(d, s) <+ sgn * ids;
+    I(g, s) <+ cgs * ddt(V(g, s));
+    I(g, d) <+ cgd * ddt(V(g, d));
+  end
+endmodule

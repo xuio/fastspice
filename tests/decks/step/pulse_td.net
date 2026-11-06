@@ -1,0 +1,6 @@
+* PULSE with Td
+V1 a 0 PULSE(0 1 2.5u 1n 1n 3u 10u)
+R1 a 0 1k
+.tran 0 30u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,8 @@
+* subcircuit with a d4 element card
+.subckt chs p q
+R1 p q 1k
+Ô1 p q chr
+.ends chs
+.subckt chr p q
+R1 p q 2k
+.ends chr

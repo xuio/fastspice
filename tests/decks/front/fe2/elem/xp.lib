@@ -1,0 +1,5 @@
+* two-port subcircuit
+.subckt twol p q
+R1 p n 1k
+R2 n q 1k
+.ends twol

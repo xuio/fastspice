@@ -1,0 +1,8 @@
+* probe b3 op: KCL i(r1) vs id(m1)
+V1 vs 0 10
+R1 vs x 1
+M1 x x 0 0 b3 W=1m L=1u
+.model b3 nmos(level=8 tox=10n)
+.options numdgt=15
+.op
+.end

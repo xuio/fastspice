@@ -1,0 +1,7 @@
+* B Rpar before I= with a V() expression
+V1 a 0 2
+B1 a 0 Rpar=1k I=V(a)*1m
+.op
+.meas op m0 FIND I(V1)
+.meas op m1 FIND I(B1)
+.end

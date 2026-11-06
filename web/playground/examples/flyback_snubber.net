@@ -1,0 +1,183 @@
+* Offline flyback (USB charger) on a LISN: drain snubber and gate-drive tuning against conducted EMI
+* What it is: the "USB charger EMC test" example (230 VAC -> 5 V, 0.75 A flyback, 66 kHz, 650 V
+*   MOSFET, RCD clamp, peak-current limit with cycle skipping, CISPR 16-1-2 LISN) with its full
+*   EMI filter in place (X- and Y-capacitors, damper, 2 x 22 mH common-mode choke). Its worst
+*   point is the drain ringing near 3.2 MHz: when the MOSFET turns off, the transformer's leakage
+*   inductance rings with the drain capacitance (Cds, the interwinding capacitance Cps, Coss)
+*   after the RCD clamp diode stops conducting, and Cps and the choke's winding capacitance carry
+*   that ringing to the LISN. The deck runs three times (.step param cfg):
+*   cfg=0 RCD clamp only (as in the EMC example): about 11 dB QP / 4 dB AVG margin near 3.2 MHz;
+*     the drain rings with about 100 V peak-to-peak for many microseconds.
+*   cfg=1 + an RC snubber Rsn 620 ohm + Csn 270 pF from the drain to the primary ground: the ring
+*     dies out within about half a microsecond, the 2-5 MHz band drops by 4 to 7 dB (QP), the
+*     drain peak by about 20 V, and the worst margins grow to about 16 dB QP / 14 dB AVG.
+*     The price: the snubber burns about 0.75 W (Csn is charged and discharged through Rsn every
+*     cycle; about 0.5 * Csn * V^2 per edge), about 20 % of the 3.8 W output.
+*   cfg=2 + a larger turn-on gate resistor (Rg 100 -> 470 ohm): the MOSFET turns on more slowly
+*     and its dissipation (the switching-loss proxy pfet) rises by about 40 %, but the 5-30 MHz
+*     band drops by only 0 to 2 dB. With this superjunction-like MOSFET the gate-drain capacitance
+*     is tiny at high drain voltage, so the gate resistor mostly stretches the low-voltage tail of
+*     the turn-on edge (where the loss is), and the HF noise here comes mostly from the turn-off
+*     edge and the drain ringing, which Rg does not touch: a slower gate is no EMI cure here.
+* Snubber sizing (the classic method, done with this deck): measure the ring frequency f0 of
+*   V(drain,pg) (cfg=0: 3.18 MHz). Add a known capacitor Ca across drain and primary ground
+*   (Ctest, .param CTEST) and measure again: Ca = 220 pF gives f1 = 1.67 MHz. Since f is
+*   proportional to 1/sqrt(C): Cpar = Ca / ((f0/f1)^2 - 1) = 84 pF (with Ca = 3 x Cpar the
+*   frequency halves, the textbook version), Llk = 1 / ((2 pi f0)^2 Cpar) = 30 uH (the
+*   transformer: 1.5 mH x (1 - 0.99^2)), Z0 = sqrt(Llk / Cpar) = 597 ohm. The snubber: Rsn about
+*   Z0 (620 ohm) damps the ring critically, Csn = 3 to 4 x Cpar (270 pF) makes Rsn dominate
+*   at the ring frequency. A larger Csn damps more and costs more; a smaller one barely damps.
+* The trade-off: every dB below the drain ringing costs efficiency. The snubber loss grows with
+*   Csn and the drain voltage squared; the clamp takes a little less (0.15 -> 0.11 W) because the
+*   snubber now absorbs part of the leakage energy; slower edges cost switching loss. Real
+*   designs therefore size Csn as small as the margin allows (see Try this), use a snubber
+*   across the primary winding or a valley-switching (quasi-resonant) controller, and add
+*   frequency jitter.
+* .meas results (in the log, per step): vout (5.07 V), vdrain_pk (peak drain voltage), psnub
+*   (power in Rsn), pclamp (power into the RCD clamp), pfet (average of V(drain,cs) * Id(M1):
+*   MOSFET switching + conduction loss; the conduction part is about the same in all steps),
+*   pout (load power). The powers average 0.5 to 1.5 ms (about 25 switching pulses); with cycle
+*   skipping the pulse count varies by a pulse or two between steps, so treat differences below
+*   about 10 % as noise.
+* What to look at: the playground opens the FFT view as an emulated EMI receiver (CISPR 16, QP and
+*   AVG detectors, dBuV) with the CISPR 32 Class B limits on the LISN outputs V(lisn_l) and
+*   V(lisn_n), 0.5 to 1.5 ms, one colour per step, with the worst-points table below. Then switch
+*   to the time view and tick V(vds) (= V(drain) - V(pg)) and zoom into one switching cycle: the
+*   long ring of cfg=0 against the damped edges of cfg=1 and 2.
+* Run time: three steps of about 2 s each with the CLI (about 20 s in the browser).
+* Try this (.param line below the snubber): CSN=100p: a third of the snubber loss (0.26 W), a
+*   small ring is left, the margins drop by only 1 to 2 dB: the better trade-off for this design.
+*   CSN=680p: 2.4 W in the snubber for no extra margin. RSN=62: the ring returns at 1.5 MHz and
+*   the MOSFET loss doubles (Csn now discharges through the MOSFET); RSN=6.2k: Csn is cut off
+*   and the 3.2 MHz ring returns. RGON2=2.2k: the MOSFET loss doubles, the EMI hardly moves.
+*   CTEST=220p with .param cfg=0 instead of the .step line repeats the ring measurement.
+* mains: 230 VAC, neutral bonded to earth at the supply transformer (wiring 10 uH + 0.5 ohm)
+Vmains ls ns SIN(0 325 50 0 0 75)
+Lbond ns 0 10u Rser=0.5
+* LISN = CISPR 16-1-2 V-network 50 ohm // (50 uH + 5 ohm), one per line: on the mains side
+* 5 ohm + 1 uF to earth, the 50 uH line inductor, on the EUT side 0.25 uF to the 50 ohm
+* measuring port (the receiver input), 1 kohm discharge resistor across the port
+Cl1 ls ml 1u
+Rl1 ml 0 5
+Lisl ls l 50u
+Cl2 l lisn_l 0.25u
+Rdl lisn_l 0 1k
+Rml lisn_l 0 50
+Cn1 ns mn 1u
+Rn1 mn 0 5
+Lisn ns n 50u
+Cn2 n lisn_n 0.25u
+Rdn lisn_n 0 1k
+Rmn lisn_n 0 50
+* EMI filter, complete (the EMC example builds it up step by step).
+* Typical parasitics: X-capacitor ESR (Rser) and lead + body inductance (Lex1, Lex2), choke
+* winding capacitance (Cw1, Cw2).
+Cx1 l ex1 220n Rser=30m
+Lex1 ex1 n 15n
+Lc1 l l2 22m Rser=0.6
+Lc2 n n2 22m Rser=0.6
+Kc Lc1 Lc2 0.995
+Cw1 l l2 {CW}
+Cw2 n n2 {CW}
+.param CW=6p
+Cx2 l2 ex2 470n Rser=20m
+Lex2 ex2 n2 15n
+Rd l2 d1 10
+Cd d1 n2 1u
+* bridge (standard-recovery silicon diodes, 20 pF junction capacitance, 2 us transit time)
+Db1 l2 bulk DBR
+Db2 n2 bulk DBR
+Db3 pg l2 DBR
+Db4 pg n2 DBR
+* bulk electrolytic: ESR 1.5 ohm, ESL 15 nH (explicit series inductor)
+Cbulk bulk eb 22u Rser=1.5
+Lesl eb pg 15n
+.ic V(bulk)=313
+* Y-capacitor (primary to earthed secondary) and transformer interwinding capacitance
+Cy pg 0 3.3n
+Cps drain s 22p
+* primary hot loop (bulk -> transformer -> MOSFET -> sense resistor -> bulk): 2 x 20 nH of trace,
+* each with 10 ohm in parallel for the skin-effect and core losses that damp it above ~80 MHz
+Lh1 bulk hb 20n
+Rh1 bulk hb 10
+Lh2 sg pg 20n
+Rh2 sg pg 10
+* flyback transformer, RCD clamp, primary winding capacitance
+Lp hb drain 1.5m Rser=0.5
+Ls 0 s 7.65u Rser=10m
+K1 Lp Ls 0.99
+Dcl drain clp DFAST
+Ccl clp hb 4.7n
+Rcl clp hb 100k
+Cds drain sg 47p
+* RC snubber drain -> primary ground (on for cfg>=1, else Csn is 1 fF); Ctest (1 fF = off) is the
+* probe capacitor of the ring-frequency method; Evds makes V(vds) = V(drain,pg) for the plot
+Rsn drain sn {RSN}
+Csn sn pg {if(cfg>=1,CSN,1f)}
+Ctest drain pg {CTEST}
+.param RSN=620 CSN=270p CTEST=1f RGON2=470
+.step param cfg list 0 1 2
+Evds vds 0 drain pg 1
+Rvds vds 0 1Meg
+* power MOSFET (generic 650 V superjunction-like VDMOS card, nonlinear Coss) and sense resistor
+M1 drain gate cs MSJ
+Rcs cs sg 1
+* output: Schottky rectifier with RC snubber, output capacitor, load
+Ds s out DSCH
+Rsd s sd 10
+Csd sd out 2.2n
+Cout out 0 220u Rser=20m
+Rload out 0 6.8
+* feedback: zener + opto LED; F1 copies the LED current to the primary side
+Rled out a1 220
+Dled a1 k1 DLED
+Vled k1 z 0
+Dz 0 z DZ
+Vdd dd pg 5
+Rpu dd fb 10k
+Cfb fb pg 2.2n
+F1 fb pg Vled 1
+* controller: gate logic = clock AND NOT latch AND enable (switch chain from the 12 V supply),
+* a buffer and the turn-on gate resistor Rg (100 ohm, RGON2 for cfg=2) drive the MOSFET gate;
+* turn-off through Rgoff 10 ohm and the diode Dgoff
+Vcc vcc pg 12
+Sclk vcc x1 clk pg SWON
+Slat x1 x2 pg lat SWOFF
+Sen x2 lg fb pg SWEN
+Rlg lg pg 1k
+Edrv gd pg lg pg 1
+Rg gd gate {if(cfg>=2,RGON2,100)}
+Dgoff gate gk DSIG
+Rgoff gk gd 10
+Vclk clk pg PULSE(0 5 0 10n 10n 9u 15.15u)
+* peak current limit: latch set when the filtered sense voltage reaches 0.4 V, cleared by the clock;
+* the 1k/470p filter blanks the turn-on spike (drain capacitance discharging into the MOSFET)
+Rf cs csf 1k
+Cf csf pg 470p
+Sset dd lat csf pg SWCL
+Clat lat pg 100p
+Srst lat pg pg clk SWOFF
+.model SWON SW(Ron=0.5 Roff=100Meg Vt=2.5 Vh=0)
+.model SWOFF SW(Ron=0.1 Roff=10Meg Vt=-2.5 Vh=0)
+.model SWEN SW(Ron=0.1 Roff=10Meg Vt=2.5 Vh=0.3)
+.model SWCL SW(Ron=100 Roff=1G Vt=0.4 Vh=0)
+.model MSJ VDMOS(Vto=3.5 Kp=3 Lambda=0.003 ksubthres=0.1 Rd=1 Rs=50m Rg=3 Cgs=200p Cgdmax=150p
++ Cgdmin=2p a=0.3 Cjo=400p Vj=0.8 m=0.6 Is=10p N=1.2 Rb=0.1 Tt=150n BV=700 IBV=10u)
+.model DBR D(Is=10n N=1.8 Rs=50m Cjo=20p M=0.4 Vj=0.6 Tt=2u)
+.model DFAST D(Is=1n N=1.5 Rs=0.5 Cjo=10p Tt=20n)
+.model DSCH D(Is=20u N=1.05 Rs=10m Cjo=300p M=0.5 Vj=0.4)
+.model DSIG D(Is=1n N=1.5 Rs=1 Cjo=4p)
+.model DLED D(Is=1e-16 N=1.8 Rs=5)
+.model DZ D(Is=1n N=1 Rs=5 BV=3.7 IBV=1m)
+* the 10 ns maximum step resolves the switching edges and the MOSFET loss (20 ns overstates the
+* turn-on loss); only the probed signals are saved (a faster load in the browser); delete the
+* .save line to probe any node
+.tran 0 1.5m 0 10n
+.save V(lisn_l) V(lisn_n) V(out) V(vds) V(drain) V(pg) V(gate) V(sn) V(hb) V(cs) I(Rsn) I(Dcl) Id(M1)
+.meas tran vout AVG V(out) FROM=1m TO=1.5m
+.meas tran vdrain_pk MAX V(drain,pg) FROM=1m TO=1.5m
+.meas tran psnub AVG V(drain,sn)*I(Rsn) FROM=0.5m TO=1.5m
+.meas tran pclamp AVG V(drain,hb)*I(Dcl) FROM=0.5m TO=1.5m
+.meas tran pfet AVG V(drain,cs)*Id(M1) FROM=0.5m TO=1.5m
+.meas tran pout AVG V(out)*V(out)/6.8 FROM=0.5m TO=1.5m
+.end

@@ -1,0 +1,6 @@
+* library with a section
+.lib sec
+.subckt lsub p q
+R1 p q 1k
+.ends lsub
+.endl sec

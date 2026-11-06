@@ -1,0 +1,11 @@
+* startup probe: .ic and instance ic= with startup (no uic): the startup OP
+* holds V(b) = 1 (sources at 0), C2 starts at 0.5; then V1 ramps.
+V1 a 0 3
+R1 a b 1k
+C1 b 0 10n
+R2 a c 1k
+C2 c 0 10n ic=0.5
+.ic V(b)=1
+.tran 0 60u startup
+.options plotwinsize=0 numdgt=15 maxstep=0.25u
+.end

@@ -1,0 +1,13 @@
+{
+ "deck": "dc_nojacob_rpar.net",
+ "bug": "g13-nojacob-hold",
+ "class": "B: a .dc of a NoJacob fixed point iterated past LTspice's accepted point",
+ "description": "a NoJacob B source with Rpar converges linearly by design (contraction 0.5). G13 took that linear convergence for a singular limit and held the next point until a superlinear step, i.e. iterated it on to the exact fixed point: every other point 2e-3 (relative) below LTspice, which accepts each point at the tolerance (1e-3 below the exact 2 V(a)). Fixed by the G13 NoJacob exemption (probe3): a linear convergence whose largest step is at a NoJacob B source's unknown is no singular limit. The remaining 1e-3 gap to LTspice (it stops one fixed-point iteration earlier, already at the first point, without G13) is the NoJacob convergence test, not this bug.",
+ "reference": "LTspice 17.2.4: tests/fixtures/ltspice/canary/dc_nojacob_rpar.log",
+ "checks": [
+  {"meas": "vo_02", "expect": 0.399218, "rtol": 0.0012, "why": "LTspice 0.399218; without the exemption 0.4 (exact, 2.0e-3 off); with it 0.399609 (9.8e-4)"},
+  {"meas": "vo_04", "expect": 0.798434, "rtol": 0.0012, "why": "LTspice 0.798434; without the exemption 1.96e-3 off; with it 9.8e-4"},
+  {"meas": "vo_08", "expect": 1.59686, "rtol": 0.0012, "why": "LTspice 1.59686; without the exemption 1.96e-3 off; with it 9.8e-4"},
+  {"meas": "vo_12", "expect": 2.39685, "rtol": 0.0012, "why": "LTspice 2.39685; without the exemption 1.3e-3 off; with it 6.6e-4"}
+ ]
+}

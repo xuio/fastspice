@@ -1,0 +1,17 @@
+/* Share button popover. */
+.share-wrap { position: relative; display: inline-block; }
+.share-pop {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 20;
+  width: min(460px, 90vw); padding: 10px;
+  background: var(--bg, #fff); color: var(--fg, #1d1f23);
+  border: 1px solid var(--line, #d9dce1); border-radius: 6px;
+  box-shadow: 0 4px 16px var(--shadow, rgba(0, 0, 0, 0.15));
+}
+.share-pop input {
+  width: 100%; padding: 4px 6px; font: 12px ui-monospace, Menlo, Consolas, monospace;
+  border: 1px solid var(--line, #d9dce1); border-radius: 4px;
+  background: var(--bg2, #f5f6f8); color: var(--fg, #1d1f23);
+}
+.share-row { display: flex; gap: 6px; margin-top: 8px; }
+.share-pop p { margin: 0 0 8px; }
+.share-pop .share-note { margin: 8px 0 0; color: var(--muted, #646a73); font-size: 12px; }

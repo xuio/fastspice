@@ -1,0 +1,12 @@
+* op + op
+V1 a 0 SINE(0 1 1k) AC 1
+R1 a b 1k
+C1 b 0 100n
+.op
+.op
+.meas tran vmax MAX V(a)
+.meas tran tend MAX time
+.meas ac gmax MAX mag(V(b))
+.meas dc vdc FIND V(b) AT=1
+.meas op vop FIND V(b)
+.end

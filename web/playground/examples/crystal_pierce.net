@@ -1,0 +1,42 @@
+* Crystal oscillator start-up: CMOS Pierce oscillator at 1 MHz
+* What it is: the oscillator inside nearly every microcontroller. A CMOS inverter (two
+*   MOSFETs, biased at mid-supply by the 1 Meg feedback resistor) drives a quartz crystal
+*   with a 33 pF load capacitor on each side. The crystal is its electrical model: the
+*   motional branch Lm, Cm, Rm (series resonance 1/(2*pi*sqrt(Lm*Cm)) = 1 MHz) in parallel
+*   with the holder capacitance C0. A real crystal has Q = 50k...100k and needs milliseconds
+*   to start; here Rm is raised so Q = 2000 and start-up fits into a short run.
+* What to look at: a 10 uA, 0.2 us current kick at t = 2 us (standing in for noise) starts
+*   a ringing that grows exponentially (doubling every ~30 us) and levels off after about
+*   300 us, when the inverter runs out of gain; V(xout) then swings rail to rail while the
+*   crystal current I(Lm) stays a clean sine. In the FFT view (Range: visible, zoom to the
+*   last 100 us) I(Lm) shows a single line, V(xout) the inverter's harmonics.
+*   The .meas freq lies about 0.35 % above 1 MHz: the load capacitors pull the frequency up
+*   (much less with a real, high-Q crystal).
+* Try this: raise Rm to 20k: the inverter's negative resistance no longer covers the
+*   crystal loss and the kick just dies away; or set C1 and C2 to 22p to pull the
+*   frequency further up.
+Vdd vdd 0 PWL(0 0 1u 3.3)
+Ikick 0 xin PULSE(0 10u 2u 10n 10n 200n 1)
+* CMOS inverter
+M1 xd xin 0 0 NM W=10u L=1u
+M2 xd xin vdd vdd PM W=25u L=1u
+.model NM NMOS(Level=1 Vto=0.6 Kp=100u Lambda=0.05)
+.model PM PMOS(Level=1 Vto=-0.6 Kp=40u Lambda=0.05)
+Rf xd xin 1Meg
+Rd xd xout 1k
+* load capacitors
+C1 xin 0 33p
+C2 xout 0 33p
+* crystal: motional RLC plus holder capacitance
+Lm xout x1 150m
+Cm x1 x2 168.9f
+Rm x2 xin 470
+C0 xout xin 5p
+.tran 0 500u 0 20n
+.meas tran i100u MAX I(Lm) FROM=90u TO=110u
+.meas tran i200u MAX I(Lm) FROM=190u TO=210u
+.meas tran ipk MAX I(Lm) FROM=480u TO=500u
+.meas tran t1 WHEN I(Lm)=0 RISE=470
+.meas tran t2 WHEN I(Lm)=0 RISE=480
+.meas tran freq PARAM 10/(t2-t1)
+.end

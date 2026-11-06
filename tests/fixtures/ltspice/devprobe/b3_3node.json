@@ -1,0 +1,7 @@
+{
+"deck": "b3_3node.net",
+"returncode": 255,
+"log": [
+"Fatal Error:  Unable to find definition of model \"m1\""
+]
+}

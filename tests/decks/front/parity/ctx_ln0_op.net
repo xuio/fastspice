@@ -1,0 +1,6 @@
+* ctx ln0: ln(0) as a B-source constant (.op)
+B1 b 0 V=ln(0)
+R1 b 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

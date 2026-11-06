@@ -1,0 +1,68 @@
+* default column order over element types
+V1 vdd 0 5
+Vg g 0 2 AC 1
+R9 vdd n1 1k
+I1 n1 0 1m
+R1 n1 0 1k
+C1 n1 0 1p
+Cq n1 0 Q=1p*x
+L1 vdd n2 1u
+Lf n2 n3 Flux=1u*x
+Rl n3 0 1k
+E1 e1 0 n1 0 2
+Re e1 0 1k
+G1 0 g1 n1 0 1m
+Rg g1 0 1k
+F1 0 f1 V1 1
+Rf f1 0 1k
+H1 h1 0 V1 1
+Rh h1 0 1k
+B1 b1 0 V=V(n1)*2
+Rb1 b1 0 1k
+B2 0 b2 I=V(n1)*1m
+Rb2 b2 0 1k
+Rbr n1 br R=1k+V(n1)
+Rbr2 br 0 1k
+D2 n1 dx DB
+D1 n1 dx DA
+Rdx dx 0 1k
+S1 n1 sx g 0 SW
+Rsx sx 0 1k
+Q2 c2 g 0 QB
+Q1 c1 g 0 QA
+Rq1 vdd c1 1k
+Rq2 vdd c2 1k
+J2 j2 0 0 JB
+J1 j1 0 0 JA
+Rj1 vdd j1 1k
+Rj2 vdd j2 1k
+M6 m6 g 0 0 N3 L=2u W=20u
+M5 m5 g 0 0 N2 L=2u W=20u
+M4 m4 g 0 0 B3 L=1u W=10u
+M2 m2 g 0 0 NB L=2u W=20u
+M3 m3 g 0 VD
+M1 m1 g 0 0 NA L=2u W=20u
+Rm1 vdd m1 1k
+Rm2 vdd m2 1k
+Rm3 vdd m3 1k
+Rm4 vdd m4 1k
+Rm5 vdd m5 1k
+Rm6 vdd m6 1k
+T1 n1 0 t1 0 Z0=50 Td=1n
+Rt1 t1 0 50
+.model NA nmos(level=1 vto=0.8 kp=60u)
+.model NB nmos(level=1 vto=0.7 kp=50u)
+.model VD vdmos(vto=2 kp=1)
+.model B3 nmos(level=8 tox=10n)
+.model N2 nmos(level=2 vto=0.8 kp=60u)
+.model N3 nmos(level=3 vto=0.8 kp=60u)
+.model QB npn(bf=50)
+.model QA npn(bf=100)
+.model JB njf(beta=2m vto=-2)
+.model JA njf(beta=1m vto=-2)
+.model DB d(is=1e-13)
+.model DA d(is=1e-14)
+.model SW sw(vt=1 vh=0.1 ron=1 roff=1meg)
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,32 @@
+* BSIM4 C-V probe (capmod 0, rgatemod 3, rdsmod 1, card c): AC at w = 1e6 rad/s, imag(I)/w = C; stepped gate bias; synthetic cards
+.param vg=0
+Vg1 g1 0 {vg} ac 1
+Vd1 d1 0 0.05
+Vb1 b1 0 -0.3
+m1 d1 g1 0 b1 c W=10u L=0.5u
+Vg2 g2 0 {vg}
+Vd2 d2 0 0.05 ac 1
+Vb2 b2 0 -0.3
+m2 d2 g2 0 b2 c W=10u L=0.5u
+Vg3 g3 0 {vg}
+Vd3 d3 0 0.05
+Vb3 b3 0 -0.3 ac 1
+m3 d3 g3 0 b3 c W=10u L=0.5u
+Vg4 g4 0 {vg} ac 1
+Vd4 d4 0 1
+Vb4 b4 0 -0.3
+m4 d4 g4 0 b4 c W=10u L=0.5u
+Vg5 g5 0 {vg}
+Vd5 d5 0 1 ac 1
+Vb5 b5 0 -0.3
+m5 d5 g5 0 b5 c W=10u L=0.5u
+Vg6 g6 0 {vg}
+Vd6 d6 0 1
+Vb6 b6 0 -0.3 ac 1
+m6 d6 g6 0 b6 c W=10u L=0.5u
+.model c nmos level=54 mobmod=2 capmod=0 igcmod=1 igbmod=0 geomod=0 diomod=2 rdsmod=1 rbodymod=0 rgatemod=3 tnom=27 toxe=3e-9 toxp=2.6e-9 toxm=3e-9 vth0=0.5 k1=0.55 k2=-0.02 dvt0=2 dvt1=0.6 ndep=1e18 u0=0.04 ua=-5e-10 ub=1.5e-18 uc=0.03 vsat=90000 rdswmin=40 rdwmin=30 rswmin=35 rdw=70 rsw=60 prwg=0.2 prwb=0.05 xrcrg1=13 xrcrg2=6 rshg=12 aigc=0.017 bigc=0.003 cigc=0.002 aigsd=0.017 bigsd=0.003 cigsd=0.002 agidl=3e-6 bgidl=2.3e9 cgidl=0.5 egidl=0.4 agisl=4e-6 bgisl=2.2e9 cgisl=0.45 egisl=0.35 jss=1e-5 jsws=1e-11 ijthsfwd=0.1 cjs=8e-4 cgso=2e-10 cgdo=2e-10 voffcv=0.1
+.save Id(m1) Ig(m1) Ib(m1) Id(m2) Ig(m2) Ib(m2) Id(m3) Ig(m3) Ib(m3) Id(m4) Ig(m4) Ib(m4) Id(m5) Ig(m5) Ib(m5) Id(m6) Ig(m6) Ib(m6)
+.step param vg -1 1.5 0.05
+.ac list 159154.94309189535
+.options plotwinsize=0 numdgt=15
+.end

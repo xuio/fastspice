@@ -1,0 +1,16 @@
+* diode junction conductance cap at gmin 1e-10: slope area/gmin
+V1 a 0 0
+D1 a 0 DDEF
+
+D2 a 0 DN
+
+D3 a 0 DA 10
+
+D4 a 0 DB
+.model DDEF D
+.model DN D(Is=1e-15 N=0.1)
+.model DA D(Is=1e-15)
+.model DB D(Is=1e-15 BV=5 IBV=1m)
+.dc V1 -8 3 0.01
+.options plotwinsize=0 numdgt=15 gmin=1e-10
+.end

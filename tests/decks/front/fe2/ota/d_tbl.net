@@ -1,0 +1,26 @@
+* OTA probe d_tbl: current table over a .dc sweep
+.options numdgt=15
+Va a 0 0
+Vp mp 0 2
+Vn mn 0 -1.5
+Vh mh 0 0.25
+Vm1 0 o1 0
+A1 0 a 0 0 0 0 o1 0 OTA tbl=(-1 -2m 0 0.5m 1 3m 2 3m)
+Vm2 0 o2 0
+A2 0 a mp 0 0 0 o2 0 OTA tbl=(-1 -2m 0 0.5m 1 3m 2 3m)
+Vm3 0 o3 0
+A3 0 a mn 0 0 0 o3 0 OTA tbl=(-1 -2m 0 0.5m 1 3m 2 3m)
+Vm4 0 o4 0
+A4 0 a mh 0 0 0 o4 0 OTA tbl=(-1 -2m 0 0.5m 1 3m 2 3m) rmux=1k
+Vm5 0 o5 0
+A5 0 a mh 0 0 0 o5 0 OTA tbl=(-1 -2m 0 0.5m 1 3m 2 3m) reciprocal=1
+Vm6 0 o6 0
+A6 0 a 0 0 0 0 o6 0 OTA tbl=(-1 -2m 0 0.5m 1 3m 2 3m) ref=0.3 ioffset=0.1m
+Vm7 0 o7 0
+A7 0 a 0 0 0 0 o7 0 OTA tbl=(1 1m 0 0 2 1m)
+Vm8 0 o8 0
+A8 0 a 0 0 0 0 o8 0 OTA tbl=(0 0 1 1m 1 2m 2 2m)
+Vm9 0 o9 0
+A9 0 a 0 0 0 0 o9 0 OTA table(0 4u 0.5 4u 80 262u)
+.dc Va -3 4 0.01
+.end

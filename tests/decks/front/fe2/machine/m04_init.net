@@ -1,0 +1,48 @@
+* m04 initial state and the t=0 evaluation
+V1 in 0 PWL(0 0 1m 1 2m 0)
+R1 o1 0 1k
+R2 o2 0 1k
+R3 o3 0 1k
+R4 o4 0 1k
+R5 o5 0 1k
+R6 o6 0 1k
+.machine
+.state x 5
+.state y 7
+.rule x y V(in) > .5
+.output (o1) state
+.endmachine
+.machine
+.state y 7
+.state x 5
+.rule x y V(in) > .5
+.output (o2) state
+.endmachine
+.machine
+.state p 2
+.state q 3
+.output (o3) state
+.endmachine
+.machine
+.state p 2
+.state q 3
+.rule * q V(in) < .5
+.output (o4) state
+.endmachine
+.machine
+.state p 2
+.state q 3
+.state r 4
+.rule p q V(in) < .5
+.rule q r V(in) < .5
+.output (o5) state
+.endmachine
+.machine
+.state z 0
+.state w 9
+.rule z w V(in) < .5
+.output (o6) state
+.endmachine
+.tran 2m
+.options plotwinsize=0
+.end

@@ -1,0 +1,8 @@
+* bare name value: C1 b 0 {CW}
+.param CW=1u
+V1 a 0 PULSE(0 1 0 1u 1u 1m 2m)
+R9 a b 1k
+C1 b 0 {CW}
+.tran 1m
+.meas tran x find V(b) at=0.5m
+.end

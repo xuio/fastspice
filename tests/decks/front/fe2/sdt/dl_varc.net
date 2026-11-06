@@ -1,0 +1,9 @@
+* td from a constant node: delay(V(a), V(td))
+B2 a 0 V=cos(2*pi*1k*time)
+R2 a 0 1k
+V3 td 0 0.1m
+B1 y 0 V=delay(V(a), V(td))
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

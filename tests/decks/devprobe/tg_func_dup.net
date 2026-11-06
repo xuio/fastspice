@@ -1,0 +1,14 @@
+* duplicate .func: which definition is used?
+.func f(x) {x}
+.func f(x) {2*x}
+B1 o 0 V=f(1)
+R1 o 0 1k
+X1 p sub
+R2 p 0 1k
+.subckt sub out
+.func f(x) {3*x}
+B2 out 0 V=f(1)
+.ends
+.op
+.options plotwinsize=0 numdgt=15
+.end

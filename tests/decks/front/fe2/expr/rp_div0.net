@@ -1,0 +1,17 @@
+* probe (double raw): B-source division by zero mid-run into a leaf sub-block (reduced)
+Ven en 0 PWL(0 0 1u 0 1.1u 1)
+Vbx bx 0 0
+B11 0 n19 I=1m*V(en)/V(bx)/0.9 Rpar=1k
+S14 n20 n19 bx 0 Y1
+S13 n22 n20 0 bx Y2
+B1 0 n22 I=1m*V(en)/0.6 Rpar=1k
+A15 n20 0 0 0 0 0 n23 0 SCHMITT Vt=.91 Vh=25m Trise=100n
+Vin in 0 SIN(0 1 1Meg)
+R1 in out 1k
+C1 out 0 1n
+R2 n23 0 1k
+.model Y1 SW(Ron=1 Roff=1G Vt=12.5 Vh=-.1)
+.model Y2 SW(Ron=1 Roff=1G Vt=-12.5 Vh=-.1)
+.options plotwinsize=0 numdgt=15
+.tran 3u
+.end

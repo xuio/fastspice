@@ -1,0 +1,6 @@
+* SIN into R, Tmax below the period cap
+V1 a 0 SIN(0 1 1k)
+R1 a 0 1k
+.tran 0 20m 0 10u
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,14 @@
+* probe vi_lapl: .print V(*) internal nodes: Laplace E source; diode with Rs inside a subcircuit
+V1 a 0 SINE(0 1 1k)
+R1 a b 1k
+E1 lo 0 a 0 Laplace=1/(1+s*1e-4)
+Rlo lo 0 1k
+X1 a xo sd
+Rxo xo 0 1k
+.subckt sd p q
+D1 p q DS
+.ends
+.model DS D(Rs=10)
+.tran 2m
+.print tran V(*)
+.end

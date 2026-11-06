@@ -1,0 +1,23 @@
+* BSIM3 probe (parameter handling: version strings, nqsmod=1, capmod=4, mobmod=4, xpart=-1, acnqsmod, toxm); synthetic cards
+VG g 0 2
+VD d 0 0
+m1 d g 0 0 v1 W=10u L=1u
+m2 d g 0 0 v2 W=10u L=1u
+m3 d g 0 0 v3 W=10u L=1u
+m4 d g 0 0 v4 W=10u L=1u
+m5 d g 0 0 v5 W=10u L=1u
+m6 d g 0 0 v6 W=10u L=1u
+m7 d g 0 0 v7 W=10u L=1u
+m8 d g 0 0 v8 W=10u L=1u
+.model v1 nmos level=8 version=3.3.0 ijth=0.1
+.model v2 nmos level=8 nqsmod=1
+.model v3 nmos level=8 capmod=4
+.model v4 nmos level=8 mobmod=4
+.model v5 nmos level=8 xpart=-1
+.model v6 nmos level=8 acnqsmod=1
+.model v7 nmos level=8 toxm=3e-8
+.model v8 nmos level=8 tox=1e-8 lmlt=0.9 xl=1e-8 xw=-1e-8
+.save V(d) Id(m1) Id(m2) Id(m3) Id(m4) Id(m5) Id(m6) Id(m7) Id(m8)
+.dc VD 0 3 0.5
+.options plotwinsize=0 numdgt=15
+.end

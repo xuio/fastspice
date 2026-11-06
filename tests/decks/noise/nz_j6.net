@@ -1,0 +1,9 @@
+* noise: N-JFET with 10 uA forward gate current (gate driven by a current source)
+VDD vdd 0 12
+RD vdd d 2k
+Iin 0 g DC 10u AC 1
+J1 d g s JN
+RS s 0 100
+.model JN NJF(BETA=1m VTO=-2 LAMBDA=0.01 RD=10 RS=10 IS=1e-14)
+.noise V(d) Iin dec 2 1 10Meg
+.end

@@ -1,0 +1,17 @@
+* BSIM3: VERSION=3.2 / 3.3 / 3.2.4 / omitted on the same card (result change? warning?) (k2c; pending LTspice)
+VG g 0 0
+VD1 d1 0 2
+VD2 d2 0 2
+VD3 d3 0 2
+VD4 d4 0 2
+M1 d1 g 0 0 nv32 W=100u L=2u
+M2 d2 g 0 0 nv33 W=100u L=2u
+M3 d3 g 0 0 nv324 W=100u L=2u
+M4 d4 g 0 0 nvnone W=100u L=2u
+.model nv32 nmos level=7 version=3.2 tox=2e-8 vth0=0.8 u0=0.05 nch=1.7e17
+.model nv33 nmos level=7 version=3.3 tox=2e-8 vth0=0.8 u0=0.05 nch=1.7e17
+.model nv324 nmos level=7 version=3.2.4 tox=2e-8 vth0=0.8 u0=0.05 nch=1.7e17
+.model nvnone nmos level=7 tox=2e-8 vth0=0.8 u0=0.05 nch=1.7e17
+.dc VG 0 3 0.05
+.options plotwinsize=0 numdgt=15
+.end

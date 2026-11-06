@@ -1,0 +1,43 @@
+* inertial: input vs output
+Va a 0 PWL(0 5 1u 5 1.0001u 0 1.0601u 0 1.0602u 5)
+Vb b 0 PWL(0 5 1.05u 5 1.0501u 0 1.1101u 0 1.1102u 5)
+A1 a b 0 0 0 qn1 q1 0 AND Vhigh=5 Ref=2.5 Td=100n
+* XOR: a and b both toggle 30 ns apart (output pulse 30 ns < Td, inputs each stay changed)
+Vc c 0 PWL(0 0 2u 0 2.0001u 5)
+Vd d 0 PWL(0 0 2.03u 0 2.0301u 5)
+A2 c d 0 0 0 qn2 q2 0 XOR Vhigh=5 Ref=2.5 Td=100n
+* single input 150 ns pulse then 50 ns gap then 150 ns pulse (gap shorter than Td)
+Ve e 0 PWL(0 0 3u 0 3.0001u 5 3.15u 5 3.1501u 0 3.2u 0 3.2001u 5 3.35u 5 3.3501u 0)
+A3 e 0 0 0 0 qn3 q3 0 BUF Vhigh=5 Ref=2.5 Td=100n
+* DFLOP: D changes exactly with the clock edge / 1 ns after / 1 ns before; Td=0 and Td=20n
+Vck ck 0 PULSE(0 5 4u 0.1n 0.1n 0.5u 1u 4)
+Vd1 d1 0 PWL(0 0 4u 0 4.0001u 5 5u 5 5.0001u 0)
+Vd2 d2 0 PWL(0 0 4.0011u 0 4.0012u 5 5.0011u 5 5.0012u 0)
+Vd3 d3 0 PWL(0 0 3.9989u 0 3.999u 5 4.9989u 5 4.999u 0)
+A4 d1 0 ck 0 0 qn4 q4 0 DFLOP Vhigh=5 Ref=2.5
+A5 d2 0 ck 0 0 qn5 q5 0 DFLOP Vhigh=5 Ref=2.5
+A6 d3 0 ck 0 0 qn6 q6 0 DFLOP Vhigh=5 Ref=2.5
+A7 d2 0 ck 0 0 qn7 q7 0 DFLOP Vhigh=5 Ref=2.5 Td=20n
+* DFLOP: clock pulse shorter than Td (5 ns pulse, Td=20n), D high
+Vck2 ck2 0 PWL(0 0 8u 0 8.0001u 5 8.005u 5 8.0051u 0)
+A8 hi 0 ck2 0 0 qn8 q8 0 DFLOP Vhigh=5 Ref=2.5 Td=20n
+Vhi hi 0 5
+RL_qn1 qn1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qn2 qn2 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qn3 qn3 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qn4 qn4 0 1Meg
+RL_q4 q4 0 1Meg
+RL_qn5 qn5 0 1Meg
+RL_q5 q5 0 1Meg
+RL_qn6 qn6 0 1Meg
+RL_q6 q6 0 1Meg
+RL_qn7 qn7 0 1Meg
+RL_q7 q7 0 1Meg
+RL_qn8 qn8 0 1Meg
+RL_q8 q8 0 1Meg
+.tran 0 10u 0 0.5n
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,10 @@
+* diode instance n= in .ac at a forward bias, with m= and area
+V1 a 0 1.4 AC 1
+R1 a b 10
+D1 b 0 DC n=2
+V2 c 0 1.4 AC 1
+R2 c d 10
+D2 d 0 DC 2 n=2 m=3
+.model DC D(Is=1e-14 Cjo=10p Tt=5n Rs=2 Bv=5 Ibv=1m)
+.ac dec 5 1k 100Meg
+.end

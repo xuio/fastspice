@@ -1,0 +1,18 @@
+LTspice 17.2.4 for MacOS
+Circuit: * fs-testgen ladder circuit
+Start Time: Thu Oct  8 16:23:32 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+.OP point found by inspection.
+
+m1: MAX(v(n4))=0.00530931 FROM 0 TO 5e-05
+m2: PP(v(n2))=0.0823603 FROM 2.5e-05 TO 5e-05
+m3: PP(v(n5))=9.27393e-05 FROM 2.5e-05 TO 5e-05
+m4: RMS(v(n1))=1.31755 FROM 2.5e-05 TO 5e-05
+m5: v(n1)=1.8 at 4.5e-05
+
+Total elapsed time: 0.004 seconds.
+

@@ -1,0 +1,14 @@
+* Ib Ic Ie of an NPN
+V1 c 0 5
+V2 bb 0 0.75
+Rb bb b 1k
+Q1 c b e QN
+Re e 0 10
+B1 o1 0 V=Ib(Q1)
+B2 o2 0 V=Ic(Q1)
+B3 o3 0 V=Ie(Q1)
+.model QN NPN(IS=1e-15 BF=100 BR=3 VAF=50 CJE=1p CJC=1p TF=1n)
+.model QP PNP(IS=1e-15 BF=80 BR=2 VAF=40)
+.op
+.options plotwinsize=0 numdgt=15
+.end

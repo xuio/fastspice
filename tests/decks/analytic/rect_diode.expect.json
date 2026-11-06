@@ -1,0 +1,20 @@
+{
+ "deck": "rect_diode.net",
+ "description": "half-wave diode rectifier into 1k, Vp = 100 V (Shockley drop)",
+ "checks": [
+  {
+   "meas": "vavg",
+   "expect": 31.4538352917,
+   "rtol": 0.003,
+   "atol": 1e-09,
+   "formula": "(1/T) int R i(t), i R + n Vt ln(i/Is+1) = v(t) (quasi-static)"
+  },
+  {
+   "meas": "vmax",
+   "expect": 99.2259704779,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "peak: i R + n Vt ln(i/Is+1) = Vp"
+  }
+ ]
+}

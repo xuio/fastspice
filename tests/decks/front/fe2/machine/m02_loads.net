@@ -1,0 +1,20 @@
+* m02 output drive: 1 ohm, 1k pull-up, 1meg, 1 ohm pull-up
+V1 in 0 PWL(0 0 1m 1 2m 0)
+V5 vp 0 5
+R1 o1 0 1
+R2 o2 vp 1k
+R3 o3 0 1meg
+R4 o4 vp 1
+.machine
+.state s0 0
+.state s1 1
+.rule s0 s1 V(in) > .5
+.rule s1 s0 V(in) < .3
+.output (o1) state
+.output (o2) state
+.output (o3) state
+.output (o4) state
+.endmachine
+.tran 2m
+.options plotwinsize=0
+.end

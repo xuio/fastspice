@@ -1,0 +1,24 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=17 cfg=b57474c0f62c6287 topology=graph attempt=0
+.param p1=8.8
+.param p2=3.2
+.param p3=5.5
+V1 0 n1 18
+R1 0 n2 68
+L1 n3 n1 120u
+R2 n2 n4 2.2
+L2 n2 n5 10u
+R3 n4 n6 68
+R4 n5 n4 82
+R5 0 n1 6.8
+R6 n1 n3 150
+G1 n2 n1 0 n6 220m
+K1 L1 L2 260m
+.options method=gear
+.options plotwinsize=0
+.tran 500n 500u
+.meas tran m1 MAX V(n1)
+.meas tran m2 PP V(n5) FROM=250u
+.meas tran m3 RMS V(n4) FROM=250u
+.meas tran m4 FIND I(V1) AT=380u
+.end

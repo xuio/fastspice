@@ -1,0 +1,8 @@
+* R=V(rg) (0 at the first iterate) the only DC paths of node n, no capacitor
+V1 a 0 1
+B7 0 rg I=101m Rpar=1k
+R58 n a R=V(rg)
+R9 n 0 R=V(rg)
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,21 @@
+* capacitor parasitics: LTspice's minimum Cpar with Lser (log message, AC effect)
+V1 a 0 AC 1
+R1 a b 1
+C1 b 0 100u Rser=25m Lser=1.5n
+V2 c 0 AC 1
+R2 c d 1
+C2 d 0 10u Lser=1n
+V3 e 0 AC 1
+R3 e f 1
+C3 f 0 10u Rser=10m
+V4 g 0 AC 1
+R4 g h 1
+C4 h 0 1u Rser=10m Lser=1n Cpar=1p
+V5 k 0 AC 1
+R5 k m 1
+C5 m 0 1u Rser=10m Lser=1n Cpar=10n
+V6 n 0 AC 1
+R6 n o 1
+C6 o 0 3.3u Lser=2n Rpar=1Meg
+.ac dec 20 1k 10G
+.end

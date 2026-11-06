@@ -1,0 +1,8 @@
+* lf_mr without L2 (tc1 on a Flux= inductor is declined by fastspice): L1 (Rser with m=2) is
+* compared with the LTspice fixture of lf_mr (independent branch) (k2c)
+V1 a 0 1
+R1 a b 1
+L1 b 0 Flux=1u*tanh(x/2) Rser=0.5 m=2
+.op
+.options plotwinsize=0 numdgt=15
+.end

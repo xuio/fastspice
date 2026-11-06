@@ -1,0 +1,12 @@
+* noise: .step with .meas (log format, raw layout)
+.param R=1k
+.step param R list 1k 4k
+V1 in 0 AC 1
+R1 in out 1k
+R2 out 0 {R}
+C1 out 0 100n
+.noise V(out) V1 dec 2 10 100k
+.meas noise s1 INTEG V(onoise)
+.meas noise s2 FIND V(onoise) AT 1k
+.meas noise s3 INTEG V(inoise) FROM 100 TO 10k
+.end

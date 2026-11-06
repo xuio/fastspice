@@ -1,0 +1,8 @@
+* NMOS numeric name
+V1 d 0 2
+Vg g 0 2
+M1 d g 0 0 1u
+.model 1u NMOS(Kp=1m Vto=1)
+.op
+.meas op x FIND I(V1)
+.end

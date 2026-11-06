@@ -1,0 +1,8 @@
+* lossless T line, mismatched load: input impedance
+V1 in 0 0 AC 1
+R1 in a 50
+T1 a 0 b 0 Z0=50 Td=10n
+RL b 0 150
+.ac lin 21 1meg 50meg
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,6 @@
+* OTA probe f_asym: asym with no source and no sink range is fatal in LTspice
+VA a 0 0.1
+A1 0 a 0 0 0 0 o 0 OTA g=1m isink=30u asym
+R1 o 0 1k
+.op
+.end

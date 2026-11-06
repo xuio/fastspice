@@ -1,0 +1,7 @@
+* D numeric model name followed by area=
+V1 a 0 0.6
+D1 a 0 1e3 area=2
+.model 1e3 D(Is=1e-14)
+.op
+.meas op x FIND I(V1)
+.end

@@ -1,0 +1,44 @@
+{
+"deck": "bsim4_warn.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Warning: LTspice uses BSIM4 version 4.6.1. Your model specified an unrecognized version number: 4.7.0",
+"Warning: LTspice uses BSIM4 version 4.6.1. Your model specified an unrecognized version number: 4.7.0",
+"Warning: LTspice uses BSIM4 version 4.6.1. Your model specified an unrecognized version number: 4.7.0",
+"Warning: LTspice uses BSIM4 version 4.6.1. Your model specified an unrecognized version number: 4.7.0",
+"Warning: LTspice uses BSIM4 version 4.6.1. Your model specified an unrecognized version number: 4.7.0",
+"Direct Newton iteration for .op point succeeded.",
+"Semiconductor Device Operating Points:",
+"--- BSIM4 MOSFETS ---",
+"Name:      m1          m2          m3         m:1:1       m:2:1",
+"Model:      w           w           w           w           w",
+"Id:      2.43e-09    4.89e-09    7.35e-09    2.43e-09    2.43e-09",
+"Vgs:     8.00e-01    8.00e-01    8.00e-01    8.00e-01    8.00e-01",
+"Vds:     8.00e-01    8.00e-01    8.00e-01    8.00e-01    8.00e-01",
+"Vbs:     0.00e+00    0.00e+00    0.00e+00    0.00e+00    0.00e+00",
+"Vth:     1.16e+00    1.16e+00    1.16e+00    1.16e+00    1.16e+00",
+"Vdsat:   4.43e-02    4.43e-02    4.43e-02    4.43e-02    4.43e-02",
+"Gm:      6.43e-08    1.29e-07    1.94e-07    6.43e-08    6.43e-08",
+"Gds:     5.00e-09    1.01e-08    1.51e-08    5.00e-09    5.00e-09",
+"Gmb      1.67e-08    3.36e-08    5.05e-08    1.67e-08    1.67e-08",
+"Cbd:     3.92e-16    7.89e-16    1.19e-15    3.92e-16    3.92e-16",
+"Cbs:     7.81e-16    1.57e-15    2.36e-15    7.81e-16    7.81e-16",
+"Operating Bias Point Solution:",
+"Id(M1)                 2.43011e-09   device_current"
+],
+"plot": "Operating Point",
+"flags": "real double nocompression",
+"names": [
+"id(m1)"
+],
+"rows": [
+[
+2.430114987032579e-09
+]
+]
+}

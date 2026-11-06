@@ -1,0 +1,7 @@
+* B I= with a space
+V1 a 0 1
+B1 a 0 I= 1m
+.op
+.meas op m0 FIND I(V1)
+.meas op m1 FIND I(B1)
+.end

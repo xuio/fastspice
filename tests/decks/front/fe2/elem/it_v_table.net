@@ -1,0 +1,12 @@
+* V source table
+V1 a 0 PWL(0 0 1 4)
+R1 a b 1k
+V2 b 0 table(1 0 3 2)
+
+.tran 0 1 0 1m
+.options plotwinsize=0
+.meas tran v0 FIND V(b) AT=0.1
+.meas tran v1 FIND V(b) AT=0.3
+.meas tran v2 FIND V(b) AT=0.5
+.meas tran v3 FIND V(b) AT=0.9
+.end

@@ -1,0 +1,3 @@
+* analysis and .meas cards in a library file
+.tran 2m
+.meas tran vlib MAX V(a)

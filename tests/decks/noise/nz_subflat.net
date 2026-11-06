@@ -1,0 +1,10 @@
+* noise: nz_sub flattened (hidden subckt sources made top level)
+V1 in 0 AC 1
+R1 in out 1k
+D1 out 0 DX
+R2 out 0 100k
+R9 out 0 10k
+I1 0 out 10u
+.model DX D(IS=1e-14 KF=1e-14)
+.noise V(out) V1 dec 1 1 1k
+.end

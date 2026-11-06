@@ -1,0 +1,8 @@
+* duplicate .func probe param2
+.func f(x) {2*x}
+.param f=2
+B1 o 0 V=f(1)
+R1 o 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

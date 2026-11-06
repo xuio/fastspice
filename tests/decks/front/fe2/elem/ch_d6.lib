@@ -1,0 +1,8 @@
+* subcircuit with a d6 element card
+.subckt chs p q
+R1 p q 1k
+Ö1 p q chr
+.ends chs
+.subckt chr p q
+R1 p q 2k
+.ends chr

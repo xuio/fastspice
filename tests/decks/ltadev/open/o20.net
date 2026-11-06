@@ -1,0 +1,47 @@
+* ltadev open-item probe o20: threshold equality, gates without inputs, removed flop pins, Vt on BUF
+Vh h 0 2.5
+Vi i5 0 5
+Vz z 0 0
+Vr r 0 PWL(0 0 1u 5)
+A1 h 0 0 0 0 nb1 o1 0 BUF Vhigh=5 Ref=2.5
+A2 h h 0 0 0 nb2 o2 0 AND Vhigh=5 Ref=2.5
+A3 h 0 0 0 0 nb3 o3 0 SCHMITT Vhigh=5 Vt=2 Vh=0.5
+A4 h 0 0 0 0 nb4 o4 0 SCHMITT Vhigh=5 Vt=3 Vh=0.5
+A5 0 0 0 0 0 nb5 o5 0 AND Vhigh=5
+A6 0 0 0 0 0 nb6 o6 0 OR Vhigh=5
+A7 0 0 0 0 0 nb7 o7 0 XOR Vhigh=5
+A8 i5 0 0 0 0 nb8 o8 0 SRFLOP Vhigh=5 Ref=2.5
+A9 0 i5 0 0 0 nb9 o9 0 SRFLOP Vhigh=5 Ref=2.5
+A10 0 0 0 0 0 nb10 o10 0 COUNTER Vhigh=5 Ref=2.5 cycles=2
+A11 r 0 0 0 0 nb11 o11 0 BUF Vhigh=5 Ref=2.5 Vt=1 Vh=0.5
+A12 r z 0 0 0 nb12 o12 0 XOR Vhigh=5 Ref=2.5
+A13 h 0 h 0 0 nb13 o13 0 DFLOP Vhigh=5 Ref=2.5
+RL_o1 o1 0 1Meg
+RL_nb1 nb1 0 1Meg
+RL_o2 o2 0 1Meg
+RL_nb2 nb2 0 1Meg
+RL_o3 o3 0 1Meg
+RL_nb3 nb3 0 1Meg
+RL_o4 o4 0 1Meg
+RL_nb4 nb4 0 1Meg
+RL_o5 o5 0 1Meg
+RL_nb5 nb5 0 1Meg
+RL_o6 o6 0 1Meg
+RL_nb6 nb6 0 1Meg
+RL_o7 o7 0 1Meg
+RL_nb7 nb7 0 1Meg
+RL_o8 o8 0 1Meg
+RL_nb8 nb8 0 1Meg
+RL_o9 o9 0 1Meg
+RL_nb9 nb9 0 1Meg
+RL_o10 o10 0 1Meg
+RL_nb10 nb10 0 1Meg
+RL_o11 o11 0 1Meg
+RL_nb11 nb11 0 1Meg
+RL_o12 o12 0 1Meg
+RL_nb12 nb12 0 1Meg
+RL_o13 o13 0 1Meg
+RL_nb13 nb13 0 1Meg
+.tran 0 2u 0 1n
+.options plotwinsize=0 numdgt=15
+.end

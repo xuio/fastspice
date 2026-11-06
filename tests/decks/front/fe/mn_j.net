@@ -1,0 +1,7 @@
+* J numeric name
+V1 d 0 2
+J1 d 0 0 5m
+.model 5m NJF(Beta=1m Vto=-2)
+.op
+.meas op x FIND I(V1)
+.end

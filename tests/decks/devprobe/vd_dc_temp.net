@@ -1,0 +1,30 @@
+* VDMOS temperature dependence at 85 C: Vto, Kp, body diode Is/Eg/Xti, Rd/Rs, Tnom.
+* Gates at 4 V (devices 1-4) and 2.5 V (devices 5-8, near threshold); one Vds sweep.
+VG4 g4 0 4
+VG2 g2 0 2.5
+VD d 0 0
+VM1 d d1 0
+M1 d1 g4 0 MA
+VM2 d d2 0
+M2 d2 g4 0 MB
+VM3 d d3 0
+M3 d3 g4 0 MC
+VM4 d d4 0
+M4 d4 g4 0 MD
+VM5 d d5 0
+M5 d5 g2 0 MA
+VM6 d d6 0
+M6 d6 g2 0 MB
+VM7 d d7 0
+M7 d7 g2 0 MC
+VM8 d d8 0
+M8 d8 g2 0 MD
+.model MA VDMOS(Vto=2 Kp=5)
+.model MB VDMOS(Vto=2 Kp=5 Lambda=0.01 Is=1e-12 N=1.2 Eg=0.9 Xti=2 Rd=0.2 Rs=0.1 Rb=0.1 BV=30 ksubthres=0.1)
+.model MC VDMOS(Vto=2 Kp=5 Tnom=50 Is=1e-13)
+.model MD VDMOS(Vto=1.5 Kp=8 Rd=0.5 Rs=0.2 Is=1e-14 Cjo=1n Vj=0.7 M=0.4)
+.temp 85
+.dc VD -1 10 0.1
+.options reltol=1e-9 abstol=1e-15 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

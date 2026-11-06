@@ -1,0 +1,6 @@
+* PULSE with Ncycles 2
+V1 a 0 PULSE(0 1 0 1n 1n 5u 10u 2)
+R1 a 0 1k
+.tran 0 50u
+.options plotwinsize=0 numdgt=15
+.end

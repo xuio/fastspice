@@ -1,0 +1,29 @@
+* adev2 probe ic_negref: OP and delay-line start with Ref < 0 and no ic (Vlow = -2: Ref = -0.5); inputs at 0 V
+Vz z 0 0
+Vn n 0 -2
+
+A1 z 0 0 0 0 qb1 q1 0 XOR Vlow=-2 Td=100n
+A2 n 0 0 0 0 qb2 q2 0 XOR Vlow=-2 Td=100n
+A3 0 0 0 0 0 qb3 q3 0 DFLOP Vlow=-2
+A4 0 0 0 0 0 qb4 q4 0 DFLOP Vlow=-2 Td=100n
+A5 n n 0 0 0 qb5 q5 0 SRFLOP Vlow=-2 Td=100n
+A6 n 0 0 0 0 qb6 q6 0 SCHMITT Vlow=-2 Vt=-2 Vh=0.5 Td=100n
+A7 z 0 0 0 0 qb7 q7 0 BUF Vlow=-2 Td=100n
+RL_qb1 qb1 0 1Meg
+RL_q1 q1 0 1Meg
+RL_qb2 qb2 0 1Meg
+RL_q2 q2 0 1Meg
+RL_qb3 qb3 0 1Meg
+RL_q3 q3 0 1Meg
+RL_qb4 qb4 0 1Meg
+RL_q4 q4 0 1Meg
+RL_qb5 qb5 0 1Meg
+RL_q5 q5 0 1Meg
+RL_qb6 qb6 0 1Meg
+RL_q6 q6 0 1Meg
+RL_qb7 qb7 0 1Meg
+RL_q7 q7 0 1Meg
+.tran 0 1u 0 5n
+.options plotwinsize=0
+.save V(qb1) V(q1) V(qb2) V(q2) V(qb3) V(q3) V(qb4) V(q4) V(qb5) V(q5) V(qb6) V(q6) V(qb7) V(q7)
+.end

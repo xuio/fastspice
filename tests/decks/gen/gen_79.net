@@ -1,0 +1,47 @@
+* fs-testgen behavioral circuit
+* fs-testgen v1 seed=79 cfg=b57474c0f62c6287 topology=behavioral attempt=0
+.param p1=9.6e1
+.param p2=8.8e0
+.param p3=1.7e1
+V1 s1 0 3.3e1
+R1 s1 0 3.3e1
+V2 s2 0 SIN(6.96e0 1.2e1 3.9e3 5.28e-4 3.3e3 1.35e2)
+R2 s2 0 2.7e2
+B1 b3 0 V=limit(atan(2.5e0|V(b9)),-6.5e1,6.5e1)
+R3 b3 f11 1e2
+C1 f11 0 5.6e-6
+B2 0 b4 I=limit(-(4.28e-2+log(abs(V(b10))+1e-1))|(-1e0),-7.5e1,7.5e1)/1e1
+R4 b4 0 2.7e2
+R5 b4 f12 2.2e1
+C2 f12 0 1.8e-5
+B3 0 b5 I=limit(V(b10)^V(f12)&-V(f11)==3e0,-5e1,5e1)/2.7e1
+R6 b5 0 3.3e0
+R7 b5 f13 6.8e0
+C3 f13 0 8.2e-5
+B4 0 b6 I=limit(min(5.47e-3,V(b8))>p2,-8.5e1,8.5e1)/2.7e1
+R8 b6 0 3.9e2
+R9 b6 f14 1.8e0
+C4 f14 0 5.6e-4
+B5 0 b7 I=limit(table((abs(limit(pi,-1e2,1e2))+8e-1)**limit(1.56e0,-3e0,3e0)>=V(b7),-4e0,4e-1,-1e0,7e-1,0,-2.4e0),-8.5e1,8.5e1)/1.8e1
+R10 b7 0 3.9e0
+R11 b7 f15 1.2e2
+C5 f15 0 3.9e-5
+B6 b8 0 V=limit(-atan(V(b3)),-1.5e1,1.5e1)
+R12 b8 f16 1e0
+C6 f16 0 3.3e-4
+B7 0 b9 I=limit(V(b8,b7)-sqrt(abs(V(f13))+6e-1),-3.5e1,3.5e1)/3.9e1
+R13 b9 0 8.2e1
+R14 b9 f17 1.8e2
+C7 f17 0 3.9e-6
+B8 b10 0 V=limit(exp(limit(8.6e0,-2e1,2e1)),-1e2,1e2)
+R15 b10 f18 5.6e2
+C8 f18 0 1.8e-4
+.options method=gear
+.options plotwinsize=0
+.tran 0 3e-3
+.meas tran m1 MAX V(f13)
+.meas tran m2 FIND V(b5) AT=1.68e-3
+.meas tran m3 MIN V(f17)
+.meas tran m4 FIND V(b7) AT=2.37e-3
+.meas tran m5 MAX V(b5)
+.end

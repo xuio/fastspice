@@ -1,0 +1,25 @@
+[package]
+name = "fs-jit"
+description = "T2 tier: Cranelift straight-line code for the frozen LU program"
+version.workspace = true
+edition.workspace = true
+# Cranelift 0.132 needs Rust 1.93 (the newest Cranelift whose MSRV the flake's clippy accepts:
+# it reports rustc 1.93.1 to cargo); this sets the workspace MSRV.
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs-lu.workspace = true
+cranelift-codegen = "0.132"
+cranelift-frontend = "0.132"
+cranelift-module = "0.132"
+cranelift-native = "0.132"
+
+# WebAssembly cannot map executable memory (cranelift-jit's `region` does not build there): the
+# wasm build compiles nothing and stays on T1 (lib.rs, D34).
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+cranelift-jit = "0.132"
+
+[lints]
+workspace = true

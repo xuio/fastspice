@@ -1,0 +1,19 @@
+* probe: is I(Ix) of a plain (non-load) I source smoothed by modified trap?
+R1 a 0 1k
+I1 0 a SIN(0.5m 1.8m 1k)
+R2 b 0 1k
+C2 b 0 100n
+I2 0 b SIN(0 2m 3k 0 0 30)
+R3 c 0 1k
+C3 c 0 220n
+I3 0 c PWL(0 0 0.2m 1m 0.5m -2m 1m 1m)
+R4 d 0 1k
+C4 d 0 100n
+I4 0 d EXP(0 3m 0.1m 50u 0.6m 100u)
+V5 s5 0 2
+R5 s5 e 1k
+C5 e 0 100n
+I5 e 0 SIN(0.5m 1.8m 1k) load
+.options numdgt=15
+.tran 0 2m 0 1u
+.end

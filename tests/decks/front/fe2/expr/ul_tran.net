@@ -1,0 +1,9 @@
+* uplim in a transient
+V1 a 0 SINE(0 2 1k)
+B1 o 0 V=uplim(V(a),1,0.5)
+B2 p 0 V=dnlim(V(a),-1,0.3)
+R1 o 0 1k
+R2 p 0 1k
+.tran 2m
+.options plotwinsize=0 numdgt=15
+.end

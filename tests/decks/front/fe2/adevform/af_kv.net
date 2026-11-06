@@ -1,0 +1,36 @@
+* af_kv: name value without =
+Vi in 0 PULSE(0 1 100n 1n 1n 1u 2u)
+A1 in 0 0 0 0 0 o1 0 BUF td=10n
+R1 o1 0 1k
+A2 in 0 0 0 0 0 o2 0 BUF td 10n
+R2 o2 0 1k
+A3 in 0 0 0 0 0 o3 0 BUF
+R3 o3 0 1k
+A4 in 0 0 0 0 0 o4 0 BUF Trise=10n
+R4 o4 0 1k
+A5 in 0 0 0 0 0 o5 0 BUF Trise 10n
+R5 o5 0 1k
+A6 in 0 0 0 0 0 o6 0 SCHMITT Vt=0.5 Vh=0.1 Trise=60n Tfall 20n Tripdt=10n
+R6 o6 0 1k
+A7 in 0 0 0 0 0 o7 0 SCHMITT Vt=0.5 Vh=0.1 Trise=60n Tfall=20n Tripdt=10n
+R7 o7 0 1k
+A8 in 0 0 0 0 0 o8 0 SCHMITT Vt=0.5 Vh=0.1 Trise=60n Tripdt=10n
+R8 o8 0 1k
+.tran 0 3u 0 1n
+.meas tran r1 when V(o1)=0.5 rise=1
+.meas tran r2 when V(o2)=0.5 rise=1
+.meas tran r3 when V(o3)=0.5 rise=1
+.meas tran r4 when V(o4)=0.5 rise=1
+.meas tran r5 when V(o5)=0.5 rise=1
+.meas tran r6 when V(o6)=0.5 rise=1
+.meas tran r7 when V(o7)=0.5 rise=1
+.meas tran r8 when V(o8)=0.5 rise=1
+.meas tran f1 when V(o1)=0.5 fall=1
+.meas tran f2 when V(o2)=0.5 fall=1
+.meas tran f3 when V(o3)=0.5 fall=1
+.meas tran f4 when V(o4)=0.5 fall=1
+.meas tran f5 when V(o5)=0.5 fall=1
+.meas tran f6 when V(o6)=0.5 fall=1
+.meas tran f7 when V(o7)=0.5 fall=1
+.meas tran f8 when V(o8)=0.5 fall=1
+.end

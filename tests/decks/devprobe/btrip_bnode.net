@@ -1,0 +1,8 @@
+* B-source tripdv/tripdt rule: node-driven B V=
+Vs s 0 SIN(0 1 1k)
+Rs s 0 1k
+B1 a 0 V=100*V(s)
+R1 a 0 1k
+.tran 0 0.3m 0 0.3m
+.options plotwinsize=0 numdgt=15
+.end

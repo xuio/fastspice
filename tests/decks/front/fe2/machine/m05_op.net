@@ -1,0 +1,17 @@
+* m05 .op: outputs are 0
+V1 in 0 1
+R1 o1 0 1k
+R2 o2 0 1k
+.machine
+.state x 5
+.state y 7
+.rule x y V(in) > .5
+.output (o1) state
+.endmachine
+.machine
+.state x 5
+.state y 7
+.output (o2) state+V(in)
+.endmachine
+.op
+.end

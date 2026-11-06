@@ -1,0 +1,452 @@
+"""fastspice Python API against the CLI on the public decks (crates/fs-py/README.md)."""
+from __future__ import annotations
+
+import _thread
+import math
+import re
+import struct
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+import fastspice
+from fastspice import _api, _native
+from conftest import CORPUS, DECKS, LONG_DECK, mask_log, run_cli
+
+STATS_EXCLUDED = fastspice.NONDETERMINISTIC_STATS
+
+
+def bits(x) -> bytes:
+    if isinstance(x, complex):
+        return struct.pack("<dd", x.real, x.imag)
+    return struct.pack("<d", x)
+
+
+def meas_bits(r: fastspice.Result):
+    return [{k: bits(v) for k, v in s.meas.items()} for s in r.steps]
+
+
+def same_stats(a: dict, b: dict) -> bool:
+    keys = (set(a) | set(b)) - STATS_EXCLUDED
+    return all(a.get(k) == b.get(k) for k in keys)
+
+
+def vec_bytes(v) -> bytes:
+    if hasattr(v, "tobytes"):
+        # complex (.ac) columns stay complex: (re, im) pairs, as the raw stores them
+        return v.astype("<c16" if v.dtype.kind == "c" else "<f8").tobytes()
+    if v and isinstance(v[0], complex):
+        return struct.pack("<%dd" % (2 * len(v)), *(x for z in v for x in (z.real, z.imag)))
+    return struct.pack("<%dd" % len(v), *v)
+
+
+# ---------------------------------------------------------------------------------------------
+# results equal the CLI's
+
+
+def test_log_leaves_no_fra_raws(tmp_path, monkeypatch):
+    """Log=True on an FRA deck leaves no `.fra_<n>.raw` of the temporary `.log`
+    (nor anything else) in the temp dir or next to the deck."""
+    src = DECKS / "fra" / "fra_p1.net"
+    deck_dir, tmp = tmp_path / "deck", tmp_path / "tmp"
+    deck_dir.mkdir()
+    tmp.mkdir()
+    deck = deck_dir / src.name
+    deck.write_bytes(src.read_bytes())
+    monkeypatch.setenv("TMPDIR", str(tmp))
+    r = fastspice.run(deck, log=True)
+    assert any(l.startswith("FRA @") for l in r.log.splitlines())
+    assert sorted(p.name for p in tmp.iterdir()) == []
+    assert sorted(p.name for p in deck_dir.iterdir()) == [src.name]
+
+
+@pytest.mark.parametrize("deck", CORPUS, ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_equals_cli(cli, deck, tmp_path):
+    c = run_cli(cli, deck, tmp_path / "cli")
+    r = fastspice.run(c.deck, vectors="all", log=True, raise_on_error=False)
+    assert r.exit_code == c.code, (r.message, c.stderr)
+    if c.code != 0:
+        # same classification and the same text the CLI prints
+        assert r.message.splitlines() == c.stderr.strip().removeprefix("fastspice: ").splitlines()
+        return
+    # .log identical except the wall-clock lines (so every .meas value prints the same)
+    assert mask_log(r.log) == mask_log(c.log)
+    # stats.json: totals and per step
+    assert c.stats["nsteps"] == r.stats["nsteps"] == len(r.steps)
+    assert c.stats["spec"] == r.spec_version and c.stats["mode"] == r.mode
+    cli_totals = {k: v for k, v in c.stats.items() if k not in ("spec", "mode", "wall_s", "steps")}
+    assert same_stats(cli_totals, r.stats)
+    for cs, s in zip(c.stats["steps"], r.steps):
+        assert same_stats(cs, s.stats)
+    # vectors are bitwise what the .raw stores
+    if c.raw is not None:
+        raw = _native._read_raw(str(c.raw))
+        assert raw["double"] == r.raw_double
+        assert len(raw["plots"]) == len(r.steps)
+        for plot, s in zip(raw["plots"], r.steps):
+            assert [n for n, _, _ in plot] == list(s.vectors)
+            for i, (name, dtype, buf) in enumerate(plot):
+                ours = s.vectors[name]
+                if i == 0 and r.tstart:
+                    continue  # the raw stores time - tstart; vectors hold absolute time
+                if i == 0 and dtype == "c16":
+                    # .ac: the raw stores the axis complex (imaginary part 0); the vector is
+                    # the float64 axis (README "Vectors")
+                    assert str(ours.dtype) == "float64", name
+                    re = b"".join(buf[k:k + 8] for k in range(0, len(buf), 16))
+                    im = b"".join(buf[k + 8:k + 16] for k in range(0, len(buf), 16))
+                    assert vec_bytes(ours) == re and im == bytes(len(im)), name
+                    continue
+                assert vec_bytes(ours) == buf, name
+    # .meas: the log's values are ours printed
+    for name, v in (r.meas.items() if not r.stepped else []):
+        if isinstance(v, float) and math.isfinite(v):
+            assert f"{name}" in c.log
+
+
+def test_meas_bits_match_log_values(cli, tmp_path):
+    """Our floats, printed the way the CLI prints them (%g, 6 digits), are the log's."""
+    deck = DECKS / "analytic" / "rc_step.net"
+    c = run_cli(cli, deck, tmp_path)
+    r = fastspice.run(c.deck)
+    for name, v in r.meas.items():
+        line = next(ln for ln in c.log.splitlines() if ln.lower().startswith(name + ":")
+                    or ln.lower().startswith(name + "="))
+        assert f"{v:.6g}" in line, (name, v, line)
+
+
+# ---------------------------------------------------------------------------------------------
+# API shape
+
+
+def test_unstepped_result():
+    r = fastspice.run(DECKS / "analytic" / "rc_step.net", vectors=["time", "v(out)", "nosuch"])
+    assert r.ok and bool(r) and not r.stepped and r.error is None and r.exit_code == 0
+    assert set(r.meas) == {"v1tau", "v3tau", "t50", "trise", "vavg", "ic1"} and not r.failed_meas
+    assert abs(r.meas["v1tau"] - (1 - math.exp(-1))) < 2e-3
+    # i(C1) = (V(in) - V(out)) / R at the same instant (device currents are default columns)
+    assert r.meas["ic1"] == pytest.approx((1 - r.meas["v1tau"]) / 1e3, rel=1e-2)
+    assert r.missing_vectors == ["nosuch"]
+    t, v = r.vectors["time"], r.vectors["v(out)"]
+    assert len(t) == len(v) == r.stats["rows"]
+    assert str(t.dtype) == "float64" and str(v.dtype) == "float32"  # as the default .raw
+    assert r.spec_version == fastspice.SPEC_VERSION == "FSSPEC-2"
+    assert r.stats["points"] > 0 and r.stats["iterations"] > 0 and r.stats["nsteps"] == 1
+    assert r.steps[0].summary.startswith("spec FSSPEC-2 tier")
+
+
+def test_stepped_result():
+    r = fastspice.run(DECKS / "meas" / "tr3step.net", vectors=["V(out)"])
+    assert r.stepped and len(r.steps) == 4
+    # .step param R list 100 20k (outer), Cv list 50n 100n (inner)
+    assert [sorted(s.params) for s in r.steps] == [["cv", "r"]] * 4
+    assert sorted({s.params["r"] for s in r.steps}) == [100.0, 20e3]
+    assert len(r.meas["f1"]) == 4
+    assert r.meas["allf"] == [None] * 4 and "allf" in r.failed_meas and "pf" in r.failed_meas
+    assert r.steps[0].meas_errors["allf"].startswith("fail")
+    assert len(r.vectors["V(out)"]) == 4
+    assert r.stats["nsteps"] == 4
+    assert r.stats["points"] == sum(s.stats["points"] for s in r.steps)
+
+
+def test_double_raw_and_precision_override():
+    r = fastspice.run(DECKS / "meas" / "tr5double.net", vectors=["V(out)"])
+    assert r.raw_double and r.meas_precision == "f64" and str(r.vectors["V(out)"].dtype) == "float64"
+    d = fastspice.run(DECKS / "analytic" / "rc_step.net", vectors=["V(out)"], raw_double=True,
+                      meas_precision="f64")
+    assert d.raw_double and d.meas_precision == "f64"
+    f = fastspice.run(DECKS / "analytic" / "rc_step.net", vectors=["V(out)"])
+    # f32 vectors are the double ones rounded
+    assert (d.vectors["V(out)"].astype("float32") == f.vectors["V(out)"]).all()
+
+
+def test_lists_without_numpy(monkeypatch):
+    monkeypatch.setattr(_api, "_np", None)
+    r = fastspice.run(DECKS / "analytic" / "rc_step.net", vectors=["time", "V(out)"])
+    assert isinstance(r.vectors["time"], list) and isinstance(r.vectors["V(out)"][0], float)
+    monkeypatch.undo()
+    n = fastspice.run(DECKS / "analytic" / "rc_step.net", vectors=["time", "V(out)"])
+    assert r.vectors["V(out)"] == n.vectors["V(out)"].tolist()
+
+
+def test_op_deck():
+    r = fastspice.run(DECKS / "meas" / "op1.net", vectors="all")
+    # FIND without AT on an operating point is an interval error (LTspice); PARAM works
+    assert r.ok and r.meas["rds"] == pytest.approx(800, rel=1e-6)
+    assert r.steps[0].meas_errors["vd"] == "fail: Interval"
+    assert {"V(d)", "V(e)"} <= set(r.vectors) and all(len(v) == 1 for v in r.vectors.values())
+
+
+def test_modes_agree():
+    deck = DECKS / "analytic" / "rlc_step.net"
+    a = fastspice.run(deck, mode="run")
+    b = fastspice.run(deck, mode="ref")
+    c = fastspice.run(deck, mode="check")
+    assert a.mode == "run" and c.mode == "check"
+    assert meas_bits(a) == meas_bits(b) == meas_bits(c)
+
+
+def test_bad_arguments():
+    deck = DECKS / "analytic" / "rc_step.net"
+    with pytest.raises(ValueError):
+        fastspice.run(deck, mode="fast")
+    with pytest.raises(ValueError):
+        fastspice.run(deck, spec="FSSPEC-9")
+    with pytest.raises(ValueError):
+        fastspice.run(deck, meas_precision="f16")
+    with pytest.raises(ValueError):
+        fastspice.run(deck, timeout=-1)
+    with pytest.raises(ValueError):
+        fastspice.run_many([deck], jobs=0)
+    assert fastspice.run(deck, spec="fsspec-2").spec_version == "FSSPEC-2"
+    # FSSPEC-1 is retired but stays selectable as a diagnostic switch until the pre-release
+    # cleanup
+    assert fastspice.run(deck, spec="fsspec-1").spec_version == "FSSPEC-1"
+    with pytest.raises(ValueError):
+        fastspice.run(deck, notices="none")
+
+
+def test_notices_summary(capfd):
+    """Notices="summary" counts the NOTICE lines on stderr per kind (one line each at
+    the end of the call); the result is the same as with the default "all"."""
+    deck = DECKS / "guards" / "newton_jump_counter_nofault.net"
+    a = fastspice.run(deck, vectors="all")
+    err_all = capfd.readouterr().err
+    s = fastspice.run(deck, vectors="all", notices="summary")
+    err_sum = capfd.readouterr().err
+    assert "fastspice: NOTICE: " in err_all and "NOTICE summary" not in err_all
+    assert "fastspice: NOTICE: " not in err_sum
+    assert "fastspice: NOTICE summary: " in err_sum
+    assert meas_bits(a) == meas_bits(s)
+    # the mode is restored after the call
+    fastspice.run(deck)
+    assert "fastspice: NOTICE: " in capfd.readouterr().err
+
+
+# ---------------------------------------------------------------------------------------------
+# run_many: equal to sequential runs, input order, any job count
+
+
+def test_run_many_equals_sequential(tmp_path):
+    decks = [d for d in CORPUS] * 2
+    seq = [fastspice.run(d, vectors="all", raise_on_error=False) for d in decks]
+    for jobs in (1, 3, 8):
+        par = fastspice.run_many(decks, jobs=jobs, vectors="all")
+        assert [r.deck for r in par] == [str(d) for d in decks]
+        for a, b in zip(seq, par):
+            assert (a.ok, a.error, a.failure, a.exit_code, a.message) == \
+                   (b.ok, b.error, b.failure, b.exit_code, b.message)
+            assert meas_bits(a) == meas_bits(b)
+            assert a.failed_meas == b.failed_meas
+            assert same_stats(a.stats, b.stats)
+            for sa, sb in zip(a.steps, b.steps):
+                assert list(sa.vectors) == list(sb.vectors)
+                for k in sa.vectors:
+                    assert sa.vectors[k].tobytes() == sb.vectors[k].tobytes()
+
+
+# a deck the planner declines (no analysis; `.ac` decks run since AC support landed)
+DECLINED_DECK = "* none\nR1 a 0 1k\nV1 a 0 1\n.end\n"
+DECLINED_KEYS = ["core:noanalysis"]
+
+
+@pytest.fixture
+def declined_deck(tmp_path):
+    p = tmp_path / "declined.net"
+    p.write_text(DECLINED_DECK)
+    return p
+
+
+def test_run_many_raise_on_error(declined_deck):
+    good, bad = DECKS / "analytic" / "rc_step.net", declined_deck
+    rs = fastspice.run_many([good, bad, good], jobs=2)
+    assert [r.ok for r in rs] == [True, False, True]
+    with pytest.raises(fastspice.Declined):
+        fastspice.run_many([good, bad], raise_on_error=True)
+    assert fastspice.run_many([]) == []
+
+
+# ---------------------------------------------------------------------------------------------
+# errors map to exceptions (and to the CLI's exit codes)
+
+
+def test_declined(cli, tmp_path, declined_deck):
+    with pytest.raises(fastspice.Declined) as ei:
+        fastspice.run(declined_deck)
+    e = ei.value
+    assert isinstance(e, fastspice.DeckError) and e.exit_code == 3
+    assert e.keys == DECLINED_KEYS and e.result.decline_keys == DECLINED_KEYS
+    assert e.result.error == "declined" and not e.result.ok
+    c = run_cli(cli, declined_deck, tmp_path / "cli")
+    assert c.code == 3 and DECLINED_KEYS[0] in c.stderr
+
+
+def test_not_found(tmp_path):
+    with pytest.raises(fastspice.DeckNotFoundError) as ei:
+        fastspice.run(tmp_path / "missing.net")
+    assert isinstance(ei.value, FileNotFoundError) and ei.value.exit_code == 4
+    with pytest.raises(FileNotFoundError):
+        fastspice.plan(tmp_path / "missing.net")
+
+
+GENERATED = {
+    # B source that contradicts itself: the OP fails (CLI exit 1; a .op: a .tran skips the
+    # failed OP)
+    "opfail": ("* opfail\nB1 a 0 V=V(a)+1\n.op\n.end\n", fastspice.SimulationFailed, 1),
+    # two V sources in parallel: the planner declines (CLI exit 3)
+    "singular": ("* singular\nV1 a 0 1\nV2 a 0 2\n.tran 1m\n.end\n", fastspice.Declined, 3),
+    "noanalysis": ("* none\nR1 a 0 1k\nV1 a 0 1\n.end\n", fastspice.Declined, 3),
+    "include": ("* inc\n.include no_such_file.lib\nR1 a 0 1k\n.tran 1m\n.end\n",
+                fastspice.ParseError, 3),
+}
+
+
+@pytest.mark.parametrize("name", sorted(GENERATED))
+def test_errors_equal_cli(cli, tmp_path, name):
+    text, cls, code = GENERATED[name]
+    deck = tmp_path / f"{name}.net"
+    deck.write_text(text)
+    c = run_cli(cli, deck, tmp_path / "cli")
+    with pytest.raises(cls) as ei:
+        fastspice.run(c.deck)
+    e = ei.value
+    assert e.exit_code == c.code == code
+    # the CLI's `--stats` per-step line (`fastspice: step N: ...`, also printed for a failing
+    # step) is a stats print, not part of the error message
+    cli_err = [ln for ln in c.stderr.strip().splitlines()
+               if not re.match(r"fastspice: step \d+: ", ln)]
+    assert str(e).splitlines() == "\n".join(cli_err).removeprefix("fastspice: ").splitlines()
+    assert e.result.exit_code == code and not e.result.ok
+    if cls is fastspice.SimulationFailed:
+        assert e.failure == "op failed" and e.result.error == "convergence"
+    p = fastspice.plan(c.deck)
+    assert p.ok == (code == 1)
+    if code == 3:
+        assert p.decline_keys == e.keys
+
+
+def test_simulation_failed_classification():
+    info = {"kind": "failed", "label": "timestep too small", "exit_code": 1, "message": "x"}
+    cls, error, failure = fastspice._errors.classify(info)
+    assert cls is fastspice.SimulationFailed and error == "convergence"
+    assert failure == "timestep too small"
+
+
+def test_panic_becomes_internal_error():
+    for what in ("panic", "payload"):
+        d = _native._selftest(what)
+        assert d["kind"] == "internal" and d["exit_code"] == 70
+        assert "panicked" in d["message"]
+        cls, error, _ = fastspice._errors.classify(d)
+        assert cls is fastspice.InternalError and error == "internal"
+    # the interpreter and the engine still work
+    assert fastspice.run(DECKS / "analytic" / "rc_step.net").ok
+
+
+def test_timeout(tmp_path):
+    deck = tmp_path / "long.net"
+    deck.write_text(LONG_DECK)
+    t0 = time.monotonic()
+    with pytest.raises(fastspice.Timeout) as ei:
+        fastspice.run(deck, timeout=0.3)
+    assert time.monotonic() - t0 < 5
+    assert isinstance(ei.value, TimeoutError) and ei.value.result.error == "timeout"
+    rs = fastspice.run_many([deck, DECKS / "analytic" / "rc_step.net"], jobs=2, timeout=0.3)
+    assert [r.error for r in rs] == ["timeout", None]
+
+
+def test_keyboard_interrupt_cancels(tmp_path):
+    deck = tmp_path / "long.net"
+    deck.write_text(LONG_DECK)
+    timer = threading.Timer(0.3, _thread.interrupt_main)
+    timer.start()
+    t0 = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        fastspice.run_many([deck] * 3, jobs=2)
+    assert time.monotonic() - t0 < 5
+    timer.cancel()
+    assert fastspice.run(DECKS / "analytic" / "rc_step.net").ok
+
+
+def test_gil_released(tmp_path):
+    deck = tmp_path / "long.net"
+    deck.write_text(LONG_DECK)
+    out = {}
+
+    def work():
+        out["r"] = fastspice.run(deck, timeout=1.0, raise_on_error=False)
+
+    t = threading.Thread(target=work)
+    t.start()
+    count, t0 = 0, time.monotonic()
+    while t.is_alive():
+        count += 1
+    elapsed = time.monotonic() - t0
+    t.join()
+    assert out["r"].error == "timeout"
+    # with the GIL held by the simulation this loop could not run at all
+    assert elapsed > 0.5 and count > 100_000, (elapsed, count)
+
+
+# ---------------------------------------------------------------------------------------------
+# plan
+
+
+@pytest.mark.parametrize("deck", CORPUS, ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_plan_keys_equal_cli_declines(cli, deck, tmp_path):
+    c = run_cli(cli, deck, tmp_path)
+    p = fastspice.plan(c.deck)  # the same path, so locations print the same
+    if c.code == 3:
+        assert not p.ok
+        lines = c.stderr.split("declined:\n", 1)[1].strip("\n").splitlines()
+        # the CLI stops at the first declining point; the plan lists every point's decline
+        assert [f["text"] for f in p.declines][: len(lines)] == lines
+    else:
+        assert p.ok and p.decline_keys == []
+        assert len(p.points) == c.stats["nsteps"] if c.stats else True
+    if p.points:
+        assert all(len(x.structure_hash) == 16 for x in p.points)
+
+
+def test_plan_hashes():
+    a = fastspice.plan(DECKS / "meas" / "tr3step.net")
+    assert len(a.points) == 4
+    # .step changes values, not structure
+    assert len({x.structure_hash for x in a.points}) == 1
+    assert len({x.values_hash for x in a.points}) == 4
+    assert fastspice.plan(DECKS / "meas" / "tr3step.net").structure_hash == a.structure_hash
+    b = fastspice.plan(DECKS / "analytic" / "rc_step.net")
+    assert b.ok and b.structure_hash != a.structure_hash
+
+
+def test_plan_inputs_and_content_hash(tmp_path):
+    """e: plan() lists the include closure (sha256, size) and one content hash that
+    follows the bytes, not the paths."""
+    import hashlib
+    a, b = tmp_path / "a", tmp_path / "b"
+    for d in (a, b):
+        d.mkdir()
+        (d / "sub.inc").write_text("R2 b 0 2k\n")
+        (d / "top.net").write_text("* inc\n.include sub.inc\nV1 a 0 1\nR1 a b 1k\n.op\n.end\n")
+    pa, pb = fastspice.plan(a / "top.net"), fastspice.plan(b / "top.net")
+    assert pa.ok and [Path(x["path"]).name for x in pa.inputs] == ["top.net", "sub.inc"]
+    for x in pa.inputs:
+        data = Path(x["path"]).read_bytes()
+        assert x["sha256"] == hashlib.sha256(data).hexdigest() and x["size"] == len(data)
+    assert pa.content_hash == pb.content_hash and len(pa.content_hash) == 64
+    (b / "sub.inc").write_text("R2 b 0 3k\n")
+    assert fastspice.plan(b / "top.net").content_hash != pa.content_hash
+    # a missing include: a parse error whose closure is the files that exist
+    (b / "sub.inc").unlink()
+    pm = fastspice.plan(b / "top.net")
+    assert not pm.ok and [Path(x["path"]).name for x in pm.inputs] == ["top.net"]
+    assert pm.content_hash not in (None, pa.content_hash)
+
+
+def test_plan_declined(declined_deck):
+    p = fastspice.plan(declined_deck)
+    assert not p.ok and p.decline_keys == DECLINED_KEYS
+    # .ac is planned now (it was declined before AC support)
+    assert fastspice.plan(DECKS / "meas" / "ac1.net").ok

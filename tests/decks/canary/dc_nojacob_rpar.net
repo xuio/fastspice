@@ -1,0 +1,14 @@
+* canary g13-nojacob-hold: .dc of a NoJacob B source with Rpar (fixed point o <- 2 V(a) + o/2,
+* contraction 0.5: Newton converges linearly by design). LTspice accepts each point at the
+* tolerance (V(o) 1e-3 below 2 V(a)); G13 without its NoJacob exemption took this
+* linear convergence for a singular limit and iterated every other point on to the exact fixed
+* point, 2e-3 below LTspice's value. Synthetic.
+V1 a 0 1
+B1 0 o I=1m*V(a)+0.5m*V(o) NoJacob Rpar=1K
+.dc V1 0 2 0.1
+.meas dc vo_02 FIND V(o) AT=0.2
+.meas dc vo_04 FIND V(o) AT=0.4
+.meas dc vo_08 FIND V(o) AT=0.8
+.meas dc vo_12 FIND V(o) AT=1.2
+.options numdgt=15 plotwinsize=0
+.end

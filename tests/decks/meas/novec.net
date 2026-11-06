@@ -1,0 +1,15 @@
+* probe: .meas on a vector that is not in the data (top-level node missing / subckt-internal)
+.subckt buf in out
+R1 in clk 1k
+R2 clk out 1k
+.ends
+V1 a 0 PULSE(0 3.3 1u 1n 1n 5u 10u)
+X1 a b buf
+R3 b 0 10k
+.tran 0 50u
+.meas tran ok1 WHEN V(a)=1.65 RISE=1
+.meas tran miss1 WHEN V(clk)=1.65 TD=24u RISE=1
+.meas tran miss2 FIND V(nonode) AT=10u
+.meas tran dep TRIG V(clk) VAL=1.65 RISE=1 TARG V(a) VAL=1.65 RISE=2
+.meas tran ok2 PARAM ok1*2
+.end

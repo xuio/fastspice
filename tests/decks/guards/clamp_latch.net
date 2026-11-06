@@ -1,0 +1,19 @@
+* clamp_latch: MUST CATCH (ROBUST-FINDINGS C3): +-5 A into 1 nF clamped by n=0.1 diodes; clamped-mode tau ~0.5 ps; trapezoidal ringing must not be accepted
+Vdd vdd 0 5
+Vclk clk 0 SIN(0 0.5 100k)
+G1 0 q clk 0 10
+C1 q 0 1n
+D1 q vdd DCL
+D2 0 q DCL
+R1 q 0 100k
+B1 lat 0 V=if(V(q)>2.5,5,0)
+R2 lat l2 1k
+C2 l2 0 100p
+.model DCL D(Is=1e-14 N=0.1)
+.tran 0 200u
+.meas tran qmax MAX V(q)
+.meas tran qmin MIN V(q)
+.meas tran qavg AVG V(q) FROM=100u
+.meas tran lavg AVG V(l2) FROM=100u
+.options plotwinsize=0
+.end

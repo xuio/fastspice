@@ -1,0 +1,10 @@
+* probe: .meas print precision in AC (measdgt=12)
+v1 a 0 ac 1
+r1 a b 1.11111111111k
+c1 b 0 1.3579246813n
+.ac dec 10 1k 1meg
+.options measdgt=12
+.meas ac c1 find v(b) at 123.456789k
+.meas ac c2 find mag(v(b)) at 123.456789k
+.meas ac c3 when mag(v(b))=0.70710678 fall=1
+.end

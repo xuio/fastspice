@@ -1,0 +1,13 @@
+* EXTOSC without Icharge, n2 reached through 100m from a node fed by a current source.
+* fastspice stamps n2 as a Thevenin source behind 100 ohm to com, so {a, n2}
+* is DC-connected: no floating-node line. LTspice refuses a plain-text EXTOSC,
+* so this deck has no LTspice run; the LT evidence is an external deck with chip F.
+I1 0 a 10u
+R1 a n2 100m
+C1 ct 0 1n
+R2 ct 0 1Meg
+A1 ct n2 0 0 0 clkb clk 0 extosc duty=.5 vtcap=.75 vhcap=.46
+R3 clk 0 1k
+R4 clkb 0 1k
+.tran 0 20u
+.end

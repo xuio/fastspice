@@ -1,0 +1,23 @@
+* VDMOS gate charge: current-driven gate with resistive drain load (Cgs, Cgd(vgd): cgdmax,
+* cgdmin, a; 1G gate leak resistors give the OP a DC path); body diode recovery and Cgd
+* current with a pulsed drain (Cjo, tt, gate grounded)
+Vdd vdd 0 20
+I1 0 ga PWL(0 0 10n 1m)
+R1 vdd da 20
+M1 da ga 0 MQ1
+RG1 ga 0 1G
+I2 0 gb PWL(0 0 10n 0.5m)
+R2 vdd db 10
+M2 db gb 0 MQ2
+RG2 gb 0 1G
+V3 pc 0 PULSE(-1 15 20u 100n 100n 10u 40u)
+R3 pc dc 5
+VGC gc 0 0
+M3 dc gc 0 MQ3
+.model MQ1 VDMOS(Vto=3 Kp=10 Lambda=0.01 Cgs=1n Cgdmax=2n Cgdmin=50p A=0.5 Cjo=200p Is=1e-13)
+.model MQ2 VDMOS(Vto=2 Kp=20 Cgs=500p Cgdmax=1n Cgdmin=20p A=2 Rg=2 Rd=0.05 Rs=0.02 Cjo=300p Tt=20n Is=1e-12)
+.model MQ3 VDMOS(Vto=2 Kp=5 Cgs=800p Cgdmax=1n Cgdmin=50p A=0.3 Cjo=500p Vj=0.6 M=0.45 Fc=0.5 Tt=50n Is=1e-12 N=1.1 Rb=0.02)
+.tran 1n 60u 0 20n
+.options reltol=1e-6
+.options plotwinsize=0 numdgt=15
+.end

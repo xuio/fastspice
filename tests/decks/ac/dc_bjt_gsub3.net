@@ -1,0 +1,15 @@
+* B3: npn lateral (subs=-1) vs vertical, m=1/2/4, default gmin raised to 1e-8
+Vb b 0 0
+Vc c 0 2
+Vs s 0 0
+Q1 c b 0 s QNL
+Q2 c b 0 s QNL m=2
+Q3 c b 0 s QNL m=4
+Q5 c b 0 s QNV
+Q6 c b 0 s QNV m=2
+Q7 c b 0 s QNV m=4
+.model QNL npn(is=1e-30 bf=40 iss=1e-30 subs=-1)
+.model QNV npn(is=1e-30 bf=80 iss=1e-30 subs=1)
+.dc Vs -3 3 0.5
+.options plotwinsize=0 numdgt=15 gmin=1e-8
+.end

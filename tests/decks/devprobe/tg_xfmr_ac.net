@@ -1,0 +1,10 @@
+* coupled inductors in .ac
+V1 in 0 0 AC 1
+R1 in p 50
+L1 p 0 100u
+L2 s 0 400u
+K1 L1 L2 0.99
+R2 s 0 1k
+.ac dec 5 100 10meg
+.options plotwinsize=0 numdgt=15
+.end

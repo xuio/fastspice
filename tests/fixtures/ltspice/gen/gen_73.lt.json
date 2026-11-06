@@ -1,0 +1,140 @@
+{
+  "deck": "gen/gen_73.net",
+  "deck_fnv64": "eb325a5e00e49cce",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": 0.347,
+    "errors": [],
+    "meas": {
+      "m1": -46.0616,
+      "m2": 10.019,
+      "m3": 4.59585,
+      "m4": 0.00293563,
+      "m5": 36.5102
+    },
+    "meas_errors": [],
+    "method": "Gear",
+    "op": [
+      ".OP point found by inspection."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "nocompression"
+    ],
+    "npoints": 1,
+    "nvars": 10,
+    "offset": 0.0,
+    "plotname": "Operating Point",
+    "vars": [
+      [
+        "V(src)",
+        "voltage"
+      ],
+      [
+        "V(m)",
+        "voltage"
+      ],
+      [
+        "V(out)",
+        "voltage"
+      ],
+      [
+        "I(C1)",
+        "device_current"
+      ],
+      [
+        "I(D1)",
+        "device_current"
+      ],
+      [
+        "I(D2)",
+        "device_current"
+      ],
+      [
+        "I(D3)",
+        "device_current"
+      ],
+      [
+        "I(D4)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ]
+    ]
+  },
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 160112,
+    "nvars": 11,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(src)",
+        "voltage"
+      ],
+      [
+        "V(m)",
+        "voltage"
+      ],
+      [
+        "V(out)",
+        "voltage"
+      ],
+      [
+        "I(C1)",
+        "device_current"
+      ],
+      [
+        "I(D1)",
+        "device_current"
+      ],
+      [
+        "I(D2)",
+        "device_current"
+      ],
+      [
+        "I(D3)",
+        "device_current"
+      ],
+      [
+        "I(D4)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(V1)",
+        "device_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.377
+}

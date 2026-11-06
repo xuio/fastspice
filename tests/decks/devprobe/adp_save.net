@@ -1,0 +1,13 @@
+* adp_save: which .save forms name A-device pin currents
+Vin in 0 PULSE(0 1 200n 10n 10n 400n 1u)
+A1 in 0 0 0 0 qb1 q1 0 BUF Rout=100
+R1a qb1 0 1k
+R1b q1 0 2k
+A2 in 0 0 0 0 qb2 q2 0 BUF Rout=100
+R2a qb2 0 1k
+R2b q2 0 2k
+A3 in 0 0 0 0 qb3 q3 0 BUF Rout=100
+R3 q3 0 1k
+.save V(q1) I7(A1) I8(A2) I(A3)
+.tran 1u
+.end

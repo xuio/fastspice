@@ -1,0 +1,13 @@
+* .ic I(L1), I(L2) (vs device ic=), I(V1) with uic
+L1 a 0 1m
+R1 a 0 10
+L2 b 0 1m ic=2m
+R2 b 0 10
+.ic I(L1)=1m I(L2)=1m
+V1 c 0 0
+L3 c d 1m
+R3 d 0 10
+.ic I(V1)=5m
+.tran 1u 300u uic
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,28 @@
+* BJT output curves (Ic, Ib vs Vce at several Vbe, incl. reverse mode): same devices as q_dc1, substrate 3 V below the collector
+Vb b 0 0
+Vc c 0 0
+Vs s c -3
+Ebn bn 0 b 0 -1
+Ecn cn 0 c 0 -1
+Esn sn 0 s 0 -1
+Q1 c b 0 QA
+Q2 c b 0 QB
+Q3 c b 0 QC
+Q4 cn bn 0 QD
+Q5 c b 0 QC 3
+Q6 c b 0 QF
+Q7 c b 0 QE
+Q8 c b 0 s QS
+Q9 cn bn 0 sn QT
+.model QA npn(is=1e-16)
+.model QB npn(is=2e-16 bf=150 nf=1.02 vaf=60 var=10 ikf=10m ikr=2m ise=1e-14 ne=1.6 isc=5e-15 nc=1.8 br=3 nr=1.01 nk=0.6)
+.model QC npn(is=2e-16 bf=150 nf=1.02 vaf=60 var=10 ikf=10m ikr=2m ise=1e-14 ne=1.6 isc=5e-15 nc=1.8 br=3 nr=1.01 rb=100 rbm=10 irb=1m re=2 rc=10)
+.model QD pnp(is=1e-16 bf=80 vaf=40 var=8 ikf=5m ise=2e-15 ne=1.4 isc=1e-15 nc=1.6 br=2 rb=50 re=1 rc=5)
+.model QE npn(is=1e-15 bf=80 ikf=5m ikr=1m)
+.model QF npn(is=2e-16 bf=150 vaf=60 ikf=10m rb=100 rbm=10)
+.model QS npn(is=1e-16 bf=100 vaf=50 iss=1e-14 ns=1.2 rc=5)
+.model QT pnp(is=1e-16 bf=100 vaf=50 iss=1e-14 ns=1.2 rc=5)
+.dc Vc -2 6 0.05 Vb 0.55 0.85 0.1
+.options reltol=1e-9 abstol=1e-15 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

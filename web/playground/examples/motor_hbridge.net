@@ -1,0 +1,42 @@
+* H-bridge DC motor drive: 20 kHz PWM speed control, start-up, braking and reversal
+* What it is: a brushed 12 V DC motor (1 ohm, 1 mH, Ke = Kt = 0.02 V/(rad/s)) in a full
+*   H-bridge of four switches. Each half bridge compares its command (cmda, cmdb) with a
+*   20 kHz triangle: the high side conducts while the command is above it. Forward: leg A
+*   switches at 75 % duty, leg B stays low. At 20 ms leg A ramps down (both low sides on:
+*   the motor brakes into the bridge), then leg B ramps up and the motor runs backwards.
+*   The mechanics are an equivalent circuit: the capacitor Cj (rotor inertia) holds the
+*   speed as a voltage V(w) in rad/s, Bt feeds it the motor torque Kt*I, Rfric is friction,
+*   and Be puts the back-EMF Ke*w in series with the winding.
+* What to look at: V(rpm) rising, falling through zero and settling negative; I(Lm), the
+*   motor current with its 20 kHz ripple, large while the motor accelerates or brakes and
+*   small at constant speed. Zoom in to see the ripple triangles.
+* Try this: double the inertia (Cj 2u): start-up and reversal take twice as long and the
+*   braking current spike lasts longer.
+Vbat vbat 0 12
+Vtri tri 0 PULSE(0 1 0 25u 25u 0 50u)
+* speed commands (duty) per leg: soft start, brake at 20 ms, reverse from 22 ms
+Vcmda cmda 0 PWL(0 -0.05 5m 0.75 20m 0.75 21m -0.05)
+Vcmdb cmdb 0 PWL(0 -0.05 22m -0.05 27m 0.75)
+* half bridge A
+Sah vbat a cmda tri SWB
+Sal a 0 tri cmda SWB
+* half bridge B
+Sbh vbat b cmdb tri SWB
+Sbl b 0 tri cmdb SWB
+.model SWB SW(Ron=20m Roff=1Meg Vt=0 Vh=0)
+* motor: winding resistance and inductance, back-EMF Ke*w
+Rm a m1 1
+Lm m1 m2 1m
+Be m2 b V=0.02*V(w)
+* mechanics: inertia J = 1e-6 kg m^2 as Cj, torque Kt*I as Bt, viscous friction
+Cj w 0 1u
+Bt 0 w I=0.02*I(Lm)
+Rfric w 0 50k
+Brpm rpm 0 V=V(w)*60/(2*pi)
+Rrpm rpm 0 1Meg
+.tran 0 40m 0 1u
+.meas tran rpm_fwd AVG V(rpm) FROM=15m TO=20m
+.meas tran rpm_rev AVG V(rpm) FROM=35m TO=40m
+.meas tran I_pk MAX abs(I(Lm))
+.meas tran I_run AVG I(Lm) FROM=15m TO=20m
+.end

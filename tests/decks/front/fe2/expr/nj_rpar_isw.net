@@ -1,0 +1,10 @@
+* NoJacob B reading a switch current, Rpar output
+V1 a 0 1
+S1 a b c 0 SYN
+R1 b 0 1
+V2 c 0 1
+B9 0 o I=1m*I(S1) NoJacob Rpar=1K
+.model SYN SW(Ron=0.5 Roff=1G Vt=0.5 Vh=-0.1)
+.op
+.options plotwinsize=0 numdgt=15
+.end

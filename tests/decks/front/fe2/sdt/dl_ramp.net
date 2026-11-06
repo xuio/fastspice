@@ -1,0 +1,8 @@
+* delay of a ramp 1+1e3*t (linear interpolation exact)
+B2 a 0 V=1+1e3*time
+R2 a 0 1k
+B1 y 0 V=delay(V(a), 0.1m)
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

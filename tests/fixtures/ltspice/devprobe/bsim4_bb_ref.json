@@ -1,0 +1,46 @@
+{
+"deck": "bsim4_bb_ref.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+".dc: Increment so large that there's only one step."
+],
+"plot": "DC transfer characteristic",
+"flags": "real double forward nocompression",
+"names": [
+"vd",
+"id(m1)",
+"id(m5)",
+"id(m9)",
+"id(m2)",
+"id(m6)",
+"id(m10)",
+"id(m3)",
+"id(m7)",
+"id(m11)",
+"id(m4)",
+"id(m8)",
+"id(m12)"
+],
+"rows": [
+[
+1.0,
+3.9020768664989436e-05,
+1.4129383185918086e-08,
+5.791063406523901e-06,
+5.3457026617715004e-05,
+5.179661928898008e-08,
+7.651814451845596e-06,
+5.978672129656621e-05,
+8.517732432535952e-08,
+8.467420103144233e-06,
+7.763526240747415e-05,
+2.6706401218559345e-07,
+1.0775545646158937e-05
+]
+]
+}

@@ -1,0 +1,6 @@
+* .options pivtol is ignored (LTspice)
+I1 0 a 1e-16
+R1 a 0 1e16
+.options pivtol=1e-10
+.op
+.end

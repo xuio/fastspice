@@ -1,0 +1,6 @@
+* diode Isr/Nr vs temperature
+V1 a 0 0.4
+D1 a 0 DR1
+.model DR1 D(Is=1e-14 Isr=1e-10 Nr=2 Xti=3 Eg=1.11)
+.dc temp -40 125 5
+.end

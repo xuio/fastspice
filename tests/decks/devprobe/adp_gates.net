@@ -1,0 +1,14 @@
+* adp_gates: AND, OR, XOR with both outputs loaded
+Va a 0 PULSE(0 1 100n 5n 5n 200n 400n)
+Vb b 0 PULSE(0 1 150n 5n 5n 300n 600n)
+A1 a b 0 0 0 qb1 q1 0 AND Rout=100
+R1a qb1 0 1k
+R1b q1 0 2k
+A2 a b 0 0 0 qb2 q2 0 OR Rout=100
+R2a qb2 0 1k
+R2b q2 0 2k
+A3 a b 0 0 0 qb3 q3 0 XOR Rout=100
+R3a qb3 0 1k
+R3b q3 0 2k
+.tran 1u
+.end

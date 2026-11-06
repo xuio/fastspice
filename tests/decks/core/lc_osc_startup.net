@@ -1,0 +1,23 @@
+* LC oscillator start-up (emitter-coupled pair on a 1 uH / 10 pF tank, 50 MHz); the
+* tail current ramps with C1 (25k x 0.1u, AGC-like), so the loop gain passes 1 at ~1.6 ms.
+* Until then the tank rings only at the uV level of the start-up seed, at maxstep 1u, far past
+* its 20 ns period; G3 (charge units) must not force order 1 on that seed (it damped it away:
+* no oscillation). LTspice 17.2.4 starts at ~1.6 ms.
+V1 vcc 0 5
+R1 vcc bias 1k
+R2 bias 0 4k
+C2 bias 0 .1u
+L1 tank bias 1u
+C3 tank bias 10p
+Rp tank bias 2k
+Q1 vcc tank e NP
+Q2 tank bias e NP
+Q3 e ctl r3e NP
+R3 r3e 0 2k
+R4 vcc ctl 25k
+C1 ctl 0 .1u
+.model NP NPN(Bf=150 Cjc=3p Cje=3p Rb=10)
+.tran 0 1.9m 0 1u startup
+.meas tran ton WHEN V(tank,bias)=0.05 RISE=1
+.meas tran pplate PP V(tank,bias) FROM 1.8m TO 1.9m
+.end

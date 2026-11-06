@@ -1,0 +1,10 @@
+* Laplace with a pole at s = 0 in AC (no .tran)
+V1 a 0 AC 1
+E1 b 0 a 0 Laplace=1/s
+R1 b 0 1k
+G1 0 c a 0 Laplace=(1+s/100)/(s*(1+s/1e4))
+R2 c 0 1k
+E2 d 0 LAPLACE {V(a)*2} = {1000*(1-s/1e5)/(s*(1+s/50))}
+R3 d 0 1k
+.ac dec 10 1 1Meg
+.end

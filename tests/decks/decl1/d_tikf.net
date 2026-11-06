@@ -1,0 +1,12 @@
+* diode Tikf (IKF temperature coefficient) at 75 C
+V1 a 0 0
+D1 a 0 DA
+D2 a 0 DB
+D3 a 0 DC 2
+.model DA D(Is=1e-14 Ikf=1m Tikf=0.01)
+.model DB D(Is=1e-14 Ikf=1m Tikf=-0.005 Tnom=50)
+.model DC D(Is=1e-14 Ikf=1m Tikf=0.01 Isr=1e-10 Nr=2)
+.temp 75
+.dc V1 -1 1 2m
+.options numdgt=15
+.end

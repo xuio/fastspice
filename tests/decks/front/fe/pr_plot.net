@@ -1,0 +1,7 @@
+* .plot
+V1 a 0 SINE(0 1 1k)
+R1 a 0 1k
+.tran 2m
+.plot tran V(a)
+.meas tran vmax MAX V(a)
+.end

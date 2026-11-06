@@ -1,0 +1,33 @@
+* m32 forms seen in vendor models
+.param th=0.5 tv=3
+V1 in 0 PWL(0 0 1m 1 2m 0)
+X1 in 0 o1 o2 o3 o4 o5 o6 o7 o8 fsub
+R1 o1 0 1k
+R2 o2 0 1k
+R3 o3 0 1k
+R4 o4 0 1k
+R5 o5 0 1k
+R6 o6 0 1k
+R7 o7 0 1k
+R8 o8 0 1k
+.subckt fsub i g p1 p2 p3 p4 p5 p6 p7 p8
+.machine tripdt={th*1u}
+.state s0 {tv-3} ; zero
+.state s1 1
+.state S2 {tv}
+.rule s0 s1 (V(i,g) > .5)
+.rule s1 s2 V(i) > .7 & V(i) < .8
+.rule * S0 V(i) < .3
+.output (p1) Table(state, 0,0, 1,10, 3,-5)
+.output (p2, g) if(state==1, V(i), 0)
+.output (p3) STATE<>0
+.output (p4) !state
+.output (p5) (state > .5) & (state < 1.5)
+.output (p6) {tv}*state
+.output (p7) state == 3 | V(i) > .9
+.output (p8,g) buf(V(i)*2)*inv(state)
+.endmachine
+.ends
+.tran 2m
+.options plotwinsize=0
+.end

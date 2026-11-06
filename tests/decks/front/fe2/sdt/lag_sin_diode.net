@@ -1,0 +1,12 @@
+* idt(sin) through a node next to a diode
+V9 d 0 SINE(0 1 3k)
+D9 d e dd
+.model dd D
+R9 e 0 1k
+B2 a 0 V=sin(2*pi*1k*time)
+R2 a 0 1k
+B1 y 0 V=1e3*idt(V(a))
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

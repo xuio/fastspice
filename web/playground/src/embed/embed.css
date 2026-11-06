@@ -1,0 +1,12 @@
+/* Embed mode: compact header, no editor unless editable=1. */
+.embed .bar { padding: 4px 8px; gap: 8px; }
+.embed .bar h1 { font-size: 13px; }
+.embed .bar :is(.bar-files, .bar-more, #ui-editor) { display: none; }
+.embed .tabs-toggle { display: none; }
+.embed .embed-open { color: var(--accent, #1f5fbf); font-size: 12px; text-decoration: none; }
+.embed .embed-open:hover { text-decoration: underline; }
+.embed:not(.embed-editable) .layout { grid-template-columns: 1fr; grid-template-rows: none; }
+.embed:not(.embed-editable) .left { display: none; }
+@media (min-width: 801px) {
+  .embed.embed-editable .layout { grid-template-columns: clamp(240px, var(--left-w, 34%), calc(100% - 366px)) 6px minmax(0, 1fr); }
+}

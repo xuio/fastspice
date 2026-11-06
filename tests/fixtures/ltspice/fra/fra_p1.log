@@ -1,0 +1,33 @@
+LTspice 17.2.4 for MacOS
+Circuit: * probe p1: linear two-pole loop, FRA between A (driver) and B (amp input)
+Start Time: Wed Oct 14 19:36:41 2026
+solver = Normal
+Maximum thread count: 1
+tnom = 27
+temp = 27
+method = modified trap
+FRA @1 - Simultaneous frequencies [1e+06] Hz applied from time 0 to 0.00200133 sec
+FRA @1 - Simultaneous frequencies [724077] Hz applied from time 0.00200133 to 0.00400282 sec
+FRA @1 - Simultaneous frequencies [512000] Hz applied from time 0.00400282 to 0.00600493 sec
+FRA @1 - Simultaneous frequencies [362039] Hz applied from time 0.00600493 to 0.00800791 sec
+FRA @1 - Simultaneous frequencies [256000] Hz applied from time 0.00800791 to 0.0100121 sec
+FRA @1 - Simultaneous frequencies [181019] Hz applied from time 0.0100121 to 0.0120181 sec
+FRA @1 - Simultaneous frequencies [128000] Hz applied from time 0.0120181 to 0.0140265 sec
+FRA @1 - Simultaneous frequencies [90509.7] Hz applied from time 0.0140265 to 0.0160385 sec
+FRA @1 - Simultaneous frequencies [64000] Hz applied from time 0.0160385 to 0.0180553 sec
+FRA @1 - Simultaneous frequencies [45254.8] Hz applied from time 0.0180553 to 0.0200792 sec
+FRA @1 - Simultaneous frequencies [32000] Hz applied from time 0.0200792 to 0.022113 sec
+FRA @1 - Simultaneous frequencies [22627.4] Hz applied from time 0.022113 to 0.0241607 sec
+FRA @1 - Simultaneous frequencies [16000] Hz applied from time 0.0241607 to 0.0262282 sec
+FRA @1 - Simultaneous frequencies [11313.7] Hz applied from time 0.0262282 to 0.0283236 sec
+FRA @1 - Simultaneous frequencies [8000] Hz applied from time 0.0283236 to 0.0304586 sec
+FRA @1 - Simultaneous frequencies [5656.85] Hz applied from time 0.0304586 to 0.0326496 sec
+FRA @1 - Simultaneous frequencies [4000] Hz applied from time 0.0326496 to 0.0349196 sec
+FRA @1 - Simultaneous frequencies [2828.43] Hz applied from time 0.0349196 to 0.0373014 sec
+FRA @1 - Simultaneous frequencies [2000] Hz applied from time 0.0373014 to 0.0398414 sec
+FRA @1 - Simultaneous frequencies [1414.21] Hz applied from time 0.0398414 to 0.0426051 sec
+FRA @1 - Simultaneous frequencies [1000] Hz applied from time 0.0426051 to 0.0456851 sec
+.OP point found by inspection.
+FRA Instance 1: F(0dB) = 90.986 kHz, Phase Margin = 66.2 degrees, Gain Margin not found (phase does not cross -180 degrees).
+Total elapsed time: 0.450 seconds.
+

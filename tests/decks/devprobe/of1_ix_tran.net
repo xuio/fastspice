@@ -1,0 +1,12 @@
+* Ix in .tran: RC inside the subckt, .meas on Ix
+V1 in 0 pulse(0 1 0 1n 1n 1u 2u)
+R1 in a 1k
+X1 a 0 rc
+.subckt rc p n
+C1 p m 1n
+R2 m n 500
+.ends
+.tran 0 5u
+.meas tran ipk max Ix(1:p)
+.options plotwinsize=0 numdgt=15
+.end

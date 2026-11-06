@@ -1,0 +1,5 @@
+* lin axis end rule and arithmetic: stop 2.31
+V1 a 0 AC 1
+R1 a 0 1k
+.ac lin 21 0.3 2.31
+.end

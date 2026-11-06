@@ -1,0 +1,69 @@
+* A-device probe 5: nets inside subcircuits that connect A-devices only (kept digital by the converter):
+* SIMPLIS-port primitives (simplis_prims.lib style) with 2 ns edges, a 4-bit counter, asymmetric delay, set/reset flop
+.param TRF=2n
+.subckt DFFSR Q QN RTN D CLK SET RST TD=20n VOH=5 VOL=0 TH=2.5 ROUT=10 RIN=10Meg
+R_D D RTN {RIN}
+R_CLK CLK RTN {RIN}
+R_SET SET RTN {RIN}
+R_RST RST RTN {RIN}
+A_S SET RTN RTN RTN RTN SETH nc1 RTN BUF Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF}
+A_R RST RTN RTN RTN RTN RSTH nc2 RTN BUF Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF}
+A_F D RTN CLK SETH RSTH QN Q RTN DFLOP Vhigh={VOH} Vlow={VOL} Rout={ROUT} Trise={TRF} Tfall={TRF} Ref={TH} Td={TD}
+.ends DFFSR
+.subckt UPCNT4 D0 D1 D2 D3 CLK EN RST RTN TD=20n VOH=5 VOL=0 TH=2.5 ROUT=10 RIN=10Meg
+R_CLK CLK RTN {RIN}
+R_EN EN RTN {RIN}
+R_RST RST RTN {RIN}
+A_L RST RTN RTN RTN RTN CTLH nc_l RTN BUF Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF}
+A_E EN RTN RTN RTN RTN nc_e C0 RTN BUF Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF}
+A_X0 D0 C0 RTN RTN RTN nc_x0 N0 RTN XOR Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF}
+A_C0 C0 D0 RTN RTN RTN nc_c0 C1 RTN AND Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF}
+A_F0 N0 RTN CLK RTN CTLH QB0 D0 RTN DFLOP Vhigh={VOH} Vlow={VOL} Rout={ROUT} Trise={TRF} Tfall={TRF} Ref={TH} Td={TD}
+A_X1 D1 C1 RTN RTN RTN nc_x1 N1 RTN XOR Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF}
+A_C1 C1 D1 RTN RTN RTN nc_c1 C2 RTN AND Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF}
+A_F1 N1 RTN CLK RTN CTLH QB1 D1 RTN DFLOP Vhigh={VOH} Vlow={VOL} Rout={ROUT} Trise={TRF} Tfall={TRF} Ref={TH} Td={TD}
+A_X2 D2 C2 RTN RTN RTN nc_x2 N2 RTN XOR Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF}
+A_C2 C2 D2 RTN RTN RTN nc_c2 C3 RTN AND Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF}
+A_F2 N2 RTN CLK RTN CTLH QB2 D2 RTN DFLOP Vhigh={VOH} Vlow={VOL} Rout={ROUT} Trise={TRF} Tfall={TRF} Ref={TH} Td={TD}
+A_X3 D3 C3 RTN RTN RTN nc_x3 N3 RTN XOR Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF}
+A_F3 N3 RTN CLK RTN CTLH QB3 D3 RTN DFLOP Vhigh={VOH} Vlow={VOL} Rout={ROUT} Trise={TRF} Tfall={TRF} Ref={TH} Td={TD}
+.ends UPCNT4
+.subckt ASYM OUT RTN IN RISE_DELAY=300n FALL_DELAY=20n VOH=5 VOL=0 TH=2.5 HYSTWD=1 ROUT=10 RIN=10Meg
+R_IN IN RTN {RIN}
+A_S IN RTN RTN RTN RTN nc0 S RTN SCHMITT Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF} Vt={TH} Vh={HYSTWD/2}
+A_D1 S RTN RTN RTN RTN nc1 SD RTN BUF Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF} Td={RISE_DELAY}
+A_A S SD RTN RTN RTN nc2 X RTN AND Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF}
+A_D2 X RTN RTN RTN RTN nc3 XD RTN BUF Vhigh={VOH} Vlow={VOL} Ref={TH} Trise={TRF} Tfall={TRF} Td={FALL_DELAY}
+A_O X XD RTN RTN RTN nc4 OUT RTN OR Vhigh={VOH} Vlow={VOL} Rout={ROUT} Trise={TRF} Tfall={TRF} Ref={TH}
+.ends ASYM
+.subckt BBAND OUT OUT_BAR RTN IN1 IN2 DELAY=5n VOH=5 VOL=0 TH=1.2 HYSTWD=0.4 ROUT=10 RIN=10Meg
+R_IN1 IN1 RTN {RIN}
+R_IN2 IN2 RTN {RIN}
+A_S1 IN1 RTN RTN RTN RTN IN1_N IN1_P RTN SCHMITT Vhigh={VOH} Vlow={VOL} Trise={TRF} Tfall={TRF} Vt={TH} Vh={HYSTWD/2}
+A_S2 IN2 RTN RTN RTN RTN IN2_N IN2_P RTN SCHMITT Vhigh={VOH} Vlow={VOL} Trise={TRF} Tfall={TRF} Vt={TH} Vh={HYSTWD/2}
+A_G IN1_P IN2_N RTN RTN RTN OUT_BAR OUT RTN AND Vhigh={VOH} Vlow={VOL} Rout={ROUT} Trise={TRF} Tfall={TRF} Ref={(VOH+VOL)/2} Td={DELAY}
+.ends BBAND
+VCLK clk 0 PULSE(0 5 0.2u 2n 2n 0.25u 0.5u)
+VEN en 0 PWL(0 0 0.5u 0 0.502u 5)
+VRST rst 0 PWL(0 5 0.3u 5 0.302u 0 6u 0 6.002u 5 6.3u 5 6.302u 0)
+VD d 0 PULSE(0 5 0.1u 2n 2n 0.7u 1.3u)
+VSET set 0 PULSE(0 5 3.1u 2n 2n 0.2u 20u)
+X1 q qn 0 d clk set rst DFFSR
+X2 c0 c1 c2 c3 clk en rst 0 UPCNT4
+VA a 0 PULSE(0 5 0.5u 50n 50n 1u 2u)
+X3 ao 0 a ASYM
+VB1 b1 0 PWL(0 0 2u 2.5 4u 0 6u 2.5 8u 0)
+VB2 b2 0 PULSE(0 2.5 1.5u 100n 100n 3u 5u)
+X4 bo bob 0 b1 b2 BBAND
+RL1 q 0 1Meg
+RL2 qn 0 1Meg
+RL3 c0 0 1Meg
+RL4 c1 0 1Meg
+RL5 c2 0 1Meg
+RL6 c3 0 1Meg
+RL7 ao 0 1Meg
+RL8 bo 0 1Meg
+RL9 bob 0 1Meg
+.tran 0 9u 0 0.5n
+.options plotwinsize=0
+.end

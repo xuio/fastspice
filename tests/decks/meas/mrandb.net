@@ -1,0 +1,11 @@
+* probe: rand/random/white over x = time*1e7 in a B source (raw in double)
+B1 a 0 V=rand(time*1e7)
+B2 b 0 V=random(time*1e7)
+B3 c 0 V=white(time*1e7)
+Ra a 0 1k
+Rb b 0 1k
+Rc c 0 1k
+.tran 0 4.2u 0 2n
+.options plotwinsize=0 numdgt=15
+.save V(a) V(b) V(c)
+.end

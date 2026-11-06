@@ -1,0 +1,9 @@
+* SCHMITT relaxation oscillator whose inverted output (clk) switches its own charging current
+* (Td = 0, Trise = Tfall = 5n): one clean clk edge per trip, no bounce (LTspice 17.2.4)
+V1 z 0 0
+C1 3 0 1n
+R3 3 0 1G
+B2 3 0 I=4.2u*(.5-(V(z)|V(clk)))
+A21 3 0 0 0 0 clk 0 0 SCHMITT vt=1.047 vh=0.306 trise=5n tfall=5n tripdt=1u
+.tran 3m
+.end

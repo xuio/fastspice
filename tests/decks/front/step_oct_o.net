@@ -1,0 +1,8 @@
+* descending lin as the first .step card: run order
+.step param s 1 0 -0.5
+.step param a 0 1 0.5
+V1 s 0 {s+a*100}
+R1 s 0 1
+.tran 1u
+.meas tran x find V(s) at=0.5u
+.end

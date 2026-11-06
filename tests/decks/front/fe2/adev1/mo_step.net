@@ -1,0 +1,7 @@
+* MODULATOR step limit 0.2/(2 pi |f|) from the last accepted point; disabled interval
+Vfm fm 0 PWL(0 0 1m 1 2m 1)
+Ven en 0 PWL(0 1 1.2m 1 1.2001m 0 1.6m 0 1.6001m 1)
+A1 fm 0 en 0 0 o1c o1 0 MODULATOR space=10k mark=100k
+.tran 0 2m 0
+.options numdgt=15 plotwinsize=0
+.end

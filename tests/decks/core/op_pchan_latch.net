@@ -1,0 +1,13 @@
+* public pchan VDMOS latch probe p30 (generated; fastspice, public).
+* LTspice 17.2.4: OP by source stepping, V(l) = -1.5347, V(q) = -5.19e-5.
+G1 0 L L 0 1
+R1 L 0 1k
+G2 0 L q 0 1e6
+D1 L 0 DCL
+.model DCL D(Ron=0.01 Roff=1G Vfwd=1 Vrev=1)
+Rq q 0 1k
+Vs s 0 -0.4
+M1 q 0 s s PI
+.model PI VDMOS(Vto=-0.3 Kp=160m pchan)
+.op
+.end

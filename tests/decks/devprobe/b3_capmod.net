@@ -1,0 +1,18 @@
+* BSIM3: CAPMOD=0/1/2/3 gate charging through 1k (gate current shows the capacitance) (k2c; pending LTspice)
+VG in 0 PULSE(0 3 10n 100n 100n 1u 2u)
+R0 in g0 1k
+R1 in g1 1k
+R2 in g2 1k
+R3 in g3 1k
+VD d 0 2
+M0 d g0 0 0 nc0 W=1000u L=2u
+M1 d g1 0 0 nc1 W=1000u L=2u
+M2 d g2 0 0 nc2 W=1000u L=2u
+M3 d g3 0 0 nc3 W=1000u L=2u
+.model nc0 nmos level=7 version=3.2 tox=2e-8 vth0=0.8 u0=0.05 capmod=0
+.model nc1 nmos level=7 version=3.2 tox=2e-8 vth0=0.8 u0=0.05 capmod=1
+.model nc2 nmos level=7 version=3.2 tox=2e-8 vth0=0.8 u0=0.05 capmod=2
+.model nc3 nmos level=7 version=3.2 tox=2e-8 vth0=0.8 u0=0.05 capmod=3
+.tran 0 1.5u 0 2n
+.options plotwinsize=0 numdgt=15
+.end

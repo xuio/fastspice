@@ -1,0 +1,22 @@
+* Lorenz attractor on an analog computer
+* What it is: the Lorenz system (sigma = 10, rho = 28, beta = 8/3), the classic model of
+*   chaotic convection, solved the way an analog computer does it: each state variable is a
+*   capacitor voltage, a B-source integrator feeds it its derivative as a current
+*   (C = 1 mF, so 1 ms of simulated time = 1 time unit of the equations).
+* What to look at: the XY view V(z) against V(x): the butterfly. The trajectory loops around
+*   one wing a few times and then flips to the other, never repeating. In the Plot view
+*   V(x) flips sign at irregular times.
+* Try this: set .ic V(x)=1.001 instead of 1 and compare V(x) after about 30 ms: a 0.1 %
+*   change of the start point gives a completely different trajectory (the butterfly effect).
+Bx 0 x I=10*(V(y)-V(x))
+By 0 y I=V(x)*(28-V(z))-V(y)
+Bz 0 z I=V(x)*V(y)-8/3*V(z)
+Cx x 0 1m
+Cy y 0 1m
+Cz z 0 1m
+.ic V(x)=1 V(y)=1 V(z)=1
+.tran 0 40m 0 5u
+.meas tran xmax MAX V(x) FROM=10m
+.meas tran zmax MAX V(z) FROM=10m
+.meas tran zmin MIN V(z) FROM=10m
+.end

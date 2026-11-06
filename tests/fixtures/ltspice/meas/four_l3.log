@@ -1,0 +1,72 @@
+LTspice 17.2.4 for MacOS
+Circuit: * four layout probe: .step with .four and .meas
+Start Time: Thu Oct  8 19:27:17 2026
+solver = Normal
+Maximum thread count: 1
+
+
+
+.OP point found by inspection.
+.step rl=1000
+N-Period=1
+Fourier components of V(b)
+DC component:-0.0735601
+
+Harmonic	Frequency	 Fourier 	Normalized	 Phase  	Normalized
+ Number 	  [Hz]   	Component	 Component	[degree]	Phase [deg]
+    1   	 1.000e+3	 8.659e-1	 1.000e+0	   90.00°	    0.00°
+    2   	 2.000e+3	 1.000e-1	 1.155e-1	    0.00°	  -90.00°
+    3   	 3.000e+3	 5.749e-2	 6.640e-2	   90.00°	    0.00°
+Partial Harmonic Distortion: 13.325393%
+Total Harmonic Distortion:   13.614075%
+
+N-Period=1
+Fourier components of I(v1)
+DC component:-7.35602e-05
+
+Harmonic	Frequency	 Fourier 	Normalized	 Phase  	Normalized
+ Number 	  [Hz]   	Component	 Component	[degree]	Phase [deg]
+    1   	 1.000e+3	 1.341e-4	 1.000e+0	  -90.00°	    0.00°
+    2   	 2.000e+3	 1.000e-4	 7.460e-1	   -0.00°	   90.00°
+    3   	 3.000e+3	 5.749e-5	 4.287e-1	   90.00°	  180.00°
+Partial Harmonic Distortion: 86.044661% PF=0.758018
+Total Harmonic Distortion:   87.908688% PF=0.751054
+
+
+tnom = 27
+temp = 27
+method = modified trap
+.step rl=2000
+N-Period=1
+Fourier components of V(b)
+DC component:-0.0784963
+
+Harmonic	Frequency	 Fourier 	Normalized	 Phase  	Normalized
+ Number 	  [Hz]   	Component	 Component	[degree]	Phase [deg]
+    1   	 1.000e+3	 8.574e-1	 1.000e+0	   90.00°	    0.00°
+    2   	 2.000e+3	 1.049e-1	 1.224e-1	    0.00°	  -90.00°
+    3   	 3.000e+3	 5.858e-2	 6.832e-2	   90.00°	    0.00°
+Partial Harmonic Distortion: 14.017686%
+Total Harmonic Distortion:   14.283754%
+
+N-Period=1
+Fourier components of I(v1)
+DC component:-3.92482e-05
+
+Harmonic	Frequency	 Fourier 	Normalized	 Phase  	Normalized
+ Number 	  [Hz]   	Component	 Component	[degree]	Phase [deg]
+    1   	 1.000e+3	 7.127e-5	 1.000e+0	  -90.00°	    0.00°
+    2   	 2.000e+3	 5.247e-5	 7.363e-1	   -0.00°	   90.00°
+    3   	 3.000e+3	 2.929e-5	 4.110e-1	   90.00°	  180.00°
+Partial Harmonic Distortion: 84.324521% PF=0.764482
+Total Harmonic Distortion:   85.925031% PF=0.758466
+
+
+
+Measurement: vmax
+  step	MAX(v(b))	FROM	TO
+     1	0.629438	0	0.003
+     2	0.612656	0	0.003
+
+Total elapsed time: 0.004 seconds.
+

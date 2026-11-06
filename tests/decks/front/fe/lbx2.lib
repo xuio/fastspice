@@ -1,0 +1,5 @@
+* top-level subcircuit instance in a library file
+X9 a 0 rr
+.subckt rr p q
+R1 p q 1k
+.ends rr

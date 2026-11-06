@@ -1,0 +1,12 @@
+* synthetic (no LTspice fixture): RC + diode for the pseudo-transient OP (op.rs, 6.): a
+* source through a resistor into a diode clamp with a capacitor across it, and an RC tail
+.model DX D(Is=1e-14 Cjo=2p)
+V1 in 0 5
+R1 in a 1k
+D1 a 0 DX
+C1 a 0 10n
+R2 a b 2k
+C2 b 0 100n
+R3 b 0 10k
+.tran 1u 10u
+.end

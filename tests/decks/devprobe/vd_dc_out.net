@@ -1,0 +1,26 @@
+* VDMOS output characteristics: Id vs Vds for Vgs steps; square law, lambda, mtriode,
+* ksubthres, Rd/Rs/Rg/Rds, defaults, phi
+VG g 0 0
+VD d 0 0
+VM1 d d1 0
+M1 d1 g 0 MA
+VM2 d d2 0
+M2 d2 g 0 MB
+VM3 d d3 0
+M3 d3 g 0 MC
+VM4 d d4 0
+M4 d4 g 0 MD
+VM5 d d5 0
+M5 d5 g 0 ME
+VM6 d d6 0
+M6 d6 g 0 MF
+.model MA VDMOS(Vto=2 Kp=5)
+.model MB VDMOS(Vto=1.5 Kp=3 Lambda=0.02 mtriode=2)
+.model MC VDMOS(Vto=2.5 Kp=8 ksubthres=0.2 Lambda=0.01)
+.model MD VDMOS(Vto=2 Kp=10 Rd=0.2 Rs=0.05 Rg=3 Lambda=0.005 Rds=100)
+.model ME VDMOS
+.model MF VDMOS(Vto=1 Kp=2 phi=0.8 Rs=0.5)
+.dc VD -0.5 10 0.1 VG 0 6 0.5
+.options reltol=1e-9 abstol=1e-18 vntol=1e-12
+.options plotwinsize=0 numdgt=15
+.end

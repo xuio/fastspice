@@ -1,0 +1,5 @@
+* frequency axis: oct
+V1 a 0 AC 1
+R1 a 0 1k
+.ac oct 5 1.5 1k
+.end

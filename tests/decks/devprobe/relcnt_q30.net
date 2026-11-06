@@ -1,0 +1,21 @@
+* probe q30: COUNTER n4/n5 current amplitude under 1k loads (iout=2m, default, -1m, 0)
+V1 clk 0 PULSE(0 1 0.5u 1n 1n 0.5u 1u)
+A1 clk 0 0 a4 a5 a6 a7 0 COUNTER cycles=4 iout=2m
+Ra4 a4 0 1k
+Ra5 a5 0 1k
+A2 clk 0 0 b4 b5 b6 b7 0 COUNTER cycles=4
+Rb4 b4 0 1k
+Rb5 b5 0 1k
+A3 clk 0 0 c4 c5 c6 c7 0 COUNTER cycles=4 iout=-1m
+Rc4 c4 0 1k
+Rc5 c5 0 1k
+A4 clk 0 0 d4 d5 d6 d7 0 COUNTER cycles=4 iout=0
+Rd4 d4 0 1k
+Rd5 d5 0 1k
+A5 clk 0 0 e4 e5 e6 e7 e0 COUNTER cycles=4 iout=1m
+Re4 e4 e0 1k
+Re5 e5 e0 1k
+Ve0 e0 0 0.5
+.tran 0 10u 0 10n
+.options plotwinsize=0 numdgt=15
+.end

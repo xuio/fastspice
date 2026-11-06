@@ -1,0 +1,28 @@
+* probe: BJT C2/C4 ratio at .temp 100 (ratio of the nominal or of the temperature-scaled IS?), C4 precedence, ISC>1
+V1 b 0 0.5
+V2 c 0 2
+V3 cs 0 0
+VmA b bA 0
+QA c bA 0 QA
+VmB b bB 0
+QB c bB 0 QB
+VmC b bC 0
+QC cs bC 0 QC
+VmD b bD 0
+QD cs bD 0 QD
+VmE b bE 0
+QE cs bE 0 QE
+VmF b bF 0
+QF cs bF 0 QF
+VmH b bH 0
+QH cs bH 0 QH
+.model QA NPN(IS=1e-16 BF=100 XTI=3 EG=1.11 ISE=1e-14 NE=2)
+.model QB NPN(IS=1e-16 BF=100 XTI=3 EG=1.11 C2=100 NE=2)
+.model QC NPN(IS=1e-16 BF=100 XTI=3 EG=1.11 ISC=1e-14 NC=2)
+.model QD NPN(IS=1e-16 BF=100 XTI=3 EG=1.11 C4=100 NC=2)
+.model QE NPN(IS=1e-16 BF=100 XTI=3 EG=1.11 ISC=1e-13 C4=100 NC=2)
+.model QF NPN(IS=1e-16 BF=100 XTI=3 EG=1.11 ISC=100 NC=2)
+.model QH NPN(IS=1e-16 BF=100 XTI=3 EG=1.11 )
+.temp 100
+.dc V1 0.3 0.8 0.05
+.end

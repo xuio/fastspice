@@ -1,0 +1,23 @@
+* newton_jump_counter_nofault: newton_jump_counter without the fault clear (master enabled by q alone, slave copies m): 8 counts by 7.9 ms (LTspice 8, also with tripdt=1). With tripdt=1 on the A-devices the engine counts 24: Newton needs 15-17 loads across each clock edge and G16 notices it (crates/fs-cli/tests/e2e_njump.rs)
+.param N=1000
+Vs ct 0 SIN(1.2 0.5 1k)
+A1 ct 0 0 0 0 qb q 0 SCHMITT vt=1.2 vh=0.3 vhigh=5 vlow=0 trise=20n tfall=20n
+A2 q 0 0 0 0 0 s1 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+A3 s1 0 0 0 0 0 s2 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+A4 s2 0 0 0 0 0 s3 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+A5 s3 0 0 0 0 0 s4 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+A6 s4 0 0 0 0 0 s5 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+A7 s5 0 0 0 0 0 s6 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+A8 s6 0 0 0 0 0 s7 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+A9 s7 0 0 0 0 clkb s8 0 BUF vhigh=5 vlow=0 ref=2.5 trise=0.5n tfall=0.5n
+Cm m 0 50n
+Rm m 0 1G
+Cc cnt 0 50n
+Rc cnt 0 1G
+Bm 0 m I=if(V(q)>4, 20*(min(round(V(cnt))+1,N)-V(m)), 0.1*(round(V(m))-V(m)))
+Bc 0 cnt I=if(V(clkb)>4, 20*(V(m)-V(cnt)), 0.1*(round(V(cnt))-V(cnt)))
+.ic V(cnt)=0 V(m)=0
+.tran 0 8m 0 uic
+.meas tran cfin FIND V(cnt) AT=7.9m
+.meas tran cmax MAX V(cnt)
+.end

@@ -1,0 +1,17 @@
+* noise: noiseless on VSWITCH and ISWITCH models, sharp ISWITCH on and off
+V1 in 0 AC 1
+R1 in a 10k
+S1 a 0 c 0 SWA
+S2 a 0 c 0 SWB
+W1 a 0 Vc SWI
+W2 a 0 Vc SWJ
+W3 a 0 Vc SWK
+Vc c 0 0.3
+Ic 0 c 0.5m
+.model SWA VSWITCH(RON=1k ROFF=100k VON=1 VOFF=0 noiseless)
+.model SWB VSWITCH(RON=2k ROFF=200k VON=0.2 VOFF=0.2)
+.model SWI ISWITCH(RON=3k ROFF=300k ION=0.4m IOFF=0.4m noiseless)
+.model SWJ ISWITCH(RON=4k ROFF=400k ION=0.6m IOFF=0.6m)
+.model SWK ISWITCH(RON=5k ROFF=500k ION=-0.6m IOFF=-0.6m)
+.noise V(a) V1 dec 1 1 1k
+.end

@@ -1,0 +1,7 @@
+* p5: slewing DFLOP, D on its own n6, clock edge while n6 is mid-slew (toggle vs voltage)
+V1 clk 0 PULSE(0 1 10n 1n 1n 9n 20n)
+A1 qb 0 clk 0 0 qb q 0 DFLOP trise=50n tfall=50n
+R1 q 0 1k
+R2 qb 0 1k
+.tran 200n
+.end

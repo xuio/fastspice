@@ -1,0 +1,12 @@
+* '{expr}' directly followed by name= is a separate parameter (form Iout={x}ref=)
+V1 a 0 1
+R1 a 0 {1k}tc=0.01
+R2 a 0 {1k} tc=0.01
+V2 b 0 {1}Rser=1k
+R3 b 0 1k
+.temp 77
+.tran 0 1u 0 10n
+.meas tran r1 FIND 1/I(R1) AT=0.5u
+.meas tran r2 FIND 1/I(R2) AT=0.5u
+.meas tran vb FIND V(b) AT=0.5u
+.end

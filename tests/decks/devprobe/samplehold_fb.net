@@ -1,0 +1,11 @@
+* (C2): SAMPLEHOLD edge clock fed back from its own output (peak detector)
+* The clock clk charges while V(in) > V(out) + 1 mV; sampling sets out = in, which stops the charge.
+V1 in 0 0.25
+V2 drv 0 PWL(0 0 2u 1)
+B1 0 clk I=if(V(in)>V(out)+1m,1m*V(drv),0)
+C1 clk 0 100p Rpar=1k
+A1 in 0 clk 0 0 0 out 0 SAMPLEHOLD vlow=0 vhigh=10.5
+B2 0 o2 I=V(out)
+C2 o2 0 1p Rpar=100m
+.tran 3u
+.end

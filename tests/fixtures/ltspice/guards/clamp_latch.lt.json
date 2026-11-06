@@ -1,0 +1,179 @@
+{
+  "deck": "guards/clamp_latch.net",
+  "deck_fnv64": "0d0a46671522774b",
+  "error": null,
+  "exit_code": 0,
+  "log": {
+    "banner": "LTspice 17.2.4 for MacOS",
+    "defcon_lines": 0,
+    "elapsed_s": 0.006,
+    "errors": [],
+    "meas": {
+      "lavg": 2.49329,
+      "qavg": 2.4925,
+      "qmax": 5.08754,
+      "qmin": -0.0875373
+    },
+    "meas_errors": [],
+    "method": "modified trap",
+    "op": [
+      "Direct Newton iteration for .op point succeeded."
+    ],
+    "soft_errors": [],
+    "steps": [],
+    "warnings": []
+  },
+  "op_raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "nocompression"
+    ],
+    "npoints": 1,
+    "nvars": 15,
+    "offset": 0.0,
+    "plotname": "Operating Point",
+    "vars": [
+      [
+        "V(vdd)",
+        "voltage"
+      ],
+      [
+        "V(clk)",
+        "voltage"
+      ],
+      [
+        "V(q)",
+        "voltage"
+      ],
+      [
+        "V(lat)",
+        "voltage"
+      ],
+      [
+        "V(l2)",
+        "voltage"
+      ],
+      [
+        "I(B1)",
+        "device_current"
+      ],
+      [
+        "I(C1)",
+        "device_current"
+      ],
+      [
+        "I(C2)",
+        "device_current"
+      ],
+      [
+        "I(D1)",
+        "device_current"
+      ],
+      [
+        "I(D2)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(R2)",
+        "device_current"
+      ],
+      [
+        "I(G1)",
+        "device_current"
+      ],
+      [
+        "I(Vdd)",
+        "device_current"
+      ],
+      [
+        "I(Vclk)",
+        "device_current"
+      ]
+    ]
+  },
+  "raw": {
+    "command": "Linear Technology Corporation LTspice",
+    "flags": [
+      "real",
+      "forward",
+      "nocompression"
+    ],
+    "npoints": 1956,
+    "nvars": 16,
+    "offset": 0.0,
+    "plotname": "Transient Analysis",
+    "vars": [
+      [
+        "time",
+        "time"
+      ],
+      [
+        "V(vdd)",
+        "voltage"
+      ],
+      [
+        "V(clk)",
+        "voltage"
+      ],
+      [
+        "V(q)",
+        "voltage"
+      ],
+      [
+        "V(lat)",
+        "voltage"
+      ],
+      [
+        "V(l2)",
+        "voltage"
+      ],
+      [
+        "I(B1)",
+        "device_current"
+      ],
+      [
+        "I(C1)",
+        "device_current"
+      ],
+      [
+        "I(C2)",
+        "device_current"
+      ],
+      [
+        "I(D1)",
+        "device_current"
+      ],
+      [
+        "I(D2)",
+        "device_current"
+      ],
+      [
+        "I(R1)",
+        "device_current"
+      ],
+      [
+        "I(R2)",
+        "device_current"
+      ],
+      [
+        "I(G1)",
+        "device_current"
+      ],
+      [
+        "I(Vdd)",
+        "device_current"
+      ],
+      [
+        "I(Vclk)",
+        "device_current"
+      ]
+    ]
+  },
+  "timed_out": false,
+  "wall_s": 0.047
+}

@@ -1,0 +1,8 @@
+* ic= on a Q= capacitor with uic (k2c)
+V1 a 0 1
+R1 a b 1k
+C1 b 0 Q=1n*x+0.2n*x**2 ic=2
+R2 b 0 1k
+.tran 0 6u 0 5n uic
+.options plotwinsize=0 numdgt=15
+.end

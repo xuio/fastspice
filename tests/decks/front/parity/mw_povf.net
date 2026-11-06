@@ -1,0 +1,7 @@
+* .meas on waveforms: param 1e300*1e300
+Vz z 0 0
+Vo one 0 1
+.tran 0 1u 0 0.1u
+.meas tran mw param 1e300*1e300
+.options plotwinsize=0 numdgt=15
+.end

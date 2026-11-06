@@ -1,0 +1,7 @@
+* ideal-diode knee: V(x) 0.84285316858 (I(D1) = I(R1) = 8.4285e-10 A, quadratic knee)
+V1 a 0 0.85
+D1 a x DI
+R1 x 0 1G
+.model DI D(Ron=0.005 Roff=1e9 epsilon=1m Vfwd=0.00714674)
+.op
+.end

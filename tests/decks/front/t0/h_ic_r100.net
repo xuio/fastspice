@@ -1,0 +1,8 @@
+* q7 ic_r100
+V1 s 0 0
+R9 s q 100
+C9 q 0 1n
+.ic V(q)=0.5
+.op
+.options plotwinsize=0 numdgt=15
+.end

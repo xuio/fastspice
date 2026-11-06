@@ -1,0 +1,11 @@
+* .global from a .lib file
+V1 gg 0 1
+X1 o sg
+.subckt sg q
+R1 gg q 1k
+.ends sg
+R2 o 0 1k
+.lib lbd_global.lib
+.op
+.meas op x FIND V(o)
+.end

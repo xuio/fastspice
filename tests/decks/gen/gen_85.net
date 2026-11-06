@@ -1,0 +1,15 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=85 cfg=b57474c0f62c6287 topology=graph attempt=1
+V1 n1 0 PWL(0 1.188e1 9.6e-2 1.35e0 1.41e-1 -5.4e-1 1.64e-1 -2.187e1)
+R1 n1 n2 4.7e3
+V2 n3 0 DC -4.7e0
+F1 0 n2 V2 1.5e0
+D1 n3 n2 DM1
+E1 n2 0 n1 n2 4e-1
+.model DM1 D(Is=1.8e-15 N=1.3e0 Rs=4.7e-2 Cjo=8.2e-11)
+.options method=gear
+.options plotwinsize=0
+.tran 0 1e-1 0 9e-4
+.meas tran m1 INTEG V(n1)
+.meas tran m2 RMS V(n2) FROM=5e-2
+.end

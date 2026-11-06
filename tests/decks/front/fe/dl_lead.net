@@ -1,0 +1,7 @@
+* indented $ comment line
+V1 a 0 1
+R1 a 0 1k
+   $ R2 a 0 1
+.op
+.meas op x FIND I(V1)
+.end

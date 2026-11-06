@@ -1,0 +1,24 @@
+* regression: an LDO-style noise-reduction (NR) fast-charge loop. A comparator with
+* 10 mV positive feedback snaps its stiff output node (1 Ohm, 4.5 nF: 4.5 ns) from 1 to 0 when
+* V(nr) reaches 1.386 V; a limit()-clamped current (0..55 uA) of that node charges the 1 uF NR
+* cap, which then settles to 1.4 V through 100k. An unrelated clamp driven by a 2.5 kHz sine
+* (behavioural time function: no source step cap) flips on every 200 us step.
+* Stepping across the snap at order 2 leaves trapezoidal step-to-step ringing on the stiff node
+* (damping 1 - 4*tau/h per step: lasts seconds); the clamp rectifies it into ~27.5 uA and V(nr)
+* runs away to ~4.1 V. LTspice 17.2.4 and method=gear: nr3 = 1.39995 V.
+Vref ref 0 1.4
+Vthr thr 0 1.386
+Gc 0 cmp VALUE={0.5*(1+tanh(1e4*(V(thr)-V(nr)+0.01*V(cmp))))}
+Rc cmp 0 1
+Cc cmp 0 4.5n
+Gfc 0 nr VALUE={-limit(-V(cmp),-55u,0)}
+Rnr ref nr 100k
+Cnr nr 0 1u
+Gch 0 ch VALUE={limit(sin(2*pi*2.5k*time+0.7),0,1m)}
+Rch ch 0 1k
+.tran 0 0.5 0 200u UIC
+.options plotwinsize=0
+.meas tran nr1 FIND V(nr) AT=0.1
+.meas tran nr2 FIND V(nr) AT=0.3
+.meas tran nr3 FIND V(nr) AT=0.5
+.end

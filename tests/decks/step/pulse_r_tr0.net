@@ -1,0 +1,6 @@
+* PULSE with zero Tr/Tf
+V1 a 0 PULSE(0 1 1m 0 0 2m 5m)
+R1 a 0 1k
+.tran 0 20m
+.options plotwinsize=0 numdgt=15
+.end

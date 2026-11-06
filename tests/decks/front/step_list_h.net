@@ -1,0 +1,9 @@
+* Step list run order (a list 1 2, p list 3 1 5 2, b list 7 8)
+.step param a list 1 2
+.step param p list 3 1 5 2
+.step param b list 7 8
+V1 s 0 {a+10*b+1000*p}
+R1 s 0 1
+.tran 1u
+.meas tran x find V(s) at=0.5u
+.end

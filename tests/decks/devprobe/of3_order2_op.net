@@ -1,0 +1,18 @@
+* default order, more types
+V1 vdd 0 5
+Vg g 0 2 AC 1
+R1 vdd n1 1k
+W1 n1 0 V1 CSW
+Rw n1 w1 1k
+G2 0 l2 n1 0 LAPLACE=1/(1+s*1u)
+Rl2 l2 0 1k
+E2 l3 0 n1 0 LAPLACE=1/(1+s*1u)
+Rl3 l3 0 1k
+L1 vdd x1 1u
+L2 x1 0 1u Rser=1
+K1 L1 L2 0.5
+R2 x1 0 1k
+.model CSW csw(it=1m ih=0.1m ron=1 roff=1meg)
+.op
+.options plotwinsize=0 numdgt=15
+.end

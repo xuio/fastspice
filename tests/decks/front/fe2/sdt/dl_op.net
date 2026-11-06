@@ -1,0 +1,7 @@
+* delay at .op
+V2 a 0 2
+B1 y 0 V=delay(V(a), 0.1m)
+R1 y 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

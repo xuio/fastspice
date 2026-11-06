@@ -1,0 +1,9 @@
+* probe vi_vdmos: .print V(*) internal nodes: VDMOS with Rd/Rs/Rg/Rb
+V1 a 0 SINE(0 1 1k)
+R1 a b 1k
+M4 d4 b 0 MV
+Rd4 d4 a 1k
+.model MV VDMOS(Rd=10 Rs=5 Rg=3 Rb=1)
+.tran 2m
+.print tran V(*)
+.end

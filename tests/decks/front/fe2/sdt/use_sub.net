@@ -1,0 +1,12 @@
+* idt inside a subcircuit, two instances
+B2 a 0 V=sin(2*pi*1k*time)
+R2 a 0 1k
+.subckt integ in out k=1
+B1 out 0 V={k}*idt(V(in))
+R1 out 0 1k
+.ends
+X1 a y integ k=1e3
+X2 a z integ k=2e3
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

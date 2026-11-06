@@ -1,0 +1,67 @@
+{
+"deck": "nz_lpar.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+".OP point found by inspection."
+],
+"plot": "Noise Spectral Density - (V/Hz\u00bd or A/Hz\u00bd)",
+"flags": "real forward log",
+"header": [
+"Output: a"
+],
+"names": [
+"frequency",
+"gain",
+"v(l1)",
+"v(r1)",
+"v(onoise)",
+"v(inoise)"
+],
+"types": [
+"frequency",
+"gain",
+"voltage",
+"voltage",
+"voltage",
+"voltage"
+],
+"rows": [
+[
+1.0,
+0.5,
+2.035687174384293e-09,
+2.035687174384293e-09,
+2.8788962325165812e-09,
+5.7577924650331624e-09
+],
+[
+10.000000000000002,
+0.5,
+2.035687174384293e-09,
+2.035687174384293e-09,
+2.8788962325165812e-09,
+5.7577924650331624e-09
+],
+[
+100.00000000000004,
+0.5,
+2.035687174384293e-09,
+2.035687174384293e-09,
+2.8788962325165812e-09,
+5.7577924650331624e-09
+],
+[
+1000.0,
+0.5,
+2.035687174384293e-09,
+2.035687174384293e-09,
+2.8788962325165812e-09,
+5.7577924650331624e-09
+]
+]
+}

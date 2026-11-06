@@ -1,0 +1,8 @@
+* PSpice L model value
+V1 a 0 PULSE(0 1 0 1n)
+R1 a b 1k
+L1 b 0 LM 1m
+.model LM IND(L=2)
+.tran 5u
+.meas tran x FIND I(L1) AT=1u
+.end

@@ -1,0 +1,27 @@
+* .meas over a downward .dc sweep: AVG/INTEG/RMS/MAX/MIN/PP/FIND/WHEN/DERIV/PARAM, FROM/TO
+V1 a 0 1
+R1 a 0 1k
+B1 o 0 V=V(a)*V(a)
+R2 o 0 1k
+.dc V1 5 1 -1
+.meas dc avg AVG V(o)
+.meas dc integ INTEG V(o)
+.meas dc rms RMS V(o)
+.meas dc mx MAX V(o)
+.meas dc mn MIN V(o)
+.meas dc pp PP V(o)
+.meas dc avgft AVG V(o) FROM=1 TO=3
+.meas dc avgtf AVG V(o) FROM=3 TO=1
+.meas dc avgfr AVG V(o) FROM=1.5 TO=4.5
+.meas dc intfr INTEG V(o) FROM=1.5 TO=4.5
+.meas dc ift INTEG V(o) FROM=1 TO=3
+.meas dc itf INTEG V(o) FROM=3 TO=1
+.meas dc fnd FIND V(o) AT=2.5
+.meas dc whn WHEN V(o)=10
+.meas dc wr WHEN V(o)=10 RISE=1
+.meas dc wf WHEN V(o)=10 FALL=1
+.meas dc drv DERIV V(o) AT=2.5
+.meas dc pv PARAM V(o)
+.meas dc avga AVG V(a)
+.options plotwinsize=0 numdgt=15
+.end

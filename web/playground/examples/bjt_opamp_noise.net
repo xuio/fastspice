@@ -1,0 +1,50 @@
+* Discrete BJT op-amp, non-inverting gain 10: noise analysis
+* What it is: a three-stage bipolar op-amp built from discrete transistors (generic
+*   Gummel-Poon cards written for this deck): NPN input pair with a mirrored tail current,
+*   PNP current-mirror load, Miller-compensated PNP voltage-amplifier stage with a current
+*   sink, diode-biased class-AB emitter-follower output. Feedback 9k/1k (gain 10), 2 k load.
+* What to look at: V(onoise) (output noise density, V/sqrt(Hz)) and V(inoise) (referred to
+*   the input) over 10 Hz .. 10 MHz: flat in band, falling above the closed-loop bandwidth.
+*   .meas integrates the output noise over the audio band.
+VP vp 0 15
+VN vn 0 -15
+Vin inp 0 0 AC 1
+* bias reference about 200 uA, NPN mirrors for the tail and the VAS sink
+Rref 0 r 72k
+Qr r r vn QN
+Q7 tail r vn QN
+Q9 lo r vn QN 5
+* input pair: Q1 (+ input), Q2 (- input)
+Q1 d2 inp e1 QN
+Q2 d1 fb e2 QN
+Re1 e1 tail 100
+Re2 e2 tail 100
+* PNP mirror load, diode side on Q2
+Q3 d1 d1 m3 QP
+Q4 d2 d1 m4 QP
+Rm3 vp m3 1k
+Rm4 vp m4 1k
+* voltage amplifier stage (PNP), Miller capacitor
+Q5 hi d2 e5 QP
+Re5 vp e5 100
+Cc hi d2 30p
+* class-AB bias diodes and output followers
+D1 hi m DB
+D2 m lo DB
+Q6 vp hi o6 QN
+Q8 vn lo o8 QP
+R6 o6 out 10
+R8 o8 out 10
+* feedback network and load
+Rf out fb 9k
+Rg fb 0 1k
+RL out 0 2k
+.model QN NPN(Is=1e-15 Bf=200 Vaf=100 Cje=3p Cjc=2p Tf=0.4n Rb=50 Kf=1e-16 Af=1)
+.model QP PNP(Is=1e-15 Bf=100 Vaf=60 Cje=4p Cjc=3p Tf=0.8n Rb=80 Kf=1e-16 Af=1)
+.model DB D(Is=2e-15 N=1)
+.noise V(out) Vin dec 20 10 10Meg
+.meas NOISE en_1k FIND V(inoise) AT 1k
+.meas NOISE eo_1k FIND V(onoise) AT 1k
+.meas NOISE vno_audio INTEG V(onoise) FROM 20 TO 20k
+.meas NOISE vni_audio INTEG V(inoise) FROM 20 TO 20k
+.end

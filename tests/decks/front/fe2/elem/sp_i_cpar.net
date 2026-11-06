@@ -1,0 +1,6 @@
+* sp_i_cpar
+I1 0 a PULSE(0 1m 0 1u 1u 1m 2m) Cpar=1u
+R1 a 0 1k
+.tran 0 1m 0 1u
+.meas tran va FIND V(a) AT=0.5m
+.end

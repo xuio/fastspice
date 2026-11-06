@@ -1,0 +1,9 @@
+* explicit Cpar above the minimum (kept)
+V1 a 0 PULSE(0 1 1n 0.2n 0.2n 50n 100n)
+R1 a b 50
+C1 b 0 1u Lser=1u Cpar=2p
+.tran 0 60n 0 0.05n
+.meas tran vmax MAX V(b)
+.meas tran v20 FIND V(b) AT 20n
+.options numdgt=15
+.end

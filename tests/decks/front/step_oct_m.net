@@ -1,0 +1,7 @@
+* single descending lin .step: run order
+.step param s 1 0 -0.25
+V1 s 0 {s}
+R1 s 0 1
+.tran 1u
+.meas tran x find V(s) at=0.5u
+.end

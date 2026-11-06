@@ -1,0 +1,8 @@
+* flux-L island closed only by R=V(rg) (0 at the first iterate), no capacitor
+V1 a 0 1
+B7 0 rg I=101m Rpar=1k
+L1 n42 n43 Flux=x*1u
+R58 n43 a R=V(rg)
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,7 @@
+* EXP defaults follow .options maxstep (1u, no Tmax): h = 1e-9
+V1 a 0 EXP(0 1)
+V2 b 0 EXP(0 1 100u)
+.tran 0 1m
+.options maxstep=1u
+.options plotwinsize=0 numdgt=15
+.end

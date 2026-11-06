@@ -1,0 +1,11 @@
+* rc_ic_op: RC discharge from .ic V(out)=2.0 (IC held in the OP)
+R1 out 0 10k
+C1 out 0 100n
+.ic V(out)=2.0
+.tran 0 5m
+.meas tran v1 FIND V(out) AT=0.001
+.meas tran v2 FIND V(out) AT=0.002
+.meas tran thalf WHEN V(out)=1.0 FALL=1
+.meas tran qint INTEG I(R1) FROM=0 TO=0.003
+.options plotwinsize=0
+.end

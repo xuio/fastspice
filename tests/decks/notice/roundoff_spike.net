@@ -1,0 +1,9 @@
+* round-off jump notice probe (synthetic): a 0.3 fs pulse of 1 V through
+* a VCVS of gain 1e5 drives n to 1e5 V for one fs and back. The pulse edges force steps of 1e-16 s
+* (round-off scale at 100 ns), G2 confirms the jump on its backward-Euler retry and G12 (1e7 V) is
+* far above it: the round-off jump notice names V(n) (a one-point spike that returns).
+VC ctl 0 PULSE(0 1 100n 0.1f 0.1f 0.1f 10u)
+E1 n 0 ctl 0 1e5
+R1 n 0 1k
+.tran 0 200n 0 1n
+.end

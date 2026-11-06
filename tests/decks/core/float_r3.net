@@ -1,0 +1,9 @@
+* floating three-node R island with a capacitor to a driven node on one side only
+V1 a 0 PULSE(0 1 0.1m 1u 1u 1m 2m)
+R1 a 0 1k
+R2 x y 1k
+R3 y z 2k
+C3 a z 1u
+.tran 0 1m
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,14 @@
+* probe q31: COUNTER n4/n5 current return path (com through 1k) and shunt reference
+V1 clk 0 PULSE(0 1 0.5u 1n 1n 0.5u 1u)
+A1 clk 0 0 a4 a5 a6 a7 ca COUNTER cycles=4
+Rca ca 0 1k
+Ra4 a4 0 1k
+A2 clk 0 0 b4 b5 b6 b7 cb COUNTER cycles=4
+Rcb cb 0 1k
+Rb4 b4 cb 1k
+Rb5 b5 cb 1k
+A3 clk 0 0 c4 c5 c6 c7 cc COUNTER cycles=4
+Vcc cc 0 -2
+.tran 0 6u 0 10n
+.options plotwinsize=0 numdgt=15
+.end

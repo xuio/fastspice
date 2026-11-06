@@ -1,0 +1,38 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=41 cfg=b57474c0f62c6287 topology=graph attempt=1
+.param p1=6.5e0
+.param p2=5e0
+V1 0 n1 PWL(0 -2.7e-1 2e-5 2.16e0)
+R1 n2 0 2.2e3
+R2 n3 n2 8.2e3
+S1 n2 n4 n7 n10 SM1
+D1 0 n5 DM2
+R3 n6 n1 1.5e4
+R4 n7 n5 1e4
+R5 n8 n4 2.7e3
+R6 n7 n9 1.2e4
+R7 0 n10 4.7e3
+S2 n11 n2 n6 n7 SM3
+S3 n12 n3 n10 n1 SM4
+B1 n3 n6 V=limit(V(n5),-7e1,7e1)
+C1 n12 n8 4.7e-6
+R8 n4 n9 5.6e2
+C2 n5 0 8.2e-7
+R9 n7 n3 5.6e4
+B2 n7 n5 I=limit(-((abs(limit(sin(2e0*pi*time/1.8e-4),-1e2,1e2))+5e-1)**limit(V(n7)^V(n1),-3e0,3e0))>=floor(exp(limit(5e0,-2e1,2e1))),-2.5e1,2.5e1)/6.8e3
+F1 n5 n11 V1 -6e-1
+R10 n6 n7 2.7e2
+B3 n11 n8 I=limit(4e0,-8e1,8e1)/1.5e3
+I1 n7 n3 PULSE(0 1.8e-2 6.16e-4 1.68e-4 2.24e-4 3.36e-3 5.6e-3)
+.model SM1 SW(Ron=3.3e-1 Roff=3.3e7 Vt=1.8e0 Vh=3.06e-1)
+.model DM2 D(Is=3.3e-14 N=1.3e0 Rs=2.2e0 Cjo=1e-12)
+.model SM3 SW(Ron=1.2e-1 Roff=2.7e6 Vt=2.3e0 Vh=4.14e-1)
+.model SM4 SW(Ron=1.2e-1 Roff=3.9e7 Vt=1.3e0 Vh=1.56e-1)
+.options method=trap
+.options plotwinsize=0
+.tran 0 3e-3
+.meas tran m1 PP I(V1) FROM=1.5e-3
+.meas tran m2 MAX V(n5)
+.meas tran m3 FIND I(V1) AT=2.7e-3
+.meas tran m4 RMS V(n10) FROM=1.5e-3
+.end

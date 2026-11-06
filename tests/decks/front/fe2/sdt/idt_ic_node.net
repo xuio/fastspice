@@ -1,0 +1,7 @@
+* idt(1, V(c)): ic from a node
+V2 c 0 0.25
+B1 y 0 V=idt(1, V(c))
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

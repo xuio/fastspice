@@ -1,0 +1,7 @@
+* diode Isr in .tran
+V1 a 0 SIN(0 1 100k)
+R1 a b 1k
+D1 b 0 DR3
+.model DR3 D(Is=181.3f Isr=1.747p N=1 Nr=2 Rs=0.5 Bv=50 Ibv=10u Cjo=20p M=.3 Vj=.4 Tt=10n)
+.tran 30u
+.end

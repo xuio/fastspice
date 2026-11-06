@@ -1,0 +1,19 @@
+* m16 I() and V(a,b) in conditions and outputs
+V1 in 0 PWL(0 0 1m 1 2m 0)
+V2 x 0 PWL(0 0 2m 2)
+Rx x y 1k
+V3 y 0 0.5
+R1 o1 0 1k
+R2 o2 0 1k
+.machine
+.state s0 0
+.state s1 1
+.state s2 2
+.rule s0 s1 I(Rx) > .5m
+.rule s1 s2 V(x,y) > 1.2
+.output (o1) state
+.output (o2) I(Rx)*1k
+.endmachine
+.tran 2m
+.options plotwinsize=0
+.end

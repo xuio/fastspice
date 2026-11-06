@@ -1,0 +1,12 @@
+* .meas INTEG/AVG/RMS FROM > TO on .tran: LTspice integrates from FROM to TO
+V1 a 0 PWL(0 1 5m 5)
+R1 a 0 1k
+B1 o 0 V=V(a)*V(a)
+R2 o 0 1k
+.tran 0 5m 0 1m
+.meas tran i31 INTEG V(o) FROM=3m TO=1m
+.meas tran i13 INTEG V(o) FROM=1m TO=3m
+.meas tran a31 AVG V(o) FROM=3m TO=1m
+.meas tran r31 RMS V(o) FROM=3m TO=1m
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,16 @@
+[package]
+name = "fs-out"
+description = "Outputs: modified trap, .meas, .step tables, LTspice .raw/.log"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs-ir.workspace = true
+fs-libm.workspace = true
+fs-spec.workspace = true
+
+[lints]
+workspace = true

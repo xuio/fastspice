@@ -1,0 +1,10 @@
+* ideal diode in AC, on and off
+V1 a 0 1 AC 1
+R1 a b 100
+D1 b 0 DI
+V2 c 0 -1 AC 1
+R2 c e 100
+D2 e 0 DI
+.model DI D(Ron=1 Roff=1Meg Vfwd=0.5)
+.ac list 1 1k
+.end

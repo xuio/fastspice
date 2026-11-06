@@ -1,0 +1,16 @@
+* which B I= parasitics tie a node to ground for LTspice's floating check (LTspice 17.2.4):
+* Rpar is a resistor across the source, with and without NoJacob ({z}, {y}: no message);
+* a B I= without Rpar is not ({w}: ERROR line naming B3, as float_gb). LTspice reports Cpar=1p
+* on B3 the same way (Cpar does not tie); fastspice declines Cpar on B I= (lt:elem:B:I:cpar),
+* so this deck carries the plain source.
+V1 a 0 1
+R1 a 0 1k
+B1 0 z I=1u Rpar=1k
+C1 z 0 10p
+B2 0 y I=1u*V(a) Rpar=1k NoJacob
+C2 y 0 10p
+B3 0 w I=1u
+C3 w 0 10p
+.tran 0 1u
+.options plotwinsize=0 numdgt=15
+.end

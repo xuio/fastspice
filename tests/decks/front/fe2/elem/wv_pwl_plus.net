@@ -1,0 +1,15 @@
+* PWL relative time written "+ 1m" (a blank after the +): LTspice reads +1m
+V1 a 0 PWL(0 0 1m 0 +100u 1 + 1m 1 +100u 0)
+V2 b 0 PWL(0 0 1m 0 +100u 1 +1m 1 +100u 0)
+R1 a 0 1k
+R2 b 0 1k
+.tran 0 3m 0 10u
+.meas tran a1 find V(a) at=1.5m
+.meas tran a2 find V(a) at=2.05m
+.meas tran a3 find V(a) at=2.15m
+.meas tran a4 find V(a) at=2.5m
+.meas tran b1 find V(b) at=1.5m
+.meas tran b2 find V(b) at=2.05m
+.meas tran b3 find V(b) at=2.15m
+.meas tran b4 find V(b) at=2.5m
+.end

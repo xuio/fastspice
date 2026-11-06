@@ -1,0 +1,13 @@
+* island {x,y} tied to ground only by a capacitor with IC=, uic: floating for LTspice?
+* plus {w,z} tied by a plain capacitor, and {p,q} by a self-controlled B current
+V1 a 0 1
+R1 a 0 1k
+R2 x y 1k
+C2 y 0 1u IC=1
+R3 w z 1k
+C3 z 0 1u
+R4 p q 1k
+B4 q 0 I=V(q)/1k
+.tran 0 1m uic
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,10 @@
+* G6 heightened gmin: self-controlled hard switch chatter (Vh=0), gear; LTspice Def Con points v(y) = 0.4885031068 (g = Goff + gmin*2^31, step q-dcsw)
+Iy 0 y PWL(0 0 1n 0.001)
+Cy y 0 1e-12
+Ry y 0 1G
+S1 y m y 0 SW1
+Vm m 0 0
+.model SW1 SW(Ron=1 Roff=1000000000.0 Vt=0.5 Vh=0)
+.options plotwinsize=0 numdgt=15 method=gear
+.tran 0 240n 0 
+.end

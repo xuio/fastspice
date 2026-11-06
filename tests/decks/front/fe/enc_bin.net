@@ -1,0 +1,7 @@
+* LTspice binary model file (fake payload)
+V1 a 0 1
+R1 a 0 1k
+.lib enc_bin.sub
+.op
+.meas op x FIND V(a)
+.end

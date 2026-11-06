@@ -1,0 +1,8 @@
+* .options trtol=1 on an RC step
+V1 a 0 PULSE(0 1 10u 1n 1n 1 2)
+R1 a b 1k
+C1 b 0 1u
+.options trtol=1
+.tran 0 5m
+.options plotwinsize=0 numdgt=15
+.end

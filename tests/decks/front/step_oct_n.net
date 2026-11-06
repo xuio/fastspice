@@ -1,0 +1,8 @@
+* descending oct as the second .step card: run order
+.step param a 0 1 0.5
+.step oct param s 8 1 1
+V1 s 0 {s+a*100}
+R1 s 0 1
+.tran 1u
+.meas tran x find V(s) at=0.5u
+.end

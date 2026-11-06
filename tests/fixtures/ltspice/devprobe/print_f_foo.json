@@ -1,0 +1,15 @@
+{
+"deck": "print_f_foo.net",
+"returncode": 255,
+"log": [
+"Questionable use of curly braces in \".print tran {foo(v(a))}\"",
+"Error: undefined symbol in: \"[foo](v(a))\"",
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+".OP point found by inspection.",
+"Fatal Error: Bad .save request.  Did you veto everything with the '^' character?"
+]
+}

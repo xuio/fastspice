@@ -1,0 +1,8 @@
+* L and C with quoted vendor attributes
+V1 a 0 SINE(0 1 10k)
+L1 a b 10u Ipk=1.8 Rser=0.05 Rpar=900 Cpar=0 mfg="Some Vendor" pn="AB-103"
+C1 b 0 10u V=6.3 Irms=3 Rser=0.01 Lser=0 mfg="Other" pn="CD-1" type="X7R"
+R1 b 0 10
+.tran 0.2m
+.options plotwinsize=0 numdgt=15
+.end

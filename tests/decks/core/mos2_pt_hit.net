@@ -1,0 +1,11 @@
+* MOS level 2 punch-through clamp reached (runtime warning lt:model:MOS2:warn:punch-through):
+* no NSUB -> xwb = 0.25u; M1 (L = 0.5u, LAMBDA 0.1) clamps for vds > 5 V in strong
+* inversion (vgs 3 V); M2 (L = 2u) would need vds > 8.75 V and never clamps.
+* Own deck (MIT-0, mos2card3).
+Vd d 0 PWL(0 0 1u 8)
+Vg g 0 3
+M1 d g 0 0 NPT L=0.5u W=10u
+M2 d g 0 0 NPT L=2u W=10u
+.model NPT nmos(level=2 kp=60u vto=0.8 lambda=0.1)
+.tran 1u
+.end

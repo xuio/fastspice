@@ -1,0 +1,32 @@
+* I source load under .tran startup: ramped supply (A), unramped supply (B), PWL load (C), subckt load (D), knee (E)
+V1 s 0 1
+R1 s a 1k
+I1 a 0 1m load
+V2 t 0 PWL(0 1 1 1)
+R2 t b 1k
+I2 b 0 1m load
+R3 t c 1k
+I3 c 0 PWL(0 1m 1 1m) load
+X1 t d LD
+R5 t e 100
+I5 e 0 20m load
+.subckt LD t d
+R1 t d 1k
+I1 d 0 1m load
+.ends
+.tran 0 60u 0 0.5u startup
+.meas tran a5 find V(a) at=5u
+.meas tran a10 find V(a) at=10u
+.meas tran a30 find V(a) at=30u
+.meas tran b0 find V(b) at=0
+.meas tran b5 find V(b) at=5u
+.meas tran b10 find V(b) at=10u
+.meas tran b30 find V(b) at=30u
+.meas tran c5 find V(c) at=5u
+.meas tran c30 find V(c) at=30u
+.meas tran d5 find V(d) at=5u
+.meas tran d30 find V(d) at=30u
+.meas tran e5 find V(e) at=5u
+.meas tran e10 find V(e) at=10u
+.meas tran e30 find V(e) at=30u
+.end

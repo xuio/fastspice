@@ -1,0 +1,27 @@
+{
+ "deck": "laplace1.net",
+ "description": "E LAPLACE=1/(1+s tau) step response (LTspice: FFT impulse response)",
+ "checks": [
+  {
+   "meas": "v1",
+   "expect": 0.632120558829,
+   "rtol": 0.01,
+   "atol": 1e-09,
+   "formula": "1-e^-1"
+  },
+  {
+   "meas": "v3",
+   "expect": 0.950212931632,
+   "rtol": 0.01,
+   "atol": 1e-09,
+   "formula": "1-e^-3"
+  },
+  {
+   "meas": "t50",
+   "expect": 7.9314718056e-05,
+   "rtol": 0.01,
+   "atol": 1e-09,
+   "formula": "td + tau ln2"
+  }
+ ]
+}

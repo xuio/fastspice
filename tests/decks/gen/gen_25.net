@@ -1,0 +1,35 @@
+* fs-testgen graph circuit
+* fs-testgen v1 seed=25 cfg=b57474c0f62c6287 topology=graph attempt=0
+.param p1=84
+.param p2=12
+V1 0 n1 PULSE(0 8.2 1.4m 560u 448u 1.68m 5.6m)
+R1 n2 0 150
+S1 n3 0 n2 n3 SM1
+D1 n4 n3 DM2
+R2 0 n5 220
+B1 n6 0 V=limit(sin(tanh(pi<asin(990m*tanh(V(n10))))),-80,80)
+R3 n7 n1 180
+R4 n8 n4 120
+H1 n8 n9 V1 1k
+E1 n2 n10 n3 n1 -400m
+B2 n4 n5 I=limit(atanh(990m*tanh(min(2.4,sin(2*pi*time/68m)+3.2))),-85,85)/5.6k
+R5 n10 n9 1.8k
+R6 n5 n9 390
+C1 n6 n1 820n
+E2 n5 n10 n8 n5 -1.6
+D2 n3 n9 DM3
+S2 n3 n6 n8 n7 SM4
+G1 n8 n3 n5 n6 4.7m
+G2 0 n1 0 n3 2.2m
+.model SM1 SW(Ron=470m Roff=4.7meg Vt=300m Vh=18m)
+.model DM2 D(Is=39p N=1.6 Rs=15m Cjo=6.8p)
+.model DM3 D(Is=180p N=1 Cjo=1.5p BV=680 IBV=390u)
+.model SM4 SW(Ron=15m Roff=47meg Vt=2.9 Vh=0)
+.options plotwinsize=0
+.tran 0 100m 0 100u
+.meas tran m1 FIND V(n6) AT=72m
+.meas tran m2 PP V(n4) FROM=50m
+.meas tran m3 MIN V(n8)
+.meas tran m4 MAX V(n5)
+.meas tran m5 MAX V(n3)
+.end

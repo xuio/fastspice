@@ -1,0 +1,9 @@
+* m= with Rser on a Flux= inductor; tc1 on a Flux= inductor (k2c)
+V1 a 0 1
+R1 a b 1
+L1 b 0 Flux=1u*tanh(x/2) Rser=0.5 m=2
+R2 a c 1
+L2 c 0 Flux=1u*tanh(x/2) Rser=0.5 tc1=0.01 temp=50
+.op
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,10 @@
+* F4: the same .param twice on one line, and a .param in the deck overriding an included one
+.include f4_pa.lib
+.param pv=3
+.param w=1 w=2
+V1 n 0 1
+R1 n 0 1k
+.tran 1u
+.meas tran ppv param pv
+.meas tran pw param w
+.end

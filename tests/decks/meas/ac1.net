@@ -1,0 +1,37 @@
+* ac probe
+V1 in 0 AC 1
+R1 in out 1k
+C1 out 0 100n
+R2 out 0 10k
+.ac dec 10 1 1Meg
+.meas AC g1 FIND mag(V(out)) AT 1234
+.meas AC p1 FIND ph(V(out)) AT 1234
+.meas AC c1 FIND V(out) AT 1234
+.meas AC w1 WHEN mag(V(out))=0.5 FALL=1
+.meas AC mx MAX mag(V(out)) FROM 100 TO 10k
+.meas AC av AVG mag(V(out)) FROM 100 TO 10k
+.meas AC rm RMS mag(V(out)) FROM 100 TO 10k
+.meas AC in INTEG mag(V(out)) FROM 100 TO 10k
+.meas AC mxc MAX V(out) FROM 100 TO 10k
+.meas AC mnc MIN V(out) FROM 100 TO 10k
+.meas AC db1 FIND db(V(out)) AT 1234
+.meas AC pp1 PP ph(V(out)) FROM 100 TO 10k
+.meas AC par1 PARAM g1*2
+.meas AC par2 PARAM c1*2
+.meas AC par3 PARAM ph(c1)
+.meas AC par4 PARAM mag(c1)
+.meas AC par5 PARAM w1/2
+.meas AC fd FIND V(out) WHEN mag(V(out))=0.5
+.meas AC re1 FIND re(V(out)) AT 1234
+.meas AC im1 FIND im(V(out)) AT 1234
+.meas AC ab1 FIND abs(V(out)) AT 1234
+.meas AC ppc PP V(out) FROM 100 TO 10k
+.meas AC exp1 FIND 180+ph(V(out)) AT 1234
+.meas AC exp2 FIND mag(-V(out)/V(in)) AT 1234
+.meas AC exp3 FIND 20*log10(2*mag(V(out))) AT 1234
+.meas AC fx FIND mag(V(out)) AT 2Meg
+.meas AC fxl FIND V(out) AT 0.5
+.meas AC mxr MAX mag(V(out)) FROM 100k TO 5Meg
+.meas AC wx WHEN mag(V(out))=0.0001 FALL=1
+.options plotwinsize=0
+.end

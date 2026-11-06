@@ -1,0 +1,6 @@
+* noise: behavioral current source used as a 1k conductance
+V1 in 0 AC 1
+R1 in a 1k
+B1 a 0 I=V(a)/1k
+.noise V(a) V1 dec 1 1 1k
+.end

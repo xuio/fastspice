@@ -1,0 +1,12 @@
+* probe vi_qrco: .print V(*) internal nodes: BJT with quasi-saturation (RCO) and Rb/Rc/Re; BJT with Re only
+V1 a 0 SINE(0 1 1k)
+R1 a b 1k
+Q2 q2 b 0 NQ
+Rq2 q2 a 1k
+Q3 q3 b 0 NE
+Rq3 q3 a 1k
+.model NQ NPN(Rb=10 Rc=5 Re=2 Rco=50 Vo=2 Gamma=1e-11 Qco=1e-12)
+.model NE NPN(Re=2)
+.tran 2m
+.print tran V(*)
+.end

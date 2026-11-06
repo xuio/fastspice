@@ -1,0 +1,7 @@
+* .lib 'file' section of a file without sections
+V1 a 0 1
+X1 a 0 lsub
+.lib 'lsplain.lib' sec
+.op
+.meas op m0 FIND I(V1)
+.end

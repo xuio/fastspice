@@ -1,0 +1,7 @@
+* PULSE with 0 values
+V1 a 0 PULSE()
+R1 a 0 1k
+.tran 5u
+.options plotwinsize=0
+.meas tran x FIND V(a) AT=2.5u
+.end

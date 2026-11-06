@@ -1,0 +1,85 @@
+* MOS1 intrinsic charge model (TOX): forward bulk bias (vbs > 0, also > PHI), reverse mode
+* (vds < 0) with AC on every terminal, pmos, M = 3, vds = 0; AC at w = 1e6 rad/s, stepped gate
+.param vg=0
+* vbs = +0.3 / +0.6 / +1.0 (vds 0.5), vbs = +0.3 at vds 3; AC on the gate
+Vg1 g1 0 {vg} ac 1
+Vd1 d1 0 0.5
+Vb1 b1 0 0.3
+M1 d1 g1 0 b1 MT L=10u W=10u
+Vg2 g2 0 {vg} ac 1
+Vd2 d2 0 0.5
+Vb2 b2 0 0.6
+M2 d2 g2 0 b2 MT L=10u W=10u
+Vg3 g3 0 {vg} ac 1
+Vd3 d3 0 0.5
+Vb3 b3 0 1.0
+M3 d3 g3 0 b3 MT L=10u W=10u
+Vg4 g4 0 {vg} ac 1
+Vd4 d4 0 3
+Vb4 b4 0 0.3
+M4 d4 g4 0 b4 MT L=10u W=10u
+* reverse mode, vds -0.5 (AC on g, d, s, b) and -3 (AC on g); bulk at the source
+Vg5 g5 0 {vg} ac 1
+Vd5 d5 0 -0.5
+Vs5 s5 0 0
+Vb5 b5 0 0
+M5 d5 g5 s5 b5 MT L=10u W=10u
+Vg6 g6 0 {vg}
+Vd6 d6 0 -0.5 ac 1
+Vs6 s6 0 0
+Vb6 b6 0 0
+M6 d6 g6 s6 b6 MT L=10u W=10u
+Vg7 g7 0 {vg}
+Vd7 d7 0 -0.5
+Vs7 s7 0 0 ac 1
+Vb7 b7 0 0
+M7 d7 g7 s7 b7 MT L=10u W=10u
+Vg8 g8 0 {vg}
+Vd8 d8 0 -0.5
+Vs8 s8 0 0
+Vb8 b8 0 0 ac 1
+M8 d8 g8 s8 b8 MT L=10u W=10u
+Vg9 g9 0 {vg} ac 1
+Vd9 d9 0 -3
+Vs9 s9 0 0
+Vb9 b9 0 0
+M9 d9 g9 s9 b9 MT L=10u W=10u
+* forward, vds 0.5: AC on the source and on the bulk
+Vg10 g10 0 {vg}
+Vd10 d10 0 0.5
+Vs10 s10 0 0 ac 1
+Vb10 b10 0 0
+M10 d10 g10 s10 b10 MT L=10u W=10u
+Vg11 g11 0 {vg}
+Vd11 d11 0 0.5
+Vs11 s11 0 0
+Vb11 b11 0 0 ac 1
+M11 d11 g11 s11 b11 MT L=10u W=10u
+* pmos mirror (gate at -vg, drain -0.5): AC on the gate and on the drain
+Vg12 g12 0 {-vg} ac 1
+Vd12 d12 0 -0.5
+Vb12 b12 0 0
+M12 d12 g12 0 b12 PT L=10u W=10u
+Vg13 g13 0 {-vg}
+Vd13 d13 0 -0.5 ac 1
+Vb13 b13 0 0
+M13 d13 g13 0 b13 PT L=10u W=10u
+* M = 3 (AC on the gate); vds = 0 (AC on the gate and on the drain)
+Vg14 g14 0 {vg} ac 1
+Vd14 d14 0 0.5
+Vb14 b14 0 0
+M14 d14 g14 0 b14 MT L=10u W=10u M=3
+Vg15 g15 0 {vg} ac 1
+Vd15 d15 0 0
+Vb15 b15 0 0
+M15 d15 g15 0 b15 MT L=10u W=10u
+Vg16 g16 0 {vg}
+Vd16 d16 0 0 ac 1
+Vb16 b16 0 0
+M16 d16 g16 0 b16 MT L=10u W=10u
+.model MT nmos(level=1 vto=1 kp=50u gamma=0.5 phi=0.7 tox=20n)
+.model PT pmos(level=1 vto=-1 kp=50u gamma=0.5 phi=0.7 tox=20n)
+.step param vg -2.5 4 0.05
+.ac list 159154.94309189535
+.options plotwinsize=0 numdgt=15
+.end

@@ -1,0 +1,17 @@
+* behavioral sources in AC: linearized at the OP; E/G VALUE; time-dependent; B R=
+V1 a 0 0.5 AC 1
+B1 b 0 V=V(a)**2+3*V(a)
+R1 b 0 1k
+B2 0 c I=1m*tanh(V(a)*4)
+R2 c 0 1k
+E1 d 0 VALUE={V(a)*V(a)*V(a)}
+R3 d 0 1k
+G1 0 e VALUE={2m*V(a)**2}
+R4 e 0 1k
+B3 f 0 V=V(a)*(1+time*1k)
+R5 f 0 1k
+V2 g 0 1 AC 1
+R6 g h 100
+B4 h 0 R=100+50*V(g)
+.ac list 1 1k
+.end

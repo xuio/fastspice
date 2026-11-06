@@ -1,0 +1,12 @@
+* noise: F and H sources in the noise path
+V1 in 0 AC 1
+R1 in a 1k
+Vs a b 0
+R2 b 0 1k
+F1 0 c Vs 2
+R3 c 0 2k
+H1 d 0 Vs 500
+R4 d o 1k
+R5 o 0 1k
+.noise V(o) V1 dec 1 1 1k
+.end

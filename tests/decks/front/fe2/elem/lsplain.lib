@@ -1,0 +1,4 @@
+* plain library
+.subckt lsub p q
+R1 p q 1k
+.ends lsub

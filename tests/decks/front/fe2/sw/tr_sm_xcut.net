@@ -1,0 +1,11 @@
+* tr_sm_xcut: tr_l2_xcut with a level-1 smooth switch (Vh -1m): a ramp trips an implicit SCHMITT, a BUF with Trise 6u drives the switch that clamps a node charged by 1 mA into 1 nF; the clamp lands at ~3 us after the trip
+Vr r 0 PWL(0 0 300m 3)
+A2 r 0 0 0 0 0 sch 0 SCHMITT vt=2.4 vh=0.01 trise=10n tfall=10n
+A1 sch 0 0 0 0 0 ctl 0 BUF trise=6u tfall=10n
+G1 0 o sch 0 1m
+Co o 0 1n
+S1 o 0 ctl 0 SWS
+.model SWS SW(Ron=1 Roff=1T Vt=0.5 Vh=-1m)
+.tran 300m
+.meas tran vmax MAX V(o)
+.end

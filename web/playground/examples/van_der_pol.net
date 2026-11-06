@@ -1,0 +1,21 @@
+* Van der Pol oscillator: relaxation waveform and limit cycle
+* What it is: a parallel LC tank (1 mH, 1 uF) with a nonlinear negative resistor,
+*   i = G*(v^3/3 - v) (a B-source; G = 95 mS gives mu = G*sqrt(L/C) = 3). Small signals
+*   see negative resistance and grow; large ones see positive resistance and are damped.
+*   The oscillation starts from a 10 mV kick and settles on one closed orbit.
+* What to look at: the XY view I(L1) against V(v): the trajectory spirals out from the
+*   origin and locks onto the limit cycle. In the Plot view V(v) is a relaxation waveform
+*   (slow ramps, fast jumps, amplitude about 2 V), far from a sine.
+* Try this: set G to 3m (mu = 0.1): an almost pure sine with a slow start-up and a circular
+*   limit cycle. G = 300m (mu = 10) gives sharp square-like jumps.
+.param G=95m
+L1 v 0 1m
+C1 v 0 1u
+B1 v 0 I={G}*(V(v)**3/3 - V(v))
+.ic V(v)=10m
+.tran 0 5m 0 1u
+.meas tran vmax MAX V(v) FROM=3m
+.meas tran t1 WHEN V(v)=0 RISE=6
+.meas tran t2 WHEN V(v)=0 RISE=8
+.meas tran period PARAM (t2-t1)/2
+.end

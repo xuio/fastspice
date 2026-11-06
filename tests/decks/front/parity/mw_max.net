@@ -1,0 +1,7 @@
+* .meas on waveforms: max 1/V(z)
+Vz z 0 0
+Vo one 0 1
+.tran 0 1u 0 0.1u
+.meas tran mw max 1/V(z)
+.options plotwinsize=0 numdgt=15
+.end

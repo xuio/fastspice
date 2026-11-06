@@ -1,0 +1,6 @@
+* VARISTOR table with one pair (LTspice: fatal)
+V1 c 0 1
+R1 c o 1k
+A1 c 0 0 0 0 0 o 0 VARISTOR table(0 3)
+.op
+.end

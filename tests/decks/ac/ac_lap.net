@@ -1,0 +1,12 @@
+* Laplace sources in AC: E and G, low pass, band pass, with direct feedthrough, input expression
+V1 a 0 AC 1
+E1 b 0 a 0 Laplace=1/(1+s/1000)
+R1 b 0 1k
+E2 c 0 a 0 Laplace=(s/100)/(1+s/100+(s/1e4)**2)
+R2 c 0 1k
+G1 0 d a 0 Laplace=(1+s/1e3)/(1+s/1e5)
+R3 d 0 1k
+E3 e 0 LAPLACE {V(a)*3} = {1/(1+2*s*1e-4+(s*1e-4)**2)}
+R4 e 0 1k
+.ac dec 5 1 1Meg
+.end

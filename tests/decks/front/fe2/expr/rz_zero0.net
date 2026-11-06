@@ -1,0 +1,9 @@
+* R= exactly 0 at the solution, no voltage across
+Vc c 0 0
+R1 x 0 1k
+R18 x 0 R=V(c)
+V1 a 0 1
+R2 a 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

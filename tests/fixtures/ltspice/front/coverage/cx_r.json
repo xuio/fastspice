@@ -1,0 +1,32 @@
+{
+"deck": "cx_r.net",
+"returncode": 0,
+"log": [
+"Error on line 3 : r1 p 0 1k x2",
+"\t Unknown parameter \"x2\"",
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Direct Newton iteration for .op point succeeded.",
+"Operating Bias Point Solution:",
+"V(p)                             1   voltage",
+"I(R1)                        0.001   device_current",
+"I(V1)                       -0.001   device_current"
+],
+"plot": "Operating Point",
+"flags": "real",
+"names": [
+"v(p)",
+"i(r1)",
+"i(v1)"
+],
+"rows": [
+[
+1.0,
+0.0010000000474974513,
+-0.0010000000474974513
+]
+]
+}

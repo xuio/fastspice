@@ -1,0 +1,15 @@
+* VDMOS model parameter probe: Kp=16m Vto=1.25 mtriode=1.25 Cgs=1.08p Ksubthres=50m RD=0.6 RS=0.6
+V1 g 0 PULSE(0 5 10n 20n 20n 200n 500n)
+V2 d0 0 3
+R1 d0 d 1k
+M1 d g 0 0 N
+V3 g2 0 2
+V4 d2 0 0.5
+M2 d2 g2 0 0 N
+.model N VDMOS(Kp=16m Vto=1.25 mtriode=1.25 Cgs=1.08p Ksubthres=50m RD=0.6 RS=0.6)
+.tran 0 1u 0 1n
+.meas tran vdmax MAX V(d)
+.meas tran vdavg AVG V(d)
+.meas tran id2 FIND I(V4) AT=1u
+.options plotwinsize=0 numdgt=15
+.end

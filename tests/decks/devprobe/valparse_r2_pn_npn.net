@@ -1,0 +1,7 @@
+* probe 2: part-number token then a value, an NPN model of that name
+V1 a 0 1
+R1 a 0 2N3904 1k
+.model 2N3904 NPN
+.op
+.options numdgt=15
+.end

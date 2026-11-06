@@ -1,0 +1,6 @@
+* .tf with I(R) as output
+V1 a 0 2
+R1 a b 1k
+R2 b 0 1k
+.tf I(R2) V1
+.end

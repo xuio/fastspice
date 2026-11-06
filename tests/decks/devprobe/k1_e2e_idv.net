@@ -1,0 +1,30 @@
+* e2e: ideal diodes with the value ranges (Ron = Roff current limiter, a limited
+* knee without a C1 join driven straight by a source, Ron = 0, Ilimit = 0 / negative epsilon /
+* Rrev = 0 / negative Revilimit)
+V1 in 0 SIN(0 5 1k)
+D1 in o1 DL
+R1 o1 0 10
+D2 in 0 DJ
+D3 in o3 DZ
+R3 o3 0 100
+C3 o3 0 10u
+D4 in o4 DN
+R4 o4 0 50
+.model DL D(Ron=1 Roff=1 Ilimit=100m)
+.model DJ D(Ron=10 Roff=1 Vfwd=0.3 epsilon=0.2 Ilimit=0.4 Vrev=1 revepsilon=0.1 Revilimit=0.2)
+.model DZ D(Ron=0 Roff=1k Vfwd=0.5 epsilon=0.1)
+.model DN D(Ron=0.1 Roff=1k Vfwd=0.6 epsilon=-0.1 Ilimit=0 Vrev=3 Rrev=0 Revilimit=-1)
+.tran 0 2m 0 0.1u
+.meas tran i1max MAX I(D1)
+.meas tran i1min MIN I(D1)
+.meas tran v1at FIND V(o1) AT=0.3m
+.meas tran i2max MAX I(D2)
+.meas tran i2min MIN I(D2)
+.meas tran i2at FIND I(D2) WHEN V(in)=0.4 RISE=1
+.meas tran i2at2 FIND I(D2) WHEN V(in)=-1.15 FALL=1
+.meas tran v3max MAX V(o3) FROM=1m TO=2m
+.meas tran v3min MIN V(o3) FROM=1m TO=2m
+.meas tran v4max MAX V(o4)
+.meas tran v4min MIN V(o4)
+.options plotwinsize=0 numdgt=15
+.end

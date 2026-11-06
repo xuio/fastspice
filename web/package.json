@@ -1,0 +1,16 @@
+{
+  "name": "fastspice-web",
+  "private": true,
+  "description": "Browser build of fastspice: npm package and playground",
+  "license": "MIT-0",
+  "workspaces": [
+    "packages/fastspice",
+    "playground"
+  ],
+  "scripts": {
+    "build:wasm": "bash scripts/build-wasm.sh",
+    "build": "npm run build -w fastspice && npm run build -w fastspice-playground",
+    "typecheck": "npm run typecheck -w fastspice && npm run typecheck -w fastspice-playground",
+    "test": "npm test -w fastspice && npm test -w fastspice-playground"
+  }
+}

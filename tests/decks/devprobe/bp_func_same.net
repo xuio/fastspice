@@ -1,0 +1,8 @@
+* duplicate .func probe same
+.func f(x) {x}
+.func f(x) {x}
+B1 o 0 V=f(1)
+R1 o 0 1k
+.op
+.options plotwinsize=0 numdgt=15
+.end

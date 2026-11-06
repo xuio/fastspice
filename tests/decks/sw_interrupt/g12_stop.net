@@ -1,0 +1,8 @@
+* G12 stop: a 1 A inductor current interrupted by a switch whose control edge lasts 0.1 fs;
+* the node has no capacitance, so it jumps to ~1e12 V (Roff) within one round-off-scale step: the run stops
+L1 c 0 1 IC=1
+S1 c 0 ctl 0 SW1
+VC ctl 0 PULSE(1 0 100n 0.1f 1n 10u 20u)
+.model SW1 SW(Ron=0.01 Roff=1e12 Vt=0.5)
+.tran 0 1u 0 1n uic
+.end

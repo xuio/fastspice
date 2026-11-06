@@ -1,0 +1,8 @@
+* probe G nc+ nc- table= (output current 100 A amplitude)
+Vs s 0 SIN(0 1 1k)
+Rs s 0 1k
+G1 0 a s 0 table=(-1,-100,1,100)
+R1 a 0 1
+.tran 0 0.3m 0 0.3m
+.options plotwinsize=0 numdgt=15
+.end

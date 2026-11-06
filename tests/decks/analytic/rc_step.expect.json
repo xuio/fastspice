@@ -1,0 +1,48 @@
+{
+ "deck": "rc_step.net",
+ "description": "RC low-pass step response (tau = 1 ms)",
+ "checks": [
+  {
+   "meas": "v1tau",
+   "expect": 0.632120558923,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "1-exp(-1) (ramp-exact)"
+  },
+  {
+   "meas": "v3tau",
+   "expect": 0.950212931643,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "1-exp(-3)"
+  },
+  {
+   "meas": "t50",
+   "expect": 0.000703147680609,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "td + tau*ln2 (ramp-exact)"
+  },
+  {
+   "meas": "trise",
+   "expect": 0.00219722457731,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "tau*ln9"
+  },
+  {
+   "meas": "vavg",
+   "expect": 0.683262197765,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "mean of 1-exp(-t/tau) over 3 tau"
+  },
+  {
+   "meas": "ic1",
+   "expect": 0.000367879441077,
+   "rtol": 0.002,
+   "atol": 1e-09,
+   "formula": "(1-v)/R"
+  }
+ ]
+}

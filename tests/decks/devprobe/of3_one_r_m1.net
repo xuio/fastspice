@@ -1,0 +1,39 @@
+* .save I(R1) Id(m1)
+V1 vdd 0 5
+Vg g 0 PULSE(0 3 10n 5n 5n 40n 100n) AC 1
+R1 vdd d 1k
+M1 d g s1 b1 NM L=2u W=20u
+Rs1 s1 0 100
+Vb1 b1 0 -1
+M2 d2 g 0 0 NM L=2u W=20u
+R2 vdd d2 2k
+M3 d3 g 0 VD
+R3 vdd d3 1k
+M4 d4 g 0 0 B3 L=1u W=10u
+R4 vdd d4 2k
+Q1 c1 bq 0 QN
+Rb bq g 10k
+Rc vdd c1 1k
+J1 dj 0 sj JN
+Rj vdd dj 1k
+Rsj sj 0 100
+D1 d dd DD
+Rd dd 0 10k
+C1 d 0 1p
+L1 vdd lx 1u
+Rl lx 0 1k
+XU1 vdd g o SUB
+.subckt SUB a b y
+M1 y b 0 0 NM L=2u W=20u
+R1 a y 5k
+.ends
+.model NM nmos(level=1 vto=0.8 kp=60u gamma=0.4 lambda=0.03 tox=20n cgso=1n cgdo=1n cbd=10f cbs=10f)
+.model VD vdmos(vto=2 kp=1 rg=1 cgdmax=1n cgdmin=0.1n cgs=1n cjo=0.5n)
+.model B3 nmos(level=8 tox=10n)
+.model QN npn(bf=100 cje=1p cjc=1p tf=1n)
+.model JN njf(beta=1m vto=-2 cgs=1p cgd=1p)
+.model DD d(is=1e-14 cjo=1p)
+.save V(d) I(R1) Id(m1)
+.op
+.options plotwinsize=0 numdgt=15
+.end

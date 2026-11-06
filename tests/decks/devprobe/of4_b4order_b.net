@@ -1,0 +1,27 @@
+* BSIM4 type order B
+V1 vdd 0 5
+J1 dj 0 0 JN
+M2 d2 g 0 0 N2 L=2u W=20u
+Q1 c g 0 QN
+M5 d5 g 0 VD
+M3 d3 g 0 0 N3 L=1u W=10u
+M1 d1 g 0 0 N1 L=2u W=20u
+M4 d4 g 0 0 N4 L=1u W=10u
+Vg g 0 2
+R1 vdd d1 1k
+R4 vdd d4 1k
+R3 vdd d3 1k
+R5 vdd d5 1k
+Rc vdd c 1k
+Rj vdd dj 1k
+R2 vdd d2 1k
+C1 d1 0 1p
+.model N1 nmos(level=1 vto=0.8 kp=60u)
+.model N2 nmos(level=2 vto=0.8 kp=60u)
+.model N3 nmos(level=8 tox=10n)
+.model N4 nmos(level=14 toxe=10n)
+.model VD vdmos(vto=2 kp=1)
+.model QN npn(bf=100)
+.model JN njf(beta=1m vto=-2)
+.op
+.end

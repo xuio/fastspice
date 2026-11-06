@@ -1,0 +1,9 @@
+* .step param + .tf
+.param RL=1k
+V1 in 0 1
+R1 in out 1k
+R2 out 0 {RL}
+.step param RL list 1k 10k
+.tf V(out) V1
+.options plotwinsize=0 numdgt=15
+.end

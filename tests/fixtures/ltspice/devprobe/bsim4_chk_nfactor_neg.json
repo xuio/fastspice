@@ -1,0 +1,49 @@
+{
+"deck": "bsim4_chk_nfactor_neg.net",
+"returncode": 0,
+"log": [
+"solver = Normal",
+"Maximum thread count: 1",
+"tnom = 27",
+"temp = 27",
+"method = modified trap",
+"Warning: Nfactor = -1 is negative.",
+"Direct Newton iteration for .op point succeeded.",
+"Semiconductor Device Operating Points:",
+"--- BSIM4 MOSFETS ---",
+"Name:      m1",
+"Model:      x",
+"Id:      1.97e-09",
+"Vgs:     9.00e-01",
+"Vds:     9.00e-01",
+"Vbs:     0.00e+00",
+"Vth:     1.15e+00",
+"Vdsat:   4.43e-02",
+"Gm:      9.21e-08",
+"Gds:     6.90e-09",
+"Gmb      1.76e-08",
+"Cbd:     1.03e-15",
+"Cbs:     1.04e-15",
+"Operating Bias Point Solution:",
+"Id(M1)                 1.97053e-09   device_current",
+"Ig(M1)                 1.49172e-11   device_current",
+"Ib(M1)                -9.01995e-13   device_current",
+"Is(M1)                -1.98454e-09   device_current"
+],
+"plot": "Operating Point",
+"flags": "real double nocompression",
+"names": [
+"id(m1)",
+"ig(m1)",
+"ib(m1)",
+"is(m1)"
+],
+"rows": [
+[
+1.970525678094148e-09,
+1.4917152015018268e-11,
+-9.019949735253676e-13,
+-1.984540835135641e-09
+]
+]
+}

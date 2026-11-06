@@ -1,0 +1,118 @@
+* BJT parameter acceptance (DC at .temp 77): one device per variant, shared bias
+Vc c 0 3
+Vb b 0 0.72
+Vs s 0 -2
+Q0 c b 0 s M0
+.model M0 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 )
+Q1 c b 0 s M1
+.model M1 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 nk=0.8)
+Q2 c b 0 s M2
+.model M2 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 iss=1e-15)
+Q3 c b 0 s M3
+.model M3 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 ns=1.5)
+Q4 c b 0 s M4
+.model M4 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 tre1=0.01)
+Q5 c b 0 s M5
+.model M5 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 tre2=1e-4)
+Q6 c b 0 s M6
+.model M6 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 trb1=0.01)
+Q7 c b 0 s M7
+.model M7 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 trb2=1e-4)
+Q8 c b 0 s M8
+.model M8 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 trc1=0.01)
+Q9 c b 0 s M9
+.model M9 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 trc2=1e-4)
+Q10 c b 0 s M10
+.model M10 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 trm1=0.01)
+Q11 c b 0 s M11
+.model M11 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 trm2=1e-4)
+Q12 c b 0 s M12
+.model M12 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 rbm=10 irb=1m)
+Q13 c b 0 s M13
+.model M13 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 rco=50)
+Q14 c b 0 s M14
+.model M14 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 rco=50 qco=1e-12)
+Q15 c b 0 s M15
+.model M15 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 rco=50 gamma=1e-9)
+Q16 c b 0 s M16
+.model M16 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 rco=50 vo=2)
+Q17 c b 0 s M17
+.model M17 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 rco=50 quasimod=1)
+Q18 c b 0 s M18
+.model M18 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 bvcbo=3)
+Q19 c b 0 s M19
+.model M19 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 bvcbo=3 nbvcbo=2)
+Q20 c b 0 s M20
+.model M20 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 bvbe=0.5)
+Q21 c b 0 s M21
+.model M21 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 bvbe=0.5 ibvbe=1e-3)
+Q22 c b 0 s M22
+.model M22 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 vceo=10)
+Q23 c b 0 s M23
+.model M23 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 icrating=1)
+Q24 c b 0 s M24
+.model M24 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 mfg=foo)
+Q25 c b 0 s M25
+.model M25 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 subs=-1)
+Q26 c b 0 s M26
+.model M26 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 tlev=1)
+Q27 c b 0 s M27
+.model M27 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 tlevc=1)
+Q28 c b 0 s M28
+.model M28 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 tbf1=0.01)
+Q29 c b 0 s M29
+.model M29 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 tikf1=0.01)
+Q30 c b 0 s M30
+.model M30 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 tnf1=0.001)
+Q31 c b 0 s M31
+.model M31 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 tvaf1=0.01)
+Q32 c b 0 s M32
+.model M32 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 c2=10)
+Q33 c b 0 s M33
+.model M33 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 va=20)
+Q34 c b 0 s M34
+.model M34 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 ik=5m)
+Q35 c b 0 s M35
+.model M35 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 nkf=0.8)
+Q36 c b 0 s M36
+.model M36 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 tref=50)
+Q37 c b 0 s M37
+.model M37 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 ibe=2e-16)
+Q38 c b 0 s M38
+.model M38 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 ibc=1e-16)
+Q39 c b 0 s M39
+.model M39 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 xtb=1.5)
+Q40 c b 0 s M40
+.model M40 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 xti=2)
+Q41 c b 0 s M41
+.model M41 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 eg=1.2)
+Q42 c b 0 s M42
+.model M42 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 tnom=50)
+Q43 c b 0 s M43
+.model M43 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 ne=2)
+Q44 c b 0 s M44
+.model M44 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 isc=1e-14)
+Q45 c b 0 s M45
+.model M45 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 nc=1.5)
+Q46 c b 0 s M46
+.model M46 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 vb=10)
+Q47 c b 0 s M47
+.model M47 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 ikr=1m)
+Q48 c b 0 s M48
+.model M48 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 br=5)
+Q49 c b 0 s M49
+.model M49 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 nr=1.1)
+Q50 c b 0 s M50
+.model M50 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 nf=1.05)
+Q51 c b 0 s M51
+.model M51 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 irb=1m)
+Q52 c b 0 s M52
+.model M52 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 cn=2)
+Q53 c b 0 s M53
+.model M53 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 d=0.5)
+Q54 c b 0 s M54
+.model M54 npn(is=1e-16 bf=120 vaf=50 ikf=20m rb=50 re=2 rc=5 ise=1e-15 vg=1.1)
+.temp 77
+.dc Vb 0.72 0.72 1
+.options plotwinsize=0 numdgt=15
+.end

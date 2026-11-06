@@ -1,0 +1,10 @@
+# log: LTspice 17.2.4 for MacOS
+# log: Circuit: * ltadev open-item probe o01: Tau with Trise
+# log: Start Time: Thu Oct  8 14:40:10 2026
+# log: solver = Normal
+# log: Maximum thread count: 1
+# log: tnom = 27
+# log: temp = 27
+# log: method = modified trap
+# log: Fatal Error: Time constants and rise/fall times cannot be specified for the same part: a1
+noraw

@@ -1,0 +1,11 @@
+* BSIM3: card without VTH0 (derived from VFB/NCH/NSUB as in BSIM3v3.2, or 0.7?) vs VTH0=0.7 (k2c; pending LTspice)
+VG g 0 0
+VD1 d1 0 2
+VD2 d2 0 2
+M1 d1 g 0 0 nnov W=100u L=2u
+M2 d2 g 0 0 nv07 W=100u L=2u
+.model nnov nmos level=7 version=3.2 tox=2e-8 u0=0.05 nch=1.7e17 nsub=6e16
+.model nv07 nmos level=7 version=3.2 tox=2e-8 u0=0.05 nch=1.7e17 nsub=6e16 vth0=0.7
+.dc VG 0 3 0.05
+.options plotwinsize=0 numdgt=15
+.end

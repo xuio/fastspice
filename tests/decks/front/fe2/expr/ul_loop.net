@@ -1,0 +1,10 @@
+* uplim inside a loop (derivatives matter for Newton)
+I1 0 x 3m
+R1 x 0 1k
+B1 x 0 I=1m*uplim(V(x),1,0.5)
+I2 0 y 3m
+R2 y 0 1k
+B2 0 y I=1m*dnlim(-V(y),-1,0.5)
+.op
+.options plotwinsize=0 numdgt=15
+.end

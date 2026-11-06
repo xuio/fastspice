@@ -1,0 +1,24 @@
+* SW Lser with Ilimit: switch + Lser straight across a sine source (the branch voltage is known),
+* hard (A, E), hard with Vser (F), smooth (C), smooth one-way with Vser (D), reltol 1e-6
+VA na 0 SIN(0 3 2k)
+SA na 0 c 0 MA
+VE ne 0 SIN(0 3 2k)
+SE ne 0 c 0 ME
+VF nf 0 SIN(0 3 2k)
+SF nf 0 c 0 MF
+VSC nc 0 SIN(0 3 2k)
+SC nc 0 cs 0 MC
+VD nd 0 SIN(0 3 2k)
+SD nd 0 c 0 MD
+Vctl c 0 1
+Vcs cs 0 0.62
+.model MA SW(Ron=10 Roff=1Meg Vt=0.5 Ilimit=50m Lser=100u)
+.model ME SW(Ron=1 Roff=1Meg Vt=0.5 Ilimit=50m Lser=10u)
+.model MF SW(Ron=10 Roff=1Meg Vt=0.5 Ilimit=50m Vser=0.3 Lser=100u)
+.model MC SW(Ron=10 Roff=1Meg Vt=0.5 Vh=-0.2 Ilimit=50m Lser=100u)
+.model MD SW(Ron=50 Roff=1G Vt=0.5 Vh=-0.1 Vser=0.6 Ilimit=4m Lser=100u)
+.options reltol=1e-6
+.tran 0 1m 0 0.5u
+.save V(na) I(SA) V(ne) I(SE) V(nf) I(SF) V(nc) I(SC) V(nd) I(SD)
+.options numdgt=15 plotwinsize=0
+.end

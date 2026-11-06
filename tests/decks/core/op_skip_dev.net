@@ -1,0 +1,55 @@
+* synthetic (no LTspice fixture): op_skip_tran's failing OP (saturating table() clamps on
+* n/m) with one device of every group that keeps load results (states s0, stamps, switch
+* positions) driven from n: the transient after the skipped OP must not depend on the failed
+* methods' last iterate. No .ic and no ic=, so the run equals its `uic` twin bit for bit.
+.param S=1 I=5m
+VIN vin 0 5
+G1 0 n vin 0 {I/5}
+RDC n 0 500k
+B1 0 n I=table(v(0)-v(n),-5.5,-1n,0,0,10u,{S})
+B2 n vin I=table(v(n)-v(vin),-5.5,-1n,0,0,10u,{S})
+B3 0 m I=table(v(0)-v(m),-5.5,-1n,0,0,10u,{S})
+B4 m n I=table(v(m)-v(n),-5.5,-1n,0,0,10u,{S})
+RM m 0 1G
+CN n 0 1p
+CM m 0 1p
+R2 vin q 1k
+C2 q 0 1n
+D1 n xd DN
+Rd xd 0 1Meg
+DI1 n xi DI
+Ri xi 0 1Meg
+Rm1 vin xm1 100k
+M1 xm1 n 0 0 NM1 L=1u W=10u
+Rm2 vin xm2 100k
+M2 xm2 n 0 0 NM2 L=1u W=10u
+Rm8 vin xm8 100k
+M8 xm8 n 0 0 NM8 L=1u W=10u
+Rm14 vin xm14 100k
+M14 xm14 n 0 0 NM14 L=1u W=10u
+Rmv vin xmv 100k
+MV xmv n 0 VX
+Rq vin xq 100k
+Q1 xq n xe NP
+Re xe 0 10Meg
+Rj vin xj 100k
+J1 xj n 0 NJ
+Rs vin xs 100k
+S1 xs 0 n 0 SW2
+A1 0 n vin 0 0 0 xo 0 OTA g=1m iout=100u rout=10k cout=1p
+E1 xl 0 n 0 Laplace=1/(1+s*1u)
+Rl xl 0 1k
+IS 0 xis 1m
+Ris xis 0 1k
+.model SW2 SW(Ron=1 Roff=1Meg Vt=2.5 Vh=0.5)
+.model DN D(Is=1e-14 Cjo=1p Tt=1n)
+.model DI D(Ron=1 Roff=1e15 Vfwd=0.5)
+.model NM1 NMOS(level=1 Vto=0.7 Kp=1e-4 Cgso=1p Cgdo=1p Cbd=1p Cbs=1p)
+.model NM2 NMOS(level=2 Vto=0.7 Kp=1e-4 Cgso=1p Cgdo=1p)
+.model NM8 NMOS(level=8)
+.model NM14 NMOS(level=14)
+.model VX VDMOS(Vto=2 Kp=1 Cgdmax=1n Cgdmin=10p Cgs=1n)
+.model NP NPN(Is=1e-16 Bf=100 Cje=1p Cjc=1p)
+.model NJ NJF(Vto=-2 Beta=1e-3 Cgs=1p Cgd=1p)
+.tran 0 5u 0 1n
+.end

@@ -1,0 +1,7 @@
+* delay of a PWL corner at 0.3m: a point at 0.4m?
+V2 a 0 PWL(0 0 0.3m 1 0.6m 0)
+B1 y 0 V=delay(V(a), 0.1m)
+R1 y 0 1k
+.tran 1m
+.options plotwinsize=0 numdgt=15
+.end

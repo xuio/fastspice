@@ -1,0 +1,9 @@
+* .save V(a) in an .include file
+V1 a 0 SINE(0 1 1k)
+R1 a b {rr}
+R2 b 0 1k
+.param rr=1k
+.tran 2m
+.meas tran vmax MAX V(a)
+.include lbd_save.lib
+.end
