@@ -13,13 +13,13 @@ import { applySteps, button, logStepNames, renderRunPicker, runLabels, type Step
 import { activeRunTab, runKeyHash, type RunTabMemo, selectRunTab } from "./runstate";
 import { FFT_VIEW } from "./fftview";
 import { createMeasurePanel } from "./measure";
-import { exportFile, importFile, loadLocal, MAX_CMDS, mergeSettings, saveLocal } from "./settings";
+import { applyViewHint, exportFile, importFile, loadLocal, MAX_CMDS, mergeSettings, saveLocal } from "./settings";
 import { PANES_VIEW } from "./panes";
 import { commandText, HELP, parseCommand } from "./command";
 import { applyPaneCommand } from "./panespec";
 import { emcUpdate, isStale, keepPrevious } from "./swap";
 import { AC_VIEWS, type View, type ViewRender, type ViewSettings } from "./views";
-import { applyHint as hintSettings, type ViewHint } from "./xy";
+import type { ViewHint } from "./xy";
 import { XY_VIEW } from "./xyview";
 import { ANALYZE_VIEW } from "./analyzeview";
 import { createSettledHint } from "./settled";
@@ -402,28 +402,8 @@ export function createViewer(h: ViewerHost): Viewer {
   }
 
   function applyHint(hint: ViewHint | null): void {
-    const s = ctx.settings;
-    if (hint?.mode === "xy") {
-      s.xy = hintSettings(s.xy, hint);
-      s.view = "xy";
-    } else if (hint?.mode === "fft") {
-      s.view = "fft";
-      if (hint.unit === "dBuV") s.fftUnit = "dbu";
-      s.fftLimits = hint.limits ?? "off";
-      s.fftRx = !!hint.receiver;
-      if (hint.x) {
-        s.fftT = [hint.x[0], hint.x[1]];
-        s.fftRange = "hint";
-      }
-      if (hint.lisn) s.fftLisn = [hint.lisn[0], hint.lisn[1]];
-    } else if (s.view === "xy") s.view = "plot";
-    else if (s.view === "fft" && s.fftRange === "hint") {
-      // an example's FFT window does not apply to another deck
-      s.view = "plot";
-      s.fftRange = "visible";
-      s.fftT = undefined;
-      s.fftLisn = undefined;
-    } else return;
+    // The hinted view, else the Plot view; an earlier example's FFT fields are cleared
+    if (!applyViewHint(ctx.settings, hint)) return;
     ctx.save();
     fillViewSelect();
     renderView();

@@ -2,6 +2,7 @@ import { ParallelFallback, type ParallelInfo, runParallel } from "./steppar";
 import { isRawName, rawResult } from "./openraw";
 import { closeMenuOnPick } from "./toolmenu";
 import { warmUp } from "./warmup";
+import { startupAction } from "./autorun";
 import { CancelledError, createFastspice, type Fastspice, measDetails, type RawPlot, type RunResult } from "fastspice";
 import "uplot/dist/uPlot.min.css";
 import "./style.css";
@@ -87,6 +88,8 @@ const STORE = "fastspice-playground-netlist";
 const DECK_STORE = "fastspice-playground-deckname";
 let engine: Fastspice | null = null;
 let running: AbortController | null = null;
+/** A run was started this session (the start-up auto-run is skipped then). */
+let ranOnce = false;
 const runStrip = new RunStrip($<HTMLSpanElement>("runstats"));
 let deckName = "deck.net";
 /** deckName is an example's file name: the first edit makes it the user's deck.net (A4). */
@@ -410,6 +413,7 @@ async function run(): Promise<void> {
     return;
   }
   running = new AbortController();
+  ranOnce = true;
   ui.run.textContent = "Stop";
   ui.run.classList.add("stop");
   setStatus("Running…", "busy");
@@ -1073,10 +1077,24 @@ function showEmc(c: { verdict: HTMLElement; table: HTMLElement } | null): void {
 createFastspice().then(
   (e) => {
     engine = e;
-    if (!new URLSearchParams(location.search).has("nowarm")) void warmUp(e); // First worker start + hot-code tier-up off the first Run (warmup.ts); ?nowarm skips it (browser checks without a laptop simulation)
     setStatus("Ready");
     runGate.ready(); // a Run clicked while loading starts now
     embed?.engineReady(); // Embed autorun
+    // An unmodified quick example runs once through the normal Run path (the shown deck
+    // plots without a click); otherwise the warm-up (warmup.ts) takes the first worker start
+    // and hot-code tier-up off the first Run. ?nowarm skips both (browser checks without a
+    // laptop simulation). Decided after a share link is applied (it may pick another example).
+    void shared.loaded.catch(() => false).then(() => {
+      const act = startupAction(EXAMPLES, {
+        selected: ui.example.value,
+        netlist: ui.netlist.value,
+        embed: embedMode,
+        nowarm: new URLSearchParams(location.search).has("nowarm"),
+        ran: ranOnce || running !== null,
+      });
+      if (act === "run") requestRun();
+      else if (act === "warmup") void warmUp(e);
+    });
   },
   (e: unknown) => {
     runGate.failed();

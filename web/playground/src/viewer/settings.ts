@@ -4,7 +4,7 @@
 // supported: their format is not documented.)
 import type { Scope } from "../plot";
 import type { PaneAc, PaneUi, ViewSettings } from "./views";
-import type { XySettings } from "./xy";
+import type { ViewHint, XySettings } from "./xy";
 import type { EdgeOpts } from "./edge";
 
 /** A saved/shared edge pane option set (edgeview.ts), well-typed fields only; undefined if none. */
@@ -209,12 +209,38 @@ function applyPlot(scope: Scope, plot: unknown, withTraces: boolean): void {
   }
 }
 
+/**
+ * Viewer fields localStorage does not keep: the view mode (a page open or a loaded
+ * example shows the example's hinted view, else the Plot view; a restored Analyze or FFT view
+ * left a freshly loaded deck without its plot) and the fields an example's view hint sets (FFT
+ * time window, LISN pair, limit line, receiver): they belong to that example, not to other decks.
+ * "Save view" files keep them.
+*/
+export const SESSION_ONLY_KEYS = ["view", "fftT", "fftLisn", "fftLimits", "fftRx"] as const;
+
+/** The user preferences in a saved viewer object (localStorage); also cleans older saves. */
+export function localPrefs(v: unknown): Record<string, unknown> | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o: Record<string, unknown> = { ...(v as Record<string, unknown>) };
+  for (const k of SESSION_ONLY_KEYS) delete o[k];
+  if (o.fftRange === "hint") delete o.fftRange; // an example's FFT time window
+  return o;
+}
+
+/** The viewer settings to start with: `defaults` plus the preferences of a localStorage value. */
+export function restoredSettings(defaults: ViewSettings, stored: unknown): ViewSettings {
+  const s = structuredClone(defaults);
+  const v = stored && typeof stored === "object" && (stored as Partial<SavedSettings>).format === FORMAT ? (stored as Partial<SavedSettings>).viewer : undefined;
+  mergeSettings(s, localPrefs(v));
+  return s;
+}
+
 /** Restore from localStorage at start-up. */
 export function loadLocal(settings: ViewSettings, scope: Scope): void {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<SavedSettings> | null;
     if (s?.format !== FORMAT) return;
-    mergeSettings(settings, s.viewer);
+    Object.assign(settings, restoredSettings(settings, s));
     applyPlot(scope, s.plot, false);
   } catch {
     /* storage blocked or bad JSON: keep the defaults */
@@ -223,7 +249,8 @@ export function loadLocal(settings: ViewSettings, scope: Scope): void {
 
 export function saveLocal(settings: ViewSettings, scope: Scope): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(snapshot(settings, scope, false)));
+    const snap = snapshot(settings, scope, false);
+    localStorage.setItem(KEY, JSON.stringify({ ...snap, viewer: localPrefs(snap.viewer) }));
   } catch {
     /* storage full or blocked */
   }
@@ -258,4 +285,35 @@ export function importFile(settings: ViewSettings, scope: Scope, done: () => voi
     }
   });
   input.click();
+}
+
+/**
+ * Applies an example's view hint (null: the example has none) to `s`; true when something
+ * changed. Loading an example (default, dropdown or link) always sets the view: the
+ * hinted one, else the Plot view (a view left over from before, e.g. Analyze, hid the new
+ * deck's plot); an earlier example's hint-only FFT fields (time window, LISN pair, limit line,
+ * receiver) are cleared so they do not carry over to another deck.
+*/
+export function applyViewHint(s: ViewSettings, hint: ViewHint | null): boolean {
+  const before = JSON.stringify(s);
+  if (s.fftRange === "hint") s.fftRange = "visible";
+  s.fftT = undefined;
+  s.fftLisn = undefined;
+  s.fftLimits = undefined;
+  s.fftRx = undefined;
+  if (hint?.mode === "xy") {
+    s.xy = { x: hint.x, y: [...hint.y], equal: s.xy?.equal ?? true }; // as xy.ts applyHint (no runtime import here)
+    s.view = "xy";
+  } else if (hint?.mode === "fft") {
+    s.view = "fft";
+    if (hint.unit === "dBuV") s.fftUnit = "dbu";
+    s.fftLimits = hint.limits ?? "off";
+    s.fftRx = !!hint.receiver;
+    if (hint.x) {
+      s.fftT = [hint.x[0], hint.x[1]];
+      s.fftRange = "hint";
+    }
+    if (hint.lisn) s.fftLisn = [hint.lisn[0], hint.lisn[1]];
+  } else s.view = "plot";
+  return JSON.stringify(s) !== before;
 }

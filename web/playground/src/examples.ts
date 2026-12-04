@@ -40,6 +40,7 @@ import distortionPedal from "../examples/distortion_pedal.net?raw";
 import crystalPierce from "../examples/crystal_pierce.net?raw";
 import timer555 from "../examples/timer555_blinker.net?raw";
 import ecgAmp from "../examples/ecg_amp.net?raw";
+import { LONG_GROUP } from "./autorun";
 import type { ViewHint } from "./viewer/xy";
 
 export interface Example {
@@ -53,6 +54,8 @@ export interface Example {
   show?: string[];
   /** View opened when the example loads (e.g. the XY view with these traces). */
   view?: ViewHint;
+  /** Takes a few seconds: not run at page open (autorun.ts; the Long group never is). */
+  slow?: boolean;
 }
 
 const BASICS = "Basics";
@@ -60,7 +63,7 @@ const POWER = "Converters and power";
 const ANALOG = "Analog";
 const MIXED = "Mixed-signal";
 const SWEEPS = "Sweeps and Monte Carlo";
-const LONG = "Long simulations";
+const LONG = LONG_GROUP;
 
 /** Practical, widely used circuits, first in the dropdown; the first one is the default example. */
 const SHOWCASE = "Showcase";
@@ -100,7 +103,7 @@ export const EXAMPLES: Example[] = [
   { id: "opnoise", group: ANALOG, label: "Discrete BJT op-amp, noise analysis", file: "bjt_opamp_noise.net", text: bjtOpampNoise, show: ["V(onoise)", "V(inoise)"] },
   { id: "thd", group: ANALOG, label: "Common-emitter amplifier, THD with .four", file: "ce_amp_thd.net", text: ceAmpThd, show: ["V(in)", "V(out)"] },
   { id: "colpitts", group: ANALOG, label: "Colpitts oscillator start-up, 10 MHz", file: "colpitts.net", text: colpitts, show: ["V(out)"] },
-  { id: "ring", group: MIXED, label: "CMOS ring oscillator and 6-bit counter (a few seconds)", file: "cmos_ring.net", text: cmosRing, show: ["V(n1)", "V(div4)", "V(div64)"] },
+  { id: "ring", group: MIXED, label: "CMOS ring oscillator and 6-bit counter (a few seconds)", file: "cmos_ring.net", text: cmosRing, slow: true, show: ["V(n1)", "V(div4)", "V(div64)"] },
   { id: "sd", group: MIXED, label: "Sigma-delta modulator and ripple counter", file: "sigma_delta.net", text: sigmaDelta, show: ["V(vin)", "V(rec)", "V(integ)"] },
   { id: "acstep", group: SWEEPS, label: "AC sweep with .step", file: "ac_step.net", text: acStep, show: ["V(out)"] },
   { id: "mc", group: SWEEPS, label: "Monte Carlo, Sallen-Key low-pass, 100 runs", file: "mc_sallen_key.net", text: mcSallenKey, show: ["V(out)"] },
