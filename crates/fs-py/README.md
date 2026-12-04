@@ -3,8 +3,10 @@
 Python binding of the fastspice circuit simulator (PyO3 + maturin). One abi3 wheel per platform
 for CPython >= 3.9; numpy is optional.
 
-Install from source with `pip install ./crates/fs-py` in a checkout of the repository (needs a
-Rust toolchain, 1.93 or newer). Prebuilt wheels will be attached to the GitHub releases.
+Prebuilt wheels for macOS arm64 and Linux x86-64/arm64 are attached to the
+[GitHub releases](https://github.com/xuio/fastspice/releases); install one with
+`pip install <wheel URL>`. To build from source, run `pip install ./crates/fs-py` in a checkout
+of the repository (needs a Rust toolchain, 1.93 or newer).
 
 ```python
 import fastspice

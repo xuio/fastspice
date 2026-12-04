@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="544" viewBox="0 0 860 544" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+<title id="t">fastspice speed-up over LTspice 17.2.4</title>
+<desc id="d">Geometric mean 3.18x over 12 long transient simulations, range 2.04x to 11.92x, single-threaded on an Apple M4.</desc>
+<rect width="860" height="544" rx="8" fill="#0d1117"/>
+<text x="24" y="34" font-size="19" font-weight="600" fill="#f0f6fc">fastspice vs LTspice 17.2.4: 3.18x faster (geometric mean)</text>
+<text x="24" y="58" font-size="13" fill="#9198a1">12 long transient simulations (6-50 s in LTspice), both single-threaded on an Apple M4, best of 3, whole process. Higher is better.</text>
+<line x1="270.0" y1="84" x2="270.0" y2="452" stroke="#3d444d" stroke-width="1"/>
+<text x="270.0" y="470" font-size="12" fill="#9198a1" text-anchor="middle">0x</text>
+<line x1="356.7" y1="84" x2="356.7" y2="452" stroke="#3d444d" stroke-width="1"/>
+<text x="356.7" y="470" font-size="12" fill="#9198a1" text-anchor="middle">2x</text>
+<line x1="443.3" y1="84" x2="443.3" y2="452" stroke="#3d444d" stroke-width="1"/>
+<text x="443.3" y="470" font-size="12" fill="#9198a1" text-anchor="middle">4x</text>
+<line x1="530.0" y1="84" x2="530.0" y2="452" stroke="#3d444d" stroke-width="1"/>
+<text x="530.0" y="470" font-size="12" fill="#9198a1" text-anchor="middle">6x</text>
+<line x1="616.7" y1="84" x2="616.7" y2="452" stroke="#3d444d" stroke-width="1"/>
+<text x="616.7" y="470" font-size="12" fill="#9198a1" text-anchor="middle">8x</text>
+<line x1="703.3" y1="84" x2="703.3" y2="452" stroke="#3d444d" stroke-width="1"/>
+<text x="703.3" y="470" font-size="12" fill="#9198a1" text-anchor="middle">10x</text>
+<line x1="790.0" y1="84" x2="790.0" y2="452" stroke="#3d444d" stroke-width="1"/>
+<text x="790.0" y="470" font-size="12" fill="#9198a1" text-anchor="middle">12x</text>
+<line x1="313.3" y1="84" x2="313.3" y2="452" stroke="#f0f6fc" stroke-width="1.5" stroke-dasharray="3 3"/>
+<text x="317.3" y="80" font-size="12" fill="#9198a1">LTspice = 1x</text>
+<line x1="407.7" y1="84" x2="407.7" y2="452" stroke="#f0f6fc" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="411.7" y="80" font-size="12" fill="#9198a1">geomean 3.18x</text>
+<path d="M270.0,98.0 h512.5 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-512.5 z" fill="#3987e5"><title>Large linear RC network: 11.92x</title></path>
+<text x="260" y="111.5" font-size="13" fill="#f0f6fc" text-anchor="end">Large linear RC network</text>
+<text x="792.5" y="111.5" font-size="13" fill="#f0f6fc" stroke="#0d1117" stroke-width="5" stroke-linejoin="round" paint-order="stroke">11.92x</text>
+<path d="M270.0,128.0 h228.7 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-228.7 z" fill="#3987e5"><title>Behavioural-source-heavy circuit: 5.37x</title></path>
+<text x="260" y="141.5" font-size="13" fill="#f0f6fc" text-anchor="end">Behavioural-source-heavy circuit</text>
+<text x="508.7" y="141.5" font-size="13" fill="#f0f6fc" stroke="#0d1117" stroke-width="5" stroke-linejoin="round" paint-order="stroke">5.37x</text>
+<path d="M270.0,158.0 h165.9 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-165.9 z" fill="#3987e5"><title>Transient .step sweep: 3.92x</title></path>
+<text x="260" y="171.5" font-size="13" fill="#f0f6fc" text-anchor="end">Transient .step sweep</text>
+<text x="445.9" y="171.5" font-size="13" fill="#f0f6fc" stroke="#0d1117" stroke-width="5" stroke-linejoin="round" paint-order="stroke">3.92x</text>
+<path d="M270.0,188.0 h126.0 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-126.0 z" fill="#3987e5"><title>Switching power supply: 3.00x</title></path>
+<text x="260" y="201.5" font-size="13" fill="#f0f6fc" text-anchor="end">Switching power supply</text>
+<text x="406.0" y="201.5" font-size="13" fill="#f0f6fc" stroke="#0d1117" stroke-width="5" stroke-linejoin="round" paint-order="stroke">3.00x</text>
+<path d="M270.0,218.0 h118.2 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-118.2 z" fill="#3987e5"><title>Switching power supply: 2.82x</title></path>
+<text x="260" y="231.5" font-size="13" fill="#f0f6fc" text-anchor="end">Switching power supply</text>
+<text x="398.2" y="231.5" font-size="13" fill="#f0f6fc" stroke="#0d1117" stroke-width="5" stroke-linejoin="round" paint-order="stroke">2.82x</text>
+<path d="M270.0,248.0 h117.8 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-117.8 z" fill="#3987e5"><title>ISCAS c6288 multiplier, BSIM3: 2.81x</title></path>
+<text x="260" y="261.5" font-size="13" fill="#f0f6fc" text-anchor="end">ISCAS c6288 multiplier, BSIM3</text>
+<text x="397.8" y="261.5" font-size="13" fill="#f0f6fc" stroke="#0d1117" stroke-width="5" stroke-linejoin="round" paint-order="stroke">2.81x</text>
+<path d="M270.0,278.0 h114.7 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-114.7 z" fill="#3987e5"><title>8-band filter bank, BSIM3 op-amps: 2.74x</title></path>
+<text x="260" y="291.5" font-size="13" fill="#f0f6fc" text-anchor="end">8-band filter bank, BSIM3 op-amps *</text>
+<text x="394.7" y="291.5" font-size="13" fill="#f0f6fc" stroke="#0d1117" stroke-width="5" stroke-linejoin="round" paint-order="stroke">2.74x</text>
+<path d="M270.0,308.0 h107.4 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-107.4 z" fill="#3987e5"><title>16-bit adder, MOS level 1: 2.57x</title></path>
+<text x="260" y="321.5" font-size="13" fill="#f0f6fc" text-anchor="end">16-bit adder, MOS level 1</text>
+<text x="387.4" y="321.5" font-size="13" fill="#f0f6fc" stroke="#0d1117" stroke-width="5" stroke-linejoin="round" paint-order="stroke">2.57x</text>
+<path d="M270.0,338.0 h103.0 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-103.0 z" fill="#3987e5"><title>Mixed-signal circuit: 2.47x</title></path>
+<text x="260" y="351.5" font-size="13" fill="#f0f6fc" text-anchor="end">Mixed-signal circuit</text>
+<text x="383.0" y="351.5" font-size="13" fill="#f0f6fc" stroke="#0d1117" stroke-width="5" stroke-linejoin="round" paint-order="stroke">2.47x</text>
+<path d="M270.0,368.0 h100.0 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-100.0 z" fill="#3987e5"><title>6-channel class-AB amplifier: 2.40x</title></path>
+<text x="260" y="381.5" font-size="13" fill="#f0f6fc" text-anchor="end">6-channel class-AB amplifier *</text>
+<text x="380.0" y="381.5" font-size="13" fill="#f0f6fc" stroke="#0d1117" stroke-width="5" stroke-linejoin="round" paint-order="stroke">2.40x</text>
+<path d="M270.0,398.0 h86.1 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-86.1 z" fill="#3987e5"><title>Bipolar PLL, pull-in and lock: 2.08x</title></path>
+<text x="260" y="411.5" font-size="13" fill="#f0f6fc" text-anchor="end">Bipolar PLL, pull-in and lock *</text>
+<text x="366.1" y="411.5" font-size="13" fill="#f0f6fc" stroke="#0d1117" stroke-width="5" stroke-linejoin="round" paint-order="stroke">2.08x</text>
+<path d="M270.0,428.0 h84.4 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-84.4 z" fill="#3987e5"><title>Crystal (Pierce) oscillator: 2.04x</title></path>
+<text x="260" y="441.5" font-size="13" fill="#f0f6fc" text-anchor="end">Crystal (Pierce) oscillator</text>
+<text x="364.4" y="441.5" font-size="13" fill="#f0f6fc" stroke="#0d1117" stroke-width="5" stroke-linejoin="round" paint-order="stroke">2.04x</text>
+<text x="24" y="510" font-size="12" fill="#9198a1">* in this repository (bench/tierl/decks/): rerun it yourself. The other decks are private circuits, listed by type.</text>
+<text x="24" y="528" font-size="12" fill="#9198a1">fastspice v1.0.0, measured 2026-10-26. A deck counts only if its waveforms match LTspice's; all 12 do.</text>
+</svg>

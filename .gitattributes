@@ -1,0 +1,2 @@
+# GitHub language statistics: the small .inc netlist fixtures are SPICE include files, not BitBake or C++.
+*.inc linguist-detectable=false
