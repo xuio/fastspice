@@ -4,6 +4,7 @@
 //! DC and Nyquist), so the browser can compute its FFT view in the engine's worker and the CLI
 //! gives the same numbers.
 
+use crate::cli::{Comp, Help, Pos, RAW_GLOB, Section, flag, opt};
 use crate::emi::{jn, js, num, par_map, usage};
 use crate::pool::JobsSpec;
 use crate::rawsel::step_labels;
@@ -11,29 +12,123 @@ use fs_dsp::{Window, db, next_pow2, spectrum};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-pub const USAGE: &str = "\
-fastspice fft RUN.raw TRACE... [--from T] [--to T] [--points N] [--window KIND] [--steps LIST]
-              [--lisn L,N] [--db] [--json | --csv] [--bin FILE] [--jobs N|auto|max]
-  Amplitude spectrum of transient traces of a .raw (fastspice or LTspice), one per trace and
-  .step run: each run is resampled to N evenly spaced points over the window (linear
-  interpolation), windowed, and transformed; amplitude = |X(f)| / sum(window), doubled except at
-  DC and Nyquist (the peak amplitude of a sine on a bin). Post-processing only; the web view's
-  FFT definition. Not LTspice's FFT (no compression handling, no zero padding choice).
-  TRACE         a trace of the raw, e.g. V(out) or I(L1)
-  --from, --to  analysis window in s (SPICE suffixes); default the whole run (the intersection
-                of all .step runs)
-  --points      N, a power of two from 4 to 16777216; default the smallest power of two >= the
-                stored points in the window, from 1024 to 262144 (as the web view)
-  --window      rect, hann (default), hamming or blackman
-  --steps       .step runs, 1-based comma list (default all)
-  --lisn L,N    also CM = (L + N) / 2 and DM = (L - N) / 2 of the pair
-  --db          20 log10 of the amplitude (dB of the trace's unit) instead of the amplitude
-  --csv         (default) one row per bin: f_hz, then one column per trace and run
-  --json        {format, n, df, window, from, to, series: [{name, run, label, unit, mag}]}
-  --bin FILE    the values as little-endian f64, series after series (n / 2 + 1 each); the
-                JSON then has no mag arrays, only each series' offset (in values)
-  --jobs, -j    threads (series side by side): N, auto (default) or max; same output for all
-  exit codes: 0 ok, 2 usage, 4 I/O (raw missing or unreadable, --bin not writable)";
+/// `fastspice fft --help` (the table the help, completions and hints come from).
+pub static HELP: Help = Help {
+    name: "fft",
+    summary: "Amplitude spectra of a .raw's traces",
+    usage: &["fft RUN.raw TRACE... [OPTIONS]"],
+    about: "Amplitude spectrum of transient traces of a .raw (fastspice or LTspice), one per \
+            trace and .step run: each run is resampled to N evenly spaced points over the \
+            window (linear interpolation), windowed and transformed; amplitude = |X(f)| / \
+            sum(window), doubled except at DC and Nyquist (the peak amplitude of a sine on a \
+            bin). Post-processing only; the web view's FFT definition. Not LTspice's FFT (no \
+            compression handling, no zero-padding choice).",
+    positionals: &[
+        Pos {
+            name: "raw",
+            comp: Comp::Glob(RAW_GLOB),
+            rest: false,
+        },
+        Pos {
+            name: "trace",
+            comp: Comp::Free,
+            rest: true,
+        },
+    ],
+    sections: &[
+        Section {
+            title: "Spectrum",
+            opts: &[
+                opt(
+                    "--from",
+                    "T",
+                    Comp::Free,
+                    "Start of the analysis window in s (SPICE suffixes). Default: the whole \
+                     run (the intersection of all .step runs).",
+                ),
+                opt("--to", "T", Comp::Free, "End of the analysis window in s."),
+                opt(
+                    "--points",
+                    "N",
+                    Comp::Free,
+                    "A power of two from 4 to 16777216. Default: the smallest power of two >= \
+                     the stored points in the window, from 1024 to 262144 (as the web view).",
+                ),
+                opt(
+                    "--window",
+                    "KIND",
+                    Comp::Values(&["rect", "hann", "hamming", "blackman"]),
+                    "rect, hann (default), hamming or blackman.",
+                ),
+                opt(
+                    "--steps",
+                    "LIST",
+                    Comp::Free,
+                    "The .step runs, a 1-based comma list. Default: all.",
+                ),
+                opt(
+                    "--lisn",
+                    "L,N",
+                    Comp::Free,
+                    "Also CM = (L + N) / 2 and DM = (L - N) / 2 of the pair.",
+                ),
+                flag(
+                    "--db",
+                    "20 log10 of the amplitude (dB of the trace's unit) instead of the \
+                     amplitude.",
+                ),
+            ],
+        },
+        Section {
+            title: "Output",
+            opts: &[
+                flag(
+                    "--csv",
+                    "One row per bin: f_hz, then one column per trace and run (default).",
+                ),
+                flag(
+                    "--json",
+                    "{format, n, df, window, from, to, series: [{name, run, label, unit, \
+                     mag}]}.",
+                ),
+                opt(
+                    "--bin",
+                    "FILE",
+                    Comp::File,
+                    "Write the values as little-endian f64, series after series (n / 2 + 1 \
+                     each); the JSON then has each series' offset (in values) instead of mag.",
+                ),
+                opt(
+                    "-j, --jobs",
+                    "N|auto|max",
+                    Comp::Values(&["auto", "max"]),
+                    "Threads (series side by side): N, auto (default) or max; the same output \
+                     for every value.",
+                ),
+            ],
+        },
+    ],
+    examples: &[
+        (
+            "fft amp.raw V(out) --window blackman --db",
+            "Spectrum of V(out) in dB",
+        ),
+        (
+            "fft amp.raw V(out) --json --bin out.f64",
+            "JSON description, values in a binary file",
+        ),
+    ],
+    exit_codes: &[
+        ("0", "ok"),
+        ("2", "usage error"),
+        (
+            "4",
+            "I/O error (raw missing or unreadable, --bin not writable)",
+        ),
+    ],
+    hidden: false,
+    extends: None,
+};
 
 const MAX_JOBS: usize = 1024;
 
@@ -132,7 +227,9 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
                 a.jobs = JobsSpec::parse(&v, MAX_JOBS)
                     .ok_or_else(|| usage(format!("--jobs: 1 to {MAX_JOBS}, auto or max: {v}")))?;
             }
-            o if o.starts_with("--") => return Err(usage(format!("fft: unknown option {o}"))),
+            o if o.starts_with("--") => {
+                return Err(usage(crate::cli::unknown_option(o, HELP.flags())));
+            }
             p => {
                 if raw.is_none() {
                     raw = Some(PathBuf::from(p));
@@ -142,7 +239,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
             }
         }
     }
-    a.raw = raw.ok_or_else(|| usage("fft: no .raw file given (fastspice fft --help)"))?;
+    a.raw = raw.ok_or_else(|| usage("no .raw file given"))?;
     if let Some((l, n)) = &a.lisn {
         for t in [l, n] {
             if !a.traces.iter().any(|x| x.eq_ignore_ascii_case(t)) {
@@ -151,11 +248,11 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
         }
     }
     if a.traces.is_empty() {
-        return Err(usage("fft: no trace given (e.g. V(out))"));
+        return Err(usage("no trace given (e.g. V(out))"));
     }
     if let (Some(f), Some(t)) = (a.from, a.to) {
         if t <= f {
-            return Err(usage("fft: --to must be after --from"));
+            return Err(usage("--to must be after --from"));
         }
     }
     Ok(Some(a))
@@ -185,7 +282,7 @@ pub fn main(args: &[String]) -> i32 {
     let mut err = String::new();
     let code = run(args, &mut out, &mut err);
     print!("{out}");
-    eprint!("{err}");
+    crate::cli::eprint(&err);
     code
 }
 
@@ -193,12 +290,11 @@ pub fn run(args: &[String], out: &mut String, err: &mut String) -> i32 {
     let a = match parse(args) {
         Ok(Some(a)) => a,
         Ok(None) => {
-            out.push_str(USAGE);
-            out.push('\n');
+            out.push_str(&HELP.render(crate::cli::help_width()));
             return 0;
         }
         Err((code, m)) => {
-            let _ = writeln!(err, "fastspice fft: {m}");
+            err.push_str(&crate::cli::usage_error("fft", &m));
             return code;
         }
     };

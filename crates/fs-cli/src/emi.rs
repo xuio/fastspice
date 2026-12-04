@@ -9,6 +9,7 @@
 //!               [--rows N] [--steps I,J,...] [--json | --csv] [--scan] [--fail-on-limit]
 //! ```
 
+use crate::cli::{Comp, Help, Pos, RAW_GLOB, Section, flag, opt as copt};
 use crate::pool::JobsSpec;
 use fs_emi::analyze::{Measurement, Skip, Verdict, eng_fmt as eng};
 use fs_emi::{Band, Detectors, LimitClass, Options, cm_dm, measure};
@@ -24,43 +25,143 @@ pub const EXIT_INCOMPLETE: i32 = 8;
 /// Largest `--jobs N`.
 const MAX_JOBS: usize = 1024;
 
-pub const USAGE: &str = "\
-fastspice emi RUN.raw TRACE... [--lisn L,N] [--from T] [--to T] [--det LIST] [--limits CLASS]
-              [--band auto|LIST] [--scan-step HZ] [--rows N] [--steps LIST] [--json | --csv]
-              [--scan] [--fail-on-limit] [--jobs N|auto|max]
-  Emulated CISPR 16-1-1 EMI receiver on the transient of a .raw (fastspice or LTspice): pre-scan,
-  final-measurement table (the worst points, each re-tuned to its local maximum like a
-  receiver's final measurement) and a verdict against conducted mains-port limits (default
-  CISPR 32 / EN 55032 Class B). Post-processing only; the deck needs no extra command.
-  TRACE         a trace of the raw, e.g. V(lisn_l): the 50 ohm measuring port of a LISN
-                (V-network) reads in dBuV and gets the limits; a current reads in dBuA (no limits)
-  --lisn L,N    also the common mode (L + N) / 2 and differential mode (L - N) / 2 of the
-                LISN pair (readings only; the limits apply to the lines); L and N are measured too
-  --from, --to  analysis window in s (SPICE suffixes, e.g. 0.5m); default the whole run (the
-                intersection of all .step runs); the window is treated as one period of a
-                repeating signal
-  --det         detectors, comma list of pk, qp, avg (default qp,avg; the table uses QP and AVG)
-  --limits      cispr32b (default), cispr32a (CISPR 32 / EN 55032, 150 kHz - 30 MHz, QP and AVG),
-                iec61000-6-3-lf (IEC 61000-6-3:2026 Table 4, 9-150 kHz, QP only: 120.5 -> 110
-                dBuV over 9-50 kHz, 104 -> 80 over 50-150 kHz, linear in log f; band A
-                receiver; no AVG limit, so the AVG verdict is N/A) or none
-  --band        auto (default: B, plus A when the window is >= 25 ms; A only for
-                iec61000-6-3-lf, which needs a window >= 25 ms) or a list of A, B, C, D
-                (A 9-150 kHz 200 Hz RBW, B 0.15-30 MHz 9 kHz, C 30-300 MHz 120 kHz, D 0.3-1 GHz)
-  --scan-step   pre-scan step in Hz (default RBW / 2 per band)
-  --rows        rows of the final table per line and run (default 6)
-  --steps       .step runs to measure, 1-based comma list (default all)
-  --json, --csv machine-readable output on stdout (default: a readable table)
-  --scan        include the full pre-scan (every frequency and detector) in the JSON / CSV
-  --fail-on-limit  exit 7 when a line FAILs the limits, 8 when the verdict is INCOMPLETE
-                (no row over the limit, but part of the limit range was not measured or the
-                time step cannot resolve it: never reported as PASS); without it the verdict
-                does not change the exit code
-  --jobs, -j    threads for the receiver: N, auto (default: one per performance core, bounded by
-                FASTSPICE_CPUS / FSQ_SLOTS) or max (every CPU); the lines and runs are measured
-                side by side, a single line splits its pre-scan; the output is identical for
-                every value
-  exit codes: 0 ok, 2 usage, 4 I/O (raw missing or unreadable), 7 / 8 as above";
+/// `fastspice emi --help` (the table the help, completions and hints come from).
+pub static HELP: Help = Help {
+    name: "emi",
+    summary: "EMI receiver on a .raw: CISPR 16 scan, limits, verdict",
+    usage: &["emi RUN.raw TRACE... [OPTIONS]"],
+    about: "Emulated CISPR 16-1-1 EMI receiver on the transient of a .raw (fastspice or \
+                LTspice): pre-scan, final-measurement table (the worst points, each re-tuned \
+                to its local maximum like a receiver's final measurement) and a verdict \
+                against conducted mains-port limits (default CISPR 32 / EN 55032 Class B). \
+                Post-processing only; the deck needs no extra command.\n\n\
+                TRACE is a trace of the raw, e.g. V(lisn_l): the 50 ohm measuring port of a \
+                LISN reads in dBuV and gets the limits; a current reads in dBuA (no limits).",
+    positionals: &[
+        Pos {
+            name: "raw",
+            comp: Comp::Glob(RAW_GLOB),
+            rest: false,
+        },
+        Pos {
+            name: "trace",
+            comp: Comp::Free,
+            rest: true,
+        },
+    ],
+    sections: &[
+        Section {
+            title: "Measurement",
+            opts: &[
+                copt(
+                    "--lisn",
+                    "L,N",
+                    Comp::Free,
+                    "Also the common mode (L + N) / 2 and differential mode (L - N) / 2 \
+                         of the LISN pair (readings only; the limits apply to the lines). L \
+                         and N are measured too.",
+                ),
+                copt(
+                    "--from",
+                    "T",
+                    Comp::Free,
+                    "Start of the analysis window in s (SPICE suffixes, e.g. 0.5m). \
+                         Default: the whole run (the intersection of all .step runs); the \
+                         window is treated as one period of a repeating signal.",
+                ),
+                copt("--to", "T", Comp::Free, "End of the analysis window in s."),
+                copt(
+                    "--det",
+                    "LIST",
+                    Comp::Values(&["qp,avg", "pk", "qp", "avg", "pk,qp,avg"]),
+                    "Detectors, a comma list of pk, qp, avg. Default: qp,avg (the table \
+                         uses QP and AVG).",
+                ),
+                copt(
+                    "--limits",
+                    "CLASS",
+                    Comp::Values(&["cispr32b", "cispr32a", "iec61000-6-3-lf", "none"]),
+                    "cispr32b (default) or cispr32a: CISPR 32 / EN 55032, 150 kHz - 30 \
+                         MHz, QP and AVG; iec61000-6-3-lf: IEC 61000-6-3:2026 Table 4, 9-150 \
+                         kHz, QP only (no AVG limit: the AVG verdict is N/A), band A; or none.",
+                ),
+                copt(
+                    "--band",
+                    "auto|LIST",
+                    Comp::Values(&["auto", "A", "B", "C", "D", "A,B"]),
+                    "auto (default: B, plus A when the window is >= 25 ms; A only for \
+                         iec61000-6-3-lf) or a list of A (9-150 kHz, 200 Hz RBW), B (0.15-30 \
+                         MHz, 9 kHz), C (30-300 MHz, 120 kHz), D (0.3-1 GHz).",
+                ),
+                copt(
+                    "--scan-step",
+                    "HZ",
+                    Comp::Free,
+                    "Pre-scan step in Hz. Default: RBW / 2 per band.",
+                ),
+                copt(
+                    "--steps",
+                    "LIST",
+                    Comp::Free,
+                    "The .step runs to measure, a 1-based comma list. Default: all.",
+                ),
+            ],
+        },
+        Section {
+            title: "Output",
+            opts: &[
+                copt(
+                    "--rows",
+                    "N",
+                    Comp::Free,
+                    "Rows of the final table per line and run. Default: 6.",
+                ),
+                flag(
+                    "--json",
+                    "Machine-readable JSON on stdout (default: a table).",
+                ),
+                flag("--csv", "Machine-readable CSV on stdout."),
+                flag(
+                    "--scan",
+                    "Include the full pre-scan (every frequency and detector) in the JSON \
+                         or CSV.",
+                ),
+                flag(
+                    "--fail-on-limit",
+                    "Exit 7 when a line FAILs the limits, 8 when the verdict is \
+                         INCOMPLETE (part of the limit range not measured or not resolved by \
+                         the time step; never reported as PASS).",
+                ),
+                copt(
+                    "-j, --jobs",
+                    "N|auto|max",
+                    Comp::Values(&["auto", "max"]),
+                    "Receiver threads: N, auto (default: one per performance core) or \
+                         max; the output is identical for every value.",
+                ),
+            ],
+        },
+    ],
+    examples: &[
+        (
+            "emi psu.raw V(lisn_l) V(lisn_n) --lisn V(lisn_l),V(lisn_n)",
+            "Both lines plus common and differential mode",
+        ),
+        (
+            "emi psu.raw V(lisn_l) --limits cispr32a --json",
+            "Class A limits, JSON output",
+        ),
+    ],
+    exit_codes: &[
+        ("0", "ok (a FAIL verdict too, unless --fail-on-limit)"),
+        ("2", "usage error"),
+        ("4", "I/O error (raw missing or unreadable)"),
+        ("7", "--fail-on-limit: a line FAILs the limits"),
+        ("8", "--fail-on-limit: the verdict is INCOMPLETE"),
+    ],
+    hidden: false,
+    extends: None,
+};
 
 #[derive(Debug)]
 struct Args {
@@ -212,7 +313,9 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
                 a.jobs = JobsSpec::parse(&v, MAX_JOBS)
                     .ok_or_else(|| usage(format!("--jobs: 1 to {MAX_JOBS}, auto or max: {v}")))?;
             }
-            o if o.starts_with("--") => return Err(usage(format!("emi: unknown option {o}"))),
+            o if o.starts_with("--") => {
+                return Err(usage(crate::cli::unknown_option(o, HELP.flags())));
+            }
             p => {
                 if raw.is_none() {
                     raw = Some(PathBuf::from(p));
@@ -222,7 +325,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
             }
         }
     }
-    a.raw = raw.ok_or_else(|| usage("emi: no .raw file given (fastspice emi --help)"))?;
+    a.raw = raw.ok_or_else(|| usage("no .raw file given"))?;
     if let Some((l, n)) = &a.lisn {
         for t in [l, n] {
             if !traces.iter().any(|x| x.eq_ignore_ascii_case(t)) {
@@ -237,7 +340,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
     }
     if let (Some(f), Some(t)) = (a.from, a.to) {
         if t <= f {
-            return Err(usage("emi: --to must be after --from"));
+            return Err(usage("--to must be after --from"));
         }
     }
     a.traces = traces;
@@ -274,7 +377,7 @@ pub fn main(args: &[String]) -> i32 {
     let mut err = String::new();
     let code = run(args, &mut out, &mut err);
     print!("{out}");
-    eprint!("{err}");
+    crate::cli::eprint(&err);
     code
 }
 
@@ -283,12 +386,11 @@ pub fn run(args: &[String], out: &mut String, err: &mut String) -> i32 {
     let a = match parse(args) {
         Ok(Some(a)) => a,
         Ok(None) => {
-            out.push_str(USAGE);
-            out.push('\n');
+            out.push_str(&HELP.render(crate::cli::help_width()));
             return 0;
         }
         Err((code, m)) => {
-            let _ = writeln!(err, "fastspice emi: {m}");
+            err.push_str(&crate::cli::usage_error("emi", &m));
             return code;
         }
     };

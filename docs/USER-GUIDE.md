@@ -60,20 +60,54 @@ the `.raw` in the LTspice waveform viewer or any tool that reads LTspice binary 
 
 ## 3. CLI reference
 
-`fastspice --help` prints the complete reference; this section explains it. Options apply to
-`-b`/`batch` unless noted. A deck file literally named `batch`, `id` or `emi` is given as `./batch`,
-`./id`, `./emi`.
+`fastspice --help` prints a one-screen overview: the commands, the common options, examples
+and the exit codes. `fastspice help COMMAND` (or `fastspice COMMAND --help`) prints a
+command's full options, grouped, with an `Advanced` group for the rarely needed ones;
+`fastspice help analyze KIND` the options of one analysis. This section explains them.
+Options apply to `run`/`-b`/`batch` unless noted. A deck file named like a command (`run`,
+`batch`, `worker`, `id`, `ir`, `emi`, `analyze`, `fft`, `pulses`, `completions`, `help`) is
+given as `./NAME`.
+
+A usage error prints one line, `error: ...`, a `hint:` when an option or command looks
+mistyped (`did you mean '--jobs'?`), and `Run 'fastspice --help' for usage.`; the exit code
+is 2. A missing deck or a directory given as deck is reported before any output file is
+touched (`fastspice: I/O error: deck not found: x.net`, exit 4). On a terminal `error:` and
+`hint:` are coloured unless `NO_COLOR` is set; piped output is always plain.
+
+The help layout, the `run` and `help` commands and `completions` are new after v1.0.3: they
+are in builds from the main branch now and in the release binaries from the next release.
 
 | Command | Meaning |
 |---|---|
-| `fastspice -b deck.net...` | Simulate one or more decks (same as `fastspice batch`). |
+| `fastspice run deck.net...`, `fastspice -b deck.net...`, `fastspice deck.net...` | Simulate one or more decks (same as `fastspice batch`). |
 | `fastspice batch deck.net...` | The same; the usual form for multi-machine runs (section 7). |
 | `fastspice worker --listen ADDR:PORT` | A listening worker host for `tcp://` hosts (section 7). |
 | `fastspice id` | Print this machine's TLS fingerprint `sha256:<64 hex>`; creates the key on first use. |
 | `fastspice ir deck.net` | Print the parsed and flattened circuit (JSON) without simulating; takes `--lib`, `--no-ltspice-lib`, `--dialect`. |
 | `fastspice emi run.raw TRACE...` | EMI receiver on a transient `.raw`: CISPR 16-1-1 pre-scan, final table and CISPR 32 verdict (section 5.6). |
 | `fastspice analyze KIND run.raw\|deck SIGNAL...` | Post-processing analyses, e.g. `settle`: settled state, settle time, whole-cycle window (section 5.7). |
-| `fastspice --help`, `--version` | Help, version. |
+| `fastspice fft run.raw TRACE...` | Amplitude spectra of a `.raw`'s traces (the web view's FFT). |
+| `fastspice pulses list`, `fastspice pulses write NAME` | Standard immunity test pulses (IEC 61000-4-2/-4/-5) as `.lib` subcircuits. |
+| `fastspice completions zsh\|bash` | Print a shell completion script (see "Shell completion" below). |
+| `fastspice help [COMMAND]`, `--help`, `--version` | Help, version. |
+
+### Shell completion
+
+`fastspice completions zsh` prints a zsh completion script: subcommands, every option with a
+short description, option values (`--dialect`, `--notices`, `--jobs auto|max`, `--window`,
+`--limits`, `--det`, `--qos`, `--remote-raw`, analysis kinds, pulse names) and files (decks
+for `run`/`batch`/`ir`, `.raw` files for `emi`/`fft`/`analyze`). It is generated from the same
+tables as the help, so it always matches the binary. Install it into a directory of `$fpath`:
+
+```console
+$ mkdir -p ~/.zfunc
+$ fastspice completions zsh > ~/.zfunc/_fastspice
+```
+
+and in `~/.zshrc`, before `compinit`: `fpath+=~/.zfunc; autoload -U compinit; compinit`. With a
+writable first `$fpath` entry, `fastspice completions zsh > "${fpath[1]}/_fastspice"` is
+enough. bash: `fastspice completions bash > ~/.fastspice-completion.bash` and
+`source ~/.fastspice-completion.bash` in `~/.bashrc` (commands, options, fixed values, files).
 
 Simulation options:
 

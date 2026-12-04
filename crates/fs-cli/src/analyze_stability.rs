@@ -9,32 +9,155 @@
 //!                   [--steps 1,2] [--json] [--fail]
 //! ```
 
-use crate::analyze::{EXIT_NEGATIVE, is_raw, num, simulate};
+use crate::analyze::{EXIT_NEGATIVE, is_raw, num, simulate, usage_error};
+use crate::cli::{Comp, Help, Opt, Pos, RAW_OR_DECK_GLOB, Section, flag, opt};
 use fs_analysis::stability::{AcRun, AcSet, InputKind, StabilityOptions};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "\
-fastspice analyze stability <RUN.raw | DECK> SIGNAL [--denom B] [--negate]
-                  [--input loop|response] [--from F] [--to F] [--bw-drop DB]
-                  [--min-pm DEG] [--min-gm DB] [--steps LIST] [--json] [--fail] [--no-ltspice-lib]
-  Loop / AC stability metrics of the AC sweep of a .raw (or of a deck simulated first, as
-  fastspice -b DECK), per .step run; the deck needs no extra command.
-  SIGNAL, --signal S  the trace: the loop gain T (default) or a response; A/B is the ratio of two
-                traces (e.g. V(x)/V(y), a Middlebrook injection), a leading - negates it
-  --denom B     the ratio SIGNAL / B (same as SIGNAL written A/B)
-  --negate      use -T (when the measured ratio carries the loop's inversion)
-  --input K     loop (default): crossover, phase margin, -180 deg frequency, gain margin,
-                Q from the phase margin, and -3 dB bandwidth / peaking / Q of the closed loop
-                T / (1 + T); response: -3 dB bandwidth / peaking / Q of the trace itself
-  --from, --to  frequency window in Hz (SPICE suffixes)
-  --bw-drop DB  bandwidth drop below the level at the first point (default 3.0103 = half power)
-  --min-pm DEG, --min-gm DB  verdict thresholds (default 0, 0): a loop run passes when it has
-                a crossover, PM >= min-pm and GM >= min-gm (or no -180 deg crossing in the sweep)
-  --fail        exit 9 when a run does not pass or failed
-  Crossings are interpolated linearly in log10 f; the phase is unwrapped from the first point
-  in (-180, 180]; PM is wrapped into (-180, 180]; the -180 deg crossings are those of
-  -180 + 360 k. Exit codes as fastspice analyze --help (4: no AC sweep in the raw).";
+const SIGNAL: &[Opt] = &[
+    opt(
+        "--signal",
+        "S",
+        Comp::Free,
+        "The trace, same as the SIGNAL argument: the loop gain T (default) or a response. \
+         A/B is the ratio of two traces (e.g. V(x)/V(y), a Middlebrook injection); a \
+         leading - negates it.",
+    ),
+    opt(
+        "--denom",
+        "B",
+        Comp::Free,
+        "Use the ratio SIGNAL / B (same as writing SIGNAL as A/B).",
+    ),
+    flag(
+        "--negate",
+        "Use -T (when the measured ratio carries the loop's inversion).",
+    ),
+    opt(
+        "--input",
+        "K",
+        Comp::Values(&["loop", "response"]),
+        "loop (default): crossover, phase margin, -180 deg frequency, gain margin, Q from \
+         the phase margin, and the -3 dB bandwidth / peaking / Q of the closed loop \
+         T / (1 + T). response: -3 dB bandwidth / peaking / Q of the trace itself.",
+    ),
+];
+
+const METRICS: &[Opt] = &[
+    opt(
+        "--from",
+        "F",
+        Comp::Free,
+        "Start of the frequency window in Hz (SPICE suffixes). Default: the sweep start.",
+    ),
+    opt(
+        "--to",
+        "F",
+        Comp::Free,
+        "End of the frequency window in Hz. Default: the sweep end.",
+    ),
+    opt(
+        "--bw-drop",
+        "DB",
+        Comp::Free,
+        "Bandwidth drop below the level at the first point. Default: 3.0103 (half power).",
+    ),
+    opt(
+        "--min-pm",
+        "DEG",
+        Comp::Free,
+        "Verdict threshold of the phase margin. Default: 0.",
+    ),
+    opt(
+        "--min-gm",
+        "DB",
+        Comp::Free,
+        "Verdict threshold of the gain margin. Default: 0. A loop run passes with a \
+         crossover, PM >= min-pm and GM >= min-gm (or no -180 deg crossing in the sweep).",
+    ),
+];
+
+const COMMON: &[Opt] = &[
+    opt(
+        "--steps",
+        "LIST",
+        Comp::Free,
+        "The .step runs to analyse, a 1-based comma list. Default: all.",
+    ),
+    flag(
+        "--json",
+        "Print the JSON document (format fastspice-analysis-1) instead of .meas-style lines.",
+    ),
+    flag("--fail", "Exit 9 when a run does not pass or failed."),
+    flag(
+        "--no-ltspice-lib",
+        "When simulating a deck, do not search the local LTspice install's libraries.",
+    ),
+];
+
+/// `fastspice analyze stability`.
+pub static HELP: Help = Help {
+    name: "analyze stability",
+    summary: "Loop / AC stability: phase and gain margin, bandwidth",
+    usage: &["analyze stability RUN.raw|DECK SIGNAL [OPTIONS]"],
+    about: "Loop / AC stability metrics of the AC sweep of a .raw, per .step run. A deck is \
+            simulated first, as for 'fastspice analyze'; it needs no extra command.\n\n\
+            Crossings are interpolated linearly in log10 f. The phase is unwrapped from the \
+            first point in (-180, 180]; PM is wrapped into (-180, 180]; the -180 deg \
+            crossings are those of -180 + 360 k.",
+    positionals: &[
+        Pos {
+            name: "source",
+            comp: Comp::Glob(RAW_OR_DECK_GLOB),
+            rest: false,
+        },
+        Pos {
+            name: "signal",
+            comp: Comp::Free,
+            rest: false,
+        },
+    ],
+    sections: &[
+        Section {
+            title: "Signal",
+            opts: SIGNAL,
+        },
+        Section {
+            title: "Metrics",
+            opts: METRICS,
+        },
+        Section {
+            title: "Common options",
+            opts: COMMON,
+        },
+    ],
+    examples: &[
+        (
+            "analyze stability loop.raw V(x)/V(y) --min-pm 45",
+            "Phase and gain margin of a Middlebrook injection, pass at 45 deg",
+        ),
+        (
+            "analyze stability amp.raw V(out) --input response --json",
+            "Bandwidth and peaking of a closed-loop response, as JSON",
+        ),
+    ],
+    exit_codes: &[
+        ("0", "ok (a failed verdict too, unless --fail)"),
+        ("2", "usage error"),
+        (
+            "4",
+            "I/O error: the raw is missing, unreadable or has no AC sweep",
+        ),
+        (
+            "1, 3, ...",
+            "a simulated deck failed: the simulation's own exit code",
+        ),
+        ("9", "a run does not pass, with --fail"),
+    ],
+    hidden: false,
+    extends: None,
+};
 
 #[derive(Debug)]
 struct Args {
@@ -100,9 +223,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
             "--fail" => a.fail = true,
             "--no-ltspice-lib" => a.ltspice_lib = false,
             o if o.starts_with("--") => {
-                return Err(usage(format!(
-                    "unknown option {o} (fastspice analyze stability --help)"
-                )));
+                return Err(usage(crate::cli::unknown_option(o, HELP.flags())));
             }
             p => {
                 if source.is_none() {
@@ -113,8 +234,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
             }
         }
     }
-    a.source = source
-        .ok_or_else(|| usage("no .raw file or deck given (fastspice analyze stability --help)"))?;
+    a.source = source.ok_or_else(|| usage("no .raw file or deck given"))?;
     match signals.len() {
         0 => return Err(usage("no signal given (the loop gain, e.g. V(x)/V(y))")),
         1 => {}
@@ -251,12 +371,11 @@ pub fn run(args: &[String], out: &mut String, err: &mut String) -> i32 {
     let mut a = match parse(args) {
         Ok(Some(a)) => a,
         Ok(None) => {
-            out.push_str(USAGE);
-            out.push('\n');
+            out.push_str(&HELP.render(crate::cli::help_width()));
             return 0;
         }
         Err((code, m)) => {
-            let _ = writeln!(err, "fastspice analyze: {m}");
+            err.push_str(&usage_error("analyze stability", &m));
             return code;
         }
     };
@@ -363,5 +482,29 @@ mod tests {
                 .unwrap_err()
                 .contains("no trace V(q)")
         );
+    }
+
+    /// Every flag of the help table is one the parser accepts.
+    #[test]
+    fn help_table_matches_parser() {
+        for f in crate::analyze::table_flag_args(&HELP) {
+            let args: Vec<String> = std::iter::once("x.raw".to_string())
+                .chain(f.iter().cloned())
+                .chain(std::iter::once("V(a)".to_string()))
+                .collect();
+            assert!(!crate::analyze::is_unknown_option(&parse(&args)), "{f:?}");
+        }
+    }
+
+    #[test]
+    fn unknown_option_hint() {
+        let args: Vec<String> = ["x.raw", "V(a)", "--min-pn", "45"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let e = parse(&args).unwrap_err();
+        assert_eq!(e.0, 2);
+        assert!(e.1.contains("unknown option '--min-pn'"), "{}", e.1);
+        assert!(e.1.contains("did you mean '--min-pm'?"), "{}", e.1);
     }
 }

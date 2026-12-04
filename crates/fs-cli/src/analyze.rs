@@ -12,6 +12,7 @@
 //!                   [--decimate] [--bin FILE] [--json]
 //! ```
 
+use crate::cli::{Comp, Help, Opt, Pos, RAW_OR_DECK_GLOB, Section, flag, opt};
 use fs_analysis::cycles::METRICS;
 use fs_analysis::jitter::{Edges, JitterOptions, Reference};
 use fs_analysis::{PeriodSource, Run, RunSet, SettleOptions, Signal, StftOptions};
@@ -23,76 +24,392 @@ mod dsp;
 /// Exit code of a negative result (e.g. not settled) with `--fail`.
 pub const EXIT_NEGATIVE: i32 = 9;
 
-pub const USAGE: &str = "\
-fastspice analyze <kind> <RUN.raw | DECK> [SIGNAL...] [--signal S]... [--from T] [--to T]
-                  [--steps LIST] [--json] [--fail] [--no-ltspice-lib] [kind options]
-  Post-processing analyses of a finished transient (crate fs-analysis); the deck needs no extra
-  command. A .raw (fastspice or LTspice) is read; any other path is a deck, simulated first
-  with the default options of fastspice -b DECK (one thread; same notices and failure exit
-  codes; the .raw next to the deck is overwritten).
-  kinds:
-    settle      settled-state detection: period, per-cycle mean / RMS / max / min, settle
-                time, the whole-cycle window after it
-    stats       .step / Monte Carlo statistics of .meas results and trace metrics (fastspice analyze stats --help)
-    jitter      edge timing of a clock or data signal: period jitter (RMS, pk-pk),
-                cycle-to-cycle jitter, TIE against an ideal clock (+ histogram), DCD
-    stability   loop / AC stability of an AC raw (fastspice analyze stability --help)
-    stft        short-time FFT (spectrogram): per frame the fastspice fft amplitude spectrum
-                of [t0, t0 + frame] in dB (trace unit, peak), a frames x bins grid per signal
-                and run, plus each frame's peak bin (DC excluded)
-    distortion  THD, THD+N, SINAD, SNR, SFDR, ENOB of a sine; two-tone IMD (fastspice analyze distortion --help)
-    noise       Welch PSD and band RMS noise of a transient; band integration of a .noise
-                spectrum (fastspice analyze noise --help)
-    power       P / RMS / S / PF / DPF / Q1 of V-I pairs, efficiency, IEC 61000-3-2
-                harmonics (fastspice analyze power --help)
-  common options:
-  SIGNAL, --signal S  traces to analyse, e.g. V(out) (case-insensitive; repeatable)
-  --from, --to  analysis window in s (SPICE suffixes, e.g. 0.5m); default the whole run
-  --steps       .step runs to analyse, 1-based comma list (default all)
-  --json        the JSON document (fastspice-analysis-1) on stdout; default .meas-style lines
-  --fail        exit 9 when the result is negative (settle: a run is not settled or has no
-                period); without it a negative result does not change the exit code
-  settle options:
-  --freq F      the fundamental in Hz: cycles every 1/F, anchored at the window end
-  --period-from S  the signal whose rising crossings give the cycles (default the first
-                signal); a clean one is best, e.g. the gate drive of a converter
-  --level V, --hyst V  crossing level (default the mid range of the last half) and re-arm
-                hysteresis (default 5 % of that range)
-  --tol R       relative tolerance on the per-cycle metrics, of max |y| of the final cycle
-                (default 1e-3)
-  --abstol A    absolute tolerance added, in signal units (default 0)
-  --cycles N    cycles that must meet the criterion, the final one included (default 5)
-  --metrics L   judged metrics, comma list of mean, rms, max, min (default all)
-  --window-cycles K  length of the reported whole-cycle window (default all settled cycles)
-  jitter options (definitions: crate fs-analysis, module jitter):
-  --edges E     rising (default for a clock), falling or both (default with --data)
-  --level V, --hyst V  threshold and re-arm hysteresis (defaults as settle)
-  --freq F      ideal clock frequency (TIE against a fixed clock, least-squares phase); with
-                --data the bit rate (UI = 1/F); without it the ideal clock is a least-squares fit
-  --ref R       fixed (default with --freq) or fit (with --data: --freq is then the nominal rate)
-  --data        data edges on a UI grid (needs --freq): TIE and DCD, no period jitter
-  --bins N      TIE histogram bins (default 50)
-  --settle      start the window at the signal's settle time (settle criterion; --tol, --abstol,
-                --cycles, --metrics apply); a signal that does not settle fails
-  --series      include the edge times and TIE values in the JSON
-  --fail        (jitter) exit 9 when a signal has no result
-  stft options:
-  --frame T     frame length in s (default the shortest selected window / 16)
-  --hop T       frame start spacing in s (default frame * (1 - overlap))
-  --overlap R   frame overlap, 0 <= R < 1 (default 0.5; excludes --hop)
-  --points N    FFT points per frame, a power of two from 4 to 1048576 (default the smallest
-                power of two >= the stored points of a frame, 64 to 65536)
-  --window W    rect, hann (default), hamming or blackman
-  --fmin F, --fmax F  reported frequency range in Hz (default DC to Nyquist)
-  --max-cells C size guard: most values of the whole grid (default 4194304); above it the
-                analysis is refused (exit 2) unless --decimate
-  --decimate    above --max-cells, raise the hop by the smallest integer factor that fits
-                (a notice says so; frames are never truncated)
-  --bin FILE    the grid values as little-endian f32 (run, signal, frame, bin order); the
-                JSON then has each signal's offset (in values) instead of the db arrays
-  exit codes: 0 ok, 2 usage, 4 I/O (raw missing, unreadable or without a transient), the
-  simulation's own code when a deck fails (1, 3, ...), 9 as above (7 / 8 are reserved:
-  fastspice emi)";
+/// Every analysis kind the parser accepts, in menu order (completions, did-you-mean).
+pub const KINDS: &[&str] = &[
+    "settle",
+    "stats",
+    "jitter",
+    "stability",
+    "stft",
+    "distortion",
+    "noise",
+    "power",
+];
+
+/// The FFT windows of `--window` (stft, distortion, noise).
+pub(crate) const WINDOWS: &[&str] = &["rect", "hann", "hamming", "blackman"];
+
+const KIND_ROWS: &[Opt] = &[
+    flag(
+        "settle",
+        "Settled state: period, per-cycle mean / RMS / max / min, settle time and the \
+         whole-cycle window after it.",
+    ),
+    flag(
+        "stats",
+        ".step / Monte Carlo statistics of .meas results and trace metrics.",
+    ),
+    flag(
+        "jitter",
+        "Edge timing: period and cycle-to-cycle jitter, TIE against an ideal clock (with \
+         histogram), DCD.",
+    ),
+    flag(
+        "stability",
+        "Loop / AC stability of an AC sweep: crossover, phase and gain margin, bandwidth.",
+    ),
+    flag(
+        "stft",
+        "Short-time FFT (spectrogram): per frame the amplitude spectrum in dB (trace unit, \
+         peak) and its peak bin (DC excluded).",
+    ),
+    flag(
+        "distortion",
+        "THD, THD+N, SINAD, SNR, SFDR and ENOB of a sine; two-tone IMD.",
+    ),
+    flag(
+        "noise",
+        "Welch PSD and band RMS noise of a transient; band integration of a .noise spectrum.",
+    ),
+    flag(
+        "power",
+        "P, RMS, S, PF, DPF and Q1 of V-I pairs, efficiency, IEC 61000-3-2 harmonics.",
+    ),
+];
+
+const COMMON: &[Opt] = &[
+    opt(
+        "--signal",
+        "S",
+        Comp::Free,
+        "A trace to analyse, e.g. V(out) (case-insensitive); same as a SIGNAL argument.",
+    )
+    .multi(),
+    opt(
+        "--from",
+        "T",
+        Comp::Free,
+        "Start of the analysis window in s (SPICE suffixes, e.g. 0.5m). Default: the start \
+         of the run.",
+    ),
+    opt(
+        "--to",
+        "T",
+        Comp::Free,
+        "End of the analysis window in s. Default: the end of the run.",
+    ),
+    opt(
+        "--steps",
+        "LIST",
+        Comp::Free,
+        "The .step runs to analyse, a 1-based comma list. Default: all.",
+    ),
+    flag(
+        "--json",
+        "Print the JSON document (format fastspice-analysis-1) instead of .meas-style lines.",
+    ),
+    flag(
+        "--fail",
+        "Exit 9 on a negative result (settle: a run is not settled or has no period; jitter: \
+         a signal has no result). Without it a negative result keeps exit 0.",
+    ),
+    flag(
+        "--no-ltspice-lib",
+        "When simulating a deck, do not search the local LTspice install's libraries.",
+    ),
+];
+
+const SETTLE: &[Opt] = &[
+    opt(
+        "--freq",
+        "F",
+        Comp::Free,
+        "The fundamental in Hz: cycles every 1/F, anchored at the window end. Excludes \
+         --period-from, --level and --hyst.",
+    ),
+    opt(
+        "--period-from",
+        "S",
+        Comp::Free,
+        "The signal whose rising crossings give the cycles. Default: the first signal; a \
+         clean one is best, e.g. the gate drive of a converter.",
+    ),
+    opt(
+        "--level",
+        "V",
+        Comp::Free,
+        "Crossing level. Default: the middle of the range of the last half.",
+    ),
+    opt(
+        "--hyst",
+        "V",
+        Comp::Free,
+        "Re-arm hysteresis of the crossings. Default: 5 % of that range.",
+    ),
+    opt(
+        "--tol",
+        "R",
+        Comp::Free,
+        "Relative tolerance of the per-cycle metrics, of max |y| of the final cycle. \
+         Default: 1e-3.",
+    ),
+    opt(
+        "--abstol",
+        "A",
+        Comp::Free,
+        "Absolute tolerance added, in signal units. Default: 0.",
+    ),
+    opt(
+        "--cycles",
+        "N",
+        Comp::Free,
+        "Cycles that must meet the criterion, the final one included. Default: 5.",
+    ),
+    opt(
+        "--metrics",
+        "LIST",
+        Comp::Values(&METRICS),
+        "Judged metrics, a comma list of mean, rms, max, min. Default: all.",
+    ),
+    opt(
+        "--window-cycles",
+        "K",
+        Comp::Free,
+        "Length of the reported whole-cycle window. Default: all settled cycles.",
+    ),
+];
+
+const JITTER: &[Opt] = &[
+    opt(
+        "--edges",
+        "E",
+        Comp::Values(&["rising", "falling", "both"]),
+        "The edges timed: rising (default for a clock), falling or both (default with \
+         --data).",
+    ),
+    opt("--level", "V", Comp::Free, "Threshold. Default: as settle."),
+    opt(
+        "--hyst",
+        "V",
+        Comp::Free,
+        "Re-arm hysteresis. Default: as settle.",
+    ),
+    opt(
+        "--freq",
+        "F",
+        Comp::Free,
+        "Ideal clock frequency in Hz: TIE against a fixed clock with least-squares phase; \
+         with --data the bit rate (UI = 1/F). Without it the ideal clock is a \
+         least-squares fit.",
+    ),
+    opt(
+        "--ref",
+        "R",
+        Comp::Values(&["fixed", "fit"]),
+        "The ideal clock: fixed (default with --freq) or fit (with --data, --freq is then \
+         the nominal rate).",
+    ),
+    flag(
+        "--data",
+        "Data edges on a UI grid (needs --freq): TIE and DCD, no period jitter.",
+    ),
+    opt(
+        "--bins",
+        "N",
+        Comp::Free,
+        "TIE histogram bins. Default: 50.",
+    ),
+    flag(
+        "--settle",
+        "Start the window at the signal's settle time (the settle criterion; --tol, \
+         --abstol, --cycles and --metrics apply). A signal that does not settle fails.",
+    ),
+    flag(
+        "--series",
+        "Include the edge times and TIE values in the JSON.",
+    ),
+];
+
+const STFT: &[Opt] = &[
+    opt(
+        "--frame",
+        "T",
+        Comp::Free,
+        "Frame length in s. Default: the shortest selected window / 16.",
+    ),
+    opt(
+        "--hop",
+        "T",
+        Comp::Free,
+        "Frame start spacing in s. Default: frame * (1 - overlap).",
+    ),
+    opt(
+        "--overlap",
+        "R",
+        Comp::Free,
+        "Frame overlap, 0 <= R < 1. Default: 0.5. Excludes --hop.",
+    ),
+    opt(
+        "--points",
+        "N",
+        Comp::Free,
+        "FFT points per frame, a power of two from 4 to 1048576. Default: the smallest power \
+         of two >= the stored points of a frame, 64 to 65536.",
+    ),
+    opt(
+        "--window",
+        "W",
+        Comp::Values(WINDOWS),
+        "FFT window: rect, hann, hamming or blackman. Default: hann.",
+    ),
+    opt(
+        "--fmin",
+        "F",
+        Comp::Free,
+        "Lowest reported frequency in Hz. Default: DC.",
+    ),
+    opt(
+        "--fmax",
+        "F",
+        Comp::Free,
+        "Highest reported frequency in Hz. Default: Nyquist.",
+    ),
+    opt(
+        "--max-cells",
+        "C",
+        Comp::Free,
+        "Size guard: most values of the whole grid. Default: 4194304. Above it the analysis \
+         is refused (exit 2) unless --decimate.",
+    ),
+    flag(
+        "--decimate",
+        "Above --max-cells, raise the hop by the smallest integer factor that fits (a notice \
+         says so; frames are never truncated).",
+    ),
+    opt(
+        "--bin",
+        "FILE",
+        Comp::File,
+        "Write the grid values as little-endian f32 (run, signal, frame, bin order); the JSON \
+         then has each signal's offset (in values) instead of the dB arrays.",
+    ),
+];
+
+/// The exit codes every analysis kind shares.
+pub(crate) const EXIT_CODES: &[(&str, &str)] = &[
+    ("0", "ok (a negative result too, unless --fail)"),
+    ("2", "usage error"),
+    (
+        "4",
+        "I/O error: the raw is missing, unreadable or lacks the analysis it needs",
+    ),
+    (
+        "1, 3, ...",
+        "a simulated deck failed: the simulation's own exit code",
+    ),
+    ("9", "negative result with --fail"),
+];
+
+/// `fastspice analyze` (settle, jitter, stft and the kind menu).
+pub static HELP: Help = Help {
+    name: "analyze",
+    summary: "Post-processing analyses: settle, jitter, power, ...",
+    usage: &[
+        "analyze KIND RUN.raw|DECK [SIGNAL...] [OPTIONS]",
+        "analyze KIND --help",
+    ],
+    about: "Post-processing analyses of a finished simulation. A .raw (fastspice or LTspice) \
+            is read; any other path is a deck, simulated first like 'fastspice -b DECK' (one \
+            thread, same notices and failure exit codes; the .raw next to the deck is \
+            overwritten). The deck needs no extra command.\n\n\
+            The options below are those of settle, jitter and stft. The other kinds have \
+            their own: see 'fastspice analyze KIND --help'.",
+    positionals: &[
+        Pos {
+            name: "kind",
+            comp: Comp::Values(KINDS),
+            rest: false,
+        },
+        Pos {
+            name: "source",
+            comp: Comp::Glob(RAW_OR_DECK_GLOB),
+            rest: false,
+        },
+        Pos {
+            name: "signal",
+            comp: Comp::Free,
+            rest: true,
+        },
+    ],
+    sections: &[
+        Section {
+            title: "Kinds",
+            opts: KIND_ROWS,
+        },
+        Section {
+            title: "Common options",
+            opts: COMMON,
+        },
+        Section {
+            title: "settle options",
+            opts: SETTLE,
+        },
+        Section {
+            title: "jitter options",
+            opts: JITTER,
+        },
+        Section {
+            title: "stft options",
+            opts: STFT,
+        },
+    ],
+    examples: &[
+        (
+            "analyze settle buck.raw V(out) --period-from V(gate)",
+            "Settle time of a converter output, cycles from the gate drive",
+        ),
+        (
+            "analyze jitter clk.raw V(clk) --freq 100meg --json",
+            "Period jitter and TIE against an ideal 100 MHz clock, as JSON",
+        ),
+        (
+            "analyze stft amp.raw V(out) --frame 1m --window blackman",
+            "Spectrogram of V(out) with 1 ms frames",
+        ),
+    ],
+    exit_codes: EXIT_CODES,
+    hidden: false,
+    extends: None,
+};
+
+/// The help of `kind`: its own for the kinds with one, else [`HELP`]; `None` for no kind.
+pub fn kind_help(kind: &str) -> Option<&'static Help> {
+    match kind {
+        "power" => Some(&crate::analyze_power::HELP),
+        "stability" => Some(&crate::analyze_stability::HELP),
+        "stats" => Some(&crate::analyze_stats::HELP),
+        "distortion" => Some(&dsp::HELP_DISTORTION),
+        "noise" => Some(&dsp::HELP_NOISE),
+        "settle" | "jitter" | "stft" => Some(&HELP),
+        _ => None,
+    }
+}
+
+/// The kind-specific helps (each once; settle, jitter and stft share [`HELP`]).
+pub fn kind_helps() -> Vec<&'static Help> {
+    vec![
+        &crate::analyze_power::HELP,
+        &crate::analyze_stability::HELP,
+        &crate::analyze_stats::HELP,
+        &dsp::HELP_DISTORTION,
+        &dsp::HELP_NOISE,
+    ]
+}
+
+/// A parse error as printed (exit 2): `error: MSG` and the pointer to `cmd`'s help.
+pub(crate) fn usage_error(cmd: &str, msg: &str) -> String {
+    crate::cli::usage_error(cmd, msg)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -135,7 +452,7 @@ pub(crate) fn num(s: &str, what: &str) -> Result<f64, (i32, String)> {
 
 fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
     let Some(kind) = args.first() else {
-        return Err(usage(format!("no analysis kind given\n{USAGE}")));
+        return Err(usage("no analysis kind given"));
     };
     let kind = match kind.as_str() {
         "-h" | "--help" | "help" => return Ok(None),
@@ -143,10 +460,12 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
         "jitter" => Kind::Jitter,
         "stft" => Kind::Stft,
         k => {
-            let kinds: Vec<&str> = fs_analysis::KINDS.iter().map(|k| k.0).collect();
+            let hint = crate::cli::suggest(k, KINDS.iter().copied())
+                .map(|s| format!("\n  hint: did you mean '{s}'?"))
+                .unwrap_or_default();
             return Err(usage(format!(
-                "unknown analysis kind {k} (kinds: {}; fastspice analyze --help)",
-                kinds.join(", ")
+                "unknown analysis kind {k} (kinds: {}){hint}",
+                KINDS.join(", ")
             )));
         }
     };
@@ -269,9 +588,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
                 stft_option(&mut a, o, &v)?;
             }
             o if o.starts_with("--") => {
-                return Err(usage(format!(
-                    "unknown option {o} (fastspice analyze --help)"
-                )));
+                return Err(usage(crate::cli::unknown_option(o, HELP.flags())));
             }
             p => {
                 if source.is_none() {
@@ -282,8 +599,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
             }
         }
     }
-    a.source =
-        source.ok_or_else(|| usage("no .raw file or deck given (fastspice analyze --help)"))?;
+    a.source = source.ok_or_else(|| usage("no .raw file or deck given"))?;
     let other = match a.kind {
         Kind::Settle => jitter_only,
         Kind::Jitter if settle_tuning && a.jitter.settle.is_none() => {
@@ -297,7 +613,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
     };
     if let Some(o) = other {
         return Err(usage(format!(
-            "{o} does not apply to analysis {} (fastspice analyze --help)",
+            "{o} does not apply to analysis {}",
             match a.kind {
                 Kind::Settle => "settle",
                 Kind::Jitter => "jitter",
@@ -487,7 +803,7 @@ pub fn main(args: &[String]) -> i32 {
     let mut err = String::new();
     let code = run(args, &mut out, &mut err);
     print!("{out}");
-    eprint!("{err}");
+    crate::cli::eprint(&err);
     code
 }
 
@@ -511,12 +827,11 @@ pub fn run(args: &[String], out: &mut String, err: &mut String) -> i32 {
     let a = match parse(args) {
         Ok(Some(a)) => a,
         Ok(None) => {
-            out.push_str(USAGE);
-            out.push('\n');
+            out.push_str(&HELP.render(crate::cli::help_width()));
             return 0;
         }
         Err((code, m)) => {
-            let _ = writeln!(err, "fastspice analyze: {m}");
+            err.push_str(&usage_error("analyze", &m));
             return code;
         }
     };
@@ -645,6 +960,32 @@ fn run_stft(a: &Args, set: &RunSet, out: &mut String, err: &mut String) -> i32 {
     }
 }
 
+/// Test helper: one argument list per flag spelling of `h`'s tables, the flag plus a
+/// value when it takes one (the first fixed word, else `1`).
+#[cfg(test)]
+pub(crate) fn table_flag_args(h: &Help) -> Vec<Vec<String>> {
+    let mut v = vec![];
+    for o in h.all_opts().filter(|o| o.flags.starts_with('-')) {
+        for n in o.names() {
+            let mut a = vec![n.to_string()];
+            if !o.value.is_empty() {
+                a.push(match o.comp {
+                    Comp::Values(w) => w[0].to_string(),
+                    _ => "1".into(),
+                });
+            }
+            v.push(a);
+        }
+    }
+    v
+}
+
+/// Test helper: `true` when the parse error (if any) is an unknown-option error.
+#[cfg(test)]
+pub(crate) fn is_unknown_option<T>(r: &Result<T, (i32, String)>) -> bool {
+    matches!(r, Err((_, m)) if m.contains("unknown option"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -768,5 +1109,55 @@ mod tests {
             let e = parse(&a(bad));
             assert!(matches!(e, Err((2, _))), "{bad}: {e:?}");
         }
+    }
+
+    /// Every flag of the help table is one the parser accepts (for at least one of the
+    /// kinds sharing the table), and the kind list matches the analysis catalogue.
+    #[test]
+    fn help_table_matches_parser() {
+        for f in table_flag_args(&HELP) {
+            let ok = ["settle", "jitter", "stft"].iter().any(|k| {
+                let mut args = a(&format!("{k} x.raw V(a)"));
+                args.extend(f.iter().cloned());
+                !is_unknown_option(&parse(&args))
+            });
+            assert!(ok, "{f:?}");
+        }
+        let names: Vec<&str> = fs_analysis::KINDS.iter().map(|k| k.0).collect();
+        assert_eq!(KINDS, &names[..]);
+        for k in KINDS {
+            assert!(kind_help(k).is_some(), "{k}");
+            assert!(HELP.sections[0].opts.iter().any(|o| o.flags == *k), "{k}");
+        }
+        for h in kind_helps() {
+            let k = h.name.rsplit(' ').next().unwrap();
+            assert!(std::ptr::eq(kind_help(k).unwrap(), h), "{k}");
+        }
+    }
+
+    #[test]
+    fn helps_fit_80_columns() {
+        for h in std::iter::once(&HELP).chain(kind_helps()) {
+            for l in h.render(80).lines() {
+                assert!(l.chars().count() <= 80, "{}: {l}", h.name);
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_option_hints() {
+        let e = parse(&a("settle x.raw V(a) --freqq 1k")).unwrap_err();
+        assert_eq!(e.0, 2);
+        assert!(e.1.contains("unknown option '--freqq'"), "{}", e.1);
+        assert!(e.1.contains("did you mean '--freq'?"), "{}", e.1);
+        let e = parse(&a("settel x.raw V(a)")).unwrap_err();
+        assert!(e.1.contains("unknown analysis kind settel"), "{}", e.1);
+        assert!(e.1.contains("did you mean 'settle'?"), "{}", e.1);
+        let u = crate::cli::usage_error("analyze", &e.1);
+        assert!(u.starts_with("error: unknown analysis kind settel"), "{u}");
+        assert!(
+            u.ends_with("Run 'fastspice analyze --help' for usage.\n"),
+            "{u}"
+        );
     }
 }

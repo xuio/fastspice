@@ -3,6 +3,7 @@
 //! trace metrics of its `.raw`. Native and wasm32; fs-py and the web package call it through
 //! [`crate::analyze::run`].
 
+use crate::cli::{Comp, Help, Opt, Pos, Section, flag, opt};
 use fs_analysis::stats::{
     self, Limit, Quantity, StatsInput, StatsOptions, StatsRun, TRACE_METRICS, Value,
 };
@@ -12,32 +13,169 @@ use fs_out::meas::Num;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "\
-fastspice analyze stats <RUN.raw | RUN.log | DECK> [--meas LIST]... [--signal S --metric LIST]
-                        [--from T] [--to T] [--steps LIST] [--limit NAME:LO:HI]...
-                        [--percentiles LIST] [--bins N] [--zero-failed] [--complex db|phase]
-                        [--no-sens] [--json] [--fail] [--no-ltspice-lib]
-  Statistics over the runs of a .step / Monte Carlo sweep: mean, sigma (sample, n - 1), min /
-  max with their runs, percentiles (linear between closest ranks, R-7), a histogram, yield and
-  Cp / Cpk against limits, the worst-case run, and the finite-difference sensitivity to each
-  .step parameter. The .meas results come from the run's .log (next to the raw / deck), trace
-  metrics from its .raw. A FAILed, missing or NaN value is counted and reported (stderr and
-  JSON), never used and never dropped. No netlist command is needed.
-  --meas LIST   .meas names (comma list, repeatable; default every measurement of the .log,
-                unless --signal is given)
-  --signal S    a trace of the .raw, e.g. V(out) (repeatable) ...
-  --metric LIST ... measured per run over [--from, --to]: max, min, pp, mean, rms, final
-                (mean / rms exact for the piecewise-linear waveform); quantity max(V(out))
-  --limit NAME:LO:HI  user limits of a quantity, either side may be empty (vout:0.9:1.1,
-                gain::3); comma list or repeated; gives yield, Cp, Cpk and the worst-case run
-  --percentiles LIST  in percent (default 1,5,25,50,75,95,99)
-  --bins N      histogram bins (default ceil(sqrt(valid runs)), at most 50)
-  --zero-failed an exact 0 in a stepped .log table counts as failed (a .log tabulates a FAILed
-                step as 0; without this flag such zeros are kept and reported; a 0 of a FROM /
-                TO measurement whose TO is 0 is always a FAILed step)
-  --complex P   part of an AC .meas result: db (default) or phase (deg)
-  --no-sens     no sensitivity
-  --fail        exit 9 when a value is missing / failed / NaN or a run is outside its limits";
+/// A `.raw`, a `.log` or a deck.
+const RAW_LOG_OR_DECK_GLOB: &str = "*.(raw|log|net|cir|sp|spi|ckt|RAW|LOG|NET|CIR|SP|SPI|CKT)";
+
+const QUANTITIES: &[Opt] = &[
+    opt(
+        "--meas",
+        "LIST",
+        Comp::Free,
+        ".meas names, a comma list; repeatable. Default: every measurement of the .log, \
+         unless --signal is given.",
+    )
+    .multi(),
+    opt(
+        "--signal",
+        "S",
+        Comp::Free,
+        "A trace of the .raw, e.g. V(out); repeatable. Measured per run with --metric.",
+    )
+    .multi(),
+    opt(
+        "--metric",
+        "LIST",
+        Comp::Values(&TRACE_METRICS),
+        "Trace metrics per run over [--from, --to], a comma list of max, min, pp, mean, \
+         rms, final (mean / rms exact for the piecewise-linear waveform). The quantity is \
+         named like max(V(out)).",
+    ),
+    opt(
+        "--from",
+        "T",
+        Comp::Free,
+        "Start of the trace metric window in s (SPICE suffixes). Default: the start of the \
+         run.",
+    ),
+    opt(
+        "--to",
+        "T",
+        Comp::Free,
+        "End of the trace metric window in s. Default: the end of the run.",
+    ),
+    opt(
+        "--complex",
+        "P",
+        Comp::Values(&["db", "phase"]),
+        "The part of an AC .meas result: db (default) or phase (deg).",
+    ),
+];
+
+const STATISTICS: &[Opt] = &[
+    opt(
+        "--limit",
+        "NAME:LO:HI",
+        Comp::Free,
+        "Limits of a quantity, either side may be empty (vout:0.9:1.1, gain::3); a comma \
+         list or repeated. Gives yield, Cp, Cpk and the worst-case run.",
+    )
+    .multi(),
+    opt(
+        "--percentiles",
+        "LIST",
+        Comp::Free,
+        "Percentiles in percent, a comma list. Default: 1,5,25,50,75,95,99.",
+    ),
+    opt(
+        "--bins",
+        "N",
+        Comp::Free,
+        "Histogram bins. Default: ceil(sqrt(valid runs)), at most 50.",
+    ),
+    flag(
+        "--zero-failed",
+        "Count an exact 0 in a stepped .log table as failed (a .log tabulates a FAILed step \
+         as 0). Without it such zeros are kept and reported; a 0 of a FROM / TO \
+         measurement whose TO is 0 is always a FAILed step.",
+    ),
+    flag("--no-sens", "Skip the sensitivity to the .step parameters."),
+];
+
+const COMMON: &[Opt] = &[
+    opt(
+        "--steps",
+        "LIST",
+        Comp::Free,
+        "The .step runs to use, a 1-based comma list. Default: all.",
+    ),
+    flag(
+        "--json",
+        "Print the JSON document (format fastspice-analysis-1) instead of .meas-style lines.",
+    ),
+    flag(
+        "--fail",
+        "Exit 9 when a value is missing, failed or NaN, or a run is outside its limits.",
+    ),
+    flag(
+        "--no-ltspice-lib",
+        "When simulating a deck, do not search the local LTspice install's libraries.",
+    ),
+];
+
+/// `fastspice analyze stats`.
+pub static HELP: Help = Help {
+    name: "analyze stats",
+    summary: ".step / Monte Carlo statistics of .meas and traces",
+    usage: &[
+        "analyze stats RUN.raw|RUN.log|DECK [--meas LIST]... [OPTIONS]",
+        "analyze stats RUN.raw|DECK --signal S --metric LIST [OPTIONS]",
+    ],
+    about: "Statistics over the runs of a .step / Monte Carlo sweep: mean, sigma (sample, \
+            n - 1), min / max with their runs, percentiles (linear between closest ranks, \
+            R-7), a histogram, yield and Cp / Cpk against limits, the worst-case run, and \
+            the finite-difference sensitivity to each .step parameter.\n\n\
+            The .meas results come from the run's .log (next to the raw or deck), trace \
+            metrics from its .raw. A FAILed, missing or NaN value is counted and reported \
+            (stderr and JSON), never used and never dropped. A deck is simulated first, as \
+            for 'fastspice analyze'; it needs no extra command.",
+    positionals: &[Pos {
+        name: "source",
+        comp: Comp::Glob(RAW_LOG_OR_DECK_GLOB),
+        rest: false,
+    }],
+    sections: &[
+        Section {
+            title: "Quantities",
+            opts: QUANTITIES,
+        },
+        Section {
+            title: "Statistics",
+            opts: STATISTICS,
+        },
+        Section {
+            title: "Common options",
+            opts: COMMON,
+        },
+    ],
+    examples: &[
+        (
+            "analyze stats mc.log --meas vout --limit vout:4.9:5.1",
+            "Yield and Cpk of the .meas result vout of a Monte Carlo run",
+        ),
+        (
+            "analyze stats mc.raw --signal V(out) --metric max,rms --json",
+            "Statistics of the peak and RMS of V(out) over the runs, as JSON",
+        ),
+    ],
+    exit_codes: &[
+        (
+            "0",
+            "ok (missing values and limit failures too, unless --fail)",
+        ),
+        ("2", "usage error"),
+        ("4", "I/O error: the raw or .log is missing or unreadable"),
+        (
+            "1, 3, ...",
+            "a simulated deck failed: the simulation's own exit code",
+        ),
+        (
+            "9",
+            "a value is missing or a run is outside its limits, with --fail",
+        ),
+    ],
+    hidden: false,
+    extends: None,
+};
 
 #[derive(Debug)]
 struct Args {
@@ -167,9 +305,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
             "--fail" => a.fail = true,
             "--no-ltspice-lib" => a.ltspice_lib = false,
             o if o.starts_with("--") => {
-                return Err(usage(format!(
-                    "unknown option {o} (fastspice analyze stats --help)"
-                )));
+                return Err(usage(crate::cli::unknown_option(o, HELP.flags())));
             }
             p => {
                 if source.is_some() {
@@ -182,9 +318,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
             }
         }
     }
-    a.source = source.ok_or_else(|| {
-        usage("no .raw / .log file or deck given (fastspice analyze stats --help)")
-    })?;
+    a.source = source.ok_or_else(|| usage("no .raw / .log file or deck given"))?;
     a.o.validate().map_err(usage)?;
     Ok(Some(a))
 }
@@ -565,12 +699,11 @@ pub fn run(args: &[String], out: &mut String, err: &mut String) -> i32 {
     let a = match parse(args) {
         Ok(Some(a)) => a,
         Ok(None) => {
-            out.push_str(USAGE);
-            out.push('\n');
+            out.push_str(&HELP.render(crate::cli::help_width()));
             return 0;
         }
         Err((code, m)) => {
-            let _ = writeln!(err, "fastspice analyze: {m}");
+            err.push_str(&crate::analyze::usage_error("analyze stats", &m));
             return code;
         }
     };
@@ -709,5 +842,24 @@ mod tests {
             allf.values,
             vec![Value::Failed("FAIL'ed (in every step)".into()); 3]
         );
+    }
+
+    /// Every flag of the help table is one the parser accepts.
+    #[test]
+    fn help_table_matches_parser() {
+        for f in crate::analyze::table_flag_args(&HELP) {
+            let args: Vec<String> = std::iter::once("x.raw".to_string())
+                .chain(f.iter().cloned())
+                .collect();
+            assert!(!crate::analyze::is_unknown_option(&parse(&args)), "{f:?}");
+        }
+    }
+
+    #[test]
+    fn unknown_option_hint() {
+        let e = parse(&a("x.log --mesa vout")).unwrap_err();
+        assert_eq!(e.0, 2);
+        assert!(e.1.contains("unknown option '--mesa'"), "{}", e.1);
+        assert!(e.1.contains("did you mean '--meas'?"), "{}", e.1);
     }
 }

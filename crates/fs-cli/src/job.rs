@@ -146,6 +146,22 @@ pub fn clear_outputs(deck: &Path, o: &Opts) -> Result<(), JobError> {
     Ok(())
 }
 
+/// A deck path that is missing or a directory, refused before any output next to it is touched
+/// (a missing deck in a read-only directory reported the failed output removal). Other
+/// metadata errors are left to the load, which reports them.
+pub fn check_deck(deck: &Path) -> Result<(), JobError> {
+    match std::fs::metadata(deck) {
+        Ok(m) if m.is_dir() => Err(JobError::Io(format!(
+            "{}: is a directory, not a deck file",
+            deck.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(JobError::Io(format!("deck not found: {}", deck.display())))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// [`JobRequest::raw`]: remove an earlier run's `.raw` at `raw` and its FRA raws (as
 /// [`clear_outputs`]); a path that is the deck is refused (never written over).
 pub fn clear_raw(deck: &Path, raw: &Path) -> Result<(), JobError> {
@@ -468,7 +484,7 @@ fn load_front(
         None => deck.exists(),
     };
     if !exists {
-        return Err(JobError::Io(format!("{}: no such file", deck.display())));
+        return Err(JobError::Io(format!("deck not found: {}", deck.display())));
     }
     #[allow(clippy::needless_update)] // fs-front adds options; keep their defaults
     let fo = FrontOptions {
@@ -2011,6 +2027,7 @@ pub fn run_batch_with(
     let hub = match &o.raw_stream {
         Some(target) => open_stream(target)?,
         None if o.write_raw && o.remote.is_none() => {
+            check_deck(deck)?;
             clear_outputs(deck, o)?;
             let p = out_path(deck, o, "raw");
             fs_out::fsrs::Hub::raw_file(&p).map_err(|e| {
@@ -2023,11 +2040,15 @@ pub fn run_batch_with(
             })?
         }
         None => {
+            if o.remote.is_none() {
+                check_deck(deck)?;
+            }
             clear_outputs(deck, o)?;
             return run_batch_impl(deck, o, jobs, err, None);
         }
     };
     let cleared = match o.raw_stream {
+        Some(_) if o.remote.is_none() => check_deck(deck).and_then(|()| clear_outputs(deck, o)),
         Some(_) => clear_outputs(deck, o),
         None => Ok(()),
     };

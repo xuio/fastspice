@@ -16,24 +16,108 @@
 //! ISO 16750-2 (automotive) are not implemented. The text is generated here with fs-libm, so
 //! a file has the same bytes on every platform.
 
+use crate::cli::{Comp, Help, Pos, Section, flag, opt};
 use fs_libm::{exp, log, pow, sqrt};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "\
-fastspice pulses list [--json]
-fastspice pulses write <NAME | all> [--level N] [-o PATH]
-  Standard immunity test pulses (IEC 61000-4-2 ESD, 61000-4-4 EFT/burst, 61000-4-5 surge
-  incl. the Annex A 10/700 us telecom generator, element values fitted) as
-  plain SPICE subcircuit files: `.lib FILE` and `X1 out 0 <subckt>` in any deck (fastspice
-  or LTspice; pins: p = output, n = return). One file per waveform and test level.
-  list          the catalogue: names, levels (kV), calibration load; --json for the document
-                (fastspice-pulses-1)
-  write NAME --level N   one file, <subckt>.lib (e.g. esd_contact_l2.lib) in the current
-                directory, or at -o PATH (an existing directory, a file name, or - for stdout)
-  write NAME    every level of NAME into the directory -o PATH (default .; created)
-  write all     every level of every pulse into the directory -o PATH
-  exit codes: 0 ok, 2 usage (unknown name / level), 4 I/O";
+/// `fastspice pulses --help` (the table the help, completions and hints come from).
+pub static HELP: Help = Help {
+    name: "pulses",
+    summary: "Immunity test pulses (IEC 61000-4-2/-4/-5) as subcircuits",
+    usage: &[
+        "pulses list [--json]",
+        "pulses write NAME|all [--level N] [-o PATH]",
+    ],
+    about: "Standard immunity test pulses (IEC 61000-4-2 ESD, 61000-4-4 EFT/burst, 61000-4-5 \
+            surge incl. the Annex A 10/700 us telecom generator, element values fitted) as \
+            plain SPICE subcircuit files: .lib FILE and X1 out 0 <subckt> in any deck \
+            (fastspice or LTspice; pins: p = output, n = return). One file per waveform and \
+            test level.",
+    positionals: &[
+        Pos {
+            name: "action",
+            comp: Comp::Values(&["list", "write"]),
+            rest: false,
+        },
+        Pos {
+            name: "pulse",
+            comp: Comp::Dyn(pulse_names),
+            rest: false,
+        },
+    ],
+    sections: &[
+        Section {
+            title: "Actions",
+            opts: &[
+                opt(
+                    "list",
+                    "",
+                    Comp::Flag,
+                    "The catalogue: names, levels (kV), calibration load.",
+                ),
+                opt(
+                    "write NAME",
+                    "",
+                    Comp::Flag,
+                    "Every level of NAME into the directory -o PATH (default .; created). \
+                     With --level N one file, <subckt>.lib (e.g. esd_contact_l2.lib).",
+                ),
+                opt(
+                    "write all",
+                    "",
+                    Comp::Flag,
+                    "Every level of every pulse into the directory -o PATH.",
+                ),
+            ],
+        },
+        Section {
+            title: "Options",
+            opts: &[
+                flag(
+                    "--json",
+                    "list: the catalogue as JSON (fastspice-pulses-1).",
+                ),
+                opt(
+                    "--level",
+                    "N",
+                    Comp::Values(&["1", "2", "3", "4"]),
+                    "write: one test level (see list).",
+                ),
+                opt(
+                    "-o, --out",
+                    "PATH",
+                    Comp::File,
+                    "write: an existing directory, a file name (with --level), or - for \
+                     stdout.",
+                ),
+            ],
+        },
+    ],
+    examples: &[
+        ("pulses list", "Show the catalogue"),
+        (
+            "pulses write esd-contact --level 2",
+            "Write esd_contact_l2.lib to the current directory",
+        ),
+    ],
+    exit_codes: &[
+        ("0", "ok"),
+        ("2", "usage error (unknown name or level)"),
+        ("4", "I/O error"),
+    ],
+    hidden: false,
+    extends: None,
+};
+
+/// The pulse names and `all` (completions of `write`).
+fn pulse_names() -> Vec<String> {
+    CATALOG
+        .iter()
+        .map(|p| p.name.to_string())
+        .chain(std::iter::once("all".to_string()))
+        .collect()
+}
 
 /// Exit code of a usage error.
 pub const EXIT_USAGE: i32 = 2;
@@ -849,12 +933,12 @@ pub fn main(args: &[String]) -> i32 {
     let mut err = String::new();
     let code = run(args, &mut out, &mut err);
     print!("{out}");
-    eprint!("{err}");
+    crate::cli::eprint(&err);
     code
 }
 
 fn usage_err(err: &mut String, m: &str) -> i32 {
-    let _ = writeln!(err, "fastspice pulses: {m}");
+    err.push_str(&crate::cli::usage_error("pulses", m));
     EXIT_USAGE
 }
 
@@ -862,15 +946,13 @@ fn usage_err(err: &mut String, m: &str) -> i32 {
 /// file text on `out`; written file paths are listed on `out`, one per line.
 pub fn run(args: &[String], out: &mut String, err: &mut String) -> i32 {
     let Some(cmd) = args.first() else {
-        out.push_str(USAGE);
-        out.push('\n');
+        out.push_str(&HELP.render(crate::cli::help_width()));
         return 0;
     };
     let rest = &args[1..];
     match cmd.as_str() {
         "-h" | "--help" | "help" => {
-            out.push_str(USAGE);
-            out.push('\n');
+            out.push_str(&HELP.render(crate::cli::help_width()));
             0
         }
         "list" => match rest {
@@ -886,7 +968,15 @@ pub fn run(args: &[String], out: &mut String, err: &mut String) -> i32 {
             [x, ..] => usage_err(err, &format!("list: unexpected argument {x:?}")),
         },
         "write" => write_cmd(rest, out, err),
-        x => usage_err(err, &format!("unknown command {x:?} (list, write)")),
+        x => usage_err(
+            err,
+            &match crate::cli::suggest(x, ["list", "write"]) {
+                Some(c) => {
+                    format!("unknown action '{x}' (list, write)\n  hint: did you mean '{c}'?")
+                }
+                None => format!("unknown action '{x}' (list, write)"),
+            },
+        ),
     }
 }
 
@@ -906,7 +996,7 @@ fn write_cmd(args: &[String], out: &mut String, err: &mut String) -> i32 {
                 None => return usage_err(err, "-o needs a path"),
             },
             x if x.starts_with('-') && x != "-" => {
-                return usage_err(err, &format!("write: unknown option {x:?}"));
+                return usage_err(err, &crate::cli::unknown_option(x, HELP.flags()));
             }
             x if name.is_none() => name = Some(x),
             x => return usage_err(err, &format!("write: unexpected argument {x:?}")),

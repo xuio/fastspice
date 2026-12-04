@@ -55,7 +55,7 @@
 //! | 0 | success (FAILed `.meas` are results, not errors) |
 //! | 1 | simulation failed (operating point, timestep too small, rescue budget, diverged) |
 //! | 2 | usage error |
-//! | 3 | deck error or declined construct (feature keys and locations on stderr) |
+//! | 3 | declined: unsupported construct or invalid deck (feature keys and locations on stderr) |
 //! | 4 | I/O error (deck missing, outputs not writable) |
 //! | 5 | check mode: T0 and the fast tier differ (diff report on stderr) |
 //! | 6 | an engine component is not available in this build |
@@ -64,6 +64,7 @@
 use std::path::PathBuf;
 
 use fs_cli::bundle;
+use fs_cli::cli;
 use fs_cli::engine::Mode;
 use fs_cli::job::{self, JobError, Opts};
 use fs_cli::par::MemBudget;
@@ -72,82 +73,10 @@ use fs_cli::steppool;
 use fs_cli::stepsplit;
 use fs_spec::SpecVersion;
 
+mod usage;
+
 /// `--jobs` upper bound (a typo guard; threads beyond the cores only cost memory).
 const MAX_JOBS: usize = 1024;
-
-const USAGE: &str = "\
-fastspice batch deck.net... [--jobs N|auto|max] [--hosts HOST,... | --hosts-file FILE] [options as below]
-                      (the batch; `fastspice -b deck.net... ...` is the same command)
-                      (a deck file literally named `batch`, `id`, `emi`, `analyze`, `fft` or `pulses` must be given as ./batch, ./id, ./emi, ./analyze, ./fft, ./pulses)
-fastspice -b deck.net... [--jobs N|auto|max] [--jobs-mem MIB] [--jobs-report FILE] [--mode run|ref|check] [--spec FSSPEC-2] [--raw-double] [--no-raw]
-                      [--lib DIR]... [--no-ltspice-lib] [--dialect ltspice|pspice|ngspice] [--stats] [--meas-f64 | --meas-f32] [--no-lrpar]
-                      [--notices all|summary] [--option KEY=NUM]... [--rows-mem MIB] [--raw-stream PATH|-]
-                      [--hosts HOST,... | --hosts-file FILE] [--ssh-cmd CMD] [--remote-raw fetch|keep|drop]
-                      (--spec: numerical spec version; FSSPEC-2 is the default and the only supported one;
-                       --lib: library search directories, searched before the local LTspice
-                       install's library folders (when they exist, with sub/ and cmp/, as LTspice;
-                       --no-ltspice-lib: not searched, for host-independent runs);
-                       --no-lrpar: no default inductor damping Rpar = L*1e12 in .tran;
-                       --notices: NOTICE lines on stderr: all (the default) or summary (one
-                       line per notice kind with its count, at the end; the log keeps them all);
-                       --option: .options KEY=NUM after the deck's own;
-                       --raw-stream: the .raw as a live FSRS-1 stream (fastspice's own frames, not
-                       an LTspice format; no seek) to PATH instead of the file (- = stdout, a FIFO
-                       works), one deck; the default .raw is also written during the run: a failed
-                       run leaves no .raw (an old one is removed), a killed run one whose
-                       `No. Points:` reads `incomplete`;
-                       --jobs: .step points (one deck) on N threads or decks (several) on N worker
-                       processes, outputs identical to --jobs 1 (the default); auto: one per
-                       performance/physical core, max: every CPU (both within the allocation:
-                       affinity, cgroup quota, FASTSPICE_CPUS / FSQ_SLOTS); --jobs-mem: working-memory budget of
-                       the jobs in flight, default 8192; --rows-mem: memory of a transient's
-                       stored rows (default 1024), beyond it they spill to a temporary file next to the deck;
-                       --hosts: run the decks on worker hosts, each `local`,
-                       `ssh://[user@]host[:port]` with optional `?jobs=N&mem=MIB&bin=PATH&cache=DIR
-                       &identity=FILE&os=windows|posix&qos=utility|background`, or `tcp://host:port` (a `worker --listen`)
-                       with `?fp=sha256:...` (the worker's `fastspice id`) or `?auth=none` (a
-                       --no-auth worker) and optional `&jobs=N&mem=MIB`; every host needs this
-                       fastspice build; outputs land next to the decks as in a local run; not with
-                       --jobs (use ?jobs= per host); --hosts-file: one host per line, # comments;
-                       --ssh-cmd: the ssh program and its options; --remote-raw: return the .raw
-                       files (fetch, default), keep them on the worker or drop them)
-fastspice worker --listen ADDR:PORT [--allow FP]... [--authorized FILE] [--no-auth] [--cache DIR]
-                      [--cache-max GIB] [--jobs N|auto|max] [--jobs-mem MIB]
-                      [--qos default|utility|background]
-                      (a listening worker host for `tcp://` hosts, one coordinator at a time;
-                       --listen: an IP address and port, a bare PORT is 127.0.0.1:PORT;
-                       --allow: a coordinator's fingerprint (`fastspice id` there), repeatable;
-                       --authorized: a file of fingerprints, one per line (default: tls/authorized
-                       in the fastspice config directory); --no-auth: TLS without authentication,
-                       loopback and private addresses only; --cache: the blob cache directory;
-                       --cache-max: its cap, default 10 GiB, the oldest blobs go first;
-                       --qos: run the decks at a lower priority, utility = nice 10,
-                       background = nice 19 / macOS efficiency cores)
-fastspice id          (this machine's TLS fingerprint; creates the key on first use)
-fastspice ir deck.net [--lib DIR]... [--no-ltspice-lib] [--dialect ltspice|pspice|ngspice]
-fastspice emi RUN.raw TRACE... [--lisn L,N] [--from T] [--to T] [--det LIST] [--limits CLASS] [--json|--csv] ...
-                      (EMI receiver on a .raw: CISPR 16-1-1 pre-scan, final table, CISPR 32 verdict;
-                       `fastspice emi --help` for all options and its exit codes 7 / 8)
-fastspice analyze KIND RUN.raw|DECK SIGNAL... [--json] [--fail] ...
-                      (post-processing analyses, e.g. settle: settled state, settle time,
-                       whole-cycle window; `fastspice analyze --help` for kinds and options)
-fastspice fft RUN.raw TRACE... [--from T] [--to T] [--points N] [--window KIND] [--json|--csv|--bin FILE] ...
-                      (amplitude spectra of a .raw's traces, the web view's FFT; `fastspice fft --help`)
-fastspice pulses list | write NAME [--level N] [-o PATH]
-                      (standard immunity test pulses, IEC 61000-4-2/-4/-5, as .lib subcircuits)
-fastspice --help | --version
-
-exit codes: 0 ok, 1 simulation failed, 2 usage, 3 declined (feature keys on stderr),
-            4 I/O, 5 check-mode mismatch, 6 component unavailable, 70 internal error";
-
-/// The `fastspice worker` block of [`USAGE`] (one source for both help texts).
-fn worker_usage() -> &'static str {
-    let start = USAGE.find("fastspice worker ").unwrap_or(0);
-    let end = USAGE[start..]
-        .find("\nfastspice id")
-        .map_or(USAGE.len(), |e| start + e);
-    &USAGE[start..end]
-}
 
 #[derive(Debug)]
 // one value per process: the size difference costs nothing
@@ -170,9 +99,12 @@ enum Cmd {
     Fft(Vec<String>),
     /// `fastspice pulses list|write ...`: the test-pulse library (fs-cli `pulses`).
     Pulses(Vec<String>),
-    Help,
-    /// `fastspice worker --help`: the worker's part of the usage.
-    WorkerHelp,
+    /// `--help`, `help [CMD]`: a command's help (None: the overview).
+    Help(Option<&'static cli::Help>),
+    /// `fastspice` without arguments: the overview on stderr, exit 2.
+    NoArgs,
+    /// `fastspice completions SHELL`: the completion script.
+    Completions(String),
     Version,
 }
 
@@ -240,7 +172,7 @@ fn parse_worker(args: &[String]) -> Result<Cmd, JobError> {
                 .ok_or_else(|| JobError::Usage(format!("worker: {a} needs a value")))
         };
         match a.as_str() {
-            "-h" | "--help" => return Ok(Cmd::WorkerHelp),
+            "-h" | "--help" => return Ok(Cmd::Help(Some(&usage::WORKER))),
             "--cache" => cache = Some(PathBuf::from(value()?)),
             // the address as `tcp::listen` binds it (a bare port: 127.0.0.1); its `--no-auth`
             // guard judges it there
@@ -292,8 +224,9 @@ fn parse_worker(args: &[String]) -> Result<Cmd, JobError> {
                 };
             }
             s => {
-                return Err(JobError::Usage(format!(
-                    "worker: unknown option {s:?}\n{USAGE}"
+                return Err(JobError::Usage(cli::unknown_option(
+                    s,
+                    usage::WORKER.flags(),
                 )));
             }
         }
@@ -347,6 +280,33 @@ fn parse_worker(args: &[String]) -> Result<Cmd, JobError> {
 }
 
 fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
+    if args.is_empty() {
+        return Ok(Cmd::NoArgs);
+    }
+    if args[0] == "help" {
+        return match &args[1..] {
+            [] => Ok(Cmd::Help(None)),
+            [c, rest @ ..] => match usage::find(c, rest.first().map(String::as_str)) {
+                Some(h) => Ok(Cmd::Help(Some(h))),
+                None => Err(JobError::Usage(unknown_command(&rest.first().map_or(
+                    c.clone(),
+                    |k| {
+                        if c == "analyze" { k.clone() } else { c.clone() }
+                    },
+                )))),
+            },
+        };
+    }
+    if args[0] == "completions" {
+        return match &args[1..] {
+            [h] if h == "-h" || h == "--help" => Ok(Cmd::Help(Some(&usage::COMPLETIONS))),
+            [sh] if usage::completions(sh).is_some() => Ok(Cmd::Completions(sh.clone())),
+            [sh] => Err(JobError::Usage(format!(
+                "unknown shell '{sh}' (zsh or bash)"
+            ))),
+            _ => Err(JobError::Usage("give one shell: zsh or bash".into())),
+        };
+    }
     if args.first().is_some_and(|a| a == "emi") {
         return Ok(Cmd::Emi(args[1..].to_vec()));
     }
@@ -365,15 +325,20 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
     if args.first().is_some_and(|a| a == "id") {
         return match &args[1..] {
             [] => Ok(Cmd::Id),
-            [h] if h == "-h" || h == "--help" => Ok(Cmd::Help),
-            [x, ..] => Err(JobError::Usage(format!("id: unexpected argument {x:?}"))),
+            [h] if h == "-h" || h == "--help" => Ok(Cmd::Help(Some(&usage::ID))),
+            [x, ..] => Err(JobError::Usage(format!("unexpected argument '{x}'"))),
         };
     }
     // `fastspice batch DECKS...` is the batch's main form: exactly `-b DECKS...` (the options
-    // passed on to worker processes included)
+    // passed on to worker processes included); `fastspice run DECKS...` too
     let alias;
+    let form = match args[0].as_str() {
+        "batch" => Some(&usage::BATCH),
+        "run" | "-b" => Some(&usage::RUN),
+        _ => None,
+    };
     let args = match args.first() {
-        Some(a) if a == "batch" => {
+        Some(a) if a == "batch" || a == "run" => {
             alias = [&["-b".to_string()], &args[1..]].concat();
             &alias[..]
         }
@@ -443,7 +408,15 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
         ) || a == bundle::RUN_FLAG
             || a == fs_cli::pyres::PY_JOB_FLAG;
         match a.as_str() {
-            "-h" | "--help" => return Ok(Cmd::Help),
+            "-h" | "--help" => {
+                return Ok(Cmd::Help(match form {
+                    _ if ir => Some(&usage::IR),
+                    Some(h) => Some(h),
+                    // `fastspice --help` (first): the overview; after a deck: run's help
+                    None if decks.is_empty() => None,
+                    None => Some(&usage::RUN),
+                }));
+            }
             "-V" | "--version" => return Ok(Cmd::Version),
             "-b" => {}
             "ir" if decks.is_empty() && !ir => ir = true,
@@ -599,11 +572,15 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
                 )
             }
             s if s.starts_with('-') => {
-                return Err(JobError::Usage(format!("unknown option {s}\n{USAGE}")));
+                let top = usage::TOP.iter().flat_map(cli::Opt::names);
+                let known = usage::RUN.flags().into_iter().chain(top);
+                return Err(JobError::Usage(cli::unknown_option(s, known)));
             }
             s => {
                 if ir && !decks.is_empty() {
-                    return Err(JobError::Usage(format!("more than one deck given ({s})")));
+                    return Err(JobError::Usage(format!(
+                        "ir takes one deck ({s} is a second)"
+                    )));
                 }
                 decks.push(PathBuf::from(s));
             }
@@ -616,7 +593,14 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
         }
     }
     if decks.is_empty() {
-        return Err(JobError::Usage(format!("no deck given\n{USAGE}")));
+        return Err(JobError::Usage("no deck given".into()));
+    }
+    // `fastspice emj x.raw`: a missing first "deck" that is a near miss of a command name
+    if let Some(c) = mistyped_command(args) {
+        return Err(JobError::Usage(format!(
+            "unknown command '{}'\n  hint: did you mean '{c}'? (a deck of that name: ./{})",
+            args[0], args[0]
+        )));
     }
     if ltspice_lib {
         o.lib_dirs = fs_front::FrontOptions {
@@ -717,6 +701,10 @@ fn real_main(args: &[String]) -> i32 {
     std::panic::set_hook(Box::new(fs_cli::record_panic));
     let cmd = match parse_args(args) {
         Ok(c) => c,
+        Err(JobError::Usage(m)) => {
+            cli::eprint(&cli::usage_error(help_topic(args), &m));
+            return 2;
+        }
         Err(e) => {
             eprintln!("fastspice: {}", e.message());
             return e.exit_code();
@@ -743,12 +731,17 @@ fn real_main(args: &[String]) -> i32 {
         fs_cli::notices::set_summary(jobs.notices_summary);
     }
     let r = match cmd {
-        Cmd::Help => {
-            println!("{USAGE}");
+        Cmd::Help(h) => {
+            let w = cli::help_width();
+            print!("{}", h.map_or_else(|| usage::overview(w), |h| h.render(w)));
             return 0;
         }
-        Cmd::WorkerHelp => {
-            println!("{}", worker_usage());
+        Cmd::NoArgs => {
+            eprint!("{}", usage::overview(80));
+            return 2;
+        }
+        Cmd::Completions(sh) => {
+            print!("{}", usage::completions(&sh).unwrap_or_default());
             return 0;
         }
         Cmd::Version => {
@@ -865,6 +858,37 @@ fn real_main(args: &[String]) -> i32 {
             e.exit_code()
         }
     }
+}
+
+/// The command whose help a usage error points to: the first argument when it names one.
+fn help_topic(args: &[String]) -> &str {
+    args.first()
+        .map(String::as_str)
+        .filter(|c| matches!(*c, "batch" | "run" | "worker" | "id" | "ir" | "completions"))
+        .unwrap_or_default()
+}
+
+/// `unknown command 'X'` with a did-you-mean hint (`fastspice help X`).
+fn unknown_command(c: &str) -> String {
+    let kinds = fs_cli::analyze::KINDS.iter().copied();
+    match cli::suggest(c, usage::COMMAND_WORDS.iter().copied().chain(kinds)) {
+        Some(s) => format!("unknown command '{c}'\n  hint: did you mean '{s}'?"),
+        None => format!("unknown command '{c}'"),
+    }
+}
+
+/// A lone missing "deck" that is a near miss of a command name (`fastspice emj x.raw`).
+fn mistyped_command(args: &[String]) -> Option<&'static str> {
+    let first = args.first()?;
+    // a command word itself (`ir DECK`), an option (`-b`), a path or an existing file: no
+    if first.starts_with('-')
+        || usage::COMMAND_WORDS.contains(&first.as_str())
+        || first.contains(['.', '/', '\\'])
+        || std::path::Path::new(first).exists()
+    {
+        return None;
+    }
+    cli::suggest(first, usage::COMMAND_WORDS.iter().copied())
 }
 
 /// `--jobs-report` of one deck: its phases and, when its points ran on worker processes, the
@@ -1257,7 +1281,7 @@ mod tests {
                 "{bad}"
             );
         }
-        assert!(matches!(parse_args(&a("--help")), Ok(Cmd::Help)));
+        assert!(matches!(parse_args(&a("--help")), Ok(Cmd::Help(None))));
     }
 
     /// The same outputs through `..` or a symlinked directory are refused; two decks of
@@ -1319,32 +1343,137 @@ mod tests {
         }
         assert_eq!(real_main(&a("batch")), 2, "no deck");
         assert_eq!(real_main(&a("batch x.net --hosts local -j 2")), 2);
-        assert!(matches!(parse_args(&a("batch --help")), Ok(Cmd::Help)));
+        assert!(
+            matches!(parse_args(&a("batch --help")), Ok(Cmd::Help(Some(h))) if h.name == "batch")
+        );
     }
 
-    /// G0 help: batch is the main form; `worker --listen`, `id`, `--ssh-cmd`, `--remote-raw`
-    /// and `tcp://` are shown; the stdin/stdout worker is not.
+    /// G0 help (restyled): batch's help shows the host syntax (ssh, tcp with its
+    /// fingerprint or auth=none), `worker --listen`, `id`, `--ssh-cmd`, `--remote-raw`; the
+    /// stdin/stdout worker is not shown.
     #[test]
     fn g0_help_text() {
-        assert!(USAGE.starts_with("fastspice batch deck.net..."));
+        let b = usage::BATCH.render(80);
         for s in [
-            "fastspice -b deck.net",
-            "fastspice worker --listen ADDR:PORT [--allow FP]... [--authorized FILE] [--no-auth]",
-            "[--cache-max GIB]",
-            "fastspice id",
+            "fastspice batch DECK...",
             "--ssh-cmd CMD",
-            "--remote-raw fetch|keep|drop",
-            "tcp://host:port",
+            "--remote-raw MODE",
+            "tcp://HOST:PORT",
             "?fp=sha256:",
             "?auth=none",
         ] {
-            assert!(USAGE.contains(s), "{s:?} missing from --help");
+            assert!(b.contains(s), "{s:?} missing from batch --help");
         }
-        assert!(
-            !USAGE.contains("fastspice worker [--cache"),
-            "stdio worker shown"
+        let w = usage::WORKER.render(80);
+        for s in [
+            "fastspice worker --listen ADDR:PORT",
+            "--allow FP",
+            "--authorized FILE",
+        ] {
+            assert!(w.contains(s), "{s:?} missing from worker --help");
+        }
+        assert!(w.contains("--no-auth") && w.contains("--cache-max GIB"));
+        let o = usage::overview(80);
+        for c in ["run, -b", "batch", "worker", "id", "emi", "completions"] {
+            assert!(
+                o.contains(&format!("\n  {c} ")),
+                "{c} missing from the overview"
+            );
+        }
+        assert!(!w.contains("stdin/stdout") && !o.contains("stdin/stdout"));
+    }
+
+    /// Aliases (`run`, `help CMD`), help topics, completions, no arguments, and the
+    /// error format (one line, a did-you-mean hint, no usage dump).
+    #[test]
+    fn cli1_aliases_and_errors() {
+        let (p, q) = (
+            parse_args(&a("run x.net -j 2")),
+            parse_args(&a("-b x.net -j 2")),
         );
-        assert!(!USAGE.contains("stdin/stdout"));
+        assert_eq!(format!("{p:?}"), format!("{q:?}"));
+        for (cmd, topic) in [
+            ("help run", "run"),
+            ("help -b", "run"),
+            ("run --help", "run"),
+            ("-b x.net --help", "run"),
+            ("x.net --help", "run"),
+            ("help batch", "batch"),
+            ("help worker", "worker"),
+            ("id --help", "id"),
+            ("ir --help", "ir"),
+            ("help emi", "emi"),
+            ("help analyze power", "analyze power"),
+            ("completions --help", "completions"),
+        ] {
+            match parse_args(&a(cmd)) {
+                Ok(Cmd::Help(Some(h))) => assert_eq!(h.name, topic, "{cmd}"),
+                x => panic!("{cmd}: {x:?}"),
+            }
+        }
+        assert!(matches!(parse_args(&a("help")), Ok(Cmd::Help(None))));
+        assert!(matches!(parse_args(&[]), Ok(Cmd::NoArgs)));
+        assert_eq!(real_main(&[]), 2);
+        assert!(matches!(
+            parse_args(&a("completions zsh")),
+            Ok(Cmd::Completions(_))
+        ));
+        for bad in ["completions fish", "completions", "help nosuch", "help emj"] {
+            assert_eq!(real_main(&a(bad)), 2, "{bad}");
+        }
+        let msg = |cmd: &str| match parse_args(&a(cmd)) {
+            Err(JobError::Usage(m)) => m,
+            x => panic!("{cmd}: {x:?}"),
+        };
+        assert_eq!(
+            msg("-b x.net --jbos 2"),
+            "unknown option '--jbos'\n  hint: did you mean '--jobs'?"
+        );
+        assert_eq!(msg("-b x.net --wat"), "unknown option '--wat'");
+        assert_eq!(msg("-b"), "no deck given");
+        assert!(msg("worker --cahce d").contains("did you mean '--cache'?"));
+        assert!(msg("help emj").contains("did you mean 'emi'?"));
+        assert_eq!(help_topic(&a("worker --x")), "worker");
+        assert_eq!(help_topic(&a("-b x.net --x")), "");
+        assert_eq!(mistyped_command(&a("emj x.raw")), Some("emi"));
+        assert_eq!(mistyped_command(&a("rc.net")), None);
+        assert_eq!(mistyped_command(&a("ir x.net")), None);
+        assert!(matches!(parse_args(&a("ir x.net")), Ok(Cmd::Ir(..))));
+        // every flag the run help lists parses (with a value where it takes one)
+        for o in usage::RUN.all_opts().chain(usage::BATCH.all_opts()) {
+            if !o.flags.starts_with('-') {
+                continue;
+            }
+            for f in o.names() {
+                let v = match f {
+                    "--mode" => "check",
+                    "--spec" => "FSSPEC-2",
+                    "--notices" => "summary",
+                    "--dialect" => "pspice",
+                    "--remote-raw" => "drop",
+                    "--option" => "a=1",
+                    "-j" | "--jobs" | "--jobs-mem" | "--rows-mem" => "2",
+                    "--hosts" => "local",
+                    _ => "v",
+                };
+                let mut args = a("-b x.net");
+                args.push(f.to_string());
+                if !o.value.is_empty() {
+                    args.push(v.to_string());
+                }
+                if let Err(JobError::Usage(m)) = parse_args(&args) {
+                    assert!(!m.contains("unknown option"), "{f}: {m}");
+                }
+            }
+        }
+        for o in usage::WORKER.all_opts() {
+            for f in o.names() {
+                let v = if o.value.is_empty() { "" } else { " 1" };
+                if let Err(JobError::Usage(m)) = parse_args(&a(&format!("worker {f}{v}"))) {
+                    assert!(!m.contains("unknown option"), "{f}: {m}");
+                }
+            }
+        }
     }
 
     /// G0 worker flags: `--listen` and its auth flags, `--cache-max`, and the errors.
@@ -1400,19 +1529,16 @@ mod tests {
         }
     }
 
-    /// `worker --help` / `-h` print the worker block of the usage and exit 0.
+    /// `worker --help` / `-h` print the worker's help and exit 0.
     #[test]
     fn worker_help() {
         for h in ["worker --help", "worker -h", "worker --cache x --help"] {
-            assert!(matches!(parse_args(&a(h)), Ok(Cmd::WorkerHelp)), "{h}");
+            assert!(
+                matches!(parse_args(&a(h)), Ok(Cmd::Help(Some(w))) if w.name == "worker"),
+                "{h}"
+            );
             assert_eq!(real_main(&a(h)), 0, "{h}");
         }
-        let u = worker_usage();
-        assert!(u.starts_with("fastspice worker --listen"), "{u}");
-        assert!(
-            u.contains("--cache-max") && !u.contains("\nfastspice id"),
-            "{u}"
-        );
     }
 
     /// A relative `--cache` is made absolute at worker start.

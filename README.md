@@ -87,7 +87,8 @@ that reads LTspice raw files.
 $ fastspice -b sweep.net --jobs auto       # .step points on all performance cores
 $ fastspice batch a.net b.net c.net -j 4   # several decks, four at a time
 $ fastspice emi flyback.raw "V(lisn_l)"    # EMI receiver on a finished run
-$ fastspice --help                         # every option
+$ fastspice --help                         # overview; fastspice help run: every option
+$ fastspice completions zsh > ~/.zfunc/_fastspice   # zsh completion (bash too; new after v1.0.3)
 ```
 
 From Python:

@@ -8,39 +8,207 @@
 //!                   --input in --output out [--freq 50 | --period-from S] [--iec61000-3-2 A]
 //! ```
 
-use crate::analyze::{EXIT_NEGATIVE, is_raw, num, simulate, unit_of};
+use crate::analyze::{EXIT_NEGATIVE, is_raw, num, simulate, unit_of, usage_error};
+use crate::cli::{Comp, Help, Opt, Pos, RAW_OR_DECK_GLOB, Section, flag, opt};
 use fs_analysis::iec61000_3_2::IecClass;
 use fs_analysis::power::{PairSpec, PowerOptions};
 use fs_analysis::{PeriodSource, Run, RunSet, Signal};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "\
-fastspice analyze power <RUN.raw | DECK> --pair NAME=V;I [--pair ...] [--input N --output N]
-                  [--freq F | --period-from S [--level V] [--hyst V]] [--from T] [--to T]
-                  [--tol R] [--abstol A] [--cycles N] [--window-cycles K] [--no-settle]
-                  [--iec61000-3-2 A|B|C|D [--iec-pair N] [--power W] [--fundamental-current A]]
-                  [--steps LIST] [--json] [--fail] [--no-ltspice-lib]
-  Power of voltage / current pairs over whole cycles after the settle time (definitions: crate
-  fs-analysis, module power). P = mean(v i) as given, Vrms, Irms, S = Vrms Irms, PF = P / S,
-  phi1 / DPF = cos phi1 of the fundamentals, Q1 = V1 I1 sin phi1 (fundamental reactive power),
-  N = sqrt(S^2 - P^2) (nonactive power; no Budeanu Q), THD (orders 2..40).
-  --pair NAME=V;I  V a trace or V(a,b) (= V(a) - V(b)), I a trace, -I(X) negated (a source's
-                current counts into its + terminal: input power of V1 is V(..);-I(V1)); a
-                device pair (v across, i through) gives its total loss (no switching /
-                conduction split); repeatable, or a comma list
-  --input N, --output N  efficiency P_out / P_in and loss P_in - P_out
-  --freq F      the fundamental in Hz (e.g. 50); default: rising crossings of --period-from
-                (default the first pair's voltage), --level / --hyst as settle
-  --tol, --abstol, --cycles  settle criterion of every pair's v and i (as settle; defaults
-                1e-3, 0, 5); the window is the whole cycles after the settle time
-  --window-cycles K  the latest K settled cycles (default all)
-  --no-settle   the latest whole cycles without the settle check (notice)
-  --iec61000-3-2 CLASS  harmonic currents 2..40 of the input pair (or --iec-pair) against the
-                IEC 61000-3-2 limits of class A, B, C or D: PASS / FAIL, margin per order
-  --power W     rated / specified power for the class rules (default the measured P)
-  --fundamental-current A  Class C manufacturer fundamental current (default measured I1)
-  --fail        exit 9 when a run has no result or the IEC verdict is FAIL";
+const PAIRS: &[Opt] = &[
+    opt(
+        "--pair",
+        "NAME=V;I",
+        Comp::Free,
+        "A voltage / current pair, e.g. in=V(l,n);-I(Vmains); repeatable, or a comma list. \
+         V is a trace or V(a,b) (= V(a) - V(b)); I is a trace, -I(X) negated. A source's \
+         current counts into its + terminal: the input power of V1 is V(..);-I(V1). A \
+         device pair (v across, i through) gives its total loss.",
+    )
+    .multi(),
+    opt(
+        "--input",
+        "NAME",
+        Comp::Free,
+        "The input pair: with --output, efficiency P_out / P_in and loss P_in - P_out.",
+    ),
+    opt("--output", "NAME", Comp::Free, "The output pair."),
+];
+
+const PERIOD: &[Opt] = &[
+    opt(
+        "--freq",
+        "F",
+        Comp::Free,
+        "The fundamental in Hz, e.g. 50. Default: the rising crossings of --period-from.",
+    ),
+    opt(
+        "--period-from",
+        "S",
+        Comp::Free,
+        "The signal whose rising crossings give the cycles. Default: the first pair's \
+         voltage.",
+    ),
+    opt(
+        "--level",
+        "V",
+        Comp::Free,
+        "Crossing level. Default: the middle of the range of the last half.",
+    ),
+    opt(
+        "--hyst",
+        "V",
+        Comp::Free,
+        "Re-arm hysteresis. Default: 5 % of that range.",
+    ),
+    opt(
+        "--tol",
+        "R",
+        Comp::Free,
+        "Relative settle tolerance of every pair's v and i, as settle. Default: 1e-3.",
+    ),
+    opt(
+        "--abstol",
+        "A",
+        Comp::Free,
+        "Absolute settle tolerance added, in signal units. Default: 0.",
+    ),
+    opt(
+        "--cycles",
+        "N",
+        Comp::Free,
+        "Cycles that must meet the settle criterion. Default: 5.",
+    ),
+    opt(
+        "--window-cycles",
+        "K",
+        Comp::Free,
+        "Use the latest K settled cycles. Default: all whole cycles after the settle time.",
+    ),
+    flag(
+        "--no-settle",
+        "Use the latest whole cycles without the settle check (a notice says so).",
+    ),
+];
+
+const IEC: &[Opt] = &[
+    opt(
+        "--iec61000-3-2",
+        "CLASS",
+        Comp::Values(&["A", "B", "C", "D"]),
+        "Judge the harmonic currents 2..40 of the input pair against the IEC 61000-3-2 \
+         limits of class A, B, C or D: PASS / FAIL and the margin per order.",
+    ),
+    opt(
+        "--iec-pair",
+        "NAME",
+        Comp::Free,
+        "The pair judged instead of the input pair.",
+    ),
+    opt(
+        "--power",
+        "W",
+        Comp::Free,
+        "Rated / specified power for the class rules. Default: the measured P.",
+    ),
+    opt(
+        "--fundamental-current",
+        "A",
+        Comp::Free,
+        "Class C: the manufacturer's fundamental current. Default: the measured I1.",
+    ),
+];
+
+const COMMON: &[Opt] = &[
+    opt(
+        "--from",
+        "T",
+        Comp::Free,
+        "Start of the time window in s (SPICE suffixes). Default: the start of the run.",
+    ),
+    opt(
+        "--to",
+        "T",
+        Comp::Free,
+        "End of the time window in s. Default: the end of the run.",
+    ),
+    opt(
+        "--steps",
+        "LIST",
+        Comp::Free,
+        "The .step runs to analyse, a 1-based comma list. Default: all.",
+    ),
+    flag(
+        "--json",
+        "Print the JSON document (format fastspice-analysis-1) instead of .meas-style lines.",
+    ),
+    flag(
+        "--fail",
+        "Exit 9 when a run has no result or the IEC verdict is FAIL.",
+    ),
+    flag(
+        "--no-ltspice-lib",
+        "When simulating a deck, do not search the local LTspice install's libraries.",
+    ),
+];
+
+/// `fastspice analyze power`.
+pub static HELP: Help = Help {
+    name: "analyze power",
+    summary: "Power, power factor, efficiency, IEC 61000-3-2",
+    usage: &["analyze power RUN.raw|DECK --pair NAME=V;I... [OPTIONS]"],
+    about: "Power of voltage / current pairs over the whole cycles after the settle time, per \
+            .step run. P = mean(v i) as given, Vrms, Irms, S = Vrms Irms, PF = P / S, DPF = \
+            cos phi1 of the fundamentals, Q1 = V1 I1 sin phi1 (fundamental reactive power), \
+            N = sqrt(S^2 - P^2) (nonactive power; no Budeanu Q) and THD (orders 2..40). A \
+            device pair gives the total loss, without a switching / conduction split.\n\n\
+            Pairs may also be given as arguments after the source. A deck is simulated \
+            first, as for 'fastspice analyze'.",
+    positionals: &[
+        Pos {
+            name: "source",
+            comp: Comp::Glob(RAW_OR_DECK_GLOB),
+            rest: false,
+        },
+        Pos {
+            name: "pair",
+            comp: Comp::Free,
+            rest: true,
+        },
+    ],
+    sections: &[
+        Section {
+            title: "Pairs",
+            opts: PAIRS,
+        },
+        Section {
+            title: "Cycles",
+            opts: PERIOD,
+        },
+        Section {
+            title: "IEC 61000-3-2",
+            opts: IEC,
+        },
+        Section {
+            title: "Common options",
+            opts: COMMON,
+        },
+    ],
+    examples: &[
+        (
+            "analyze power psu.raw --pair \"in=V(l,n);-I(V1)\" --iec61000-3-2 D",
+            "Input power, PF and the class D harmonic verdict of a mains supply",
+        ),
+        (
+            "analyze power r.raw \"a=V(i);I(Rs),b=V(o);I(Rl)\" --input a --output b",
+            "Efficiency and loss from input pair a to output pair b",
+        ),
+    ],
+    exit_codes: crate::analyze::EXIT_CODES,
+    hidden: false,
+    extends: None,
+};
 
 #[derive(Debug)]
 struct Args {
@@ -128,9 +296,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
             "--power" => a.o.power = Some(num(&val(s)?, s)?),
             "--fundamental-current" => a.o.fundamental_current = Some(num(&val(s)?, s)?),
             o if o.starts_with("--") => {
-                return Err(usage(format!(
-                    "unknown option {o} (fastspice analyze power --help)"
-                )));
+                return Err(usage(crate::cli::unknown_option(o, HELP.flags())));
             }
             p => {
                 if source.is_none() {
@@ -142,8 +308,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
             }
         }
     }
-    a.source = source
-        .ok_or_else(|| usage("no .raw file or deck given (fastspice analyze power --help)"))?;
+    a.source = source.ok_or_else(|| usage("no .raw file or deck given"))?;
     if freq.is_some() && (level.is_some() || hyst.is_some() || a.o.period_signal.is_some()) {
         return Err(usage(
             "--freq gives the period: it excludes --period-from, --level and --hyst",
@@ -241,12 +406,11 @@ pub fn run(args: &[String], out: &mut String, err: &mut String) -> i32 {
     let a = match parse(args) {
         Ok(Some(a)) => a,
         Ok(None) => {
-            out.push_str(USAGE);
-            out.push('\n');
+            out.push_str(&HELP.render(crate::cli::help_width()));
             return 0;
         }
         Err((code, m)) => {
-            let _ = writeln!(err, "fastspice analyze: {m}");
+            err.push_str(&usage_error("analyze power", &m));
             return code;
         }
     };
@@ -347,5 +511,25 @@ mod tests {
             let e = parse(&a(bad));
             assert!(matches!(e, Err((2, _))), "{bad:?}: {e:?}");
         }
+    }
+
+    /// Every flag of the help table is one the parser accepts.
+    #[test]
+    fn help_table_matches_parser() {
+        for f in crate::analyze::table_flag_args(&HELP) {
+            let args: Vec<String> = std::iter::once("x.raw".to_string())
+                .chain(f.iter().cloned())
+                .chain(std::iter::once("p=V(a);I(b)".to_string()))
+                .collect();
+            assert!(!crate::analyze::is_unknown_option(&parse(&args)), "{f:?}");
+        }
+    }
+
+    #[test]
+    fn unknown_option_hint() {
+        let e = parse(&a(&["x.raw", "--pairs", "p=V(a);I(b)"])).unwrap_err();
+        assert_eq!(e.0, 2);
+        assert!(e.1.contains("unknown option '--pairs'"), "{}", e.1);
+        assert!(e.1.contains("did you mean '--pair'?"), "{}", e.1);
     }
 }

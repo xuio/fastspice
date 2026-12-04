@@ -10,7 +10,8 @@
 //!                   [--no-detrend] [--from T] [--to T]
 //! ```
 
-use super::{EXIT_NEGATIVE, is_raw, num, simulate, unit_of};
+use super::{EXIT_NEGATIVE, WINDOWS, is_raw, num, simulate, unit_of, usage_error};
+use crate::cli::{Comp, Help, Opt, Pos, RAW_OR_DECK_GLOB, Section, flag, opt};
 use fs_analysis::distortion::DistortionOptions;
 use fs_analysis::noise::NoiseOptions;
 use fs_analysis::{Run, RunSet, Signal};
@@ -18,39 +19,225 @@ use fs_dsp::Window as Win;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "\
-fastspice analyze distortion <RUN.raw | DECK> SIGNAL... [--freq F | --tones F1,F2]
-                  [--harmonics N] [--cycles N] [--window W] [--points N] [--band LO,HI]
-                  [--from T] [--to T] [--steps LIST] [--json] [--fail] [--no-ltspice-lib]
-  Harmonic distortion of a sine in the transient of a .raw (or of a deck simulated first, as
-  fastspice -b DECK), per signal and .step run: fundamental, harmonics (amplitude, dBc, phase
-  in the .four convention), THD (orders 2..N, LTspice's \"Partial Harmonic Distortion\"),
-  THD+N, SINAD, SNR, SFDR, ENOB; with --tones the two-tone intermodulation products and IMD.
-  --freq F      the fundamental in Hz (default: from the signal's rising crossings)
-  --tones F1,F2 two-tone mode (excludes --freq)
-  --harmonics N highest harmonic order in THD (default 9, as .four)
-  --cycles N    analyse the last N whole periods of the window (default all)
-  --window W    rect, hann, hamming or blackman (default rect over whole periods, as .four)
-  --points N    FFT length, a power of two (default automatic, 1024 .. 1048576)
-  --band LO,HI  the band of THD+N / SINAD / SNR / SFDR in Hz (default DC to Nyquist)
-  --from, --to  the time window in s (default the whole run)
-  --fail        exit 9 when a signal has no result
+const DISTORTION: &[Opt] = &[
+    opt(
+        "--freq",
+        "F",
+        Comp::Free,
+        "The fundamental in Hz. Default: from the signal's rising crossings.",
+    ),
+    opt(
+        "--tones",
+        "F1,F2",
+        Comp::Free,
+        "Two-tone mode: the intermodulation products and IMD. Excludes --freq.",
+    ),
+    opt(
+        "--harmonics",
+        "N",
+        Comp::Free,
+        "Highest harmonic order in THD. Default: 9, as .four.",
+    ),
+    opt(
+        "--cycles",
+        "N",
+        Comp::Free,
+        "Analyse the last N whole periods of the window. Default: all.",
+    ),
+    opt(
+        "--window",
+        "W",
+        Comp::Values(WINDOWS),
+        "FFT window: rect, hann, hamming or blackman. Default: rect over whole periods, as \
+         .four.",
+    ),
+    opt(
+        "--points",
+        "N",
+        Comp::Free,
+        "FFT length, a power of two. Default: automatic, 1024 to 1048576.",
+    ),
+    opt(
+        "--band",
+        "LO,HI",
+        Comp::Free,
+        "The band of THD+N, SINAD, SNR and SFDR in Hz. Default: DC to Nyquist.",
+    ),
+];
 
-fastspice analyze noise <RUN.raw | DECK> SIGNAL... [--fs F] [--segment N] [--window W]
-                  [--band LO,HI]... [--no-detrend] [--from T] [--to T] [--steps LIST] [--json]
-                  [--fail] [--no-ltspice-lib]
-  Noise of a transient: Welch power spectral density and the RMS noise per band; of a .noise
-  spectrum (the raw's .noise plot, e.g. V(onoise), unit/sqrt(Hz)): the band RMS as the
-  integral of the squared density (LTspice's INTEG of a .noise trace).
-  --fs F        resampling rate in Hz (default the mean point rate of the window)
-  --segment N   Welch segment length, a power of two (default: >= 7 half-overlapped segments)
-  --window W    rect, hann (default), hamming or blackman
-  --band LO,HI  a band in Hz (repeatable; default the whole spectrum but DC)
-  --no-detrend  keep each segment's mean
-  --from, --to  the time window in s (transient only)
-  --fail        exit 9 when a signal has no result
-  exit codes: 0 ok, 2 usage, 4 I/O (raw missing, unreadable or without a transient / .noise),
-  the simulation's own code when a deck fails, 9 as above";
+const NOISE: &[Opt] = &[
+    opt(
+        "--fs",
+        "F",
+        Comp::Free,
+        "Resampling rate in Hz. Default: the mean point rate of the window.",
+    ),
+    opt(
+        "--segment",
+        "N",
+        Comp::Free,
+        "Welch segment length, a power of two. Default: at least 7 half-overlapped segments.",
+    ),
+    opt(
+        "--window",
+        "W",
+        Comp::Values(WINDOWS),
+        "FFT window: rect, hann, hamming or blackman. Default: hann.",
+    ),
+    opt(
+        "--band",
+        "LO,HI",
+        Comp::Free,
+        "A band in Hz; repeatable. Default: the whole spectrum but DC.",
+    )
+    .multi(),
+    flag("--no-detrend", "Keep each segment's mean."),
+];
+
+const COMMON: &[Opt] = &[
+    opt(
+        "--signal",
+        "S",
+        Comp::Free,
+        "A trace to analyse, e.g. V(out); same as a SIGNAL argument.",
+    )
+    .multi(),
+    opt(
+        "--from",
+        "T",
+        Comp::Free,
+        "Start of the time window in s (SPICE suffixes). Default: the start of the run.",
+    ),
+    opt(
+        "--to",
+        "T",
+        Comp::Free,
+        "End of the time window in s. Default: the end of the run.",
+    ),
+    opt(
+        "--steps",
+        "LIST",
+        Comp::Free,
+        "The .step runs to analyse, a 1-based comma list. Default: all.",
+    ),
+    flag(
+        "--json",
+        "Print the JSON document (format fastspice-analysis-1) instead of .meas-style lines.",
+    ),
+    flag("--fail", "Exit 9 when a signal has no result."),
+    flag(
+        "--no-ltspice-lib",
+        "When simulating a deck, do not search the local LTspice install's libraries.",
+    ),
+];
+
+const SOURCE: Pos = Pos {
+    name: "source",
+    comp: Comp::Glob(RAW_OR_DECK_GLOB),
+    rest: false,
+};
+
+const SIGNALS: Pos = Pos {
+    name: "signal",
+    comp: Comp::Free,
+    rest: true,
+};
+
+/// `fastspice analyze distortion`.
+pub static HELP_DISTORTION: Help = Help {
+    name: "analyze distortion",
+    summary: "THD, THD+N, SINAD, SNR, SFDR, ENOB; two-tone IMD",
+    usage: &["analyze distortion RUN.raw|DECK SIGNAL... [OPTIONS]"],
+    about: "Harmonic distortion of a sine in the transient of a .raw, per signal and .step \
+            run: the fundamental, the harmonics (amplitude, dBc, phase in the .four \
+            convention), THD (orders 2..N, LTspice's \"Partial Harmonic Distortion\"), \
+            THD+N, SINAD, SNR, SFDR and ENOB; with --tones the two-tone intermodulation \
+            products and IMD. A deck is simulated first, as for 'fastspice analyze'.",
+    positionals: &[SOURCE, SIGNALS],
+    sections: &[
+        Section {
+            title: "Distortion options",
+            opts: DISTORTION,
+        },
+        Section {
+            title: "Common options",
+            opts: COMMON,
+        },
+    ],
+    examples: &[
+        (
+            "analyze distortion amp.raw V(out) --freq 1k --harmonics 5",
+            "THD up to the 5th harmonic of a 1 kHz sine",
+        ),
+        (
+            "analyze distortion mix.raw V(out) --tones 1meg,1.1meg --json",
+            "Two-tone intermodulation, as JSON",
+        ),
+    ],
+    exit_codes: &[
+        ("0", "ok (a signal without result too, unless --fail)"),
+        ("2", "usage error"),
+        (
+            "4",
+            "I/O error: the raw is missing, unreadable or has no transient",
+        ),
+        (
+            "1, 3, ...",
+            "a simulated deck failed: the simulation's own exit code",
+        ),
+        ("9", "a signal has no result, with --fail"),
+    ],
+    hidden: false,
+    extends: None,
+};
+
+/// `fastspice analyze noise`.
+pub static HELP_NOISE: Help = Help {
+    name: "analyze noise",
+    summary: "Welch PSD and band RMS noise; .noise integration",
+    usage: &["analyze noise RUN.raw|DECK SIGNAL... [OPTIONS]"],
+    about: "Noise of a transient: the Welch power spectral density and the RMS noise per \
+            band. Of a .noise spectrum (the raw's .noise plot, e.g. V(onoise), in \
+            unit/sqrt(Hz)): the band RMS as the integral of the squared density (LTspice's \
+            INTEG of a .noise trace); --from / --to then do not apply. A deck is simulated \
+            first, as for 'fastspice analyze'.",
+    positionals: &[SOURCE, SIGNALS],
+    sections: &[
+        Section {
+            title: "Noise options",
+            opts: NOISE,
+        },
+        Section {
+            title: "Common options",
+            opts: COMMON,
+        },
+    ],
+    examples: &[
+        (
+            "analyze noise adc.raw V(out) --band 20,20k",
+            "RMS noise of V(out) in the audio band",
+        ),
+        (
+            "analyze noise lna.raw V(onoise) --band 1k,1meg --json",
+            "Integrated output noise of a .noise analysis, as JSON",
+        ),
+    ],
+    exit_codes: &[
+        ("0", "ok (a signal without result too, unless --fail)"),
+        ("2", "usage error"),
+        (
+            "4",
+            "I/O error: the raw is missing, unreadable or has no transient or .noise",
+        ),
+        (
+            "1, 3, ...",
+            "a simulated deck failed: the simulation's own exit code",
+        ),
+        ("9", "a signal has no result, with --fail"),
+    ],
+    hidden: false,
+    extends: None,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -106,11 +293,6 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
         Some("noise") => Kind::Noise,
         _ => return Err(usage("not a spectral analysis kind")),
     };
-    let name = if kind == Kind::Distortion {
-        "distortion"
-    } else {
-        "noise"
-    };
     let mut a = Args {
         kind,
         source: PathBuf::new(),
@@ -164,9 +346,16 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
             "--fail" => a.fail = true,
             "--no-ltspice-lib" => a.ltspice_lib = false,
             o if o.starts_with("--") => {
-                return Err(usage(format!(
-                    "unknown {name} option {o} (fastspice analyze {name} --help)"
-                )));
+                let (own, other, other_name) = if d {
+                    (&HELP_DISTORTION, &HELP_NOISE, "noise")
+                } else {
+                    (&HELP_NOISE, &HELP_DISTORTION, "distortion")
+                };
+                let mut m = crate::cli::unknown_option(o, own.flags());
+                if other.flags().contains(&o) {
+                    let _ = write!(m, "\n  hint: {o} is an option of 'analyze {other_name}'");
+                }
+                return Err(usage(m));
             }
             p => {
                 if source.is_none() {
@@ -177,11 +366,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
             }
         }
     }
-    a.source = source.ok_or_else(|| {
-        usage(format!(
-            "no .raw file or deck given (fastspice analyze {name} --help)"
-        ))
-    })?;
+    a.source = source.ok_or_else(|| usage("no .raw file or deck given"))?;
     match kind {
         Kind::Distortion => {
             a.dist.signals = a.signals.clone();
@@ -297,12 +482,17 @@ pub fn run(args: &[String], out: &mut String, err: &mut String) -> i32 {
     let mut a = match parse(args) {
         Ok(Some(a)) => a,
         Ok(None) => {
-            out.push_str(USAGE);
-            out.push('\n');
+            let help = if args[0] == "noise" {
+                &HELP_NOISE
+            } else {
+                &HELP_DISTORTION
+            };
+            out.push_str(&help.render(crate::cli::help_width()));
             return 0;
         }
         Err((code, m)) => {
-            let _ = writeln!(err, "fastspice analyze: {m}");
+            let cmd = format!("analyze {}", args.first().map_or("", String::as_str));
+            err.push_str(&usage_error(cmd.trim_end(), &m));
             return code;
         }
     };
@@ -408,5 +598,34 @@ mod tests {
             assert_eq!(parse(&a(b)).err().map(|e| e.0), Some(2), "{b}");
         }
         assert!(parse(&a("noise --help")).unwrap().is_none());
+    }
+
+    /// Every flag of both help tables is one the parser of that kind accepts.
+    #[test]
+    fn help_tables_match_parser() {
+        for (kind, h) in [("distortion", &HELP_DISTORTION), ("noise", &HELP_NOISE)] {
+            for f in crate::analyze::table_flag_args(h) {
+                let mut args = a(&format!("{kind} x.raw V(a)"));
+                args.extend(f.iter().cloned());
+                assert!(
+                    !crate::analyze::is_unknown_option(&parse(&args)),
+                    "{kind} {f:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_option_hints() {
+        let e = parse(&a("distortion x.raw V(a) --harmonic 5")).unwrap_err();
+        assert_eq!(e.0, 2);
+        assert!(e.1.contains("unknown option '--harmonic'"), "{}", e.1);
+        assert!(e.1.contains("did you mean '--harmonics'?"), "{}", e.1);
+        let e = parse(&a("noise x.raw V(a) --freq 1k")).unwrap_err();
+        assert!(
+            e.1.contains("--freq is an option of 'analyze distortion'"),
+            "{}",
+            e.1
+        );
     }
 }

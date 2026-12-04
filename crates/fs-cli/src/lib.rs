@@ -13,6 +13,7 @@ pub mod analyze_power;
 pub mod analyze_stability;
 pub mod analyze_stats;
 pub mod bundle;
+pub mod cli;
 pub mod cpu;
 pub mod dist;
 #[cfg(all(test, feature = "fs-core-api"))]
