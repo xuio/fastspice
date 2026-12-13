@@ -46,6 +46,9 @@ pub fn fma_impl() -> &'static str {
 }
 
 #[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+pub(crate) use relaxed::fused;
+
+#[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
 mod relaxed {
     use core::arch::wasm32::{f64x2, f64x2_extract_lane, f64x2_relaxed_madd, f64x2_splat, v128};
     use core::hint::black_box;
