@@ -31,6 +31,8 @@ mod pow;
 #[rustfmt::skip]
 mod tables;
 mod trig;
+#[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+mod wasm_pair;
 
 pub mod array;
 pub mod lanes;

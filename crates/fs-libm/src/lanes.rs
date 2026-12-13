@@ -2,9 +2,9 @@
 //! intrinsics only behind the SIMD abstraction, with a scalar fallback").
 //!
 //! A kernel is written once, generic over `L: Lanes`, and runs at any width: [`S1`] (one lane,
-//! plain `f64`/`bool`: the T0 reference and every target), [`W2`] (two lanes: NEON `2 x f64` on
-//! AArch64, a portable `[f64; 2]` elsewhere; AVX2 `4 x f64` and wasm SIMD128 `2 x f64` map onto
-//! the same trait later). Every operation is lane-wise and IEEE-exact, so a lane's result does
+//! plain `f64`/`bool`: the T0 reference and every target), [`W2`] (two lanes, including paired
+//! exp/log on relaxed SIMD Wasm when its multiply-add is fused), and [`W4`] (four lanes).
+//! Every operation is lane-wise and IEEE-exact, so a lane's result does
 //! not depend on the width or on the other lanes:
 //!
 //! - arithmetic `+ - * /` and `-x` (operators on [`Lanes::F`]), [`Lanes::sqrt`] (= [`crate::sqrt`],
@@ -647,18 +647,34 @@ mod port2 {
         }
         #[inline(always)]
         fn exp(v: F2) -> F2 {
+            #[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+            if let Some(y) = crate::wasm_pair::exp::<false>(v.0) {
+                return F2(y);
+            }
             f1(v, crate::exp)
         }
         #[inline(always)]
         fn log(v: F2) -> F2 {
+            #[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+            if let Some(y) = crate::wasm_pair::log::<false>(v.0) {
+                return F2(y);
+            }
             f1(v, crate::log)
         }
         #[inline(always)]
         fn exp_fast(v: F2) -> F2 {
+            #[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+            if let Some(y) = crate::wasm_pair::exp::<true>(v.0) {
+                return F2(y);
+            }
             f1(v, crate::exp_fast)
         }
         #[inline(always)]
         fn log_fast(v: F2) -> F2 {
+            #[cfg(all(target_arch = "wasm32", target_feature = "relaxed-simd"))]
+            if let Some(y) = crate::wasm_pair::log::<true>(v.0) {
+                return F2(y);
+            }
             f1(v, crate::log_fast)
         }
         #[inline(always)]

@@ -464,9 +464,7 @@ impl<'a> Evaluator<'a> {
         Ok(match (col, mids) {
             (Column::Real(v), None) => V::RA(v.clone()),
             (Column::Complex(v), None) => V::CA(v.clone()),
-            (Column::Real(v), Some(m)) => {
-                V::RA(m.iter().map(|&t| np_interp(t, plot.x(), v)).collect())
-            }
+            (Column::Real(v), Some(m)) => V::RA(interp_mids(m, plot.x(), v)),
             (Column::Complex(v), Some(m)) => {
                 let re: Vec<f64> = v.iter().map(|z| z.re).collect();
                 let im: Vec<f64> = v.iter().map(|z| z.im).collect();
@@ -1179,6 +1177,35 @@ pub fn np_interp(t: f64, xp: &[f64], fp: &[f64]) -> f64 {
     }
     // last j with xp[j] <= t
     let j = xp.partition_point(|&v| v <= t) - 1;
+    interp_at(t, xp, fp, j)
+}
+
+// Ordered midpoints of a contiguous interval. Preserve the last <= rule for ties.
+// For narrow windows keep the binary searches to avoid scanning the full axis.
+fn interp_mids(m: &[f64], xp: &[f64], fp: &[f64]) -> Vec<f64> {
+    if m.is_empty()
+        || xp.is_empty()
+        || m.len() < xp.len() / 16
+        || !xp.is_sorted()
+        || !m.is_sorted()
+        || !(m[0] >= xp[0] && m[m.len() - 1] <= xp[xp.len() - 1])
+    {
+        return m.iter().map(|&t| np_interp(t, xp, fp)).collect();
+    }
+    let mut j = xp.partition_point(|&v| v <= m[0]) - 1;
+    m.iter()
+        .map(|&t| {
+            while j + 1 < xp.len() && xp[j + 1] <= t {
+                j += 1;
+            }
+            interp_at(t, xp, fp, j)
+        })
+        .collect()
+}
+
+#[inline]
+fn interp_at(t: f64, xp: &[f64], fp: &[f64], j: usize) -> f64 {
+    let n = xp.len();
     // non-finite samples (float32 overflow to inf): LTspice interpolates as
     // y0 + (y1 - y0)*frac even on a sample, so inf data gives NaN (probe f32meas: FIND of a
     // 1e200 node prints nan); numpy would return the inf
@@ -1279,22 +1306,29 @@ fn segment(x: &[f64], y: &V, lo: f64, hi: f64) -> (Vec<f64>, V) {
     xs.push(lo);
     xs.extend(sel.iter().map(|&i| x[i]));
     xs.push(hi);
+    let scalar;
     let full = match y {
-        V::R(r) => V::RA(vec![*r; n]),
-        V::C(z) => V::CA(vec![*z; n]),
-        a => a.clone(),
+        V::R(r) => {
+            scalar = V::RA(vec![*r; n]);
+            &scalar
+        }
+        V::C(z) => {
+            scalar = V::CA(vec![*z; n]);
+            &scalar
+        }
+        a => a,
     };
     let ys = if full.is_complex() {
         let mut v = Vec::with_capacity(xs.len());
-        v.push(interp_end(x, &full, lo).to_c());
+        v.push(interp_end(x, full, lo).to_c());
         v.extend(sel.iter().map(|&i| full.c_at(i)));
-        v.push(interp_end(x, &full, hi).to_c());
+        v.push(interp_end(x, full, hi).to_c());
         V::CA(v)
     } else {
         let mut v = Vec::with_capacity(xs.len());
-        v.push(interp_end(x, &full, lo).re());
+        v.push(interp_end(x, full, lo).re());
         v.extend(sel.iter().map(|&i| full.re_at(i)));
-        v.push(interp_end(x, &full, hi).re());
+        v.push(interp_end(x, full, hi).re());
         V::RA(v)
     };
     (xs, ys)
@@ -1763,6 +1797,27 @@ mod tests {
         assert_eq!(np_interp(1.5, &x, &y), 30.0);
         assert_eq!(np_interp(-1.0, &x, &y), 0.0);
         assert_eq!(np_interp(3.0, &x, &y), 40.0);
+    }
+
+    #[test]
+    fn midpoint_lookup_matches_individual_queries() {
+        let x = [0.0, 0.1, 0.1, 0.6, 1.0, 2.0];
+        let y = [-0.0, 10.0, 20.0, 1.0, f64::INFINITY, 2.0];
+        for m in [
+            &[0.0, 0.05, 0.1, 0.1, 0.33, 0.6, 0.7, 1.0, 2.0][..],
+            &[0.33, 0.35, 0.37],
+            &[-1.0, 3.0],
+            &[0.2, 0.1],
+            &[f64::NAN],
+            &[],
+        ] {
+            let got = interp_mids(m, &x, &y);
+            assert_eq!(got.len(), m.len());
+            for (&t, v) in m.iter().zip(got) {
+                let expected = np_interp(t, &x, &y);
+                assert!(v.to_bits() == expected.to_bits() || (v.is_nan() && expected.is_nan()));
+            }
+        }
     }
 
     #[test]

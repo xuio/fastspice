@@ -19,7 +19,15 @@ const EDGE: &[f64] = &[
     f64::MIN_POSITIVE,
     f64::MAX,
     f64::MIN,
+    // Both sides of the Wasm paired exp and exp_fast cutoffs.
+    512.0,
+    512.0f64.next_up(),
+    -512.0,
+    (-512.0f64).next_down(),
     708.0,
+    708.0f64.next_up(),
+    -708.0,
+    (-708.0f64).next_down(),
     709.8,
     -745.2,
     40.0,
@@ -182,8 +190,8 @@ fn central_fma_is_single_rounding() {
     );
 }
 
-/// Dense sweep of the vector exp/log kernels (x86-64: `crate::x86` on W2 and W4; NEON on
-/// W2 elsewhere) against the scalar functions: `FS_LIBM_DENSE_N` (default 400 000) evenly spaced
+/// Dense sweep of the vector exp/log kernels (including Wasm relaxed SIMD on W2)
+/// against the scalar functions: `FS_LIBM_DENSE_N` (default 400 000) evenly spaced
 /// bit patterns per range, every pattern in every lane position, the neighbours in the other
 /// lanes (so vectors straddle every special-path boundary). Ranges: exp over [-746, 746] (both
 /// signs, incl. the special edges 708 / 709.8 / -745) and the device range [-60, 60]; log over
