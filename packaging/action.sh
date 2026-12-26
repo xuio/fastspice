@@ -4,7 +4,7 @@ set -euo pipefail
 case "$RUNNER_OS/$RUNNER_ARCH" in
   Linux/X64)
     target=x86_64-unknown-linux-musl
-    digest=99d91fc557a64f645fe0c5997377a242c8c5b6d2943eac95a863f4175565066b ;;
+    digest=696b9a3db2e4f3ff50a0e5351978e4712fdd80f8d6596b6705c4436faad561fa ;;
   Linux/ARM64)
     target=aarch64-unknown-linux-musl
     digest=9d5cf08ee1c3938956ff323d2b402518da544addf4ae16f698623041fdaf4225 ;;

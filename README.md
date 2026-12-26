@@ -26,6 +26,12 @@ thread on an Apple M4. All 12 circuits passed the waveform comparison. See the
 
 ## Simulation at scale
 
+**10,000 RC simulations in 1.15 seconds.** FastSpice v1.0.4 ran 10,000 independent
+netlists through Python with 16 workers on an Apple M4 Pro. Each returned a measurement
+that agreed with the analytic result within 100 µV. This is the median of three runs,
+excluding deck generation and waveform export.
+[See results for 1–16 workers and rerun the benchmark](examples/performance-benchmarks/).
+
 An agent with shell access can generate netlists, run them in parallel, and score the
 results directly. No MCP server or GUI is required. Start with the two
 [RC designs](examples/batch-simulation/) in this repository.
