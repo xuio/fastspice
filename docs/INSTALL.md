@@ -106,8 +106,24 @@ coordinator and workers on matching builds. Check the source identity with
 ## Build from source
 
 Use Rust 1.93 or newer. The prebuilt releases include profile-guided optimizations.
-For a source checkout, use the repository's Cargo settings. When installing from
-outside the checkout on x86-64, set `RUSTFLAGS="-C target-cpu=x86-64-v3"`.
+Install the [published CLI](https://crates.io/crates/fastspice) on arm64 with Cargo.
+
+```sh
+cargo install --locked fastspice
+```
+
+On x86-64, enable the CPU features the solver requires. In a POSIX shell, run
+
+```sh
+RUSTFLAGS="-C target-cpu=x86-64-v3" cargo install --locked fastspice
+```
+
+To pin the registry version, add `--version '=1.0.4'`. Cargo may warn about
+yanked Serde 1.0.229 packages in the v1.0.4 lockfile. The locked install still
+resolves those versions. Keep all distributed workers on the same build.
+
+To build directly from the release tag, use the workspace package name
+`fs-cli`. Keep the same CPU flag for x86-64 builds outside the checkout.
 
 ```sh
 cargo install --locked --git https://github.com/xuio/fastspice --tag v1.0.4 fs-cli

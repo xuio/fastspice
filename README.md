@@ -19,6 +19,7 @@
 <p align="center">
   <a href="https://github.com/xuio/fastspice/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/xuio/fastspice?label=release&amp;color=2563eb"></a>
   <a href="https://pypi.org/project/fastspice/"><img alt="PyPI" src="https://img.shields.io/pypi/v/fastspice?label=PyPI&amp;color=087f8c"></a>
+  <a href="https://crates.io/crates/fastspice"><img alt="crates.io" src="https://img.shields.io/crates/v/fastspice?label=crates.io&amp;color=995029"></a>
   <a href="LICENSE"><img alt="MIT-0 license" src="https://img.shields.io/badge/license-MIT--0-58677c"></a>
 </p>
 
@@ -75,6 +76,14 @@ brew install xuio/tap/fastspice
 ```sh
 python -m pip install fastspice
 ```
+
+**[Rust CLI](https://crates.io/crates/fastspice)** · Rust 1.93+ on arm64
+
+```sh
+cargo install --locked fastspice
+```
+
+On x86-64, use the [Cargo command with the CPU flag](docs/INSTALL.md#build-from-source).
 
 The Python package and CLI install separately. For Linux and WSL without
 administrator access, use the [standalone installer](docs/INSTALL.md#standalone-cli).
