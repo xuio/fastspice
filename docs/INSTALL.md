@@ -1,0 +1,135 @@
+# Install FastSpice
+
+For a first simulation, open a [working circuit](https://xuio.github.io/fastspice/gallery/).
+The browser runs the simulation locally. For automated runs, choose the CLI or Python.
+The Python package and CLI install separately.
+
+| Environment | Recommended route |
+| :--- | :--- |
+| macOS on Apple silicon | [Homebrew](#homebrew) or [standalone CLI](#standalone-cli) |
+| Ubuntu, Debian, Fedora, Arch, WSL2 or a Linux compute node | [Standalone CLI](#standalone-cli) for x86-64-v3 or arm64 |
+| Windows x64 or arm64 | [Scoop or portable ZIP](#windows) |
+| Notebooks, optimizers and Python agents | [PyPI](#python) |
+| CI or a build container | [Pinned CLI](#continuous-integration) |
+| Nix, Rust or a custom build | [Build from source](#build-from-source) |
+| Browser application | [JavaScript and TypeScript](#javascript-and-typescript) |
+
+Native x86-64 builds require x86-64-v3, including AVX2 and FMA. Use the
+[playground](https://xuio.github.io/fastspice/) on machines without a supported native build.
+
+## Homebrew
+
+Install from the [FastSpice tap](https://github.com/xuio/homebrew-tap) on Apple silicon
+or Linux. Homebrew also installs Bash and Zsh completions.
+
+```sh
+brew install xuio/tap/fastspice
+fastspice --version
+```
+
+## Standalone CLI
+
+Use this on Linux or Apple silicon when you have no administrator access.
+The [installer](../.github/packaging/install.sh) detects your architecture,
+downloads the v1.0.4 release and verifies its SHA-256 digest before extraction.
+It runs the executable's version check before replacing an existing binary.
+It leaves shell startup files unchanged.
+
+```sh
+curl -fsSLo install-fastspice.sh https://raw.githubusercontent.com/xuio/fastspice/c06c92e152f7ac976a50c7e5593782bead192271/.github/packaging/install.sh
+sh install-fastspice.sh
+export PATH="$HOME/.local/bin:$PATH"
+fastspice --version
+```
+
+The installer uses `sh`, `curl`, `tar`, `mktemp` and either `sha256sum` or `shasum`.
+For a project-specific binary, run `FASTSPICE_BIN_DIR="$PWD/bin" sh install-fastspice.sh`.
+Use the absolute binary path in jobs that start with a clean environment. Remove
+the installed binary to uninstall it.
+
+For an offline host, download the matching archive and [SHA256SUMS](https://github.com/xuio/fastspice/releases/download/v1.0.4/SHA256SUMS)
+on a connected machine. Compare the archive digest before extracting it. Linux builds
+are statically linked. Copy the executable and bundled notices to the host.
+
+| System | v1.0.4 archive |
+| :--- | :--- |
+| Linux x86-64-v3 | [x86_64 Linux tar.gz](https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-x86_64-unknown-linux-musl.tar.gz) |
+| Linux arm64 | [aarch64 Linux tar.gz](https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-aarch64-unknown-linux-musl.tar.gz) |
+| macOS Apple silicon | [aarch64 macOS tar.gz](https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-aarch64-apple-darwin.tar.gz) |
+
+## Windows
+
+In PowerShell with Scoop installed, add the [FastSpice bucket](https://github.com/xuio/scoop-bucket) once.
+
+```powershell
+scoop bucket add xuio https://github.com/xuio/scoop-bucket
+scoop install fastspice
+fastspice --version
+```
+
+Without Scoop, download the [x64 ZIP](https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-x86_64-pc-windows-msvc.zip)
+or [arm64 ZIP](https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-aarch64-pc-windows-msvc.zip).
+Check the archive with `Get-FileHash` against the release checksums, extract it
+and run `.\fastspice.exe --version` from the directory containing the executable.
+
+## Python
+
+Use a virtual environment with CPython 3.9+ on macOS arm64 or glibc-based Linux
+x86-64-v3 or arm64. The [wheels](https://pypi.org/project/fastspice/1.0.4/#files)
+contain the native simulator. Run this from an activated environment.
+
+```sh
+python -m pip install fastspice==1.0.4
+python -c "import fastspice; print(fastspice.__file__)"
+```
+
+Try the [measurement example](../examples/python-automation/) or
+[screen a directory of designs](../examples/ai-agent-workflow/).
+On Windows, use the native CLI with a Python subprocess or run the Linux wheel inside WSL2.
+
+## Continuous integration
+
+The [GitHub Action](../README.md#github-action) installs a checked release on
+Linux x64, Linux arm64 and macOS arm64. Omit the path to install only. For other
+runners, use the standalone installer with a job-local directory. Pin the installer
+revision in your pipeline. Use `--jobs` to respect the CPU allocation.
+
+```sh
+FASTSPICE_BIN_DIR="$PWD/bin" sh install-fastspice.sh
+./bin/fastspice batch circuits/*.net --jobs 2 --jobs-report results.jsonl
+```
+
+For [distributed simulation](../examples/distributed-simulation/), keep the
+coordinator and workers on matching builds. Check the source identity with
+`fastspice --version`. Prefer release archives for the whole pool.
+
+## Build from source
+
+Use Rust 1.93 or newer. The prebuilt releases include profile-guided optimizations.
+For a source checkout, use the repository's Cargo settings. When installing from
+outside the checkout on x86-64, set `RUSTFLAGS="-C target-cpu=x86-64-v3"`.
+
+```sh
+cargo install --locked --git https://github.com/xuio/fastspice --tag v1.0.4 fs-cli
+```
+
+With Nix flakes, try `nix run github:xuio/fastspice -- --version`. For the Python
+binding, run `python -m pip install ./crates/fs-py` from a checkout.
+
+## JavaScript and TypeScript
+
+Install the versioned browser package directly from GitHub Releases.
+
+```sh
+npm install https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4.tgz
+```
+
+See the [browser package guide](../web/packages/fastspice/) for Web Workers,
+WebAssembly builds and Vite configuration.
+
+## Verify a simulation
+
+Download [nominal.net](../examples/batch-simulation/nominal.net) or use the copy
+in a checkout. From its directory, run `fastspice -b nominal.net`. The output
+file `nominal.log` should report `vout` near **0.6321 V**. Open `nominal.raw`
+in LTspice or in the [playground](https://xuio.github.io/fastspice/) to inspect the trace.

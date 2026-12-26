@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="390" viewBox="0 0 920 390" role="img" aria-labelledby="title summary" font-family="Helvetica Neue,Helvetica,Arial,sans-serif">
+<title id="title">Time to simulate three public circuits on an Apple M4 Pro</title>
+<desc id="summary">Median of three single-thread process times in seconds. Shorter bars are faster.</desc>
+<rect width="920" height="390" rx="14" fill="#0e1b2e"/>
+<g fill="#edf4ff" font-weight="600" font-size="19">
+  <rect x="28" y="24" width="15" height="15" rx="3" fill="#51e5c4"/><text x="54" y="38">FastSpice 1.0.4</text>
+  <rect x="235" y="24" width="15" height="15" rx="3" fill="#7695be"/><text x="261" y="38">LTspice 17.2.4</text>
+  <text x="890" y="38" text-anchor="end" fill="#b2c4dc" font-size="17" font-weight="400">Wall time · shorter is faster</text>
+</g>
+<g transform="translate(0 65)" fill="#edf4ff">
+  <path d="M28 0H892" stroke="#293f58"/>
+  <text x="28" y="46" font-size="20" font-weight="600">CMOS filter bank</text>
+  <text x="28" y="72" font-size="16" fill="#b2c4dc">384 MOSFETs</text>
+  <text x="892" y="63" text-anchor="end" font-size="30" fill="#51e5c4" font-weight="700">3.31×</text>
+  <rect x="238" y="26" rx="4" width="131.42" height="21" fill="#51e5c4"/>
+  <text x="380.42" y="43" font-size="18">11.95 s</text>
+  <rect x="238" y="58" rx="4" width="435.00" height="21" fill="#7695be"/>
+  <text x="684.00" y="75" font-size="18">39.56 s</text>
+</g>
+<g transform="translate(0 170)" fill="#edf4ff">
+  <path d="M28 0H892" stroke="#293f58"/>
+  <text x="28" y="46" font-size="20" font-weight="600">Class-AB amplifier</text>
+  <text x="28" y="72" font-size="16" fill="#b2c4dc">Six audio channels</text>
+  <text x="892" y="63" text-anchor="end" font-size="30" fill="#51e5c4" font-weight="700">2.64×</text>
+  <rect x="238" y="26" rx="4" width="161.80" height="21" fill="#51e5c4"/>
+  <text x="410.80" y="43" font-size="18">14.71 s</text>
+  <rect x="238" y="58" rx="4" width="427.50" height="21" fill="#7695be"/>
+  <text x="676.50" y="75" font-size="18">38.88 s</text>
+</g>
+<g transform="translate(0 275)" fill="#edf4ff">
+  <path d="M28 0H892" stroke="#293f58"/>
+  <text x="28" y="46" font-size="20" font-weight="600">Bipolar PLL</text>
+  <text x="28" y="72" font-size="16" fill="#b2c4dc">50 ms transient</text>
+  <text x="892" y="63" text-anchor="end" font-size="30" fill="#51e5c4" font-weight="700">2.08×</text>
+  <rect x="238" y="26" rx="4" width="147.09" height="21" fill="#51e5c4"/>
+  <text x="396.09" y="43" font-size="18">13.38 s</text>
+  <rect x="238" y="58" rx="4" width="305.41" height="21" fill="#7695be"/>
+  <text x="554.41" y="75" font-size="18">27.77 s</text>
+</g>
+</svg>

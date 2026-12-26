@@ -55,3 +55,66 @@ Then add an authorized worker with `--hosts 'local?jobs=2,ssh://lab?jobs=4'`.
 Use the same builds on both machines. Compare distributed rows with identical counts.
 These timings include worker startup, speed probes and transfer. Record the topology
 alongside the results. Hostnames are omitted from JSONL and remote RSS is excluded.
+
+## FastSpice and LTspice on the same three circuits
+
+[compare.py](compare.py) times both CLIs on the [public transient decks](../../tests/decks/bench/tierl/).
+Use the release CLI and your own installation of LTspice. Each simulator must report
+one thread in its log. On a Mac with both installed, run from the repository root.
+
+```sh
+python examples/performance-benchmarks/compare.py \
+  --ltspice /Applications/LTspice.app/Contents/MacOS/LTspice \
+  > comparison.jsonl
+```
+
+Pass `--fastspice` or `--ltspice` to select an executable outside PATH.
+The script starts a fresh process for every run. It measures wall time around
+`-b`, including startup, reading the deck, simulation and writing the waveform
+and log. It alternates which simulator goes first on each trial. Both get the
+same input bytes in separate temporary directories. The amplifier deck asks
+for RMS supply current but omits `I(VTA)` from `.save`. The script adds that
+probe to both copies so that both programs can return all seven measurements.
+
+The script requires a nonempty raw file and every named measurement. Compare
+the values in the JSONL separately. For each deck, divide LTspice’s median
+time by FastSpice’s median time. Each deck has equal weight in the geometric
+mean of the three ratios. This measures a different workload from the Python
+batch above.
+
+### Public transient results
+
+[All 18 timed runs](transients-m4-pro-v1.0.4.jsonl) used FastSpice 1.0.4 and
+LTspice 17.2.4 on a 12-core Apple M4 Pro running macOS 27.2.1. The native CLI
+came from the macOS arm64 release archive. The programs ran sequentially,
+each on one thread. Other applications were active on this laptop. Timings
+varied, so the results include all three trials for each engine and circuit.
+
+| Circuit | FastSpice median | LTspice median | Speedup |
+| :--- | ---: | ---: | ---: |
+| [CMOS filter bank](../../tests/decks/bench/tierl/tl_filtbank_b3.net) | 11.95 s | 39.56 s | 3.31× |
+| [Class-AB amplifier](../../tests/decks/bench/tierl/tl_classab_bjt.net) | 14.71 s | 38.88 s | 2.64× |
+| [Bipolar PLL](../../tests/decks/bench/tierl/tl_pll_bjt.net) | 13.38 s | 27.77 s | 2.08× |
+
+The geometric mean speedup is **2.63×**. Short circuits can spend much of
+their runtime starting a process. For those, use the batch API above.
+
+### Measurement differences
+
+All 20 named measurements were present and repeated across the three trials
+within each simulator. The table shows selected results from the logs.
+
+| Measurement | FastSpice | LTspice |
+| :--- | ---: | ---: |
+| Filter bank RMS output, band 5 | 0.356784 V | 0.356523 V |
+| Amplifier channel 1 RMS | 10.7003 V | 10.699 V |
+| Amplifier RMS supply current | 3.88975 A | 3.8897 A |
+| PLL duration of 100 cycles | 793.648 µs | 793.651 µs |
+| PLL average control voltage | 7.42217 V | 7.42617 V |
+| PLL average differential detector voltage | 21.6004 mV | 1.7414 mV |
+
+The PLL's `pdd_avg` is the mean of `V(pdp)-V(pdn)` from 40 to 50 ms.
+The difference of **19.859 mV** is large relative to this near-zero signal.
+Inspect the raw traces if your design depends on detector offset. This
+comparison records runtime and the requested scalar measurements. It does
+not establish full waveform equivalence.

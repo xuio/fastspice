@@ -1,18 +1,17 @@
 <p align="center">
-  <a href="https://xuio.github.io/fastspice/"><img src="docs/img/fastspice.svg" width="1040" alt="FastSpice — Parallel circuit simulation. Two RC circuits reach 632 mV and 393 mV after 100 µs."></a>
+  <a href="#performance"><img src="docs/img/fastspice.svg" width="1040" alt="FastSpice · Parallel circuit simulation. 10,000 RC transients in 1.15 seconds on an M4 Pro. 2.63× geometric mean speedup over LTspice on three public transients on the same M4 Pro."></a>
 </p>
 
 <p align="center">
-  <strong>High-performance SPICE simulation for engineers and AI agents</strong><br>
-  FastSpice runs LTspice netlists from the command line, Python or your browser.<br>
-  One open-source Rust engine for single circuits and parallel batches.
+  <strong>Run LTspice netlists in parallel from the command line, Python or your browser.</strong><br>
+  FastSpice is an open-source SPICE simulator written in Rust for engineers and AI agents.
 </p>
 
 <p align="center">
   <a href="https://xuio.github.io/fastspice/"><strong>Open playground ↗</strong></a> &nbsp;·&nbsp;
+  <a href="https://xuio.github.io/fastspice/gallery/">Circuit gallery</a> &nbsp;·&nbsp;
   <a href="#install">Install</a> &nbsp;·&nbsp;
   <a href="#performance">Benchmarks</a> &nbsp;·&nbsp;
-  <a href="examples/">Examples</a> &nbsp;·&nbsp;
   <a href="skills/fastspice/SKILL.md">Agent skill</a> &nbsp;·&nbsp;
   <a href="docs/USER-GUIDE.md">User guide</a>
 </p>
@@ -23,21 +22,18 @@
   <a href="LICENSE"><img alt="MIT-0 license" src="https://img.shields.io/badge/license-MIT--0-58677c"></a>
 </p>
 
-| [3.18× faster than LTspice](#performance) | [10,000 simulations in 1.15 seconds](examples/performance-benchmarks/) |
-| :--- | :--- |
-| 12 long transients on an Apple M4. Geometric mean, one thread per simulator. | Independent RC circuits on an M4 Pro. Median of three Python runs with 16 workers. |
-
 ## Quick start
 
-[Open the playground](https://xuio.github.io/fastspice/), pick a circuit and press **Run**. Simulation happens locally in your browser.
-
-Already have an LTspice netlist? [Install the CLI](#install) and run it directly.
+Try the [class-D amplifier](https://xuio.github.io/fastspice/?example=classd) in your browser.
+Change the input frequency and press **Run**. To run your own designs,
+[install the CLI](#install) and point it at one netlist, a sweep or an entire batch.
 
 ```sh
 fastspice -b amplifier.net
-fastspice -b sweep.net --jobs auto
+fastspice -b sweep.net --jobs 8
 fastspice batch designs/*.net \
-  --jobs auto --jobs-report runs.jsonl
+  --jobs auto \
+  --jobs-report runs.jsonl
 ```
 
 FastSpice writes LTspice-compatible `.log` and `.raw` files beside each netlist. Open the `.raw`
@@ -68,80 +64,41 @@ Change `1k` to `2k` and run again to get **0.393463 V**.
 
 ## Install
 
-**CLI** · macOS Apple silicon and Linux with Homebrew
+**CLI** · macOS or Linux with Homebrew
 
 ```sh
 brew install xuio/tap/fastspice
 ```
 
-**Python** · [PyPI](https://pypi.org/project/fastspice/) · CPython 3.9+ on macOS arm64 or Linux x64 and arm64
+**[Python](https://pypi.org/project/fastspice/)** · CPython 3.9+ on Apple silicon and Linux x64 and arm64
 
 ```sh
 python -m pip install fastspice
 ```
 
-**[Download binaries for macOS, Linux and Windows](https://github.com/xuio/fastspice/releases/latest)**
+The Python package and CLI install separately. For Linux and WSL without
+administrator access, use the [standalone installer](docs/INSTALL.md#standalone-cli).
+Windows users can [install with Scoop](docs/INSTALL.md#windows) or use a portable ZIP.
+Native x86-64 builds require x86-64-v3.
 
-The CLI and Python package install separately. Native x86-64 builds require
-AVX2 and FMA (x86-64-v3).
-
-<details>
-<summary><strong>Linux archives, Windows Scoop and macOS downloads</strong></summary>
-
-**Linux x86-64 or arm64** · Extract the static binary, then put `fastspice` on your PATH.
-
-```sh
-base=https://github.com/xuio/fastspice/releases/download/v1.0.4
-curl -fsSL "$base/fastspice-1.0.4-$(uname -m)-unknown-linux-musl.tar.gz" | tar xz
-```
-
-**Windows x64 or arm64** · Install with Scoop or extract a release ZIP and put
-`fastspice.exe` on your PATH.
-
-```powershell
-scoop bucket add xuio https://github.com/xuio/scoop-bucket
-scoop install fastspice
-```
-
-**macOS arm64** · For a browser download, verify the archive against the release
-checksums. If macOS quarantines the downloaded binary, run
-`xattr -d com.apple.quarantine fastspice` in the extracted directory.
-
-</details>
-
-<details>
-<summary><strong>JavaScript and TypeScript</strong></summary>
-
-```sh
-npm install https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4.tgz
-```
-
-The [browser package](web/packages/fastspice/) includes TypeScript declarations,
-a pool of Web Workers and three WebAssembly builds. See the Vite setup in the package guide.
-
-</details>
-
-<details>
-<summary><strong>Build from source with Cargo, Nix or pip</strong></summary>
-
-Use Rust 1.93 or newer. The prebuilt releases add profile-guided optimization.
-
-```sh
-cargo install --locked --git https://github.com/xuio/fastspice --tag v1.0.4 fs-cli
-nix run github:xuio/fastspice -- -b deck.net
-
-# Python binding from a checkout
-python -m pip install ./crates/fs-py
-```
-
-</details>
+[Download binaries](https://github.com/xuio/fastspice/releases/latest) ·
+[Platform guide](docs/INSTALL.md) · [Rust and Nix](docs/INSTALL.md#build-from-source) ·
+[JavaScript](docs/INSTALL.md#javascript-and-typescript) · [GitHub Action](#github-action)
 
 ## Simulation at scale
 
-An agent with shell access can generate netlists, run a batch and score each design
-directly. The [FastSpice skill](skills/fastspice/SKILL.md) covers worker limits,
-measurement checks and failures. Copy [the skill folder](skills/fastspice/) into
-your agent’s skills directory. No MCP server is required.
+**8,695 designs per second.** FastSpice simulated [10,000 RC circuits](examples/performance-benchmarks/)
+in 1.15 seconds with 16 workers on an Apple M4 Pro. All 10,000 voltages matched the
+analytic response within 100 µV in each of three trials.
+
+An agent can generate a directory of candidate circuits, run them in parallel
+and sort the results by measurement. The [CLI](docs/USER-GUIDE.md) writes a
+JSONL report with a record for each job. The [Python API](crates/fs-py/) returns
+measurements in memory, so a search can skip writing thousands of waveform files.
+
+Copy the [FastSpice skill](skills/fastspice/) into your agent’s skills directory
+for worker limits, measurement checks and failure handling. The agent can use
+the CLI directly without an MCP server.
 
 ### Screen designs with Python
 
@@ -180,34 +137,36 @@ waveform samples repeat across worker counts. Timestamps and timing counters can
 
 ## Performance
 
-### Single-thread speed
+### FastSpice vs LTspice
 
-FastSpice v1.0.0 and LTspice 17.2.4 each ran on one thread of an Apple M4 Mac mini.
-All 12 long transient simulations passed the waveform comparison. The speedup ranged
-from **2.04× to 11.92×**, with a geometric mean of **3.18×**.
+**2.63× geometric mean speedup** on three public transient simulations. Both
+programs ran single-threaded on the same Apple M4 Pro. Times are medians of
+three runs per circuit, including process startup and waveform output.
+
+<p><a href="examples/performance-benchmarks/">
+  <img src="docs/img/transients.svg" width="920" alt="FastSpice 1.0.4 vs LTspice 17.2.4. Filter bank 11.95 vs 39.56 seconds, amplifier 14.71 vs 38.88 seconds, PLL 13.38 vs 27.77 seconds.">
+</a></p>
+
+[Run the comparison](examples/performance-benchmarks/#fastspice-and-ltspice-on-the-same-three-circuits) ·
+[Browse the circuits](tests/decks/bench/tierl/) ·
+[Inspect all 18 trials](examples/performance-benchmarks/transients-m4-pro-v1.0.4.jsonl)
+
+Both simulators returned all 20 requested measurements. In the PLL, their
+100-cycle times differed by 3 ns and the average phase detector voltage differed
+by 19.86 mV. Check the [measurement details](examples/performance-benchmarks/#measurement-differences)
+against your own design limits.
+
+<details>
+<summary><strong>Earlier 12-circuit benchmark · 3.18× geometric mean speedup</strong></summary>
+
+FastSpice v1.0.0 and LTspice 17.2.4 ran on one thread of an Apple M4 Mac mini.
+The earlier study took the best whole-process time of three runs. All 12 circuits
+passed its waveform comparison. Nine circuits came from private collections.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/speedup-dark.svg">
-  <img src="docs/img/speedup-light.svg" width="860" alt="Per-circuit speedups over LTspice, from 2.04× for a crystal oscillator to 11.92× for a large linear RC network.">
+  <img src="docs/img/speedup-light.svg" width="860" alt="Historical speedups over LTspice, from 2.04× for a crystal oscillator to 11.92× for a large linear RC network.">
 </picture>
-
-<details>
-<summary><strong>Benchmark method, public decks and limits</strong></summary>
-
-The measurements use whole-process wall time, best of three runs. The circuits took
-LTspice 6–50 seconds each. To compare on your system, time `fastspice -b deck.net` and
-`LTspice -b deck.net` several times on the same idle machine.
-
-| Public deck | Circuit | Speedup |
-| :--- | :--- | ---: |
-| [Filter bank](tests/decks/bench/tierl/tl_filtbank_b3.net) | Two channels, eight bands, BSIM3 op-amps | 2.74× |
-| [Class-AB amplifier](tests/decks/bench/tierl/tl_classab_bjt.net) | Six channels with rectifier supply | 2.40× |
-| [Bipolar PLL](tests/decks/bench/tierl/tl_pll_bjt.net) | Pull-in and lock | 2.08× |
-
-The other nine circuits come from collections outside this repository. Startup time
-dominates small decks. The LTspice comparison covers Apple M4 only and has not been
-repeated with v1.0.4 or profile-guided builds. See the [release notes](https://github.com/xuio/fastspice/releases)
-for optimization results on individual platforms.
 
 </details>
 
@@ -233,11 +192,28 @@ of one worker across 109 decks on x86-64 Linux (geometric mean).
 
 ## Explore the playground
 
-[![FastSpice playground showing a class-D amplifier netlist, output waveforms and voltage measurements](docs/img/playground.png)](https://xuio.github.io/fastspice/)
+[Browse 40 simulated circuits](https://xuio.github.io/fastspice/gallery/). Each page
+has a waveform, an experiment to try and a downloadable netlist. Open a circuit in
+the playground to change a component and rerun it without disturbing your saved work.
 
-[Open the playground](https://xuio.github.io/fastspice/) and choose a circuit from **Example**.
-Try a class-D amplifier to see the filtered sine wave, a guitar pedal to explore
-harmonics in the FFT, or a USB charger to compare EMI filter designs.
+<p align="center">
+  <a href="https://xuio.github.io/fastspice/gallery/lorenz-attractor/"><img width="32%" src="web/playground/gallery/plots/lorenz.png" alt="Lorenz attractor"></a>
+  <a href="https://xuio.github.io/fastspice/gallery/guitar-distortion-pedal/"><img width="32%" src="web/playground/gallery/plots/distortion.png" alt="Diode clipping in a distortion pedal"></a>
+  <a href="https://xuio.github.io/fastspice/gallery/three-phase-pwm-inverter/"><img width="32%" src="web/playground/gallery/plots/inv3.png" alt="Three-phase inverter currents"></a>
+</p>
+
+<p align="center">
+  <a href="https://xuio.github.io/fastspice/gallery/lorenz-attractor/">Lorenz attractor</a> &nbsp;·&nbsp;
+  <a href="https://xuio.github.io/fastspice/gallery/guitar-distortion-pedal/">Distortion pedal</a> &nbsp;·&nbsp;
+  <a href="https://xuio.github.io/fastspice/gallery/three-phase-pwm-inverter/">Three-phase inverter</a>
+</p>
+
+<details>
+<summary><strong>See the waveform viewer and netlist editor</strong></summary>
+
+[![FastSpice playground showing a class-D amplifier, output waveforms and voltage measurements](docs/img/playground.png)](https://xuio.github.io/fastspice/?example=classd)
+
+</details>
 
 ## Circuit support
 
@@ -265,7 +241,7 @@ Omit `path` for installation only.
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: xuio/fastspice@5107788bd62b74be507c124575fdc144797e386c
+  - uses: xuio/fastspice@c06c92e152f7ac976a50c7e5593782bead192271
     with:
       path: circuits
       jobs: auto
