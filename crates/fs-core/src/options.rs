@@ -65,6 +65,12 @@ pub struct Opts {
     /// attempt, at a step a Newton failure cut down (or on a G6 Def Con point), is handled as a
     /// Newton failure.
     pub g2floor: bool,
+    /// G23 round-off-scale-step solve check. On by default
+    /// (`.options fs_g23=0` turns it off).
+    pub g23: bool,
+    /// G24 round-off step floor factor (`.options fs_g24=<factor>`, 0 off):
+    /// the floor is this factor times the G12 stop step.
+    pub g24: f64,
     /// LTspice's default first step after a `uic` start (F2 under `uic`)
     /// On by default (`.options fs_uicfirst=0` keeps FSSPEC-1's
     /// `min(tstop/100, maxstep)/100` as the first step: on a private uic family LTspice's
@@ -286,6 +292,10 @@ pub struct Opts {
     /// (`Group::btrip_event`) retries at `h/8`, order 1, as LTspice 17.2.4. Default 1; 0 turns
     /// the rule off (diagnostics).
     pub btrip: bool,
+    /// G16 step cut (`.options fs_g16cut=N`, `g16cut.rs`): Newton
+    /// loads from which a candidate across a discrete-state change retries at `h/4`, order 1.
+    /// Default 0 = off; 1 = `G16CUT_LOADS`.
+    pub g16cut: u64,
     /// Driven-switch cut (`.options fs_xdrv=0|1`):
     /// a converged trapezoidal candidate on which an A-device output switched
     /// and a hard switch it controls changed state (`Engine::xdrv_event`) retries at `h/8`,
@@ -412,12 +422,17 @@ const IGNORED_OPTIONS: &[&str] = &[
     "meascplxfmt",
 ];
 
+/// G24 round-off step floor factor without `.options fs_g24` (on by default; `fs_g24=0` off).
+const G24_DEFAULT: f64 = fs_spec::guards::G24_FLOOR_FACTOR;
+
 /// fastspice-only options the core itself reads.
 pub const OPTIONS: &[&str] = &[
     "fs_crawl",
     "fs_ncrawl",
     "fs_dccrawl",
     "fs_g2floor",
+    "fs_g23",
+    "fs_g24",
     "fs_uicfirst",
     "fs_g12stop",
     "fs_dtq",
@@ -486,6 +501,7 @@ pub const OPTIONS: &[&str] = &[
     "fs_xcut",
     "fs_xpred",
     "fs_btrip",
+    "fs_g16cut",
     "fs_xdrv",
     "fs_xhard",
     "fs_xhbe",
@@ -1101,6 +1117,22 @@ impl Opts {
                 .rev()
                 .find(|p| p.key == "fs_g2floor")
                 .is_none_or(|p| !matches!(p.value, fs_ir::Value::Num(v) if v == 0.0)),
+            g23: o
+                .other
+                .iter()
+                .rev()
+                .find(|p| p.key == "fs_g23")
+                .is_none_or(|p| !matches!(p.value, fs_ir::Value::Num(v) if v == 0.0)),
+            g24: o
+                .other
+                .iter()
+                .rev()
+                .find(|p| p.key == "fs_g24")
+                .and_then(|p| match p.value {
+                    fs_ir::Value::Num(v) if v.is_finite() && v >= 0.0 => Some(v),
+                    _ => None,
+                })
+                .unwrap_or(G24_DEFAULT),
             uic_first: o
                 .other
                 .iter()
@@ -1153,6 +1185,10 @@ impl Opts {
             xcut: int_opt(c, "fs_xcut", 0, 1, 1)? == 1,
             xpred: int_opt(c, "fs_xpred", 0, 1, 1)? == 1,
             btrip: int_opt(c, "fs_btrip", 0, 1, 1)? == 1,
+            g16cut: match int_opt(c, "fs_g16cut", 0, 1000, 0)? as u64 {
+                1 => fs_spec::guards::G16CUT_LOADS,
+                n => n,
+            },
             xdrv: int_opt(c, "fs_xdrv", 0, 1, 1)? == 1,
             xhard: int_opt(c, "fs_xhard", 0, 2, 2)? as u8,
             xhbe: int_opt(c, "fs_xhbe", 0, 1, 1)? == 1,

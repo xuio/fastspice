@@ -99,6 +99,11 @@ class Result:
     #: front-end warnings (same dicts) and unparseable `.meas` cards ({key, card, message})
     warnings: list = field(default_factory=list)
     meas_diags: list = field(default_factory=list)
+    #: runtime notices and warnings (guards, operating-point fallbacks, device notes), also of a
+    #: failed simulation up to its failure: {kind, severity ("notice" or "warning"), step (index
+    #: into `steps`, None: the whole deck), t (seconds of the first event or None), count,
+    #: message}. Empty for the other errors (declines, timeout, ...)
+    notices: list = field(default_factory=list)
     #: True when the `.raw` (and so the vectors) hold double values
     raw_double: bool = False
     #: precision `.meas` saw: "f32" (LTspice default) or "f64"
@@ -188,12 +193,13 @@ def _result0(deck: str, d: dict, mode: str, spec: Optional[str]) -> Result:
         return Result(deck=deck, ok=False, error=error, failure=failure,
                       exit_code=d["exit_code"], message=info.get("message"), mode=mode,
                       spec_version=spec_version, decline_keys=_finding_keys(findings),
-                      declines=findings, _info=info)
+                      declines=findings, notices=list(d["notices"]), _info=info)
     steps = [_step(k, s) for k, s in enumerate(d["steps"])]
     stepped = bool(d["stepped"])
     r = Result(deck=deck, ok=True, steps=steps, stepped=stepped, mode=mode,
                spec_version=spec_version, warnings=list(d["warnings"]),
-               meas_diags=list(d["meas_diags"]), raw_double=d["raw_double"],
+               meas_diags=list(d["meas_diags"]), notices=list(d["notices"]),
+               raw_double=d["raw_double"],
                meas_precision=d["meas_precision"], tstart=d["tstart"], log=d["log"] or "",
                wall_s=d["wall_s"], _info={"exit_code": 0})
     # totals as the CLI's deck.stats.json has them (computed by fs-cli), then nsteps
@@ -300,6 +306,18 @@ def run(path: PathLike, *, mode: str = "run", spec: Optional[str] = None, vector
     return r
 
 
+class Results(list):
+    """The list `run_many` returns (one `Result` per deck, input order).
+
+    `hosts`: with `hosts=`, the per-host summary of the batch, one dict per host that
+    was probed or ran a deck, in `hosts` order: {"host", "slots", "speed" (1 / probe-deck
+    seconds per slot), "decks" (results that came from it), "wall_s" (their summed wall
+    seconds), "per_slot_s" (wall_s / slots)}; without `hosts=` it is None.
+"""
+
+    hosts: Optional[list] = None
+
+
 def run_many(paths: Iterable[PathLike], jobs: Optional[int] = None, *, mode: str = "run",
              spec: Optional[str] = None, vectors=None, timeout: Optional[float] = None,
              lib_dirs: Iterable[PathLike] = (), meas_precision: Optional[str] = None,
@@ -322,6 +340,13 @@ def run_many(paths: Iterable[PathLike], jobs: Optional[int] = None, *, mode: str
               `?qos=utility|background` on a host entry runs its deck processes at a lower
               priority (nice 10 / 19; macOS QoS; Windows below normal / idle); results do not
               change. With `raw_dir` the hosts return the `.raw` files (as the CLI fetches them).
+              Each host's speed is measured with a probe deck; the split follows each host's
+              share of the WORK, not the deck count: decks are queued largest first and the
+              fast hosts take the front, so a fast host may run fewer, longer decks than a slow
+              host with many short ones (pass `estimates` when file size is a poor proxy for
+              run time). One stderr line per host gives its slots and speed once probed, one
+              at the end its decks, summed wall and wall per slot; the returned list's
+              `.hosts` holds that end summary (see `Results`).
     ssh_cmd   the ssh command (string or argv list; the CLI's --ssh-cmd), default "ssh".
     exe       the `fastspice` executable of this build for a "local" host (default:
               $FASTSPICE_EXE, else `fastspice` on PATH).
@@ -336,8 +361,21 @@ def run_many(paths: Iterable[PathLike], jobs: Optional[int] = None, *, mode: str
     paths = list(paths)
     extra = _host_args([os.fspath(p) for p in paths], hosts, ssh_cmd, exe, estimates, progress,
                        cancel)
-    results = _run(paths, jobs, mode, spec, vectors, timeout, lib_dirs, meas_precision,
-                   raw_double, log, notices, raw_dir, **extra)
+    summary = []
+    if extra:
+        # the native "host" / "summary" events stay here: `progress` gets start/end only
+        user = progress
+
+        def _progress(ev):
+            if ev.get("event") == "summary":
+                summary.extend(dict(h) for h in ev["hosts"])
+            elif ev.get("event") in ("start", "end") and user is not None:
+                user(ev)
+
+        extra["progress"] = _progress
+    results = Results(_run(paths, jobs, mode, spec, vectors, timeout, lib_dirs, meas_precision,
+                           raw_double, log, notices, raw_dir, **extra))
+    results.hosts = summary if extra else None
     if raise_on_error:
         for r in results:
             r.raise_for_error()

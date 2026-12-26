@@ -1,0 +1,6 @@
+* P2: crossing inner braces whose two readings agree
+.include brace.lib
+V1 c 0 0.2
+X1 c out BRACE_X PARAMS: K=2
+.op
+.end

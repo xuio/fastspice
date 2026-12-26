@@ -20,12 +20,14 @@
 //! expression is evaluated per iteration (fs-expr T0, shared by both tiers) and stamped
 //! linearized (ITER).
 
+pub mod hexpr;
+
 use fs_expr::{Canon, EvalOut, T0};
 use fs_ir::{ExprNode, ExprPool, InstId, InstKind, Leaf, Op, UnknownId, UnknownKind, Value};
 
 use crate::api::{
-    CellId, Class, Decisions, Decline, DeviceKind, EvalError, Group, Init, IterCx, IterStatus,
-    PhaseCx, PlanCx, States, Tier,
+    CellId, Class, Decisions, Decline, DeviceKind, Diagnostic, EvalError, Group, Init, IterCx,
+    IterStatus, PhaseCx, PlanCx, States, Tier,
 };
 
 /// The normalized realization of one H(s).
@@ -181,12 +183,18 @@ struct Lane {
     /// state space; 0 at DC, `H(jw)` from the coefficients in AC (LTspice: "Trouble
     /// evaluating Laplacian at DC", the AC result is exact; probe `tests/decks/ac/ac_lap0`).
     direct: Option<Direct>,
+    /// A non-rational H whose H(0) is not finite: DC/OP contribution set to 0 as
+    /// LTspice 17.2.4 does, reported as a WARNING (`lt:laplace:dc-trouble`), never silent.
+    dc_trouble: bool,
 }
 
 /// The frequency-domain form of a lane (see [`Lane::direct`]).
 struct Direct {
     num: Vec<f64>,
     den: Vec<f64>,
+    /// A non-rational H instead of `num/den`: the lane's static gain is `H(0)` (the
+    /// feedthrough `d`), and AC adds `H(jw) - H(0)` through `cells`.
+    tree: Option<(fs_ir::HExpr, f64)>,
     /// CONST cells (0 in DC) and the factor of `H(jw)` written into them in AC.
     cells: Vec<(CellId, f64)>,
 }
@@ -312,6 +320,18 @@ impl Lane {
 }
 
 impl Group for LapGroup {
+    fn diagnostics(&self, sink: &mut dyn FnMut(&Diagnostic)) {
+        for l in self.lanes.iter().filter(|l| l.dc_trouble) {
+            sink(&Diagnostic {
+                inst: l.inst,
+                key: "lt:laplace:dc-trouble",
+                count: 1,
+                message: "WARNING: Laplace H(0) is not finite; its DC/operating-point \
+                          contribution is set to 0, as LTspice 17.2.4 does (\"Trouble evaluating \
+                          Laplacian at DC.\")",
+            });
+        }
+    }
     fn hold_sources(&mut self, phase: Option<crate::api::Phase>) {
         self.time_held = phase.is_some();
     }
@@ -329,11 +349,16 @@ impl Group for LapGroup {
         let k = crate::api::class_index(Class::Const);
         for l in &self.lanes {
             let Some(d) = &l.direct else { continue };
-            let (nr, ni) = poly_jw(&d.num, omega);
-            let (dr, di) = poly_jw(&d.den, omega);
-            // (nr + j ni) / (dr + j di)
-            let den = dr * dr + di * di;
-            let (hr, hi) = ((nr * dr + ni * di) / den, (ni * dr - nr * di) / den);
+            let (hr, hi) = if let Some((h, h0)) = &d.tree {
+                let (hr, hi) = hexpr::eval(h, (0.0, omega));
+                (hr - h0, hi)
+            } else {
+                let (nr, ni) = poly_jw(&d.num, omega);
+                let (dr, di) = poly_jw(&d.den, omega);
+                // (nr + j ni) / (dr + j di)
+                let den = dr * dr + di * di;
+                ((nr * dr + ni * di) / den, (ni * dr - nr * di) / den)
+            };
             for &(c, f) in &d.cells {
                 out.re[k][c as usize] = f * hr;
                 out.im[k][c as usize] = f * hi;
@@ -493,7 +518,55 @@ impl DeviceKind for Laplace {
                 .iter()
                 .any(|a| matches!(a, fs_ir::Analysis::Tran { .. }));
             let lin0 = linear_form_with(&cx.circuit().exprs, lp.input, true);
-            let (r, singular) = match realize(&lp.num, &lp.den) {
+            // A non-rational H (front `laplace::direct`) runs in `.ac` and the OP only:
+            // the static gain H(0) plus `H(jw) - H(0)` per frequency (`Direct::tree`)
+            let mut tree = None;
+            let mut dc_trouble = false;
+            if let Some(h) = &lp.h {
+                if has_tran {
+                    return Err(decline(
+                        i,
+                        "lt:laplace:non-rational",
+                        format!(
+                            "{}: a non-rational Laplace H(s) is supported in .ac and the operating point only, not in .tran",
+                            inst.name
+                        ),
+                    ));
+                }
+                if lin0.is_none() {
+                    return Err(decline(
+                        i,
+                        "lt:laplace:non-rational:input",
+                        format!(
+                            "{}: a non-rational Laplace H(s) needs a linear input (node voltages, branch currents)",
+                            inst.name
+                        ),
+                    ));
+                }
+                let (mut h0, h0i) = hexpr::eval(h, (0.0, 0.0));
+                // H(0) not finite (`1/sqrt(s)`, NaN): output 0 at DC like the pole at s = 0
+                // above (LTspice: "Trouble evaluating Laplacian at DC.", inf.net),
+                // with a WARNING (`Group::diagnostics`)
+                if !h0.is_finite() || !h0i.is_finite() {
+                    h0 = 0.0;
+                    dc_trouble = true;
+                } else if h0i != 0.0 {
+                    return Err(decline(
+                        i,
+                        "lt:laplace:non-rational:dc",
+                        format!(
+                            "{}: Laplace H(0) = ({h0}, {h0i}) is not a finite real number",
+                            inst.name
+                        ),
+                    ));
+                }
+                tree = Some((h.clone(), h0));
+            }
+            let (num, den) = match &tree {
+                Some((_, h0)) => (vec![*h0], vec![1.0]),
+                None => (lp.num.clone(), lp.den.clone()),
+            };
+            let (r, singular) = match realize(&num, &den) {
                 Ok(r) => (r, false),
                 // a pole at s = 0 without a transient: frequency-domain lane (see `Direct`)
                 Err("singular at DC") if !has_tran && lin0.is_some() => (
@@ -589,7 +662,7 @@ impl DeviceKind for Laplace {
                 }
             }
             let mut direct = None;
-            if singular {
+            if singular || tree.is_some() {
                 let lf = lin0.clone().expect("linear input");
                 let mut cells = Vec::new();
                 for &(u, c) in &lf {
@@ -612,6 +685,7 @@ impl DeviceKind for Laplace {
                 direct = Some(Direct {
                     num: lp.num.clone(),
                     den: lp.den.clone(),
+                    tree: tree.take(),
                     cells,
                 });
             }
@@ -697,6 +771,7 @@ impl DeviceKind for Laplace {
                 ccells,
                 cvals,
                 direct,
+                dc_trouble,
             });
         }
         Ok(Some(Box::new(LapGroup {

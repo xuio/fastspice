@@ -1,0 +1,6 @@
+* P1: a '(' line continues a bare .MODEL card in a PS library
+.include paren.lib
+V1 a 0 0.6
+X1 a 0 PAREN_D
+.op
+.end

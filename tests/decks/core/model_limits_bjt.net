@@ -1,0 +1,30 @@
+* BJT model-parameter limits: VAF/VAR < 0 ignored, MJC > 1 as given
+* q1 (vaf=-10 var=-10) equals q2 (no Early effect); LTspice 17.2.4 v(c2) 0.0346229 (q_vaf_n10)
+vcc c 0 5
+vb b0 0 1
+rb1 b0 b1 10k
+rc1 c c1 100k
+q1 c1 b1 0 qneg
+rb2 b0 b2 10k
+rc2 c c2 100k
+q2 c2 b2 0 qref
+* MJC=1.5 as given: LTspice 17.2.4 v(c3) at 30 ns 0.91495 (q_mjc_15; 0.999 limit gave 1.900)
+vp p0 0 pulse(0 2 0 10n 10n 100n 200n)
+rb3 p0 b3 1k
+rc3 c c3 10k
+q3 c3 b3 0 qm
+* MJC=1 (logarithmic law) and 1.001 (well-conditioned form): LTspice 17.2.4 v(c)
+* at 30 ns 1.89806 and 1.89494 (q_mjc_1.001)
+rb4 p0 b4 1k
+rc4 c c4 10k
+q4 c4 b4 0 qm1
+rb5 p0 b5 1k
+rc5 c c5 10k
+q5 c5 b5 0 qm1001
+.model qneg npn(bf=100 vaf=-10 var=-10)
+.model qref npn(bf=100)
+.model qm npn(bf=100 cje=5p cjc=30p mjc=1.5)
+.model qm1 npn(bf=100 cje=5p cjc=30p mjc=1)
+.model qm1001 npn(bf=100 cje=5p cjc=30p mjc=1.001)
+.tran 0 60n 0 0.05n
+.end

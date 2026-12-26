@@ -1,0 +1,10 @@
+* dialect split: the LTspice reading glues a bare token to the value
+* before it on .subckt and X lines (fastspice, own content)
+V1 in 0 1
+X1 in 0 GL P=2 / 4
+X2 in 0 GL
+.subckt GL A B P=2 + 3
+R1 A B {P*1k}
+.ends GL
+.op
+.end

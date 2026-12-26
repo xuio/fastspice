@@ -1,0 +1,41 @@
+* meas with .tran tstart > 0 measures on time - tstart over the saved rows only
+V1 in 0 SINE(0 1 10k)
+R1 in out 1k
+C1 out 0 10n
+B1 q 0 V=V(out)*sin(2*pi*10k*(time-0.1m))
+B2 r 0 V=time
+.tran 0 0.9m 0.7m 2e-7
+.meas tran abs_in AVG V(q) FROM 0.71m TO 0.89m
+.meas tran rel_in AVG V(q) FROM 0.01m TO 0.19m
+.meas tran rel_strad AVG V(q) FROM 0.1m TO 0.3m
+.meas tran rel_neg AVG V(q) FROM -0.05m TO 0.1m
+.meas tran abs_to AVG V(q) TO 0.75m
+.meas tran rel_to AVG V(q) TO 0.15m
+.meas tran rel_from AVG V(q) FROM 0.05m
+.meas tran all_avg AVG V(q)
+.meas tran all_rms RMS V(out)
+.meas tran all_max MAX V(out)
+.meas tran all_min MIN V(out)
+.meas tran all_pp PP V(out)
+.meas tran all_int INTEG V(q)
+.meas tran rel_rms RMS V(out) FROM 0.02m TO 0.18m
+.meas tran rel_int INTEG V(q) FROM 0.02m TO 0.18m
+.meas tran abs_max MAX V(out) FROM 0.72m TO 0.88m
+.meas tran find_rel FIND V(out) AT 0.1m
+.meas tran find_abs FIND V(out) AT 0.75m
+.meas tran when1 WHEN V(out)=0 CROSS=1
+.meas tran when_td WHEN V(out)=0 TD=0.05m CROSS=1
+.meas tran when_abstd WHEN V(out)=0 TD=0.75m CROSS=1
+.meas tran tt TRIG V(out) VAL=0 RISE=1 TARG V(out) VAL=0 FALL=1
+.meas tran tt_abs TRIG V(out) VAL=0 RISE=1 TD=0.72m TARG V(out) VAL=0 FALL=1
+.meas tran r_avg AVG V(r) FROM 0 TO 0.1m
+.meas tran r_find FIND V(r) AT 0.05m
+.meas tran r_max MAX V(r)
+.meas tran r_min MIN V(r)
+.meas tran r_when_in WHEN V(r)=0.75m
+.meas tran r_when_pre WHEN V(r)=0.05m
+.meas tran r_tt TRIG V(r) VAL=0.75m TARG V(r) VAL=0.85m
+.meas tran r_integ INTEG V(r)
+.meas tran r_neg FIND V(r) AT -0.01m
+.options plotwinsize=0 numdgt=15
+.end

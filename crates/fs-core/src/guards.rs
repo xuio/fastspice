@@ -371,6 +371,14 @@ pub(crate) struct Guards {
     /// (output only): the decisions of the switches that close into a capacitance-free
     /// node group ([`crate::swpeak`]); their flips at accepted points are logged.
     sw_dec: Vec<u32>,
+    /// (output only): the on/off crossing decisions of every hard S/W switch lane
+    /// ([`Guards::swh_flipped`]) and the last two accepted step sizes (newest first), the
+    /// resolution a flip's switch-spike window is measured in.
+    swh_dec: Vec<u32>,
+    swh_steps: [f64; 2],
+    /// (output only, `fs_swloc=0`): the crossing decisions of the hard switches whose
+    /// closure is a capacitive spike ([`crate::swpeak::switch_cap_loops`]).
+    swc_dec: Vec<u32>,
     /// `state_runs` of the LTE list `g3` was last called with (`lte_runs_n` entries).
     lte_runs: Vec<(u32, u32, u32, u32)>,
     lte_runs_n: usize,
@@ -755,6 +763,9 @@ impl Guards {
             g18_dec: Vec::new(),
             g18_flip: Vec::new(),
             sw_dec: Vec::new(),
+            swh_dec: Vec::new(),
+            swh_steps: [0.0; 2],
+            swc_dec: Vec::new(),
             lte_runs: Vec::new(),
             lte_runs_n: usize::MAX,
             g3_sq: Vec::new(),
@@ -1666,6 +1677,11 @@ impl Guards {
         }
     }
 
+    /// Whether a discrete-state decision differs from the last accepted point's (G16's set).
+    pub fn g16_changed(&self, bits: &[bool]) -> bool {
+        (self.g16_dec.iter()).any(|&(d, _)| bits[d as usize] != self.last_bits[d as usize])
+    }
+
     /// (statistics only) at an accepted transient point, before `commit_g4`:
     /// a MOSFET decision (region select) differs from the previous accepted point's
     /// (`mos_region_points`); of these, the points the LTE test accepted with an estimate of at
@@ -1694,6 +1710,39 @@ impl Guards {
         self.sw_dec.iter().any(|&d| {
             matches!((bits.get(d as usize), self.last_bits.get(d as usize)), (Some(x), Some(y)) if x != y)
         })
+    }
+
+    /// The decisions whose flips [`Guards::swh_flipped`] reports.
+    pub fn set_swh_decisions(&mut self, dec: Vec<u32>) {
+        self.swh_dec = dec;
+    }
+
+    /// The decisions whose flips [`Guards::swc_flipped`] reports.
+    pub fn set_swc_decisions(&mut self, dec: Vec<u32>) {
+        self.swc_dec = dec;
+    }
+
+    /// (output only, call at an accepted point before `commit_g4_with`): whether a hard
+    /// switch whose closure is a capacitive spike changed state against the last accepted
+    /// point.
+    pub fn swc_flipped(&self, bits: &[bool]) -> bool {
+        self.swc_dec.iter().any(|&d| {
+            matches!((bits.get(d as usize), self.last_bits.get(d as usize)), (Some(x), Some(y)) if x != y)
+        })
+    }
+
+    /// (output only, call at an accepted point before `commit_g4_with`): whether a hard
+    /// S/W switch changed state against the last accepted point, and the switch-spike
+    /// resolution there: the largest of this step `h` and the two accepted steps before it
+    /// (with `fs_swloc` the steps around a located crossing are short; the step before them
+    /// is the resolution the run had). Records `h` for the next point either way.
+    pub fn swh_flipped(&mut self, bits: &[bool], h: f64) -> Option<f64> {
+        let flipped = self.swh_dec.iter().any(|&d| {
+            matches!((bits.get(d as usize), self.last_bits.get(d as usize)), (Some(x), Some(y)) if x != y)
+        });
+        let r = fs_spec::fmax(h, fs_spec::fmax(self.swh_steps[0], self.swh_steps[1]));
+        self.swh_steps = [h, self.swh_steps[0]];
+        flipped.then_some(r)
     }
 
     /// Reset the decision reference (after the OP).

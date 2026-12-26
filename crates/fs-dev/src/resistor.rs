@@ -145,7 +145,7 @@ pub fn tempco_sign_warnings(c: &Circuit, tnom: f64, temp: f64) -> Vec<String> {
 /// LTspice's model name in the tempco warning: a subcircuit-local model's path without the
 /// `X`s, all in lower case, joined by `:` (`xu1.res1` -> `u1:res1`; LTspice 17.2.4 log of a
 /// testdata deck); a global model keeps its (lower-case) name.
-fn lt_warn_model(model: &str) -> String {
+pub(crate) fn lt_warn_model(model: &str) -> String {
     let parts: Vec<&str> = model.split('.').collect();
     let last = parts.len() - 1;
     parts

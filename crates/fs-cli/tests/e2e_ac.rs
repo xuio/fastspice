@@ -279,6 +279,50 @@ fn ac_linear_elements_and_sources() {
     check("ac_float", 1e-8, &[]);
 }
 
+/// The AC program of the first frequency (1 Hz), reused decades later without a
+/// relative pivot test, gave garbage above ~1 MHz on this 1 F / 1 kH open-loop bench (`fu` not
+/// found, worst 1.77; v1.0.3). With the reuse screen every column matches LTspice
+/// 17.2.4 to 1e-8 (worst ~1e-9 near 1 kHz, where the screen fires: it lets a pivot's ratio fall
+/// by up to 1 / pivrel past the reorder point; the full per-entry test, 12-30 % M4 wall, gave
+/// 7e-15) except I(C1) = I(V1), whose high-frequency values are cancellation noise in LTspice
+/// (1 F carrying ~1e-14 A between two ~1 V nodes: LTspice's imaginary parts are 2^-26, 2^-23, ...).
+#[test]
+fn ac_reused_order_relative_pivot_test() {
+    check("ac_aol_wide", 1e-8, &["i(c1)", "i(v1)"]);
+    let Some(lt) = fixture_log("ac_aol_wide") else {
+        eprintln!("skip ac_aol_wide: fixtures not present");
+        return;
+    };
+    let (_, log) = run_log("ac_aol_wide", "run").unwrap_or_else(|e| panic!("{e:?}"));
+    // `fu: mag(v(o)/v(n))=1 AT <f>`: the crossing frequency (LTspice 1.0251e+07)
+    let at = |log: &str| -> f64 {
+        let l = log
+            .lines()
+            .find(|l| l.starts_with("fu:"))
+            .unwrap_or_else(|| panic!("no .meas fu\n{log}"));
+        l.rsplit(" AT ").next().unwrap().trim().parse().unwrap()
+    };
+    let (v, want) = (at(&log), at(&lt));
+    assert!(
+        (v - want).abs() <= 1e-5 * want,
+        "fu: {v} vs LTspice {want}\n{log}"
+    );
+}
+
+/// The `.log` lines of a fixture (newline-joined).
+fn fixture_log(name: &str) -> Option<String> {
+    let p = root().join(format!("tests/fixtures/ltspice/ac/{name}.json"));
+    fs_spec::parse_test_input(p, |s| {
+        let v: serde_json::Value = serde_json::from_str(s).ok()?;
+        let l: Vec<&str> = v["log"]
+            .as_array()?
+            .iter()
+            .filter_map(|x| x.as_str())
+            .collect();
+        Some(l.join("\n"))
+    })
+}
+
 #[test]
 fn ac_controlled_laplace_tline() {
     check("ac_lap", 1e-12, &[]);
@@ -534,6 +578,93 @@ fn laplace_pole_at_dc_and_capacitor_parasitics() {
     // inductors coupled by K have Rser = 0
     // (v(b) is LTspice's roundoff -5.6e-17 against our 0)
     check("k_op", 1e-11, &["v(b)"]);
+}
+
+/// non-rational Laplace H(s) (`exp(-s*T)`, `sqrt`, `ln`, `cosh`, `tanh`, `log10`,
+/// fractional powers) evaluated directly at s = jω in `.ac`, `H(0)` times the input at the OP
+/// (LTspice 17.2.4 fixtures `ac_lap_nr`, `ac_lap_nr_op`).
+#[test]
+fn laplace_non_rational_in_ac_and_op() {
+    check("ac_lap_nr", 1e-12, &[]);
+    check("ac_lap_nr_op", 1e-12, &[]);
+}
+
+/// H(0) not finite (`1/sqrt(s)`): AC as LTspice 17.2.4 (fixture `ac_lap_nr_inf`)
+/// the DC/OP contribution 0 as LTspice ("Trouble evaluating Laplacian at DC."), but
+/// never silent: a WARNING `lt:laplace:dc-trouble` naming the instance in the `.log` and on
+/// stderr. `1/(1+ln(s))` has a finite H(0) (-0) and no warning (LTspice: no message either).
+#[test]
+fn laplace_non_rational_dc_trouble_warns() {
+    check("ac_lap_nr_inf", 1e-12, &[]);
+    let dir = std::env::temp_dir().join(format!("fs-e2e-ac-lapinf-{}", common::tmp_tag()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let deck = dir.join("inf.net");
+    std::fs::write(
+        &deck,
+        "* inf\nV1 a 0 0.5\nE1 b 0 a 0 Laplace=1/sqrt(s/1e3)\nR1 b 0 1k\n\
+         E2 c 0 a 0 Laplace=1/(1+ln(s/1e3))\nR2 c 0 1k\n.op\n.end\n",
+    )
+    .unwrap();
+    let out = Command::new(fs_spec::bin_exe!("fastspice"))
+        .arg("-b")
+        .arg(&deck)
+        .output_timeout()
+        .expect("spawn fastspice");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{err}");
+    let log = fs_out::log::decode_log(&std::fs::read(deck.with_extension("log")).unwrap());
+    std::fs::remove_dir_all(&dir).ok();
+    for text in [&err, &log] {
+        let w: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains("lt:laplace:dc-trouble"))
+            .collect();
+        assert_eq!(w.len(), 1, "{text}");
+        let l = w[0].to_ascii_lowercase();
+        assert!(
+            l.contains("warning: device lt:laplace:dc-trouble"),
+            "{text}"
+        );
+        assert!(l.contains("e1") && !l.contains("e2"), "{text}");
+        assert!(l.contains("not finite") && l.contains("set to 0"), "{text}");
+    }
+    // the OP: v(b) = 0 (H(0) not finite), v(c) = -0 * 0.5
+    let op = |n: &str| -> f64 {
+        log.lines()
+            .find_map(|l| {
+                let mut t = l.split_whitespace();
+                (t.next()? == n).then(|| t.next()?.parse().ok())?
+            })
+            .unwrap_or_else(|| panic!("{n} not in {log}"))
+    };
+    assert_eq!(op("V(b)"), 0.0, "{log}");
+    assert_eq!(op("V(c)"), 0.0, "{log}");
+    assert_eq!(op("V(a)"), 0.5, "{log}");
+}
+
+/// `.tran` with a non-rational Laplace H(s) is a loud decline.
+#[test]
+fn laplace_non_rational_tran_declines() {
+    let dir = std::env::temp_dir().join(format!("fs-e2e-ac-lapnr-{}", common::tmp_tag()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let deck = dir.join("nr.net");
+    std::fs::write(
+        &deck,
+        "* nr\nV1 a 0 1\nE1 b 0 a 0 Laplace=exp(-s*1u)\nR1 b 0 1k\n.tran 1u\n.end\n",
+    )
+    .unwrap();
+    let out = Command::new(fs_spec::bin_exe!("fastspice"))
+        .arg("-b")
+        .arg(&deck)
+        .output_timeout()
+        .expect("spawn fastspice");
+    std::fs::remove_dir_all(&dir).ok();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(
+        err.contains("lt:laplace:non-rational") && err.contains("not in .tran"),
+        "{err}"
+    );
 }
 
 /// stage 2: `.meas dc` on a `.dc temp` sweep measures on the temperature axis (deck
@@ -819,5 +950,116 @@ fn sweep_stats_count_ltspice_points() {
             "{name}: {text}"
         );
         assert_eq!(v["points"], v["rows"], "{name}");
+    }
+}
+
+/// The instance names of the NOTICE line with `key` (None: no such line).
+fn notice_names(log: &str, key: &str) -> Option<Vec<String>> {
+    let line = log.lines().find(|l| l.contains(key))?;
+    assert!(line.starts_with("NOTICE: "), "{line}");
+    let on = line.rsplit(" on ").next().unwrap_or("");
+    Some(on.split(", ").map(|n| n.trim().to_string()).collect())
+}
+
+/// an expression slope at a base of exactly 0 with exponent in (0, 1)
+/// (pwrs/pwr/sqrt). Where the composed slope has no resolvable finite limit (B1, C1: the bare
+/// infinite slope; B4: sqrt, a one-sided domain) it is used as 0 like LTspice 17.2.4 (fixture)
+/// with the NOTICE zero-power-slope. L1's flux 1u*pwrs(tanh(pwrs(x,0.5)),2) has the limit
+/// slope 1u (L = 1 uH; NOTICE zero-power-limit; LTspice uses 0, so the L1 branch columns are
+/// checked against the analytic value instead of the fixture). pwrs(x, 1) has its exact slope
+/// 1 at x = 0 (B2: V(o2) = -1; LTspice 0, skipped likewise). Not B3 (off zero).
+#[test]
+fn ac_zero_power_slope_notice() {
+    let (raw, log) = run_log("ac_zpow", "run").unwrap_or_else(|e| panic!("ac_zpow: {e:?}"));
+    let zero = notice_names(&log, "lt:expr:zero-power-slope")
+        .unwrap_or_else(|| panic!("ac_zpow: no zero-power-slope notice in {log}"));
+    let lim = notice_names(&log, "lt:expr:zero-power-limit")
+        .unwrap_or_else(|| panic!("ac_zpow: no zero-power-limit notice in {log}"));
+    let mut zero_s: Vec<&str> = zero.iter().map(String::as_str).collect();
+    zero_s.sort_unstable();
+    assert_eq!(zero_s, ["b1", "b4", "c1"], "{log}");
+    assert_eq!(lim, ["l1"], "{log}");
+    let rf = fs_out::raw::read_raw(&raw).expect("raw readable");
+    let p0 = &rf.plots[0];
+    let col = |n: &str| {
+        let k = p0
+            .names
+            .iter()
+            .position(|m| m.eq_ignore_ascii_case(n))
+            .unwrap_or_else(|| panic!("{n}"));
+        value(&p0.cols[k], 0)
+    };
+    assert_eq!(col("v(o2)"), (-1.0, 0.0), "pwrs(x,1) slope at 0");
+    // V(a) = jwL / (1 + jwL), L = 1 uH, f = 100 kHz
+    let w = 2.0 * std::f64::consts::PI * 1e5 * 1e-6;
+    let d = 1.0 + w * w;
+    let (re, im) = col("v(a)");
+    assert!(
+        (re - w * w / d).abs() <= 2e-6 * (w * w / d) && (im - w / d).abs() <= 2e-6 * (w / d),
+        "v(a) {re} {im}"
+    );
+    check(
+        "ac_zpow",
+        1e-12,
+        &["v(o2)", "i(b2)", "i(r2)", "v(a)", "i(l1)", "i(rf)", "i(vf)"],
+    );
+}
+
+/// The small-signal slope through a singular power root resolved as a limit, against
+/// the analytic values (deck ac_zpowlim: a flux inductor, a charge capacitor, B I= and V=
+/// sources, each of the shape Y0*S*pwrs(tanh(pwrs(x/S, a)), 1/a) with slope Y0 at x = 0; one
+/// pair of variables with the base V(p)-V(q) at V(p) = V(q) = 2). T0 and T1 raws are
+/// identical and check mode (T0 == T1 == T2) passes.
+#[test]
+fn ac_zero_power_limit_analytic() {
+    let name = "ac_zpowlim";
+    let (raw, log) = run_log(name, "run").unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let mut lim = notice_names(&log, "lt:expr:zero-power-limit")
+        .unwrap_or_else(|| panic!("{name}: no zero-power-limit notice in {log}"));
+    lim.sort_unstable();
+    assert_eq!(lim, ["b1", "b2", "b3", "c1", "l1"], "{log}");
+    assert!(!log.contains("lt:expr:zero-power-slope"), "{log}");
+    assert!(
+        undated(run(name, "ref").unwrap_or_else(|e| panic!("{name} ref: {e:?}")))
+            == undated(raw.clone()),
+        "{name}: T0 and T1 raw files differ"
+    );
+    run(name, "check").unwrap_or_else(|e| panic!("{name} check: {e:?}"));
+    let rf = fs_out::raw::read_raw(&raw).expect("raw readable");
+    let p0 = &rf.plots[0];
+    let col = |n: &str, k: usize| {
+        let c = p0
+            .names
+            .iter()
+            .position(|m| m.eq_ignore_ascii_case(n))
+            .unwrap_or_else(|| panic!("{n}"));
+        value(&p0.cols[c], k)
+    };
+    let near = |got: (f64, f64), want: (f64, f64), what: &str| {
+        let e = mag((got.0 - want.0, got.1 - want.1));
+        let m = mag(want);
+        assert!(e <= 2e-6 * m, "{what}: {got:?} vs {want:?}");
+    };
+    // frequency points of the .ac list
+    for (k, f) in [1e3, 15915.494309189535, 1e6].into_iter().enumerate() {
+        let w = 2.0 * std::f64::consts::PI * f;
+        // L1 = 10 uH behind 1 ohm: V(a) = jwL / (1 + jwL)
+        let wl = w * 10e-6;
+        let d = 1.0 + wl * wl;
+        near(
+            col("v(a)", k),
+            (wl * wl / d, wl / d),
+            &format!("v(a) at {f}"),
+        );
+        // C1 = 10 nF behind 1 ohm: V(c) = 1 / (1 + jwC)
+        let wc = w * 10e-9;
+        let d = 1.0 + wc * wc;
+        near(col("v(c)", k), (1.0 / d, -wc / d), &format!("v(c) at {f}"));
+        // B1 I = 2 * ... (slope 2 S) into 1 ohm: V(o1) = -2
+        near(col("v(o1)", k), (-2.0, 0.0), "v(o1)");
+        // B2 V = 3 * ... : V(o2) = 3
+        near(col("v(o2)", k), (3.0, 0.0), "v(o2)");
+        // B3 I = 0.5 * ...(V(p) - V(q)) into 1 ohm, V(p) AC 1, V(q) DC only: V(o3) = -0.5
+        near(col("v(o3)", k), (-0.5, 0.0), "v(o3)");
     }
 }

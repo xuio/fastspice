@@ -1,0 +1,32 @@
+*?@ Start SIMPLIS library marker: fastspice primitive declines (own content)
+.subckt VSW P N CP CN vars: RON=1 ROFF=1Meg
+.MODEL SWM VCSW RON={RON} ROFF={ROFF} TH=2.5 HYSTWD=0.1 LOGIC='POS'
+!S1 P N CP CN SWM
+.ends VSW
+.subckt QSW A B vars: POL='POS'
+.if {POL == 'POS'}
+.var MTYPE='ICQPOS'
+.else
+.var MTYPE='ICQNEG'
+.endif
+.MODEL QX {MTYPE} TH=1 HYSTWD=0.1 RSAT=1 ROFF=1Meg VSAT=0.1
+Q1 A B VS QX
+VS VS 0 0
+.ends QSW
+.subckt DGATE A Y
+A1 [A] Y DG
+.model DG d_and rise_delay=1n fall_delay=1n
+.ends DGATE
+.subckt BADERR A B vars: R=-1
+.if {R <= 0}
+.error "BADERR: R must be positive"
+.endif
+R1 A B {R}
+.ends BADERR
+.subckt SPIN A B
+.var i=0
+.while {1} 5
+.var i={i+1}
+.endwhile
+R1 A B {1k*i}
+.ends SPIN

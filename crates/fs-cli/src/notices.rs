@@ -6,12 +6,20 @@
 //! process-wide (a static), so the step and deck worker processes that receive the flag count
 //! their own lines and print their own summary when they exit.
 //!
+//! Loud kinds ([`LOUD`]: the switch-spike and `fs_swloc=0` notices) are printed in both
+//! modes.
+//!
 //! A line is a notice when its message starts with `NOTICE` or is G16's total line
 //! (`G16: N accepted point(s) ...`, part of G16's notice block). Its kind is the guard or key
 //! named right after `NOTICE: ` (`G16`, `G21`, `G6`, `G-OPPIN`, `core:op:stall-accept`, ...);
 //! a device notice (`NOTICE: device <key>: ...`) counts under its device key; the engine
 //! notices that carry no key in their text are mapped by their message stem ([`STEMS`])
 //! so the summary only says `other` for a notice text it does not know.
+
+//!
+//! [`collect`] turns the same lines, and the engine's WARNING lines, into structured entries
+//! ([`Notice`]: kind, severity, step, time, count) for library callers (fs-py
+//! `Result.notices`); it reads the lines a run already carries and prints nothing.
 
 use std::io::Write;
 use std::sync::Mutex;
@@ -36,7 +44,9 @@ pub fn parse_mode(v: &str) -> Option<bool> {
 /// Kinds of the engine notices whose text names no key, by a stem of their message
 /// (one unit test per row). The texts are in fs-core `plan.rs` (held state, NaN currents,
 /// block LU), fs-cli `engine.rs` (OP last resort, G14 tape, G6 LTE-limited) and `job.rs` (G6
-/// unlisted intervals), fs-dev `ltadev/group.rs` (PWMLATCH, its device key).
+/// unlisted intervals), fs-dev `ltadev/group.rs` (PWMLATCH, its device key). The step cut's
+/// lines (`engine.rs`) do name `G16`, but count other events than G16's own lines.
+/// `MEAS-DEG` (fs-out `post.rs`) is a key without a `:`.
 const STEMS: &[(&str, &str)] = &[
     (") to its own node voltage V(", "core:bsrc:held-state"),
     (" B sources hold quantised state", "core:bsrc:held-state"),
@@ -54,6 +64,8 @@ const STEMS: &[(&str, &str)] = &[
         "PWMLATCH nobreak cycles",
         "lt:adev:PWMLATCH:clock-unmeasured",
     ),
+    ("G16 step cut: ", "G16-cut"),
+    ("MEAS-DEG: ", "MEAS-DEG"),
 ];
 
 /// The notice kind of a stderr message (without the `fastspice: ` prefix), `None` when it is
@@ -65,29 +77,230 @@ fn kind(msg: &str) -> Option<String> {
             .then(|| "G16".to_string());
     }
     let rest = msg.strip_prefix("NOTICE")?;
-    let body = rest.strip_prefix(": ").unwrap_or("");
+    Some(body_kind(rest.strip_prefix(": ").unwrap_or("")))
+}
+
+/// The kind of a line's text after its `NOTICE: ` / `WARNING: `.
+fn body_kind(body: &str) -> String {
     // Stems first, as some of these lines start with an element name (`x1:b1 applies
     // ...`), which the key rule below would take for a key
     if let Some((_, k)) = STEMS.iter().find(|(stem, _)| body.contains(stem)) {
-        return Some(k.to_string());
+        return k.to_string();
     }
     let mut words = body.split_whitespace();
     let word = words.next().unwrap_or("").trim_end_matches([':', ',', ';']);
     if word == "device" {
         // device notice `NOTICE: device <key>: <count> (...) on <names>`
         let key = words.next().unwrap_or("").trim_end_matches(':');
-        return Some(if key.is_empty() { "device" } else { key }.to_string());
+        return if key.is_empty() { "device" } else { key }.to_string();
     }
     let mut ch = word.chars();
     let guard = ch.next() == Some('G') && ch.next().is_some_and(|c| c.is_ascii_digit() || c == '-');
     let id_chars = word
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_'));
-    Some(if id_chars && (guard || word.contains(':')) {
+    if id_chars && (guard || word.contains(':')) {
         word.to_string()
     } else {
         "other".to_string()
+    }
+}
+
+/// Kinds of the texts that name no key and are not `NOTICE` lines, by a stem (first match; one
+/// unit test per row): the guard warnings (fs-cli `engine.rs`, fs-out `log.rs`), LTspice's
+/// circuit warnings (fs-core `plan.rs`, fs-dev `resistor.rs`), the diagnostic variables
+/// (`engine.rs`) and the notes of `job.rs`.
+const LINE_STEMS: &[(&str, &str)] = &[
+    ("implausible node voltage ", "G12"),
+    ("unguarded voltage jump to ", "G2"),
+    ("voltage jump to ", "G12"),
+    ("inaccurate linear solve at ", "G17"),
+    ("Def Con (forced time steps without error control)", "G6"),
+    (" of the simulated time (", "G6"),
+    (" is floating", "core:netlist:floating"),
+    (
+        "Resistance changed sign due to its tempco(s)",
+        "core:resistor:tempco-sign",
+    ),
+    (" is set: ", "fs:env"),
+    ("fast mode: ", "fs:fast-mode"),
+    (" MiB memory bound", "fs:rows-spill"),
+    // fs-dev `modelwarn.rs`
+    ("Diode model ", "core:model:param-limit"),
+    ("BJT model ", "core:model:param-limit"),
+    ("JFET model ", "core:model:param-limit"),
+];
+
+/// What directly follows the count of events in a text (first match; one unit test per row).
+/// A text with none of them stands for one event.
+const COUNT_STEMS: &[&str] = &[
+    " accepted point(s)",
+    " accepted Newton iterates",
+    " such points)",
+    " such spikes)",
+    " OP/DC Newton convergence(s)",
+    " OP/DC Newton iterate(s)",
+    " operating point(s) found by",
+    " trapezoidal steps retried",
+    " step(s) across a discrete-state change retried",
+    " step(s) accepted at the cut's bound",
+    " consecutive accepted points",
+    " Def Con point(s) above",
+    " Def Con points)",
+    " interval(s)",
+    " further Heightened Def Con",
+    " breakpoint(s) closer",
+    " windows of ",
+    " skipped)",
+    " one-sided limit()",
+    " B sources hold quantised state",
+    " program(s) solved with the literal executor",
+    " point(s) at a round-off-scale step",
+    " point(s) at the round-off floor step",
+    " G23 reject(s) went to a Def Con raise",
+    " flips of ideal switches",
+];
+
+/// One runtime notice or warning of a run ([`collect`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    /// The guard or key (`G16`, `G6`, `core:op:stall-accept`, a device key; `other` for a text
+    /// without a known one), as `--notices summary` names it.
+    pub kind: String,
+    /// `WARNING` line (a possibly wrong or less accurate result), else a notice.
+    pub warning: bool,
+    /// `.step` point (from 0); `None`: once for the deck.
+    pub step: Option<usize>,
+    /// Time of the (first) event, when the text names one.
+    pub t: Option<f64>,
+    /// Number of events.
+    pub count: u64,
+    /// The line, as on stderr or in the `.log` (the first one of a merged entry).
+    pub message: String,
+}
+
+/// Kind, severity (true: warning) and text body of a run message that is a notice or a
+/// warning; `None` for the others (OP status, Def Con intervals, the fast-mode report).
+fn classify(msg: &str) -> Option<(String, bool, &str)> {
+    let warning = msg.starts_with("WARNING: ") || msg.starts_with("ERROR: ");
+    let notice = ["NOTICE", "G13: ", "device "]
+        .iter()
+        .any(|p| msg.starts_with(p));
+    if !warning && !notice && kind(msg).is_none() {
+        return None;
+    }
+    let mut body = msg;
+    // a saturated guard's text is `WARNING: NOTICE: core:...`
+    for p in ["WARNING: ", "ERROR: ", "NOTICE: "] {
+        body = body.strip_prefix(p).unwrap_or(body);
+    }
+    Some((line_kind(body), warning, body))
+}
+
+fn line_kind(body: &str) -> String {
+    match body_kind(body) {
+        k if k == "other" => LINE_STEMS
+            .iter()
+            .find(|(stem, _)| body.contains(stem))
+            .map_or(k, |(_, k)| k.to_string()),
+        k => k,
+    }
+}
+
+/// Whether [`collect`] takes this run message.
+pub fn is_notice(msg: &str) -> bool {
+    classify(msg).is_some()
+}
+
+/// The count a text names ([`COUNT_STEMS`]; a device line: the number after its key).
+fn count_of(body: &str) -> Option<u64> {
+    if let Some(rest) = body.strip_prefix("device ") {
+        let (_, n) = rest.split_once(": ")?;
+        return n.split(' ').next()?.parse().ok();
+    }
+    COUNT_STEMS.iter().find_map(|stem| {
+        let head = &body[..body.find(stem)?];
+        let digits = head.len() - head.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        head[head.len() - digits..].parse().ok()
     })
+}
+
+/// The first `t = <number>` of a text.
+fn time_of(body: &str) -> Option<f64> {
+    body.match_indices("t = ").find_map(|(i, m)| {
+        let word = body[i + m.len()..]
+            .split([' ', ',', ';', ')', ':'])
+            .next()?;
+        (i == 0 || body[..i].ends_with(' '))
+            .then(|| word.parse().ok())
+            .flatten()
+    })
+}
+
+/// `text` without its words that hold a digit: equal for two lines of one kind of event.
+fn shape(text: &str) -> impl Iterator<Item = &str> {
+    text.split_whitespace()
+        .filter(|w| !w.bytes().any(|b| b.is_ascii_digit()))
+}
+
+/// The structured notices of a run: `deck` are its deck-wide lines (each one is taken;
+/// an unknown text gets the kind `other`), `steps` the run messages of each point, of which
+/// the notices and warnings are taken. In that order, one entry per line, except that
+/// - G16's lines of a point are one entry: the first event listed, counted by G16's total line
+///   (the engine lists only the first events);
+/// - lines of a point that differ only in their numbers and name a count (the points of a
+///   `.dc temp` sweep) are one entry with the sum, and so are equal lines.
+pub fn collect<'a, S>(deck: &[String], steps: S) -> Vec<Notice>
+where
+    S: IntoIterator<Item = (usize, &'a [String])>,
+{
+    let mut out: Vec<Notice> = Vec::new();
+    for m in deck {
+        let (kind, warning, body) = classify(m).unwrap_or_else(|| (line_kind(m), false, m));
+        merge(&mut out, 0, None, m, (kind, warning, body));
+    }
+    for (step, messages) in steps {
+        let from = out.len();
+        for m in messages {
+            if let Some(c) = classify(m) {
+                merge(&mut out, from, Some(step), m, c);
+            }
+        }
+    }
+    out
+}
+
+/// Adds one line to `out[from..]` ([`collect`]'s rules).
+fn merge(
+    out: &mut Vec<Notice>,
+    from: usize,
+    step: Option<usize>,
+    msg: &str,
+    (kind, warning, body): (String, bool, &str),
+) {
+    let own = count_of(body);
+    let g16_total = kind == "G16" && own.is_some();
+    let same = |n: &Notice| {
+        n.kind == kind
+            && n.warning == warning
+            && (kind == "G16"
+                || n.message == msg
+                || (own.is_some() && shape(&n.message).eq(shape(msg))))
+    };
+    match out[from..].iter_mut().find(|n| same(n)) {
+        // the total replaces the count of the listed events before it
+        Some(n) if g16_total => n.count = own.unwrap_or(n.count),
+        Some(n) => n.count = n.count.saturating_add(own.unwrap_or(1)),
+        None => out.push(Notice {
+            kind,
+            warning,
+            step,
+            t: time_of(body),
+            // a saturated guard may name 0 accepted events: the line itself is one
+            count: own.unwrap_or(1).max(1),
+            message: msg.to_string(),
+        }),
+    }
 }
 
 /// Notice counts per kind, in first-seen order.
@@ -120,9 +333,16 @@ impl Counts {
 
 static COUNTS: Mutex<Counts> = Mutex::new(Counts(Vec::new()));
 
-/// Whether `msg` is printed now; in summary mode a notice is counted instead.
+/// Notice kinds printed in summary mode too (loud notices, a `.meas` value
+/// that depends on the time step is never reduced to a count).
+const LOUD: &[&str] = &["core:meas:switch-spike", "core:tran:swloc-off"];
+
+/// Whether `msg` is printed now; in summary mode a notice is counted instead (a [`LOUD`] kind
+/// is always printed).
 pub fn pass(msg: &str) -> bool {
-    !SUMMARY.load(Ordering::Relaxed) || !COUNTS.lock().unwrap_or_else(|e| e.into_inner()).count(msg)
+    !SUMMARY.load(Ordering::Relaxed)
+        || kind(msg).is_some_and(|k| LOUD.contains(&k.as_str()))
+        || !COUNTS.lock().unwrap_or_else(|e| e.into_inner()).count(msg)
 }
 
 /// `writeln!(err, "fastspice: {prefix}{msg}")` unless [`pass`] counts it.
@@ -190,6 +410,21 @@ pub fn flush(err: &mut dyn Write) {
 mod tests {
     use super::*;
 
+    /// The switch-spike notice is a loud kind (printed with `--notices summary` too).
+    #[test]
+    fn switch_spike_is_loud() {
+        let m = "NOTICE: core:meas:switch-spike: .meas pk (t = 1e-06) decided in a switch-closure \
+                 spike";
+        let k = kind(m).expect("a notice");
+        assert_eq!(k, "core:meas:switch-spike");
+        assert!(LOUD.contains(&k.as_str()));
+        assert!(!LOUD.contains(&"G16"));
+        // the run-level `fs_swloc=0` notice
+        let m = fs_out::log::swloc_off_notice(4);
+        assert_eq!(kind(&m).as_deref(), Some("core:tran:swloc-off"));
+        assert!(LOUD.contains(&"core:tran:swloc-off"));
+    }
+
     #[test]
     fn kinds() {
         let k = |m: &str| kind(m);
@@ -242,6 +477,10 @@ mod tests {
                 "core:out:nan-current",
             ),
             (
+                "NOTICE: MEAS-DEG: .meas s1 applies sin/cos/tan to an argument with time, freq or",
+                "MEAS-DEG",
+            ),
+            (
                 "NOTICE: block LU used (forced; block path): 10 unknowns",
                 "core:matrix:block-used",
             ),
@@ -265,6 +504,10 @@ mod tests {
                 "NOTICE: PWMLATCH nobreak cycles: a falling set input was skipped",
                 "lt:adev:PWMLATCH:clock-unmeasured",
             ),
+            (
+                "NOTICE: G16 step cut: 5 step(s) across a discrete-state change retried at a",
+                "G16-cut",
+            ),
         ];
         for (m, want) in cases {
             assert_eq!(kind(m).as_deref(), Some(want), "{m}");
@@ -276,6 +519,446 @@ mod tests {
                 "untested stem {stem}"
             );
         }
+    }
+
+    /// One text per run message of the engine (shape as printed) with its kind,
+    /// severity, time and count.
+    #[test]
+    fn collect_texts() {
+        let cases: &[(&str, &str, bool, Option<f64>, u64)] = &[
+            (
+                "WARNING: implausible node voltage 1.0e9 V on V(x) at t = 1.500000e-3 s (step \
+                 1.0e-9 s; G12 limit 1.0e8 V; 4 such points): the result",
+                "G12",
+                true,
+                Some(1.5e-3),
+                4,
+            ),
+            (
+                "WARNING: voltage jump to 1.0e2 V on unknown #3 at t = 2.0e-3 s within one \
+                 round-off-scale step of 1.0e-18 s and back within a few points (limit 1.0e1 V = \
+                 the node's initial G2 envelope; 7 such spikes): no node",
+                "G12",
+                true,
+                Some(2e-3),
+                7,
+            ),
+            (
+                "WARNING: unguarded voltage jump to 1.0e2 V on V(y) at t = 2.0e-3 s (step 1.0e-9 \
+                 s; G2 envelope 1.0e1 V; 5 such points): the G2 jump guard",
+                "G2",
+                true,
+                Some(2e-3),
+                5,
+            ),
+            (
+                "WARNING: inaccurate linear solve at 6 accepted Newton iterates (first at t = \
+                 3.0e-6 s, backward error 1.00e-3, worst",
+                "G17",
+                true,
+                Some(3e-6),
+                6,
+            ),
+            (
+                "WARNING: Def Con (forced time steps without error control) in 9 interval(s) (the \
+                 first 8 checked) over 3 of 100 time bins, 0.100 % of the simulated time; no",
+                "G6",
+                true,
+                None,
+                9,
+            ),
+            (
+                "WARNING: 3.1 % of the simulated time (1.0e-3 s in 12 Def Con points) was",
+                "G6",
+                true,
+                None,
+                12,
+            ),
+            (
+                "WARNING: G6 crawl: 10000 consecutive accepted points below the step floor at t = \
+                 1.0e-3 s (largest count 10001); the run",
+                "G6",
+                true,
+                Some(1e-3),
+                10000,
+            ),
+            (
+                "NOTICE: G6 heightened gmin: 11 Def Con point(s) above the gmin level cap",
+                "G6",
+                false,
+                None,
+                11,
+            ),
+            (
+                "NOTICE: G6 heightened gmin: 13 accepted point(s) (first at t = 4.0e-3 s) were",
+                "G6",
+                false,
+                Some(4e-3),
+                13,
+            ),
+            (
+                "NOTICE: G6 Def Con raise across a breakpoint sliver: 2 breakpoint(s) closer than \
+                 1e-3 of the raise step counted as reached (first at t = 5.000000000000000e-3 s); the",
+                "G6",
+                false,
+                Some(5e-3),
+                2,
+            ),
+            (
+                "NOTICE: from t = 1.000000e-3 s the step stayed LTE-limited: 8 windows of 100",
+                "G6",
+                false,
+                Some(1e-3),
+                8,
+            ),
+            (
+                "NOTICE: 3 further Heightened Def Con interval(s) not listed (the log keeps",
+                "G6",
+                false,
+                None,
+                3,
+            ),
+            (
+                "NOTICE: G21: 40 trapezoidal steps retried at order 1 (backward Euler)",
+                "G21",
+                false,
+                None,
+                40,
+            ),
+            (
+                "NOTICE: G16 step cut: 17 step(s) across a discrete-state change retried at a \
+                 quarter of the step (.options fs_g16cut)",
+                "G16-cut",
+                false,
+                None,
+                17,
+            ),
+            (
+                "WARNING: G16 step cut: 6 step(s) accepted at the cut's bound, first at t = \
+                 1.250000e-6 s: the state change there still needed a long Newton path and may",
+                "G16-cut",
+                true,
+                Some(1.25e-6),
+                6,
+            ),
+            (
+                "G13: 3 OP/DC Newton convergence(s) at a singular limit",
+                "G13",
+                false,
+                None,
+                3,
+            ),
+            (
+                "WARNING: G13: 0 OP/DC Newton convergence(s) at a singular limit (linear",
+                "G13",
+                true,
+                None,
+                1,
+            ),
+            (
+                "NOTICE: core:op:stall-accept: 2 OP/DC Newton iterate(s) accepted at a",
+                "core:op:stall-accept",
+                false,
+                None,
+                2,
+            ),
+            (
+                "WARNING: NOTICE: core:op:stall-accept: 2 OP/DC Newton iterate(s) accepted at a",
+                "core:op:stall-accept",
+                true,
+                None,
+                2,
+            ),
+            (
+                "NOTICE: core:op:ptran-pcap: 1 operating point(s) found by the pseudo",
+                "core:op:ptran-pcap",
+                false,
+                None,
+                1,
+            ),
+            (
+                "WARNING: core:op:skipped: every OP method failed (x); the transient ran without \
+                 its operating point, from the uic start without the .ic node values \
+                 (2 skipped)",
+                "core:op:skipped",
+                true,
+                None,
+                2,
+            ),
+            (
+                "NOTICE: operating point found only by the OP last resort: every",
+                "core:op:last-resort",
+                false,
+                None,
+                1,
+            ),
+            (
+                "NOTICE: G-OPPIN: at the transient operating point with .ic constraints, 3 \
+                 one-sided limit() current clamp(s) hold",
+                "G-OPPIN",
+                false,
+                None,
+                3,
+            ),
+            (
+                "NOTICE: 7 B sources hold quantised state (5 listed)",
+                "core:bsrc:held-state",
+                false,
+                None,
+                7,
+            ),
+            (
+                "NOTICE: the compiled complex LU (5 multiply-adds + ~8 bytes of tape and lanes) \
+                 exceeds the G14 budget of 4 multiply-adds (raise with .options fs_lumaxfma=<n>): \
+                 2 program(s) solved with the literal executor (same",
+                "G14",
+                false,
+                None,
+                2,
+            ),
+            (
+                "NOTICE: adev:isrc:schmitt-hiz:unverified: u1, u2: SCHMITT with",
+                "adev:isrc:schmitt-hiz:unverified",
+                false,
+                None,
+                1,
+            ),
+            (
+                "WARNING: device lt:adev:chatter-drive: 40 (drives a switch) on a9; 2 of 3 step \
+                 points",
+                "lt:adev:chatter-drive",
+                true,
+                None,
+                40,
+            ),
+            ("device warn:pd: 6 (m) on m1", "warn:pd", false, None, 6),
+            (
+                "WARNING: Node n003 is floating.",
+                "core:netlist:floating",
+                true,
+                None,
+                1,
+            ),
+            (
+                "ERROR: Node n1 is floating and connected to current source i1",
+                "core:netlist:floating",
+                true,
+                None,
+                1,
+            ),
+            (
+                "WARNING: Resistance changed sign due to its tempco(s).  Resistor:r1",
+                "core:resistor:tempco-sign",
+                true,
+                None,
+                1,
+            ),
+            ("WARNING: FASTSPICE_X=1 is set: y", "fs:env", true, None, 1),
+            // never dropped
+            ("NOTICE: something new 12", "other", false, None, 1),
+            ("WARNING: something new", "other", true, None, 1),
+            (
+                "NOTICE: G23: 3 point(s) at a round-off-scale step were not resolved by the",
+                "G23",
+                false,
+                None,
+                3,
+            ),
+            (
+                "NOTICE: G24: after 2 G23 reject(s) at round-off-scale steps, 5 point(s) at the \
+                 round-off floor step were accepted although a step-error test rejected them",
+                "G24",
+                false,
+                None,
+                5,
+            ),
+            (
+                "NOTICE: G24: 7 G23 reject(s) went to a Def Con raise instead of the round-off \
+                 floor step: 12500 or more accepted points in a row were below the step floor",
+                "G24",
+                false,
+                None,
+                7,
+            ),
+            (
+                "NOTICE: core:meas:switch-spike: .meas pk (t = 2e-06) decided in a switch-closure \
+                 spike (first: extremum 0 s after the ideal S/W switch flip at t = 1e-06, back",
+                "core:meas:switch-spike",
+                false,
+                Some(1e-6),
+                1,
+            ),
+            (
+                "NOTICE: MEAS-DEG: .meas s1 (also c1) applies sin/cos/tan to an argument with",
+                "MEAS-DEG",
+                false,
+                None,
+                1,
+            ),
+            (
+                "NOTICE: meas:tstart-axis: FROM/TO/AT outside the saved time 0..0.001 s: with",
+                "meas:tstart-axis",
+                false,
+                None,
+                1,
+            ),
+            (
+                "NOTICE: device lt:expr:zero-power-limit: 2 (slope taken as a limit) on b1, b2",
+                "lt:expr:zero-power-limit",
+                false,
+                None,
+                2,
+            ),
+            (
+                "WARNING: device lt:laplace:dc-trouble: 1 (Laplace H(0) is not finite) on e1",
+                "lt:laplace:dc-trouble",
+                true,
+                None,
+                1,
+            ),
+            (
+                "WARNING: Diode model dm: coefficient FC=0.99 limited to 0.95 (as LTspice).",
+                "core:model:param-limit",
+                true,
+                None,
+                1,
+            ),
+            (
+                "WARNING: JFET model jm: depletion cap. coefficient FC=0.99 limited to 0.95",
+                "core:model:param-limit",
+                true,
+                None,
+                1,
+            ),
+            (
+                "WARNING: BJT model qm: Early voltage VAF=-1 is negative; ignored",
+                "core:model:param-limit",
+                true,
+                None,
+                1,
+            ),
+            // the last row: checked against the text of fs-out below
+            (
+                "NOTICE: core:tran:swloc-off: fs_swloc=0: switch-closure spikes are not resolved \
+                 (4 flips of ideal switches that close onto a capacitance); peaks after switch \
+                 flips may be underestimated; the default (fs_swloc=1) resolves them",
+                "core:tran:swloc-off",
+                false,
+                None,
+                4,
+            ),
+        ];
+        for &(m, k, warning, t, count) in cases {
+            let want = Notice {
+                kind: k.into(),
+                warning,
+                step: Some(2),
+                t,
+                count,
+                message: m.into(),
+            };
+            assert_eq!(collect(&[], [(2, &[m.to_string()][..])]), [want], "{m}");
+        }
+        assert_eq!(fs_out::log::swloc_off_notice(4), cases[cases.len() - 1].0);
+        // deck-wide lines are taken whatever they say
+        let deck = [
+            "fast mode: default engine with the step grid".to_string(),
+            "900 rows: those past the 1 MiB memory bound (--rows-mem) were kept".to_string(),
+            "a new note".to_string(),
+        ];
+        let kinds: Vec<_> = collect(&deck, [])
+            .into_iter()
+            .map(|n| (n.kind, n.step, n.warning, n.count))
+            .collect();
+        let row = |k: &str| (k.to_string(), None, false, 1);
+        assert_eq!(
+            kinds,
+            [row("fs:fast-mode"), row("fs:rows-spill"), row("other")]
+        );
+        // every stem row is exercised above
+        let texts = || cases.iter().map(|c| c.0).chain(deck.iter().map(|m| &**m));
+        for stem in COUNT_STEMS.iter().chain(LINE_STEMS.iter().map(|(s, _)| s)) {
+            assert!(texts().any(|m| m.contains(stem)), "untested stem {stem}");
+        }
+    }
+
+    /// G16's lines are one entry per point with the total; lines of one point that
+    /// differ only in numbers add up; other run messages are left out.
+    #[test]
+    fn collect_merges() {
+        let s = |v: &[&str]| v.iter().map(|m| m.to_string()).collect::<Vec<String>>();
+        let hit = |t: &str| format!("NOTICE: G16 long Newton path at t = {t} s (step 1e-9 s)");
+        let p0 = s(&[
+            "Direct Newton iteration for .op point succeeded.",
+            "Heightened Def Con from 0.001 to 0.002",
+            &hit("1.0e-3"),
+            &hit("2.0e-3"),
+            "G16: 24 accepted point(s) with a long Newton path (>= 13 iterations) across a \
+             discrete-state change (2 listed)",
+        ]);
+        let p1 = s(&[
+            "NOTICE: core:op:stall-accept: 2 OP/DC Newton iterate(s) accepted",
+            "NOTICE: core:op:stall-accept: 3 OP/DC Newton iterate(s) accepted",
+            "WARNING: Node a is odd",
+            "WARNING: Node b is odd",
+            "WARNING: Node b is odd",
+        ]);
+        let got = collect(&[], [(0, &p0[..]), (1, &p1[..])]);
+        let brief: Vec<_> = got
+            .iter()
+            .map(|n| (n.kind.as_str(), n.step, n.t, n.count, n.message.as_str()))
+            .collect();
+        assert_eq!(
+            brief,
+            [
+                ("G16", Some(0), Some(1e-3), 24, &*p0[2]),
+                ("core:op:stall-accept", Some(1), None, 5, &*p1[0]),
+                ("other", Some(1), None, 1, &*p1[2]),
+                ("other", Some(1), None, 2, &*p1[3]),
+            ]
+        );
+    }
+
+    /// The step cut's lines stay apart from G16's own lines, in either order, and from
+    /// each other (severity); G16 keeps its total.
+    #[test]
+    fn collect_keeps_the_step_cut_apart() {
+        let g16 = [
+            "NOTICE: G16 long Newton path at t = 1.0e-3 s (step 1e-9 s)",
+            "NOTICE: G16 long Newton path at t = 2.0e-3 s (step 1e-9 s)",
+            "G16: 24 accepted point(s) with a long Newton path (>= 15 iterations) across a \
+             discrete-state change (2 listed)",
+        ];
+        let cut = [
+            "NOTICE: G16 step cut: 17 step(s) across a discrete-state change retried at a \
+             quarter of the step (.options fs_g16cut)",
+            "WARNING: G16 step cut: 6 step(s) accepted at the cut's bound, first at t = 3.0e-3 \
+             s: the state change there",
+        ];
+        let long = ("G16", false, Some(1e-3), 24);
+        let cuts = [
+            ("G16-cut", false, None, 17),
+            ("G16-cut", true, Some(3e-3), 6),
+        ];
+        for (lines, want) in [
+            ([&g16[..], &cut[..]].concat(), [long, cuts[0], cuts[1]]),
+            ([&cut[..], &g16[..]].concat(), [cuts[0], cuts[1], long]),
+        ] {
+            let lines: Vec<String> = lines.iter().map(|m| m.to_string()).collect();
+            let got = collect(&[], [(0, &lines[..])]);
+            let brief: Vec<_> = got
+                .iter()
+                .map(|n| (n.kind.as_str(), n.warning, n.t, n.count))
+                .collect();
+            assert_eq!(brief, want);
+        }
+        // `--notices summary`: a kind of its own; the warning is always printed
+        let mut c = Counts::default();
+        for m in g16.iter().chain(&cut[..1]) {
+            assert!(c.count(m), "{m}");
+        }
+        assert!(!c.count(cut[1]));
+        assert_eq!(c.0, [("G16".to_string(), 3), ("G16-cut".to_string(), 1)]);
     }
 
     /// Summary mode counts notices per kind (first-seen order) and leaves everything else;

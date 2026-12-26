@@ -406,8 +406,12 @@ pub fn resolve(
         Some(v) if v != 0.0 => 1.0 / (v * tcf),
         _ => 0.0,
     };
-    let ivaf = inv(given("vaf").or(given("va")), tc("tvaf1", "tvaf2"));
-    let ivar = inv(given("var").or(given("vb")), tc("tvar1", "tvar2"));
+    // a negative Early voltage is ignored (no Early effect), as LTspice 17.2.4 does silently;
+    // used as given it puts the collector above the supply (probe q_vaf_n10: 11.09 V from 5 V).
+    // with a WARNING from `modelwarn`.
+    let early = |v: Option<f64>| v.filter(|v| !(*v < 0.0));
+    let ivaf = inv(early(given("vaf").or(given("va"))), tc("tvaf1", "tvaf2"));
+    let ivar = inv(early(given("var").or(given("vb"))), tc("tvar1", "tvar2"));
     let iikf = inv(given("ikf").or(given("ik")), tc("tikf1", "tikf2")) / area;
     let iikr = inv(given("ikr"), 1.0) / area;
     let gc = if rc != 0.0 {
@@ -423,9 +427,14 @@ pub fn resolve(
     let trb = rb * tc("trb1", "trb2") / area;
     let trbm = rbm * tc("trm1", "trm2") / area;
     let tirb = irb * area;
-    let xme = if mje > 0.999 { 0.999 } else { mje };
-    let xmc = if mjc > 0.999 { 0.999 } else { mjc };
-    let xms = if mjs > 0.999 { 0.999 } else { mjs };
+    // grading coefficients: used as given for every M, as LTspice 17.2.4 does (well-posed: the
+    // power law below FC*VJ has the base 1 - V/VJ >= 1 - FC > 0, the FC linearization is
+    // continuous at FC*VJ for any M). The charge law's division by 1 - M is evaluated in the
+    // well-conditioned form `grading_q` for |1 - M| < 1e-3 (exact M = 1 limit included).
+    // (was 0.999 for every M > 0.999, the
+    // ngspice rule: MJC=1.5 gave 1.900 V vs LTspice 0.915 V, probe q_mjc_15), M > 1 with a
+    // WARNING from `modelwarn`.
+    let (xme, xmc, xms) = (mje, mjc, mjs);
     let depcap = |c: f64, pb: f64, mj: f64| -> (f64, f64) {
         let pbo = (pb - pbfact1) / fact1;
         let gmaold = (pb - pbo) / pbo;
@@ -442,8 +451,17 @@ pub fn resolve(
     let tcjc = tcjc * area;
     let tcjs = tcjs * area;
     let xfc = fs_libm::log(1.0 - fc);
-    let f1 = tvje * (1.0 - fs_libm::exp((1.0 - xme) * xfc)) / (1.0 - xme);
-    let f5 = tvjc * (1.0 - fs_libm::exp((1.0 - xmc) * xfc)) / (1.0 - xmc);
+    // tvj * (1 - (1 - FC)^(1 - M)) / (1 - M), the charge at FC*VJ per unit cz
+    let f1q = |tvj: f64, m: f64| {
+        let omj = 1.0 - m;
+        if near_one(omj) {
+            tvj * grading_q(omj, fs_libm::log1p(-fc))
+        } else {
+            tvj * (1.0 - fs_libm::exp(omj * xfc)) / omj
+        }
+    };
+    let f1 = f1q(tvje, xme);
+    let f5 = f1q(tvjc, xmc);
     let vcrit = vt * fs_libm::log(vt / (std::f64::consts::SQRT_2 * tsat));
     let sub_vcrit = if iss != 0.0 {
         vt * fs_libm::log(vt / (std::f64::consts::SQRT_2 * tiss))
@@ -645,6 +663,29 @@ pub fn resolve(
         return Err(decline_value(i, "constants"));
     }
     Ok(p)
+}
+
+/// Below this |1 - M| the depletion charge uses [`grading_q`] instead of the direct form
+/// `(1 - (1 - V/VJ)^(1 - M)) / (1 - M)`, whose cancellation grows as 1/|1 - M|
+/// M = 0.999 (1 - M rounds above 1e-3) keeps the direct form.
+const NEAR_ONE: f64 = 1e-3;
+
+/// True if the depletion charge of grading coefficient M = 1 - `omj` takes [`grading_q`].
+#[inline(always)]
+fn near_one(omj: f64) -> bool {
+    omj.abs() < NEAR_ONE
+}
+
+/// `(1 - exp(omj * l)) / omj` without cancellation: `-expm1(omj * l) / omj`, and its limit
+/// `-l` at `omj == 0` (M = 1: the charge law is -VJ * cz * ln(1 - V/VJ)). `l` = ln(1 - V/VJ)
+/// (log1p). The depletion charge per unit VJ*cz for grading coefficient M = 1 - `omj`.
+#[inline(never)]
+pub(crate) fn grading_q(omj: f64, l: f64) -> f64 {
+    if omj == 0.0 {
+        -l
+    } else {
+        -fs_libm::expm1(omj * l) / omj
+    }
 }
 
 /// The BJT kernel (spec function, generic over the lane width).
@@ -1288,7 +1329,20 @@ impl Kernel for Bjt {
                     } else {
                         one
                     };
-                    (k[0] * (one - arg * sarg) / k[1], cz * sarg)
+                    let q = k[0] * (one - arg * sarg) / k[1];
+                    // |1 - M| < 1e-3: the well-conditioned form (rare: lanes per scalar; also
+                    // the cz = 0 lanes, whose direct form would be 0/0 at M = 1)
+                    let near = below.and(k[1].abs().lt(f(NEAR_ONE)));
+                    let q = if near.any() {
+                        let qn = R::from_fn(|i| {
+                            k[0].get(i)
+                                * grading_q(k[1].get(i), fs_libm::log1p(-(v.get(i) / pb.get(i))))
+                        });
+                        R::sel(near, qn, q)
+                    } else {
+                        q
+                    };
+                    (q, cz * sarg)
                 };
                 let hi_side = || {
                     let czf2 = k[2];
@@ -1335,7 +1389,21 @@ impl Kernel for Bjt {
                 } else {
                     one
                 };
-                (p.ds_pscz * (one - arg * sarg) / p.ds_omj, p.czsub * sarg)
+                let q = p.ds_pscz * (one - arg * sarg) / p.ds_omj;
+                let near = neg.and(p.ds_omj.abs().lt(f(NEAR_ONE)));
+                let q = if near.any() {
+                    let qn = R::from_fn(|i| {
+                        p.ds_pscz.get(i)
+                            * grading_q(
+                                p.ds_omj.get(i),
+                                fs_libm::log1p(-(vsub.get(i) / p.ps.get(i))),
+                            )
+                    });
+                    R::sel(near, qn, q)
+                } else {
+                    q
+                };
+                (q, p.czsub * sarg)
             };
             let sub_hi = || {
                 (

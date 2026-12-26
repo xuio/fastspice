@@ -1,0 +1,10 @@
+* SIMetrix primitive declines (fastspice, own content)
+*?@ Start SIMPLIS deck marker: this deck is read as SIMetrix
+.include sxprim.sub
+V1 a 0 1
+XS a 0 a 0 VSW
+XQ a 0 QSW vars: POL='NEG'
+XA a y DGATE
+R1 y 0 1k
+.op
+.end

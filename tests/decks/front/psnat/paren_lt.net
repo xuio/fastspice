@@ -1,0 +1,6 @@
+* P1 is a PS-dialect rule only
+.include paren_lt.lib
+V1 a 0 0.6
+X1 a 0 PAREN_L
+.op
+.end

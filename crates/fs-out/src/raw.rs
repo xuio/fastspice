@@ -97,7 +97,7 @@ impl RawHeader {
             offset: 0.0,
             command: format!(
                 "fastspice {} (LTspice binary raw format)",
-                env!("CARGO_PKG_VERSION")
+                crate::PRODUCT_VERSION
             ),
             vars,
         }

@@ -1,0 +1,17 @@
+* Fractional powers at a base of exactly 0 in .ac (slope used as 0 + NOTICE), pwrs(x,1)
+V1 in 0 AC 1
+B1 o1 0 I=pwrs(V(in),0.5)
+R1 o1 0 1
+B2 o2 0 I=pwrs(tanh(pwrs(V(in),1)),1)
+R2 o2 0 1
+B3 o3 0 I=pwrs(V(in)+1,0.5)
+R3 o3 0 1
+B4 o4 0 I=sqrt(V(in))+pwrs(V(in),1.5)
+R4 o4 0 1
+Vf f 0 AC 1
+Rf f a 1
+L1 a 0 Flux=1u*pwrs(tanh(pwrs(x/1,0.5)),2)
+Rc f c 1
+C1 c 0 Q=1n*pwr(x,0.5)
+.ac list 1e5
+.end

@@ -1,0 +1,9 @@
+* ta_vd
+.options numdgt=15 plotwinsize=0
+V1 d 0 5
+V2 g 0 3
+M1 d g 0 MX
+.model MX VDMOS(VTO=1 KP=1 T_ABS=85)
+.temp 50
+.op
+.end

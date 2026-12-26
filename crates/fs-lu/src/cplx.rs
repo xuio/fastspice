@@ -8,9 +8,11 @@
 //!   Markowitz fallback from the first failing static pivot), generic over the scalar, with
 //!   the magnitude `|re| + |im|` in the tests; T0 ([`Tier::Ref`]) orders with the reference
 //!   engine, T1 with the fast one (identical picks, compared by check mode);
-//! - [`ComplexLu::factor`]: left-looking factorization of the current program with the absolute
-//!   pivot test only; a failure reports the step and the caller reorders (as the transient does
-//!   at a pivot failure);
+//! - [`ComplexLu::factor`]: left-looking factorization of the current program (reuse) with the
+//!   absolute pivot test and the reuse screen ([`Screen`], the program of
+//!   one frequency can give tiny relative pivots, i.e. element growth, decades later in the
+//!   sweep); a failure reports the step and the caller reorders at that frequency (as the
+//!   transient does at a pivot failure);
 //! - [`ComplexLu::solve`]: forward and backward substitution.
 //!
 //! T0 ([`Tier::Ref`]) runs the literal executor below (written like `t0.rs`, no unsafe, no
@@ -23,12 +25,12 @@
 
 use std::sync::Arc;
 
-use crate::cplx_tape::{CLanes, CTape};
+use crate::cplx_tape::{CLanes, CTape, pass1_thresholds, pow2_at_or_above};
 use crate::pattern::NONE;
-use crate::pivot_ok;
 use crate::program::Program;
 use crate::scalar::{C64, Scalar};
 use crate::{LuError, PivotParams, ReorderInfo, Symbolic, Tier, order};
+use crate::{pivot_ok, screen_fold};
 
 /// Systems per [`ComplexLu::factor_solve_lanes`] call (T1). Every lane is exactly the one-system
 /// arithmetic, so the count only sets speed, never results: 16 on aarch64 (the
@@ -65,6 +67,160 @@ pub struct TapeOver {
     pub programs: u64,
 }
 
+/// The reuse screen of the complex LU for one
+/// program and reorder point. Reusing a program at other values (a later frequency), step j
+/// fails if `!(|u_jj| >= k_j * s_j)`: `|u_jj|` the reduced pivot's `|re| + |im|`, `s_j` the
+/// sum of the maxima of `|re|` and of `|im|` ([`screen_fold`]) over the ORIGINAL matrix entries
+/// (no fill) of pivot column j below the pivot and of pivot row j right of it, and
+/// `k_j = pivrel * min(1, pm0_j / s0_j)` from the reorder point (its pivots and values): a
+/// pivot that was not weak against its neighbourhood there fails below `pivrel * s_j`, one that
+/// was weak already fails once its ratio fell by a further `1 / pivrel`. `k_j = 0` (a pivot row
+/// without U entries, the singleton exemption of the ordering engines; or a ratio rounding to
+/// 0) switches the step's screen off. It reads no factor entry: the factors are those without
+/// it wherever it passes. For `G + jwC` lanes `s_j = max |g| + |w| * max |c|` over the same
+/// slots, the same bits as `|re|`/`|im|` of `C64::new(g, w * c)` (rounding is monotone).
+pub(crate) struct Screen {
+    /// Per step j: `slots[beg[j]..beg[j + 1]]`, the value slots of the step's entries above,
+    /// `ents[..]` the same entries' LU entry indices (lane folds over the
+    /// loaded lanes).
+    beg: Vec<u32>,
+    slots: Vec<u32>,
+    ents: Vec<u32>,
+    k: Vec<f64>,
+}
+
+impl Screen {
+    fn new(prog: &Program, values: &[C64], pm0: &[f64], pivrel: f64) -> Screen {
+        let n = prog.n;
+        assert!(pm0.len() == n, "screen: pivots");
+        // per step: column part (rows after j) and row part (row i < j of column j -> step i)
+        let mut cnt = vec![0u32; n + 1];
+        let each = |f: &mut dyn FnMut(usize, u32, u32)| {
+            for j in 0..n {
+                for q in prog.col_beg[j] as usize..prog.col_beg[j + 1] as usize {
+                    let e = prog.col_ent[q];
+                    let (i, s) = (prog.ent_row[e as usize] as usize, prog.ent_src[e as usize]);
+                    if s != NONE && i != j {
+                        f(i.min(j), s, e);
+                    }
+                }
+            }
+        };
+        each(&mut |st, _, _| cnt[st + 1] += 1);
+        for j in 0..n {
+            cnt[j + 1] += cnt[j];
+        }
+        let beg = cnt.clone();
+        let mut slots = vec![0u32; beg[n] as usize];
+        let mut ents = vec![0u32; beg[n] as usize];
+        each(&mut |st, s, e| {
+            slots[cnt[st] as usize] = s;
+            ents[cnt[st] as usize] = e;
+            cnt[st] += 1;
+        });
+        let mut sc = Screen {
+            beg,
+            slots,
+            ents,
+            k: vec![0.0; n],
+        };
+        for j in 0..n {
+            if prog.urow_beg[j] == prog.urow_beg[j + 1] {
+                continue;
+            }
+            let r = pm0[j] / sc.scale(j, values);
+            sc.k[j] = pivrel * if r < 1.0 { r } else { 1.0 };
+        }
+        sc
+    }
+
+    fn slots(&self, j: usize) -> &[u32] {
+        &self.slots[self.beg[j] as usize..self.beg[j + 1] as usize]
+    }
+
+    /// `k_j` (0: step j is not screened).
+    #[inline(always)]
+    pub(crate) fn k(&self, j: usize) -> f64 {
+        self.k[j]
+    }
+
+    /// The LU entry indices of step j's screened entries (no fill, see [`Screen`]).
+    #[inline(always)]
+    pub(crate) fn ents(&self, j: usize) -> &[u32] {
+        &self.ents[self.beg[j] as usize..self.beg[j + 1] as usize]
+    }
+
+    /// The screen of step j for pivot magnitude `pm`; `scale` gives `s_j` (only called when the
+    /// step is screened).
+    #[inline(always)]
+    pub(crate) fn ok(&self, j: usize, pm: f64, scale: impl FnOnce() -> f64) -> bool {
+        let k = self.k[j];
+        k == 0.0 || pm >= k * scale()
+    }
+
+    /// `s_j` of matrix `values` (slot order).
+    pub(crate) fn scale(&self, j: usize, values: &[C64]) -> f64 {
+        let (mut r, mut i) = (0.0, 0.0);
+        for &s in self.slots(j) {
+            let a = values[s as usize];
+            screen_fold(&mut r, a.re);
+            screen_fold(&mut i, a.im);
+        }
+        r + i
+    }
+
+    /// The per-step terms `[k_j, max |g|, max |c|]` of the `G + jwC` systems of `g`, `c`
+    /// (`[0, 0, 0]` where the step is not screened) into `out`: lane w's `s_j` is
+    /// `max |g| + |w| * max |c|` (= `max |w c|` of the lane's imaginary parts, rounding being
+    /// monotone), so its screen bound `k_j * s_j` costs one multiply-add per lane and step
+    /// (computed once per G/C and program, not per lane batch).
+    pub(crate) fn gc_terms(&self, g: &[f64], c: &[f64], out: &mut Vec<[f64; 3]>) {
+        out.clear();
+        out.extend((0..self.k.len()).map(|j| {
+            let k = self.k[j];
+            if k == 0.0 {
+                return [0.0; 3];
+            }
+            let (mut r, mut i) = (0.0, 0.0);
+            for &s in self.slots(j) {
+                screen_fold(&mut r, g[s as usize]);
+                screen_fold(&mut i, c[s as usize]);
+            }
+            [k, r, i]
+        }));
+    }
+}
+
+/// The frequency-independent AC systems `Y(w) = G + j w C` of one AC or noise sweep (`g`, `c`
+/// in slot order; lane matrices of [`ComplexLu::factor_solve_gc_lanes`]). Immutable once
+/// built, with a process-unique id, so a [`ComplexLu`] keeps the reuse screen's per-sweep
+/// terms ([`Screen::gc_terms`]) keyed by it instead of folding them per lane batch
+/// the terms of one id never go stale.
+#[derive(Debug)]
+pub struct GcSys {
+    g: Vec<f64>,
+    c: Vec<f64>,
+    id: u64,
+}
+
+impl GcSys {
+    /// `G` and `C` (equal lengths).
+    pub fn new(g: Vec<f64>, c: Vec<f64>) -> GcSys {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        assert!(g.len() == c.len(), "GcSys: g/c lengths");
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        GcSys { g, c, id }
+    }
+
+    pub fn g(&self) -> &[f64] {
+        &self.g
+    }
+
+    pub fn c(&self) -> &[f64] {
+        &self.c
+    }
+}
+
 /// Complex numeric factorization state (one per engine and AC run).
 pub struct ComplexLu {
     sym: Symbolic,
@@ -94,6 +250,19 @@ pub struct ComplexLu {
     /// The value-aware static sequence (branch pivot rule), as in [`crate::Numeric`];
     /// `None`: the structural S1 sequence.
     s1v: Option<order::StaticSeq>,
+    /// The reuse screen of the current program, set by the last successful
+    /// [`ComplexLu::reorder`] (`None` before one: no screen).
+    scr: Option<Screen>,
+    /// [`Screen::gc_terms`] scratch of the `G + jwC` lane calls.
+    gct: Vec<[f64; 3]>,
+    /// The [`GcSys::id`] `gct` holds the terms of under the current screen (`None`: none).
+    gct_for: Option<u64>,
+    /// Per-step pivot pre-test thresholds of the lane calls (scratch).
+    thr: Vec<f64>,
+    /// Pass-1 thresholds of the `G + jwC` lane calls (`cplx_tape::pass1_thresholds`) and
+    /// their key (power-of-two |w| bound, pivtol bits); `None` after a reorder or new terms.
+    thr1: Vec<f64>,
+    thr1_for: Option<(u64, u64)>,
 }
 
 impl ComplexLu {
@@ -119,6 +288,12 @@ impl ComplexLu {
             reorders: 0,
             fallbacks: 0,
             s1v: None,
+            scr: None,
+            gct: Vec::new(),
+            gct_for: None,
+            thr: Vec::new(),
+            thr1: Vec::new(),
+            thr1_for: None,
         }
     }
 
@@ -226,18 +401,26 @@ impl ComplexLu {
             p: no.p as u32,
             entries: self.prog.nent as u32,
         };
+        // the ordering engine accepted every pivot with the same tests on exactly these
+        // values (bitwise those of the factorization), so the screen does not run here
+        self.scr = None;
+        self.gct_for = None;
+        self.thr1_for = None;
         let r = self.factor(values, prm);
         if r.is_ok() {
             debug_assert!(
                 (0..n).all(|s| self.lu[self.prog.diag[s] as usize] == no.piv_u[s].recip()),
                 "complex reorder engine and factorization disagree"
             );
+            // the reuse screen's reference point: these values and pivots
+            let pm0: Vec<f64> = no.piv_u.iter().map(|u| u.mag()).collect();
+            self.scr = Some(Screen::new(&self.prog, values, &pm0, prm.pivrel));
+            self.gct_for = None;
+            self.thr1_for = None;
         }
         r
     }
 
-    /// Full factorization with the current program; `Err(Pivot)` at the first step whose pivot
-    /// fails the absolute test (finite, non-zero, magnitude >= pivtol).
     /// The complex LU has no loop tier: a loop program (from a Symbolic analyzed with
     /// a loop budget) is refused like a program over the pair budget.
     fn refuse_loop(&mut self) -> Result<(), LuError> {
@@ -255,6 +438,12 @@ impl ComplexLu {
         }))
     }
 
+    /// Full factorization with the current program (reuse); `Err(Pivot)` at the first step
+    /// whose pivot fails the absolute test (finite, non-zero, magnitude >= pivtol) or, after a
+    /// [`ComplexLu::reorder`], the reuse screen ([`Screen`]).
+    /// The screen reads matrix values and pivot magnitudes only, so where no pivot fails the
+    /// factors are bitwise those without it; a failure sends the caller to
+    /// [`ComplexLu::reorder`] (the full relative test on the reduced columns).
     pub fn factor(&mut self, values: &[C64], prm: PivotParams) -> Result<(), LuError> {
         self.refuse_loop()?;
         assert!(
@@ -265,7 +454,7 @@ impl ComplexLu {
         self.lu_lane = None;
         self.sync_tape();
         if let Some((_, Some(t))) = &self.tape {
-            t.factor(values, &mut self.lu, prm.pivtol)?;
+            t.factor(values, &mut self.lu, prm.pivtol, self.scr.as_ref())?;
             self.factored = true;
             return Ok(());
         }
@@ -290,7 +479,11 @@ impl ComplexLu {
                 if i < j {
                     lu[e] = v;
                 } else if i == j {
-                    if !pivot_ok(v.mag(), prm.pivtol) {
+                    let pm = v.mag();
+                    let scr = self.scr.as_ref();
+                    if !pivot_ok(pm, prm.pivtol)
+                        || scr.is_some_and(|sc| !sc.ok(j, pm, || sc.scale(j, values)))
+                    {
                         return Err(LuError::Pivot {
                             step: j as u32,
                             col: prog.piv_col[j],
@@ -374,7 +567,13 @@ impl ComplexLu {
             self.factored = false;
         }
         let ya: [&[C64]; L] = std::array::from_fn(|l| ys[l]);
-        let bad = t.factor_lanes::<L>(ya, &mut self.lub, prm.pivtol);
+        let bad = t.factor_lanes::<L>(
+            ya,
+            &mut self.lub,
+            prm.pivtol,
+            self.scr.as_ref(),
+            &mut self.thr,
+        );
         let k = (bad.trailing_zeros() as usize).min(L);
         if k == L {
             t.solve_lanes::<L>(&self.lub, bs, &mut self.yb, &mut self.xb);
@@ -405,20 +604,56 @@ impl ComplexLu {
     /// `solve` of a copy of `b` would, `xs[k..]` are untouched.
     pub fn factor_solve_gc_lanes(
         &mut self,
-        g: &[f64],
-        c: &[f64],
+        gc: &GcSys,
         ws: &[f64],
         b: &[C64],
         xs: &mut [&mut [C64]],
+        prm: PivotParams,
+    ) -> usize {
+        self.gc_lanes_impl(gc, ws, b, xs, None, prm)
+    }
+
+    /// [`ComplexLu::factor_solve_gc_lanes`] plus the transposed solve of `.noise` (the
+    /// frequency-independent noise lanes): lanes `0..k` end exactly as `factor(ys[l])` (Ok),
+    /// `solve` of a copy of `b` into `xs[l]`, `solve_transposed` of a copy of `cv` into
+    /// `zs[l]` would (lane by lane in this order); `xs[k..]` and `zs[k..]` are untouched.
+    #[allow(clippy::too_many_arguments)]
+    pub fn factor_solve_noise_gc_lanes(
+        &mut self,
+        gc: &GcSys,
+        ws: &[f64],
+        b: &[C64],
+        cv: &[C64],
+        xs: &mut [&mut [C64]],
+        zs: &mut [&mut [C64]],
+        prm: PivotParams,
+    ) -> usize {
+        self.gc_lanes_impl(gc, ws, b, xs, Some((cv, zs)), prm)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn gc_lanes_impl(
+        &mut self,
+        gc: &GcSys,
+        ws: &[f64],
+        b: &[C64],
+        xs: &mut [&mut [C64]],
+        mut adj: Option<(&[C64], &mut [&mut [C64]])>,
         prm: PivotParams,
     ) -> usize {
         const L: usize = AC_LANES;
         let Some((_, Some(t))) = &self.tape else {
             return 0;
         };
+        let (g, c) = (gc.g(), gc.c());
         assert!(ws.len() == L && xs.len() == L, "lanes != AC_LANES");
         let (n, nent) = (self.prog.n, self.prog.nent);
         assert!(b.len() == n, "b.len() != n");
+        assert!(
+            adj.as_ref()
+                .is_none_or(|(cv, zs)| cv.len() == n && zs.len() == L),
+            "adjoint lanes"
+        );
         self.lub.resize(nent, CLanes::ZERO);
         self.yb.resize(n, CLanes::ZERO);
         self.xb.resize(n, CLanes::ZERO);
@@ -428,16 +663,58 @@ impl ComplexLu {
             self.factored = false;
         }
         let wa: [f64; L] = std::array::from_fn(|l| ws[l]);
-        let bad = t.factor_lanes_gc::<L>(g, c, wa, &mut self.lub, prm.pivtol);
+        let gct = match &self.scr {
+            Some(sc) => {
+                if self.gct_for != Some(gc.id) {
+                    sc.gc_terms(g, c, &mut self.gct);
+                    self.gct_for = Some(gc.id);
+                    self.thr1_for = None;
+                }
+                Some(&self.gct[..])
+            }
+            None => None,
+        };
+        // pass-1 thresholds for |w| up to the power of two at or above the batch's largest,
+        // kept while the batches stay below it (a looser threshold only flags
+        // more batches for pass 2)
+        let amax = wa
+            .iter()
+            .fold(0.0f64, |m, &w| if w.abs() > m { w.abs() } else { m });
+        let key = (pow2_at_or_above(amax).to_bits(), prm.pivtol.to_bits());
+        if self.thr1_for != Some(key) {
+            let a = f64::from_bits(key.0);
+            pass1_thresholds(gct, a, prm.pivtol, self.prog.n, &mut self.thr1);
+            self.thr1_for = Some(key);
+        }
+        let bad = t.factor_lanes_gc::<L>(
+            g,
+            c,
+            wa,
+            &mut self.lub,
+            prm.pivtol,
+            gct,
+            &self.thr1,
+            &mut self.thr,
+        );
         let k = (bad.trailing_zeros() as usize).min(L);
         if k == L {
             t.solve_lanes_shared::<L>(&self.lub, b, xs, &mut self.yb, &mut self.xb);
+            if let Some((cv, zs)) = adj {
+                for z in zs.iter_mut() {
+                    z.copy_from_slice(cv);
+                }
+                t.solve_transposed_lanes::<L>(&self.lub, zs, &mut self.yb, &mut self.xb);
+            }
             self.lu_lane = Some(L - 1);
         } else {
             for (l, x) in xs.iter_mut().enumerate().take(k) {
                 lane_into(&self.lub, &mut self.lu, l);
                 x.copy_from_slice(b);
                 t.solve(&self.lu, x, &mut self.y, &mut self.x);
+                if let Some((cv, zs)) = adj.as_mut() {
+                    zs[l].copy_from_slice(cv);
+                    t.solve_transposed(&self.lu, zs[l], &mut self.y, &mut self.x);
+                }
             }
         }
         if k > 0 {
@@ -784,6 +1061,7 @@ mod tests {
     /// pivot failures inside a batch (any lane): identical solutions, pivot sequence, counts.
     #[test]
     fn lanes_match_one_at_a_time() {
+        let mut full = 0;
         for seed in 1..40u64 {
             let mut s = seed.wrapping_mul(7919);
             let n = 3 + (seed as usize % 17);
@@ -877,10 +1155,9 @@ mod tests {
                         t1.factor_solve_lanes(&yr, &mut br, PivotParams::DEFAULT)
                     }
                 };
-                assert!(
-                    k == AC_LANES || round % 2 == 1,
-                    "seed {seed} round {round}: k {k}"
-                );
+                // a full batch unless a pivot was forced to fail, or (random values) the relative
+                // test of the reuse refused a lane; both are checked against T0 below
+                full += usize::from(k == AC_LANES && round % 2 == 0);
                 for l in k..AC_LANES {
                     assert_eq!((&x1[l], &z1[l]), (&bs[l], &cs[l]), "untouched lane");
                 }
@@ -914,6 +1191,7 @@ mod tests {
                 }
             }
         }
+        assert!(full >= 100, "only {full} full batches");
     }
 
     /// `factor_solve_gc_lanes` against T0 one system at a time on the built
@@ -987,7 +1265,13 @@ mod tests {
                 let mut x1 = vec![vec![C64::ZERO; n]; AC_LANES];
                 let k = {
                     let mut xr: Vec<&mut [C64]> = x1.iter_mut().map(Vec::as_mut_slice).collect();
-                    t1.factor_solve_gc_lanes(&g, &cc, &ws, &b, &mut xr, PivotParams::DEFAULT)
+                    t1.factor_solve_gc_lanes(
+                        &GcSys::new(g.clone(), cc.clone()),
+                        &ws,
+                        &b,
+                        &mut xr,
+                        PivotParams::DEFAULT,
+                    )
                 };
                 assert!(k == AC_LANES || k == 0, "seed {seed} round {round}: k {k}");
                 for x in &x1[k..] {
@@ -1095,5 +1379,114 @@ mod tests {
             hit += 1;
         }
         assert!(hit >= 10, "only {hit} seeds exercised the budget");
+    }
+
+    /// A program reused at values where its pivot is tiny relative to its column fails
+    /// the relative test (both tiers, single and lane executors), and the reorder at those
+    /// values solves accurately; a weak pivot whose row has no U entry passes (exemption).
+    #[test]
+    fn reuse_relative_pivot_test() {
+        // [[d, 1], [1, 1]]: (0, 0) is a fine pivot at d = 2, weak at d = 1e-9
+        let full = Pattern {
+            n: 2,
+            entries: vec![(0, 0), (0, 1), (1, 0), (1, 1)],
+            nonlinear_row: vec![],
+            nonlinear_col: vec![],
+        };
+        // [[d, 0], [1, 1]]: no U entry in the pivot row of (0, 0)
+        let tri = Pattern {
+            n: 2,
+            entries: vec![(0, 0), (1, 0), (1, 1)],
+            nonlinear_row: vec![],
+            nonlinear_col: vec![],
+        };
+        let prm = PivotParams {
+            pivtol: 0.0,
+            ..PivotParams::DEFAULT
+        };
+        for (pat, exempt) in [(&full, false), (&tri, true)] {
+            let sym = Symbolic::analyze(pat).unwrap();
+            let vals = |d: f64| {
+                let mut v = vec![C64::ZERO; sym.n_slots()];
+                for &(r, c) in &pat.entries {
+                    v[sym.slot(r, c).unwrap() as usize] = if (r, c) == (0, 0) {
+                        C64::new(d, 0.0)
+                    } else {
+                        C64::new(1.0, 0.0)
+                    };
+                }
+                v
+            };
+            let (good, weak) = (vals(2.0), vals(1e-9));
+            let mut outs = Vec::new();
+            for tier in [Tier::Ref, Tier::Tape] {
+                let mut lu = ComplexLu::new(&sym, tier);
+                lu.reorder(&good, prm).unwrap();
+                let pivots = lu.pivot_sequence();
+                let r = lu.factor(&weak, prm);
+                // the static program pivots on (0, 0) first (else the test is vacuous)
+                assert_eq!(pivots[0], (0, 0), "{pivots:?}");
+                if exempt {
+                    assert!(r.is_ok(), "{r:?}");
+                } else {
+                    assert_eq!(r, Err(LuError::Pivot { step: 0, col: 0 }));
+                    lu.reorder(&weak, prm).unwrap();
+                    assert_ne!(lu.pivot_sequence()[0], (0, 0));
+                }
+                // b = A [1, 1]: the solution is [1, 1] to rounding
+                let mut b = if exempt {
+                    vec![C64::new(1e-9, 0.0), C64::new(2.0, 0.0)]
+                } else {
+                    vec![C64::new(1.0 + 1e-9, 0.0), C64::new(2.0, 0.0)]
+                };
+                lu.solve(&mut b);
+                for x in &b {
+                    assert!(x.sub(C64::new(1.0, 0.0)).mag() < 1e-12, "{b:?}");
+                }
+                outs.push(b);
+                // T1 lanes: the first weak lane is reported, the lanes before it are solved
+                if tier == Tier::Tape {
+                    let mut lu = ComplexLu::new(&sym, tier);
+                    lu.reorder(&good, prm).unwrap();
+                    assert_eq!(lu.lanes(), AC_LANES);
+                    let ys: Vec<&[C64]> = (0..AC_LANES)
+                        .map(|l| if l < 2 { &good[..] } else { &weak[..] })
+                        .collect();
+                    let mut bv: Vec<Vec<C64>> = vec![vec![C64::new(1.0, 0.0); 2]; AC_LANES];
+                    let mut bs: Vec<&mut [C64]> = bv.iter_mut().map(|v| &mut v[..]).collect();
+                    let k = lu.factor_solve_lanes(&ys, &mut bs, prm);
+                    assert_eq!(k, if exempt { AC_LANES } else { 2 });
+                }
+                // G + jwC lanes: g = 1 everywhere, c = 1 at (1, 0) only; the pivot (0, 0) = 1
+                // passes at w = 1 and fails the screen at w = 1e6 (|a_10| = w), lane by lane as
+                // `factor` on `C64::new(g, w * c)`
+                let (mut g, mut c) = (vec![0.0; sym.n_slots()], vec![0.0; sym.n_slots()]);
+                for &(r, cc) in &pat.entries {
+                    g[sym.slot(r, cc).unwrap() as usize] = 1.0;
+                }
+                c[sym.slot(1, 0).unwrap() as usize] = 1.0;
+                let mut lu = ComplexLu::new(&sym, tier);
+                lu.reorder(&gc(&g, &c, 1.0), prm).unwrap();
+                assert_eq!(lu.pivot_sequence()[0], (0, 0));
+                let one = lu.factor(&gc(&g, &c, 1e6), prm);
+                assert_eq!(one.is_ok(), exempt, "{one:?}");
+                if tier == Tier::Tape {
+                    lu.reorder(&gc(&g, &c, 1.0), prm).unwrap();
+                    let ws: Vec<f64> = (0..AC_LANES)
+                        .map(|l| if l < 3 { 1.0 } else { 1e6 })
+                        .collect();
+                    let b = vec![C64::new(1.0, 0.0); 2];
+                    let mut xv: Vec<Vec<C64>> = vec![vec![C64::ZERO; 2]; AC_LANES];
+                    let mut xs: Vec<&mut [C64]> = xv.iter_mut().map(|v| &mut v[..]).collect();
+                    let sys = GcSys::new(g.clone(), c.clone());
+                    let k = lu.factor_solve_gc_lanes(&sys, &ws, &b, &mut xs, prm);
+                    assert_eq!(k, if exempt { AC_LANES } else { 3 });
+                }
+            }
+            for i in 0..2 {
+                assert_eq!(outs[0][i].re.to_bits(), outs[1][i].re.to_bits());
+                assert_eq!(outs[0][i].im.to_bits(), outs[1][i].im.to_bits());
+            }
+        }
     }
 }

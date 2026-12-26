@@ -1,0 +1,6 @@
+* P3 never replaces a definition of the run
+.include stdlib_own.lib
+V1 in 0 1
+X1 in 0 OWN_X
+.op
+.end

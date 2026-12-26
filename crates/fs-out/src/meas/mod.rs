@@ -50,6 +50,7 @@ pub mod parse;
 pub mod value;
 
 pub use eval::{
-    FailReason, MeasEnv, MeasResult, Num, ParamDef, Plots, Stop, eval_param_expr, evaluate,
+    FailReason, MeasEnv, MeasResult, Num, ParamDef, Plots, SpikeCx, Stop, SwSpike, eval_param_expr,
+    evaluate, evaluate_spikes, switch_spike,
 };
 pub use parse::{Cond, Edge, MeasOp, MeasSpec, parse_meas};

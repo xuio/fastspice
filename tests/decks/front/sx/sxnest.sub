@@ -1,0 +1,6 @@
+*?@ Start SIMPLIS library marker: fastspice nesting errors (own content)
+.subckt NEST A B
+.if {1}
+R1 A B 1k
+.ends NEST
+.endif

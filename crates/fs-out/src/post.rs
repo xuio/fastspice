@@ -28,10 +28,35 @@ use crate::rows::RowStore;
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeasDiag {
     /// `meas:syntax` (card or expression does not parse; also in the log), `meas:novector`
-    /// (FAILed on a vector not in the data; stderr only, the log as LTspice's).
+    /// (FAILed on a vector not in the data; stderr only, the log as LTspice's),
+    /// `meas:tstart-axis` (a `.tran` window/point outside `0..tstop - tstart`; stderr
+    /// only).
     pub key: &'static str,
     pub card: String,
     pub message: String,
+}
+
+/// Log NOTICE (and stderr `meas:degrees`, values unchanged): `.meas` cards that apply
+/// `sin`/`cos`/`tan` to an argument with `time`, `freq` or `pi` (radians, e.g. synchronous
+/// demodulation `AVG V(x)*sin(2*pi*f*time)`), while LTspice 17.2.4's `.meas` trig takes DEGREES
+/// (fixture meas/mtrig t22 `sin(v(a))` = sin(0.5 deg)) and fastspice follows it. One
+/// line for the deck, naming the first three cards. `None` when no card does this.
+pub fn radian_trig_notice(specs: &[MeasSpec]) -> Option<String> {
+    let names: Vec<&str> = (specs.iter())
+        .filter(|s| s.radian_trig_hint())
+        .map(|s| s.name.as_str())
+        .collect();
+    let first = names.first()?;
+    let more = match names.len() {
+        1 => String::new(),
+        2..=3 => format!(" (also {})", names[1..].join(", ")),
+        n => format!(" (also {} and {} more)", names[1..3].join(", "), n - 3),
+    };
+    Some(format!(
+        "MEAS-DEG: .meas {first}{more} applies sin/cos/tan to an argument with time, freq or pi; \
+         in .meas expressions these functions take DEGREES (LTspice 17.2.4, fastspice follows \
+         it), so an angle in radians needs *180/pi, e.g. sin(2*pi*f*time*180/pi)"
+    ))
 }
 
 /// Parse the deck's `.meas` cards after LTspice's `{...}` substitution with the last `.step`
@@ -570,7 +595,7 @@ fn measure_stores(
     steps: &[StepOutput],
     stores: &[Vec<RowStore>],
     envs: &[MeasEnv],
-) -> Result<Vec<Vec<MeasResult>>, String> {
+) -> Result<MeasOut, String> {
     let f32 = job.meas_precision == MeasPrecision::Float32;
     let text = if specs.is_empty() {
         String::new()
@@ -600,20 +625,27 @@ fn measure_stores(
             })
             .collect()
     };
-    let measure = |plots: &[Plot], env: &MeasEnv| {
+    // The switch-spike data rides along (the results are `evaluate`'s)
+    let measure = |plots: &[Plot], env: &MeasEnv, s: &StepOutput| {
         let mut p = Plots::default();
         for pl in plots {
             p.set(pl);
         }
-        evaluate(specs, p, env)
+        let cx = crate::meas::SpikeCx {
+            flips: &s.sw_flips,
+            hj: s.sw_hj,
+        };
+        crate::meas::evaluate_spikes(specs, p, env, cx)
     };
     let mut out = Vec::with_capacity(steps.len());
+    let mut spikes = Vec::with_capacity(steps.len());
     for ((s, v), env) in steps.iter().zip(stores).zip(envs) {
         if specs.is_empty() {
             out.push(evaluate(specs, Plots::default(), env));
+            spikes.push(Vec::new());
             continue;
         }
-        let mut r = measure(&build(s, v, true)?, env);
+        let (mut r, mut k) = measure(&build(s, v, true)?, env, s);
         // an error, or a vector missing from the selected columns
         if r.iter().any(|m| {
             matches!(
@@ -621,12 +653,16 @@ fn measure_stores(
                 Err(Stop::Error(_)) | Err(Stop::Fail(FailReason::NoVector(_)))
             )
         }) {
-            r = measure(&build(s, v, false)?, env);
+            (r, k) = measure(&build(s, v, false)?, env, s);
         }
         out.push(r);
+        spikes.push(k);
     }
-    Ok(out)
+    Ok((out, spikes))
 }
+
+/// [`measure_stores`]'s results per step and the switch spikes per step and measurement.
+type MeasOut = (Vec<Vec<MeasResult>>, Vec<Vec<Vec<crate::meas::SwSpike>>>);
 
 /// Write the `.log` file (UTF-16LE like LTspice).
 pub fn write_log_file(
@@ -745,6 +781,16 @@ pub struct StepOutput {
     /// [`crate::log::swpeak_hits`]).
     pub sw_jumps: Vec<f64>,
     pub sw_free: Vec<(String, u32)>,
+    /// switch-spike notice (output only): the hard S/W switch flips `[t_p, t_f, h_ref]`
+    /// (the accepted step `(t_p, t_f]` crossed the flip; `h_ref` the step resolution there) and
+    /// the `.options fs_swloc` jump step, 0 when the location was not in force
+    /// ([`crate::meas::switch_spike`]).
+    pub sw_flips: Vec<[f64; 3]>,
+    pub sw_hj: f64,
+    /// run-level notice (output only): with the switch-crossing location off
+    /// (`fs_swloc=0`), the flips of hard switches whose closure is a capacitive spike
+    /// ([`crate::log::swloc_off_notice`]).
+    pub sw_capflips: u64,
     /// `.four` cards of this point (the circuit's `fours`; [`crate::four`]).
     pub fours: Vec<fs_ir::FourCard>,
     /// `@` FRA devices of a `.fra` analysis (the circuit's `fras`; [`crate::fra`]).
@@ -758,9 +804,10 @@ pub struct JobResult {
     /// `results[k][i]`: step k, measurement i.
     pub results: Vec<Vec<MeasResult>>,
     pub diags: Vec<MeasDiag>,
-    /// `notices[k]`: step k's G6 Def Con notice ([`crate::log::defcon_notice`]; also in the
-    /// `.log`), for the caller's stderr.
-    pub notices: Vec<Option<String>>,
+    /// `notices[k]`: step k's G6 Def Con notice ([`crate::log::defcon_notice`])
+    /// switch-spike notice ([`crate::log::swspike_notice`]), also in the `.log`, for the
+    /// caller's stderr.
+    pub notices: Vec<Vec<String>>,
 }
 
 /// Smooth, measure and write one job's outputs. The `.raw` holds the first analysis of every
@@ -909,13 +956,26 @@ fn finish_impl(
     }
     ph.mark("prepare");
     let envs: Vec<MeasEnv> = steps.iter().map(|s| s.env.clone()).collect();
-    let results = measure_stores(job, &specs, steps, &stores, &envs).map_err(invalid)?;
-    // G6 Def Con notice: text only, after the point's run messages
-    let notices: Vec<Option<String>> = steps
+    let (results, spikes) = measure_stores(job, &specs, steps, &stores, &envs).map_err(invalid)?;
+    // G6 Def Con notice and the switch-spike notice: text only, after the
+    // point's run messages; the `fs_swloc=0` notice once per run (first step with a
+    // capacitive switch closure)
+    let swoff = steps.iter().position(|s| s.sw_capflips > 0);
+    let notices: Vec<Vec<String>> = steps
         .iter()
         .zip(&results)
-        .map(|(s, r)| {
-            crate::log::defcon_notice(&s.defcon, s.defcon_count, s.defcon_final, &specs, r)
+        .zip(&spikes)
+        .enumerate()
+        .map(|(i, ((s, r), k))| {
+            let mut v: Vec<String> =
+                crate::log::defcon_notice(&s.defcon, s.defcon_count, s.defcon_final, &specs, r)
+                    .into_iter()
+                    .collect();
+            v.extend(crate::log::swspike_notice(&specs, k, s.sw_hj));
+            if swoff == Some(i) {
+                v.push(crate::log::swloc_off_notice(s.sw_capflips));
+            }
+            v
         })
         .collect();
     // switch-peak candidates (output only): `FASTSPICE_SWPEAK_TRACE=<file>` appends one
@@ -1041,6 +1101,9 @@ fn finish_impl(
             info.messages
                 .push(format!("{}\n  Error: {}", l.card.to_lowercase(), l.message));
         }
+        if let Some(n) = radian_trig_notice(&specs) {
+            info.messages.push(format!("NOTICE: {n}"));
+        }
         if stepped {
             let last = steps.len() - 1;
             info.steps = steps
@@ -1093,6 +1156,15 @@ fn finish_impl(
     // A measurement FAILed on a vector not in the data (as LTspice, whose log says only
     // FAIL'ed) is named on stderr, once per card (the first step that misses it)
     let mut diags = diags;
+    if let Some(n) = radian_trig_notice(&specs) {
+        diags.push(MeasDiag {
+            key: "meas:degrees",
+            card: (specs.iter())
+                .find(|s| s.radian_trig_hint())
+                .map_or_else(String::new, |s| s.line.clone()),
+            message: n,
+        });
+    }
     for (i, spec) in specs.iter().enumerate() {
         let missing = results
             .iter()
@@ -1106,6 +1178,38 @@ fn finish_impl(
                 card: spec.line.clone(),
                 message: format!("vector {v} not in the data: the measurement FAILs (as LTspice)"),
             });
+        }
+    }
+    // With `.tran ... tstart > 0`, LTspice 17.2.4 measures on `time - tstart` over the
+    // saved rows only (probe tests/decks/meas/meaststart: FROM/TO/AT given in absolute time
+    // beyond the saved span FAIL), and so does fastspice. Say why on stderr, once per card.
+    let saved = steps.first().zip(stores.first()).and_then(|(s, v)| {
+        let (d, r) = (s.data.iter().zip(v)).find(|(d, _)| d.kind == AnalysisKind::Tran)?;
+        let last = *r.scale().last()?;
+        (d.tstart > 0.0).then_some((d.tstart, last - d.tstart))
+    });
+    if let Some((tstart, span)) = saved {
+        for (i, spec) in specs.iter().enumerate() {
+            let out_of_range = spec.analysis == AnalysisKind::Tran
+                && results.iter().any(|r| {
+                    matches!(
+                        r.get(i).map(|m| &m.value),
+                        Some(Err(Stop::Fail(FailReason::OutOfRange)))
+                    )
+                });
+            if out_of_range {
+                diags.push(MeasDiag {
+                    key: "meas:tstart-axis",
+                    card: spec.line.clone(),
+                    message: format!(
+                        "FROM/TO/AT outside the saved time 0..{} s: with .tran tstart = {} s \
+                         the measurement axis is time - tstart (as LTspice); the \
+                         measurement FAILs",
+                        crate::fmt::g6(span),
+                        crate::fmt::g6(tstart)
+                    ),
+                });
+            }
         }
     }
     Ok(JobResult {
@@ -1213,6 +1317,31 @@ mod tests {
             h = fs_spec::fmin(h * 1.3, 2e-6);
         }
         w
+    }
+
+    /// One MEAS-DEG notice per deck naming the first flagged cards; none without them.
+    #[test]
+    fn radian_trig_notice_names_cards() {
+        let p = |s: &str| crate::meas::parse_meas(s, AnalysisKind::Tran).unwrap();
+        let plain = [
+            p(".meas tran a AVG V(x)*time"),
+            p(".meas tran b FIND sin(V(x)) AT 1u"),
+        ];
+        assert_eq!(radian_trig_notice(&plain), None);
+        let mut specs = plain.to_vec();
+        for n in ["s1", "c1", "s2", "c2", "s3"] {
+            specs.push(p(&format!(".meas tran {n} AVG V(x)*sin(2*pi*1k*time)")));
+        }
+        let n = radian_trig_notice(&specs).unwrap();
+        assert!(
+            n.starts_with("MEAS-DEG: .meas s1 (also c1, s2 and 2 more) applies sin/cos/tan"),
+            "{n}"
+        );
+        let n = radian_trig_notice(&specs[..5]).unwrap();
+        assert!(
+            n.starts_with("MEAS-DEG: .meas s1 (also c1, s2) applies"),
+            "{n}"
+        );
     }
 
     /// A `.meas` on a vector that is not in the data FAILs as in LTspice 17.2.4 (public

@@ -58,6 +58,11 @@ struct CGroup {
     // consistency scratch
     buf: Vec<f64>,
     eo: EvalOut,
+    /// Lanes whose small-signal slope the last `ac_load` found forced to 0 at a base
+    /// of exactly 0 (result-neutral NOTICE, `diagnostics`).
+    zero_pow: Vec<InstId>,
+    /// Lanes whose slopes the last `ac_load` resolved as a limit (NOTICE).
+    zero_lim: Vec<InstId>,
 }
 
 /// Charge, current and stamps of one lane at `x` (the scalar spec function after the
@@ -117,8 +122,21 @@ impl Group for CGroup {
         ac: &mut crate::api::AcStamp,
     ) -> Result<(), EvalError> {
         self.ex.eval(cx.tier, x, 0.0, self.temp, false);
+        // slopes through a singular power root resolved as a limit (T0 only; the
+        // same bits on every tier) or kept at 0, each with a NOTICE; lane outputs untouched
+        self.zero_pow.clear();
+        self.zero_lim.clear();
+        let mut fix = Vec::new();
+        self.ex.singular_slopes(
+            x,
+            0.0,
+            self.temp,
+            &mut fix,
+            &mut self.zero_pow,
+            &mut self.zero_lim,
+        );
         let c = ac.c(Class::Iter);
-        for lane in self.ex.lanes_mut() {
+        for (lane, fx) in self.ex.lanes_mut().zip(&fix) {
             if lane.bad() {
                 return Err(EvalError {
                     inst: lane.inst,
@@ -126,7 +144,8 @@ impl Group for CGroup {
                 });
             }
             let d = &mut lane.dev;
-            expr::fold_columns(&lane.tans, &d.contrib, &mut d.have, &mut d.dcol);
+            let tans = fx.as_deref().unwrap_or(&lane.tans);
+            expr::fold_columns(tans, &d.contrib, &mut d.have, &mut d.dcol);
             let nc = d.cols.len();
             for k in 0..nc {
                 let v = d.m * d.dcol[k];
@@ -135,6 +154,24 @@ impl Group for CGroup {
             }
         }
         Ok(())
+    }
+    fn diagnostics(&self, sink: &mut dyn FnMut(&crate::api::Diagnostic)) {
+        for &inst in &self.zero_pow {
+            sink(&crate::api::Diagnostic {
+                inst,
+                key: crate::api::ZERO_POWER_SLOPE_KEY,
+                count: 1,
+                message: crate::api::ZERO_POWER_SLOPE_MSG,
+            });
+        }
+        for &inst in &self.zero_lim {
+            sink(&crate::api::Diagnostic {
+                inst,
+                key: crate::api::ZERO_POWER_LIMIT_KEY,
+                count: 1,
+                message: crate::api::ZERO_POWER_LIMIT_MSG,
+            });
+        }
     }
     fn begin_phase(&mut self, cx: &PhaseCx) {
         self.phase = cx.phase;
@@ -376,6 +413,8 @@ impl DeviceKind for ChargeCap {
             pending: None,
             buf: Vec::new(),
             eo: EvalOut::default(),
+            zero_pow: Vec::new(),
+            zero_lim: Vec::new(),
         })))
     }
 }

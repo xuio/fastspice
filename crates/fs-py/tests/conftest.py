@@ -85,3 +85,27 @@ def run_cli(cli: Path, deck: Path, tmp: Path, *args: str) -> CliRun:
     proc = subprocess.run([str(cli), "-b", "--stats", *args, str(copy)], capture_output=True,
                           text=True, timeout=600)
     return CliRun(copy, proc)
+
+
+@pytest.fixture
+def g16_deck(tmp_path) -> Path:
+    """A deck whose guard G16 fires on many points: newton_jump_counter_nofault.net with
+    its A-device chain as behavioural sources and without the rescues that run before G16
+    (fs_itlrej, fs_btrip), as fs-cli's e2e_njump.rs builds it."""
+    out = []
+    for ln in (DECKS / "guards" / "newton_jump_counter_nofault.net").read_text().splitlines():
+        if ln.startswith("A"):
+            continue
+        if ln.startswith(".tran"):
+            out.append("Bq q 0 V=if(V(ct)>1.5,5,0)")
+            prev = "q"
+            for k in range(1, 9):
+                out.append(f"Bs{k} s{k} 0 V=if(V({prev})>2.5,5,0)")
+                prev = f"s{k}"
+            out.append(f"Bk clkb 0 V=if(V({prev})>2.5,0,5)")
+        if ln == ".end":
+            out.append(".options fs_itlrej=0 fs_btrip=0")
+        out.append(ln)
+    p = tmp_path / "g16.net"
+    p.write_text("\n".join(out) + "\n")
+    return p

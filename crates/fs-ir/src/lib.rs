@@ -265,9 +265,62 @@ pub enum PwlRepeat {
 pub struct Laplace {
     /// Input expression.
     pub input: ExprId,
-    /// H(s) = num(s)/den(s), ascending powers of s.
+    /// H(s) = num(s)/den(s), ascending powers of s (empty when `h` is set).
     pub num: Vec<f64>,
     pub den: Vec<f64>,
+    /// A non-rational H(s) (`sqrt(s)`, `exp(-s*T)`, ...), evaluated directly at s = jω in
+    /// `.ac` and at s = 0 for the operating point; declined in `.tran`. `None` for rational H.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h: Option<HExpr>,
+}
+
+/// A transfer function of `s` with constant (parameter-folded) coefficients.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum HExpr {
+    K(f64),
+    S,
+    Neg(Box<HExpr>),
+    Bin(HBin, Box<HExpr>, Box<HExpr>),
+    Fn(HFn, Box<HExpr>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HBin {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Pow,
+}
+
+/// Functions of a complex argument (principal branches).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HFn {
+    Sqrt,
+    Exp,
+    /// natural logarithm (`ln`, `log`)
+    Ln,
+    Log10,
+    Sin,
+    Cos,
+    Sinh,
+    Cosh,
+    Tanh,
+}
+
+impl HExpr {
+    /// Every constant, mutably (structure hashing zeroes them).
+    pub fn consts_mut(&mut self, f: &mut dyn FnMut(&mut f64)) {
+        match self {
+            HExpr::K(x) => f(x),
+            HExpr::S => {}
+            HExpr::Neg(a) | HExpr::Fn(_, a) => a.consts_mut(f),
+            HExpr::Bin(_, a, b) => {
+                a.consts_mut(f);
+                b.consts_mut(f);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

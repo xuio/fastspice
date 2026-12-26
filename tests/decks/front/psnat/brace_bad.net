@@ -1,0 +1,6 @@
+* P2: crossing inner braces whose readings differ are declined
+.include brace.lib
+V1 c 0 0.2
+X1 c out BRACE_BAD
+.op
+.end

@@ -1,0 +1,13 @@
+* dialect split: parameters before vars: on .subckt and X lines
+* (fastspice, own content)
+*?@ Start SIMPLIS deck marker: this deck is read as SIMetrix
+V1 in 0 1
+X1 in 0 MIX a=3 vars: b=2
+X2 in 0 MIX
+.subckt MIX A B a=1 vars: b=5
+.var RV={1k*b}
+!R1 A B {RV}
+R2 A B {a*1k}
+.ends MIX
+.op
+.end

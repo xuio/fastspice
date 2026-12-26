@@ -310,3 +310,70 @@ fn bjt_kernel_timing() {
         "bjt kernel: T0 {t0:.1} ns/eval, T1 no-hit {t1:.1} ns/eval, T1 all-hit {t1h:.1} ns/eval"
     );
 }
+
+/// MJ near 1: the depletion charge per unit VJ*cz,
+/// (1 - (1 - V/VJ)^(1 - M)) / (1 - M), against an independent evaluation (Taylor series of
+/// -expm1(x)/e in x = (1 - M) * L, L = ln(1 - V/VJ), terms summed smallest first); `grading_q`
+/// for |1 - M| < 1e-3 (M = 1 its exact limit -L), the kernel's direct form at M = 0.999, and
+/// both forms agree at the switch |1 - M| = 1e-3.
+#[test]
+fn grading_near_one_vs_series() {
+    let series = |e: f64, l: f64| {
+        let x = e * l;
+        let mut terms = vec![1.0f64];
+        for k in 1..40 {
+            let t = terms[k - 1] * x / (k as f64 + 1.0);
+            terms.push(t);
+        }
+        -l * terms.iter().rev().sum::<f64>()
+    };
+    // the kernel's direct form below FC*VJ: (1 - arg * arg^-M) / (1 - M)
+    let direct = |m: f64, r: f64| {
+        let arg = 1.0 - r;
+        (1.0 - arg * fs_libm::exp(-m * fs_libm::log(arg))) / (1.0 - m)
+    };
+    // V/VJ from deep reverse bias to FC = 0.9999 (BJT limit)
+    let ratios = [
+        -1e3, -100.0, -10.0, -1.0, -0.1, -1e-3, 1e-3, 0.3, 0.5, 0.9, 0.99, 0.9999,
+    ];
+    let mut worst = 0.0f64;
+    for &m in &[0.9995, 1.0, 1.0005, 1.001, 0.9991] {
+        let omj = 1.0 - m;
+        assert!(near_one(omj), "M={m}");
+        for &r in &ratios {
+            let l = fs_libm::log1p(-r);
+            let (got, want) = (grading_q(omj, l), series(omj, l));
+            let rel = ((got - want) / want).abs();
+            worst = fs_spec::fmax(worst, rel);
+            assert!(rel < 1e-14, "M={m} V/VJ={r}: {got} vs {want} (rel {rel:e})");
+        }
+    }
+    // M = 0.999 keeps the direct form (1 - M rounds above 1e-3): accurate to the cancellation
+    // of 1 - exp(x), a few ulp of 1 relative to |x| (the same as for every ordinary M)
+    assert!(!near_one(1.0 - 0.999));
+    for &r in &ratios {
+        let l = fs_libm::log1p(-r);
+        let (got, want) = (direct(0.999, r), series(1.0 - 0.999, l));
+        let tol =
+            1e-12 * want.abs() + 1e-15 * fs_spec::fmin(1.0 / (1e-3 * l.abs()), 1e9) * want.abs();
+        assert!(
+            (got - want).abs() < tol,
+            "M=0.999 V/VJ={r}: {got} vs {want}"
+        );
+    }
+    // continuity at the switch: just inside (grading_q) vs just outside (direct form)
+    let inside = 1.0 - (1e-3 - 1e-15);
+    let outside = 1.0 - (1e-3 + 1e-15);
+    assert!(near_one(1.0 - inside) && !near_one(1.0 - outside));
+    for &r in &ratios {
+        let (a, b) = (
+            grading_q(1.0 - inside, fs_libm::log1p(-r)),
+            direct(outside, r),
+        );
+        let rel = ((a - b) / b).abs();
+        assert!(rel < 1e-9, "switch V/VJ={r}: {a} vs {b} (rel {rel:e})");
+    }
+    // M = 1 is the logarithmic law exactly
+    assert_eq!(grading_q(0.0, fs_libm::log1p(-0.5)), -fs_libm::log1p(-0.5));
+    eprintln!("grading_near_one_vs_series: worst rel {worst:e}");
+}

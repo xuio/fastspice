@@ -1,0 +1,8 @@
+* ta_m3_temp
+.options numdgt=15 plotwinsize=0
+V1 d 0 5
+V2 g 0 3
+M1 d g 0 0 MX L=10u W=10u temp=100
+.model MX NMOS(LEVEL=3 VTO=1 KP=50u T_ABS=85)
+.op
+.end

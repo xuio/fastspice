@@ -1,0 +1,6 @@
+* SIMetrix unbalanced blocks (fastspice, own content)
+.include sxnest.sub
+V1 a 0 1
+X1 a 0 NEST
+.op
+.end

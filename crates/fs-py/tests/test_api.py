@@ -225,6 +225,65 @@ def test_notices_summary(capfd):
     assert "fastspice: NOTICE: " in capfd.readouterr().err
 
 
+def g16(r: fastspice.Result) -> list:
+    return [n for n in r.notices if n["kind"] == "G16"]
+
+
+def test_notices(g16_deck, capfd):
+    """`Result.notices` has the guard's notice with its time and the total count the log
+    names, the same through run and run_many and with notices="summary"; `warnings` keeps the
+    front end's findings only."""
+    r = fastspice.run(g16_deck, log=True)
+    n, = g16(r)
+    total = re.search(r"G16: (\d+) accepted point", r.log)
+    assert total and n["count"] == int(total[1]) > 1
+    assert set(n) == {"kind", "severity", "step", "t", "count", "message"}
+    assert (n["severity"], n["step"]) == ("notice", 0)
+    assert n["message"].startswith("NOTICE: G16") and 0 < n["t"] < 8e-3
+    assert not any("G16" in str(w) for w in r.warnings)
+    many = fastspice.run_many([g16_deck] * 2, notices="summary")
+    assert [m.notices for m in many] == [r.notices] * 2
+
+
+def test_notices_of_failed_step(g16_deck):
+    """A stepped run that fails at its second point keeps the notices of the first."""
+    ok = fastspice.run(g16_deck)
+    text = g16_deck.read_text()
+    g16_deck.write_text(text.replace(
+        ".end\n", ".step param kf list 0 1\nBf f 0 V=if({kf}>0.5,V(f)+1,1)\n.end\n"))
+    r = fastspice.run(g16_deck, raise_on_error=False)
+    assert (r.ok, r.error) == (False, "convergence")
+    a, = [n for n in g16(r) if n["step"] == 0]
+    assert a["count"] > 1 and a["kind"] == g16(ok)[0]["kind"]
+    with pytest.raises(fastspice.SimulationFailed) as e:
+        fastspice.run(g16_deck)
+    assert e.value.result.notices == r.notices
+
+
+def test_notices_of_meas_and_model(tmp_path):
+    """The notices about `.meas` cards and model limits are entries, once each; the front end's
+    warnings are in the log and in `warnings` only."""
+    p = tmp_path / "m.net"
+    p.write_text("* t\nV1 a 0 SINE(0 1 1k)\nR1 a 0 1k RX\nD1 a 0 DX\n.model RX R (TC1=1m)\n"
+                 ".model DX D (IS=1f FC=0.99)\n.tran 0 2m 1m 10u\n"
+                 ".meas tran deg AVG V(a)*sin(2*pi*1k*time)\n"
+                 ".meas tran far FIND V(a) AT 1.5m\n.end\n")
+    r = fastspice.run(p, log=True)
+    assert r.ok
+    got = sorted((n["kind"], n["severity"], n["step"], n["count"]) for n in r.notices)
+    assert got == [("MEAS-DEG", "notice", None, 1),
+                   ("core:model:param-limit", "warning", None, 1),
+                   ("meas:tstart-axis", "notice", None, 1)]
+    assert [w["key"] for w in r.warnings] == ["lt:elem:R:model-ignored"]
+    assert r.log.count("lt:elem:R:model-ignored") == 1
+    assert {d["key"] for d in r.meas_diags} == {"meas:degrees", "meas:tstart-axis"}
+
+
+def test_notices_empty_for_declines(declined_deck):
+    r = fastspice.run(declined_deck, raise_on_error=False)
+    assert not r.ok and r.notices == []
+
+
 # ---------------------------------------------------------------------------------------------
 # run_many: equal to sequential runs, input order, any job count
 

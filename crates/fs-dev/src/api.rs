@@ -456,6 +456,22 @@ pub struct PhaseCx {
     pub run: RunCx,
 }
 
+/// the small-signal NOTICE of an expression whose `pwr`/`pwrs`/`**`/`sqrt` has a
+/// base of exactly 0 at the OP with an exponent in (0, 1) and a nonzero base tangent, where the
+/// composed slope could not be resolved as a limit (`T0::singular_slopes`: divergent, a kink or
+/// one-sided domain, too slow, below the resolution floor): the slope through that root is used
+/// as 0 (as LTspice 17.2.4 does), so `.ac`/`.noise`/`.tf` results through it can be wrong.
+/// Result-neutral.
+pub const ZERO_POWER_SLOPE_KEY: &str = "lt:expr:zero-power-slope";
+pub const ZERO_POWER_SLOPE_MSG: &str = "NOTICE: small-signal slope used as 0: pwr/pwrs/**/sqrt \
+     at a base of exactly 0 with exponent < 1 and no resolvable finite limit of the composed \
+     slope (LTspice uses 0 too); the AC result may be wrong";
+/// The same situation with the composed slope resolved as a limit (e.g. a flux
+/// `pwrs(tanh(pwrs(x,a)),1/a)` has L = 1 at x = 0); LTspice 17.2.4 uses 0 there.
+pub const ZERO_POWER_LIMIT_KEY: &str = "lt:expr:zero-power-limit";
+pub const ZERO_POWER_LIMIT_MSG: &str = "NOTICE: small-signal slope through pwr/pwrs/**/sqrt at a \
+     base of exactly 0 resolved as a limit (LTspice uses 0 there; the AC result differs)";
+
 /// A device diagnostic for the run log (guard firings, chattering, experimental devices).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnostic {

@@ -228,6 +228,22 @@ pub struct GuardStats {
     pub g6_gmin_capped: u64,
     /// Def Con points solved above `fs_g6gminlevel` that the G6 law check rejected.
     pub g6_law_rejects: u64,
+    /// G23: round-off-scale-step points checked / rejected (each reject = a G24 floor retry, or a Def Con raise when G24 is off or used up).
+    pub g23_checks: u64,
+    pub g23_rejects: u64,
+    /// G24: converged floor-step attempts accepted although a step-error test rejected
+    /// them (LTE-exempt points), their summed step, and steps raised to the floor (retries and
+    /// next steps the step-error estimates asked below it).
+    pub g24_accepts: u64,
+    pub g24_time: f64,
+    pub g24_floors: u64,
+    /// G23 rejects retried at the G24 floor step instead of a Def Con raise (the arming events).
+    pub g24_retries: u64,
+    /// G24 crawl bound: the largest G6 crawl count (normal points in a row below the
+    /// crawl floor) at a G24 retry, and the G23 rejects at a count of `G24_CRAWL_POINTS` or more
+    /// that went to the Def Con raise instead.
+    pub g24_crawl_max: u64,
+    pub g24_crawl_stops: u64,
     /// Accepted points solved with a heightened gmin boost above `G6_GMIN_HI_BOOST`
     /// (stats only).
     pub g6_gmin_hi_points: u64,
@@ -251,6 +267,20 @@ pub struct GuardStats {
     pub sw_jumps: Vec<f64>,
     pub sw_jump_count: u64,
     pub sw_free: Vec<(String, u32)>,
+    /// switch-spike notice (output only, never read by the step control): per accepted
+    /// point at which a hard S/W switch changed state, `[t_p, t_f, h_ref]`: the start and end
+    /// of the step that crossed the flip and the resolution around it
+    /// ([`crate::guards::Guards::swh_flipped`]); up to `SW_JUMP_KEEP` (`sw_flip_count` counts
+    /// all).
+    pub sw_flips: Vec<[f64; 3]>,
+    pub sw_flip_count: u64,
+    /// (output only): with the switch-crossing location off (`fs_swloc=0`), the flips
+    /// of hard switches whose closure is a capacitive spike
+    /// ([`crate::swpeak::switch_cap_loops`]; the run-level notice), 0 otherwise.
+    pub sw_capflip_count: u64,
+    /// The jump step of the switch-crossing location (`.options fs_swloc`; 0 when it is not in
+    /// force): the switch-spike window of a located flip, and the notice names the mode.
+    pub sw_hj: f64,
     /// G7: Newton iterations whose convergence was granted by attainable precision.
     pub g7: u64,
     /// G7 grants that also waived failing device convergence tests (every phase; every
@@ -333,6 +363,12 @@ pub struct GuardStats {
     /// G16 (warn only): accepted transient points with a long Newton path across a change of
     /// a discrete-state decision, and the first `G16_NOTICE_MAX` of them.
     pub g16_points: u64,
+    /// G16 step cut (`.options fs_g16cut`): steps cut, and steps accepted although they
+    /// fired because the cut had reached its bound.
+    pub g16_cuts: u64,
+    pub g16_cut_bound: u64,
+    /// Time of the first of these accepted steps.
+    pub g16_cut_bound_t: Option<f64>,
     /// (statistics only): accepted transient points across which a MOSFET decision
     /// (region select) changed, and of these the ones the LTE test accepted with an estimate
     /// of at least twice the step (LTE-blind; `Guards::mos_region`).

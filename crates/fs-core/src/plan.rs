@@ -2396,6 +2396,8 @@ fn finish(
             .chain(fs_dev::resistor::tempco_sign_warnings(
                 c, run.tnom, run.temp,
             ))
+            // LTspice's model-parameter limits: after the node warnings, as LTspice
+            .chain(fs_dev::modelwarn::model_param_warnings(c))
             .collect(),
         held_notices: held_state_notices(c),
         n_cshunt,

@@ -7,7 +7,8 @@
 //!
 //! Encoding: [`wire::Enc`] fields in declaration order; `&'static str` names (counter names,
 //! `.meas` diagnostic keys, failure labels) are interned on decoding. `Failure::partial` is not
-//! carried (the Python API does not expose it).
+//! carried (the Python API does not expose it). The notices are an optional trailing
+//! field: bytes that end before it decode to a result without notices.
 
 use std::collections::HashSet;
 use std::io;
@@ -25,6 +26,7 @@ use crate::job::{
     self, Control, Failure, Finding, JobError, JobOutput, JobRequest, Opts, StepResult, VecData,
     VectorSel,
 };
+use crate::notices::Notice;
 use crate::wire::{Dec, Enc};
 
 /// The deck-process option that carries a [`PyJob`] (hex of its encoding).
@@ -212,6 +214,41 @@ fn get_findings(d: &mut Dec<'_>) -> io::Result<Vec<Finding>> {
     Ok(v)
 }
 
+fn notices(e: &mut Enc, v: &[Notice]) {
+    e.u64(v.len() as u64);
+    for n in v {
+        e.str(&n.kind).u8(u8::from(n.warning));
+        match n.step {
+            Some(k) => e.u8(1).u64(k as u64),
+            None => e.u8(0),
+        };
+        opt_f64(e, n.t);
+        e.u64(n.count).str(&n.message);
+    }
+}
+/// The trailing notices; none when the bytes end here (a result written without them).
+fn get_notices(d: &mut Dec<'_>) -> io::Result<Vec<Notice>> {
+    if d.rest() == 0 {
+        return Ok(Vec::new());
+    }
+    let n = len(d)?;
+    (0..n)
+        .map(|_| {
+            Ok(Notice {
+                kind: d.str()?,
+                warning: d.u8()? != 0,
+                step: match d.u8()? {
+                    0 => None,
+                    _ => Some(usize::try_from(d.u64()?).map_err(|_| inval())?),
+                },
+                t: get_opt_f64(d)?,
+                count: d.u64()?,
+                message: d.str()?,
+            })
+        })
+        .collect()
+}
+
 fn f64s(e: &mut Enc, v: &[f64]) {
     e.u64(v.len() as u64);
     for &x in v {
@@ -391,6 +428,7 @@ pub fn encode_result(r: &Result<JobOutput, JobError>) -> Vec<u8> {
             e.f64(o.tstart);
             opt_str(&mut e, o.log.as_deref());
             e.f64(o.wall_s);
+            notices(&mut e, &o.notices);
         }
         Err(x) => {
             e.u8(1);
@@ -402,7 +440,11 @@ pub fn encode_result(r: &Result<JobOutput, JobError>) -> Vec<u8> {
                     findings(&mut e, f);
                     &mut e
                 }
-                JobError::Failed(f) => e.u8(3).str(f.label).str(&f.message),
+                JobError::Failed(f) => {
+                    e.u8(3).str(f.label).str(&f.message);
+                    notices(&mut e, &f.notices);
+                    &mut e
+                }
                 JobError::Mismatch(m) => e.u8(4).str(m),
                 JobError::Unavailable(m) => e.u8(5).str(m),
                 JobError::Internal(m) => e.u8(6).str(m),
@@ -450,6 +492,7 @@ pub fn decode_result(b: &[u8]) -> io::Result<Result<JobOutput, JobError>> {
                 tstart: d.f64()?,
                 log: get_opt_str(d)?,
                 wall_s: d.f64()?,
+                notices: get_notices(d)?,
             })
         }
         1 => Err(match d.u8()? {
@@ -460,6 +503,7 @@ pub fn decode_result(b: &[u8]) -> io::Result<Result<JobOutput, JobError>> {
                 label: intern(d.str()?),
                 message: d.str()?,
                 partial: Default::default(),
+                notices: get_notices(d)?,
             }),
             4 => JobError::Mismatch(d.str()?),
             5 => JobError::Unavailable(d.str()?),
@@ -551,6 +595,24 @@ mod tests {
             tstart: 0.0,
             log: Some("log".into()),
             wall_s: 0.25,
+            notices: vec![
+                Notice {
+                    kind: "G16".into(),
+                    warning: false,
+                    step: Some(3),
+                    t: Some(1.5e-3),
+                    count: 24,
+                    message: "NOTICE: G16 long".into(),
+                },
+                Notice {
+                    kind: "other".into(),
+                    warning: true,
+                    step: None,
+                    t: None,
+                    count: 1,
+                    message: "WARNING: x".into(),
+                },
+            ],
         };
         let back = decode_result(&encode_result(&Ok(o.clone())))
             .unwrap()
@@ -562,6 +624,7 @@ mod tests {
                 label: "timestep too small",
                 message: "m".into(),
                 partial: Default::default(),
+                notices: o.notices.clone(),
             }),
             JobError::Timeout("t".into()),
             JobError::Cancelled,
@@ -572,5 +635,33 @@ mod tests {
             assert_eq!(format!("{e:?}"), format!("{back:?}"));
         }
         assert!(decode_result(&[0, 9]).is_err());
+
+        // bytes without the trailing notices (written before) still decode; a cut inside
+        // them does not
+        let mut tail = Enc::default();
+        notices(&mut tail, &o.notices);
+        let failed = JobError::Failed(Failure {
+            label: "timestep too small",
+            message: "m".into(),
+            partial: Default::default(),
+            notices: o.notices.clone(),
+        });
+        for r in [Ok(o), Err(failed)] {
+            let b = encode_result(&r);
+            let old = b.strip_suffix(&tail.0[..]).expect("notices are last");
+            let back = match (decode_result(old).unwrap(), &r) {
+                (Ok(x), Ok(o)) => {
+                    assert_eq!(x.wall_s, o.wall_s);
+                    x.notices
+                }
+                (Err(JobError::Failed(f)), Err(_)) => {
+                    assert_eq!(f.message, "m");
+                    f.notices
+                }
+                _ => panic!("other result"),
+            };
+            assert!(back.is_empty());
+            assert!(decode_result(&b[..b.len() - 1]).is_err());
+        }
     }
 }

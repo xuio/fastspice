@@ -673,6 +673,10 @@ pub(crate) fn run_ac<E: Engine>(
             reason: "non-finite small-signal matrix (G1)".into(),
         });
     }
+    // one immutable `G + jwC` system per sweep (`fs_lu::GcSys`: the LU keeps its per-sweep
+    // screen terms by its id)
+    let gc = fs_lu::GcSys::new(g, c);
+    let (g, c) = (gc.g(), gc.c());
     let cols = ac_columns(p);
     ac_nan_notices(p, &cols, &mut stats.diagnostics);
     let (mut fre, mut fim) = (vec![0.0; n_slots], vec![0.0; n_slots]);
@@ -739,7 +743,7 @@ pub(crate) fn run_ac<E: Engine>(
                 let yr: Vec<&[C64]> = ys[..m].iter().map(Vec::as_slice).collect();
                 e.ac_solve_lanes(&yr, &mut br)
             } else {
-                e.ac_solve_gc_lanes(&g, &c, &ws[..m], &b0, &mut br)
+                e.ac_solve_gc_lanes(&gc, &ws[..m], &b0, &mut br)
             }
         };
         let done = match &r {

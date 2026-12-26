@@ -1,0 +1,6 @@
+* P3: built-in Dbreak and ZX for PS-dialect cards
+.include stdlib.lib
+V1 in 0 1
+X1 in out STD_X
+.op
+.end

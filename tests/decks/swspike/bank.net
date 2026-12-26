@@ -1,0 +1,59 @@
+* switch-closure spikes: a bank of switched coils on a shared ground return, 11 ideal-switch lanes
+Vsup vin 0 12 Rser=10m
+Rsj vin aon 1u
+Cbulk aon 0 100u Rser=35m
+Cdec aon lg 100n Rser=10m
+Rg lg g1 5m
+Lg g1 0 10n
+Vctl ctl lg PWL(0 0 0.2u 0 1.2e-06 5)
+Lc0 aon c0 1.0m Rser=50
+D0 d0 aon DF
+Rdd0 c0 d0 10m
+S0 c0 lg ctl lg SW
+Lc1 aon c1 1.2m Rser=50
+D1 d1 aon DF
+Rdd1 c1 d1 10m
+S1 c1 lg ctl lg SW
+Lc2 aon c2 1.4m Rser=50
+D2 d2 aon DF
+Rdd2 c2 d2 10m
+S2 c2 lg ctl lg SW
+Lc3 aon c3 1.6m Rser=50
+D3 d3 aon DF
+Rdd3 c3 d3 10m
+S3 c3 lg ctl lg SW
+Lc4 aon c4 1.8m Rser=50
+D4 d4 aon DF
+Rdd4 c4 d4 10m
+S4 c4 lg ctl lg SW
+Lc5 aon c5 2.0m Rser=50
+D5 d5 aon DF
+Rdd5 c5 d5 10m
+S5 c5 lg ctl lg SW
+Lc6 aon c6 2.2m Rser=50
+D6 d6 aon DF
+Rdd6 c6 d6 10m
+S6 c6 lg ctl lg SW
+Lc7 aon c7 2.4000000000000004m Rser=50
+D7 d7 aon DF
+Rdd7 c7 d7 10m
+S7 c7 lg ctl lg SW
+Lc8 aon c8 2.6m Rser=50
+D8 d8 aon DF
+Rdd8 c8 d8 10m
+S8 c8 lg ctl lg SW
+Lc9 aon c9 2.8m Rser=50
+D9 d9 aon DF
+Rdd9 c9 d9 10m
+S9 c9 lg ctl lg SW
+Lc10 aon c10 3.0m Rser=50
+D10 d10 aon DF
+Rdd10 c10 d10 10m
+S10 c10 lg ctl lg SW
+.model DF D(Is=1n Rs=0.05 N=1.5 Cjo=2p)
+.model SW SW(Ron=0.8 Roff=1Meg Vt=1.2 Vh=0.1)
+.tran 0 8e-07 0 100n
+.meas tran isrc_on MAX abs(I(Vsup)) FROM 0.1u TO 8e-07
+.meas tran gb_on MAX abs(V(lg)) FROM 0.1u TO 8e-07
+.meas tran aon_on MIN V(aon) FROM 0.1u TO 8e-07
+.end

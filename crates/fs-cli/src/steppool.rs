@@ -264,6 +264,12 @@ fn encode_to(r: &mut Result<Point, JobError>, w: &mut dyn Write) -> Result<(), S
                 e.s(n);
                 e.u(u64::from(*a));
             }
+            e.u(p.out.sw_flips.len() as u64);
+            for f in &p.out.sw_flips {
+                f.iter().for_each(|&x| e.f(x));
+            }
+            e.f(p.out.sw_hj);
+            e.u(p.out.sw_capflips);
             e.counters(&p.counters);
             e.s(&p.summary);
             e.strs(&p.warnings);
@@ -394,6 +400,11 @@ fn decode_from(
             out.sw_free = (0..d.len()?)
                 .map(|_| Ok((d.s()?, d.u()? as u32)))
                 .collect::<DResult<Vec<_>>>()?;
+            out.sw_flips = (0..d.len()?)
+                .map(|_| Ok([d.f()?, d.f()?, d.f()?]))
+                .collect::<DResult<Vec<_>>>()?;
+            out.sw_hj = d.f()?;
+            out.sw_capflips = d.u()?;
             let counters = d.counters()?;
             let summary = d.s()?;
             let warnings = d.strs()?;
@@ -440,7 +451,8 @@ fn decode_from(
             3 => JobError::Failed(Failure {
                 label: intern(d.s()?),
                 message: d.s()?,
-                partial: dec_partial(&mut d)?,
+                partial: Box::new(dec_partial(&mut d)?),
+                notices: Vec::new(),
             }),
             4 => JobError::Mismatch(d.s()?),
             5 => JobError::Unavailable(d.s()?),
@@ -1336,6 +1348,9 @@ mod tests {
                 defcon_final: 1e-6,
                 sw_jumps: vec![3e-9],
                 sw_free: vec![("n1".into(), 2)],
+                sw_flips: vec![[2e-9, 3e-9, 1e-9]],
+                sw_hj: 1e-8,
+                sw_capflips: 3,
                 ..StepOutput::default()
             },
             summary: "summary".into(),

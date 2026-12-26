@@ -1,0 +1,6 @@
+* PSpice model library (fastspice public test, P1b: parameters without +)
+.SUBCKT PLAIN_D A K
+D1 A K D_Q1
+.ENDS
+.model D_Q1 d 
+Is=1e-10 Rs=10m N=1 

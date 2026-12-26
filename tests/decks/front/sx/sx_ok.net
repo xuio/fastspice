@@ -1,0 +1,14 @@
+* SIMetrix preprocessor test deck (fastspice, own content)
+*?@ Start SIMPLIS deck marker: this deck is read as SIMetrix
+.include sxlib.sub
+V1 in 0 1
+XL in o1 LADDER vars: N=4 RTOT=4k
+RL1 o1 0 1k
+XD in 0 LADDER
+XP1 in 0 PICK
+XP2 in 0 PICK pinnames: P N vars: MODE='high'
+XP3 in 0 PICK vars: G=1
+XM in 0 DMOD vars: ISV=2e-15
+XG in 0 GS
+.op
+.end

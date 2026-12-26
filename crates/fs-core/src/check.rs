@@ -788,6 +788,11 @@ impl<'p> Engine for Lockstep<'p> {
         self.r1.latch_retry();
     }
 
+    fn latch_set(&mut self, v: &[f64]) {
+        self.r0.latch_set(v);
+        self.r1.latch_set(v);
+    }
+
     fn defcon_gmin(&mut self, gmin: f64) {
         self.r0.defcon_gmin(gmin);
         self.r1.defcon_gmin(gmin);
@@ -795,6 +800,13 @@ impl<'p> Engine for Lockstep<'p> {
 
     fn defcon_gmin_vmax(&self) -> (f64, bool) {
         self.r0.defcon_gmin_vmax()
+    }
+
+    fn solve_unresolved(&mut self) -> bool {
+        let a = self.r0.solve_unresolved();
+        let b = self.r1.solve_unresolved();
+        assert_eq!(a, b, "lockstep: G23 verdict T0 vs T1");
+        a
     }
 
     fn op_freeze(&mut self, cmd: fs_dev::api::FreezeCmd) -> fs_dev::api::FreezeTally {
@@ -995,8 +1007,7 @@ impl<'p> Engine for Lockstep<'p> {
 
     fn ac_solve_gc_lanes(
         &mut self,
-        g: &[f64],
-        c: &[f64],
+        gc: &fs_lu::GcSys,
         ws: &[f64],
         b: &[fs_lu::C64],
         xs: &mut [&mut [fs_lu::C64]],
@@ -1004,9 +1015,9 @@ impl<'p> Engine for Lockstep<'p> {
         // T0 one lane at a time (built matrices) against the T1 lanes built inside the
         // factorization: same verdict, same bits in every solved lane
         let mut x1: Vec<Vec<fs_lu::C64>> = xs.iter().map(|x| x.to_vec()).collect();
-        let r0 = self.r0.ac_solve_gc_lanes(g, c, ws, b, xs);
+        let r0 = self.r0.ac_solve_gc_lanes(gc, ws, b, xs);
         let mut xr1: Vec<&mut [fs_lu::C64]> = x1.iter_mut().map(|x| x.as_mut_slice()).collect();
-        let r1 = self.r1.ac_solve_gc_lanes(g, c, ws, b, &mut xr1);
+        let r1 = self.r1.ac_solve_gc_lanes(gc, ws, b, &mut xr1);
         let done = match &r0 {
             Ok(()) => xs.len(),
             Err((l, _)) => *l,
@@ -1077,6 +1088,48 @@ impl<'p> Engine for Lockstep<'p> {
                 String::new(),
                 0,
                 vec!["complex or adjoint solutions differ (noise lanes)".into()],
+            );
+            return Err((0, IterOut::Mismatch));
+        }
+        r0
+    }
+
+    fn ac_noise_gc_lanes(
+        &mut self,
+        gc: &fs_lu::GcSys,
+        ws: &[f64],
+        b: &[fs_lu::C64],
+        cv: &[fs_lu::C64],
+        bs: &mut [&mut [fs_lu::C64]],
+        cs: &mut [&mut [fs_lu::C64]],
+    ) -> Result<(), (usize, IterOut)> {
+        // T0 one lane at a time (built matrices) against the T1 lanes built inside the
+        // factorization: same verdict, same bits in every solved lane
+        let mut b1: Vec<Vec<fs_lu::C64>> = bs.iter().map(|x| x.to_vec()).collect();
+        let mut c1: Vec<Vec<fs_lu::C64>> = cs.iter().map(|x| x.to_vec()).collect();
+        let r0 = self.r0.ac_noise_gc_lanes(gc, ws, b, cv, bs, cs);
+        let r1 = {
+            let mut br1: Vec<&mut [fs_lu::C64]> = b1.iter_mut().map(|x| x.as_mut_slice()).collect();
+            let mut cr1: Vec<&mut [fs_lu::C64]> = c1.iter_mut().map(|x| x.as_mut_slice()).collect();
+            self.r1.ac_noise_gc_lanes(gc, ws, b, cv, &mut br1, &mut cr1)
+        };
+        let done = match &r0 {
+            Ok(()) => ws.len(),
+            Err((l, _)) => *l,
+        };
+        let bits = |u: &[&mut [fs_lu::C64]], v: &[Vec<fs_lu::C64>]| {
+            u.iter().zip(v).take(done).all(|(x, y)| {
+                x.iter().zip(y).all(|(p, q)| {
+                    p.re.to_bits() == q.re.to_bits() && p.im.to_bits() == q.im.to_bits()
+                })
+            })
+        };
+        if !(r0 == r1 && bits(bs, &b1) && bits(cs, &c1)) {
+            self.report(
+                "ac_solve_t",
+                String::new(),
+                0,
+                vec!["complex or adjoint solutions differ (noise gc lanes)".into()],
             );
             return Err((0, IterOut::Mismatch));
         }

@@ -275,6 +275,49 @@ impl Parser<'_> {
     }
 }
 
+/// Is there a forward trig call (`sin`, `cos`, `tan`) whose argument mentions the axis
+/// (`time`, `freq`, `frequency`) or `pi`, i.e. an angle written in radians? (see
+/// [`super::MeasSpec::radian_trig_hint`].)
+pub fn radian_trig(n: &Node) -> bool {
+    fn mentions(n: &Node) -> bool {
+        match n {
+            Node::Name(s) => matches!(
+                s.to_ascii_lowercase().as_str(),
+                "time" | "freq" | "frequency" | "pi"
+            ),
+            Node::Num(_) | Node::Probe(_) => false,
+            Node::Call(_, a) => a.iter().any(mentions),
+            Node::Un(_, a) => mentions(a),
+            Node::Bin(_, a, b) => mentions(a) || mentions(b),
+            Node::Tern(a, b, c) => mentions(a) || mentions(b) || mentions(c),
+        }
+    }
+    // `.../pi` in the argument: already converted to degrees (`x*180/pi`)
+    fn converts(n: &Node) -> bool {
+        match n {
+            Node::Bin("/", _, b) if matches!(&**b, Node::Name(s) if s.eq_ignore_ascii_case("pi")) => {
+                true
+            }
+            Node::Num(_) | Node::Name(_) | Node::Probe(_) => false,
+            Node::Call(_, a) => a.iter().any(converts),
+            Node::Un(_, a) => converts(a),
+            Node::Bin(_, a, b) => converts(a) || converts(b),
+            Node::Tern(a, b, c) => converts(a) || converts(b) || converts(c),
+        }
+    }
+    match n {
+        Node::Call(f, a) => {
+            (matches!(f.to_ascii_lowercase().as_str(), "sin" | "cos" | "tan")
+                && a.iter().any(|x| mentions(x) && !converts(x)))
+                || a.iter().any(radian_trig)
+        }
+        Node::Num(_) | Node::Name(_) | Node::Probe(_) => false,
+        Node::Un(_, a) => radian_trig(a),
+        Node::Bin(_, a, b) => radian_trig(a) || radian_trig(b),
+        Node::Tern(a, b, c) => radian_trig(a) || radian_trig(b) || radian_trig(c),
+    }
+}
+
 /// Parse one LTspice expression (without surrounding braces, though braces are accepted).
 /// Prefix of a [`parse`] error that LTspice reports as a FAILed measurement.
 pub const LT_FAIL: &str = "ltspice-fail: ";

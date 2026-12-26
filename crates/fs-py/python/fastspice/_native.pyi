@@ -5,6 +5,8 @@ __version__: str
 SPEC_VERSION: str
 SPEC_VERSIONS: list[str]
 
+# One dict per deck; `notices`: [{kind: str, severity: "notice" | "warning", step: Optional[int],
+# t: Optional[float], count: int, message: str}] (also of a failed simulation).
 def run_many(
     paths: Sequence[str],
     *,

@@ -697,3 +697,80 @@ fn caller_scope_ic_is_dropped_like_ltspice() {
     let c = inst(&d.circuits[0], "x1.x1.c1");
     assert!(c.params.iter().all(|p| p.key != "ic"), "{:?}", c.params);
 }
+
+fn has_diag(d: &Deck, key: &str, sev: Severity) -> bool {
+    d.diagnostics
+        .iter()
+        .any(|x| x.key == key && x.severity == sev)
+}
+
+/// PSpice reading rule P1: in a PSpice-dialect file a `(` line right after a bare
+/// `.MODEL <name> <type>` card continues it; with a comment line in between, or in an
+/// LTspice-dialect file, the `(` line stays a card of its own and is declined.
+#[test]
+fn ps_paren_model_continuation() {
+    let d = deck("psnat/paren.net");
+    assert!(errors(&d).is_empty(), "{:?}", errors(&d));
+    // one note per file naming the lenient rule, though paren.lib uses it twice
+    let notes: Vec<_> = d
+        .diagnostics
+        .iter()
+        .filter(|x| x.key == "ps:model:paren-continuation")
+        .collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].severity, Severity::Note);
+    assert!(
+        notes[0].message.contains("continues that card")
+            && notes[0].message.contains("2 such line(s)"),
+        "{}",
+        notes[0].message
+    );
+    for n in ["psnat/paren_gap.net", "psnat/paren_lt.net"] {
+        let d = deck(n);
+        assert!(!errors(&d).is_empty(), "{n}: expected a decline");
+        assert!(
+            !has_diag(&d, "ps:model:paren-continuation", Severity::Note),
+            "{n}"
+        );
+    }
+    // P1b: `name=value` parameters on the next line without `+` decline with that cause
+    let d = deck("psnat/plain.net");
+    let e = errors(&d);
+    assert!(
+        e.iter().any(|x| x.contains("ps:model:params-without-plus")),
+        "{e:?}"
+    );
+    assert!(!e.iter().any(|x| x.contains("syntax:elem")), "{e:?}");
+}
+
+/// PSpice reading rule P2: crossing inner braces are read as parentheses when that reading and
+/// the reading without them agree; otherwise the expression is declined.
+#[test]
+fn ps_brace_crossing() {
+    let d = deck("psnat/brace.net");
+    assert!(errors(&d).is_empty(), "{:?}", errors(&d));
+    assert!(has_diag(&d, "ps:expr:brace-crossing", Severity::Note));
+    let d = deck("psnat/brace_bad.net");
+    let e = errors(&d);
+    assert!(e.iter().any(|x| x.contains("syntax:expr")), "{e:?}");
+}
+
+/// PSpice reading rule P3: Dbreak and ZX resolve for PSpice-dialect cards when no file defines
+/// them; an LTspice-dialect card naming Dbreak stays unresolved; a definition of the run wins.
+#[test]
+fn ps_stdlib_parts() {
+    let d = deck("psnat/stdlib.net");
+    assert!(errors(&d).is_empty(), "{:?}", errors(&d));
+    assert!(has_diag(&d, "ps:stdlib:dbreak", Severity::Note));
+    assert!(has_diag(&d, "ps:stdlib:zx", Severity::Note));
+    assert!(d.files.iter().all(|p| p.exists()), "{:?}", d.files);
+    let d = deck("psnat/stdlib_lt.net");
+    let e = errors(&d);
+    assert!(
+        e.iter().any(|x| x.contains("lt:model:unresolved:D")),
+        "{e:?}"
+    );
+    let d = deck("psnat/stdlib_own.net");
+    assert!(errors(&d).is_empty(), "{:?}", errors(&d));
+    assert!(!has_diag(&d, "ps:stdlib:dbreak", Severity::Note));
+}

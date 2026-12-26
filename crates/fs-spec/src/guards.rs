@@ -171,6 +171,14 @@ pub const SW_JUMP_KEEP: usize = 1 << 20;
 /// switch-peak notice: a MAX/MIN decided at most this many accepted points after such a
 /// switch state jump is "decided by the jump".
 pub const SWPEAK_POINTS: usize = 3;
+/// switch-spike notice (output only; fs-out `meas::switch_spike`): a MAX/MIN/PP extremum
+/// right after a hard S/W switch flip is a spike when, by the end of the flip's window, the
+/// waveform has come back from it by at least this share of its excursion from the pre-flip
+/// value (a jump that stays is no spike).
+pub const SWSPIKE_DECAY: f64 = 0.5;
+/// .. and when the extremum beats every sample outside the window by at least this
+/// share of the measured interval's range (immaterial spikes stay silent).
+pub const SWSPIKE_MATERIAL: f64 = 0.01;
 /// G6 safety net (not measured): a *crawl* is more than `G6_CRAWL_POINTS` points
 /// in a row accepted by the normal rule with a step below the old step floor `max(2 delmin,
 /// 1e-5 maxstep)` (rb's rescue threshold; Def Con points neither count nor reset). Without the
@@ -179,9 +187,10 @@ pub const SWPEAK_POINTS: usize = 3;
 /// take a few such points per edge.
 pub const G6_CRAWL_POINTS: u32 = 50_000;
 /// G6 safety net, *Def Con crawl*: more than `G6_DC_CRAWL_POINTS`
-/// normally accepted points below the crawl floor where the only points at or above the floor
-/// in between are the first normal point after a Def Con point (it runs at the raise step and
-/// would reset the `G6_CRAWL_POINTS` count after every raise). Warn only (decks
+/// accepted points below the crawl floor (normal points and Def Con points)
+/// where the only points at or above the floor in between are the first normal point after a
+/// Def Con point (it runs at the raise step and would reset the `G6_CRAWL_POINTS` count after
+/// every raise). Warn only (decks
 /// that finish, also in LTspice, crawl as long as those that never end, measured by fuzz
 /// timing runs): reaching the bound prints the `WARNING: G6 crawl` line once
 /// per run, the run goes on unchanged; `.options fs_dccrawl=0` silences it.
@@ -295,6 +304,27 @@ pub const G12_FACTOR: f64 = 1e6;
 /// 5e8 V at 1e-18 s; 96 % of the run above the G12 limit while LTspice stays at 6 V). Resolved
 /// steps (an LC ring of 3e7 V, `g12_kick`) only warn as before. Off with `.options fs_g12stop=0`.
 pub const G12_STOP_HMIN_FACTOR: f64 = 1e3;
+/// G24 round-off step floor: armed only by a G23 reject (whose retry
+/// runs at the floor step instead of a Def Con raise, once per accepted point) and disarmed by the
+/// next normally accepted point; while armed the step-error tests (LTE, strict LTE,
+/// G5 band, band voltage guard) do not cut a step below `G24_FLOOR_FACTOR` times the G12 stop
+/// step (`G24_FLOOR_FACTOR * G12_STOP_HMIN_FACTOR * hmin(t)`, 1e-14 s for t <= 1 ms), and a
+/// converged attempt at that floor which only a step-error test rejects is accepted. Above the
+/// G12 stop step, so G23 does not check the floor points. `.options fs_g24=<factor>`, 0 off.
+pub const G24_FLOOR_FACTOR: f64 = 10.0;
+/// G24: the most floor points in a row accepted against a step-error test. An order-k charge
+/// estimate spans k + 1 steps, so a kink inside one step contaminates the estimates of that
+/// step and the next k (k <= 2); a longer run is not a kink and is controlled as before.
+pub const G24_MAX_RUN: u32 = 3;
+/// G24 crawl bound: no G24 floor retry once this many normally accepted
+/// points in a row lie below the G6 crawl floor `max(2 delmin, 1e-5 maxstep)` (the `G6_CRAWL_POINTS`
+/// count, also when `fs_crawl=0`); the G23 reject goes to the Def Con raise, as with `fs_g24=0`.
+/// A floor that lifts the step out of the round-off range costs a few points per retry; one whose
+/// points the step-error tests cut straight back to a round-off-scale step only cycles
+/// (seen on one deck: 17-point cycles of 3.6e-13 s until the G6 crawl budget stopped the run after 2935
+/// retries). A quarter of the budget, as fast mode's crawl fallback (`FastGuard` (e)), leaves the
+/// Def Con path three quarters of it.
+pub const G24_CRAWL_POINTS: u32 = G6_CRAWL_POINTS / 4;
 /// G14 LU size budget: the default largest number of factor multiply-adds
 /// (fma pairs, `fs_lu::ProgramInfo::pairs`) of one LU program. Program memory is ~40 bytes per
 /// multiply-add at its build peak (the pair lists plus two T1 tapes), so this is ~4 GB.
@@ -349,6 +379,14 @@ pub const G14B_MAX_FMA: u64 = 50_000_000_000;
 pub const G16_MIN_LOADS: u64 = 15;
 /// G16: notice lines per analysis (the first hits); the total is always reported.
 pub const G16_NOTICE_MAX: usize = 5;
+/// G16 step cut (`.options fs_g16cut`, opt-in): the loads threshold
+/// of `fs_g16cut=1`; how many cuts by 4 below the step that opened the window; the most accepted
+/// points a bound hit holds the rule.
+pub const G16CUT_LOADS: u64 = 8;
+pub const G16CUT_LEVELS: u32 = 3;
+pub const G16CUT_HOLD_MAX: u64 = 64;
+/// The hold starts again at one point after this many opening steps without a firing.
+pub const G16CUT_QUIET: f64 = 4.0;
 
 /// G21 frozen trapezoidal history (G21): a run
 /// whose G21 firings exceed this count gets a NOTICE (counter `g21` in stats.json always). A

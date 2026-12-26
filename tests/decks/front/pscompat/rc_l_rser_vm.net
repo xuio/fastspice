@@ -1,0 +1,7 @@
+* rc_l_rser_vm
+.options numdgt=15 plotwinsize=0
+V1 a 0 AC 1
+L1 a 0 1m Rser=1 LMOD
+.model LMOD IND(L=2)
+.ac lin 1 1k 1k
+.end

@@ -1,0 +1,19 @@
+* op-amp open-loop gain bench with wide-range elements (DC feedback through 1 kH, AC into
+* -IN through 1 F), swept from 1 Hz. Two-stage macro model: gm stage with the dominant pole, output
+* transconductance stage, 1 uS input-to-output feedthrough. The 1 Hz pivot order, reused without
+* the relative test, gave garbage above ~1 MHz (fu not found); LTspice 17.2.4 is smooth.
+V1 s 0 AC 1
+C1 n s 1
+L1 o n 1k
+G1 0 x 0 n 1m
+R1 x 0 1G
+C2 x 0 14.47p
+G2 0 o x 0 10m
+Ro o 0 100
+Gfb o 0 n 0 1u
+RL o 0 100k
+CL o 0 60p
+.ac dec 100 1 100Meg
+.meas AC aol FIND mag(V(o)/V(n)) AT 10
+.meas AC fu WHEN mag(V(o)/V(n))=1 FALL=1
+.end

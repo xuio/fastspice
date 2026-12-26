@@ -86,6 +86,25 @@ impl MeasSpec {
 
     /// Parse every expression of the card (syntax check; decline key `meas:syntax`).
     pub fn check(&self) -> Result<(), String> {
+        for t in self.texts() {
+            super::expr::parse(t).map_err(|e| format!("{}: {e}", self.name))?;
+        }
+        Ok(())
+    }
+
+    /// Does an expression of the card apply `sin`/`cos`/`tan` to an argument that uses
+    /// the axis (`time`, `freq`, `frequency`) or `pi`? Such an argument is written in radians,
+    /// but LTspice 17.2.4's `.meas` trig takes DEGREES, so the card most likely
+    /// measures something other than its author meant (the log notice says so).
+    pub fn radian_trig_hint(&self) -> bool {
+        self.texts()
+            .into_iter()
+            .filter_map(|t| super::expr::parse(t).ok())
+            .any(|n| super::expr::radian_trig(&n))
+    }
+
+    /// Every expression text of the card.
+    fn texts(&self) -> Vec<&String> {
         let conds = [&self.when, &self.trig, &self.targ];
         let mut texts: Vec<&String> = vec![];
         texts.extend(self.expr.iter());
@@ -103,10 +122,7 @@ impl MeasSpec {
                 }
             }
         }
-        for t in texts {
-            super::expr::parse(t).map_err(|e| format!("{}: {e}", self.name))?;
-        }
-        Ok(())
+        texts
     }
 }
 
@@ -484,6 +500,41 @@ mod tests {
 
     fn p(s: &str) -> MeasSpec {
         parse_meas(s, AnalysisKind::Tran).unwrap()
+    }
+
+    /// Radians written into `.meas` trig (LTspice takes degrees there) are flagged;
+    /// degree arguments, the `*180/pi` conversion and inverse trig are not.
+    #[test]
+    fn radian_trig_hint() {
+        for (card, want) in [
+            (
+                ".meas tran a AVG V(x)*sin(2*pi*1k*(time-1u)) FROM 0 TO 1m",
+                true,
+            ),
+            (
+                ".meas tran a AVG V(x)*cos(6.283185307179586*614400*time) FROM 0 TO 1m",
+                true,
+            ),
+            (".meas tran a FIND -TAN(TIME*1e3) AT 1m", true),
+            (".meas tran a PARAM cos(pi)", true),
+            (".meas tran a WHEN sin(2*pi*1k*time)=V(x) RISE=1", true),
+            (
+                ".meas tran a AVG V(x)*abs(sin(2*pi*1k*time)) FROM 0 TO 1m",
+                true,
+            ),
+            (".meas ac a FIND cos(freq/1k) AT 1k", true),
+            (
+                ".meas tran a AVG V(x)*sin(2*pi*1k*time*180/pi) FROM 0 TO 1m",
+                false,
+            ),
+            (".meas tran a FIND sin(V(a)) AT 5u", false),
+            (".meas tran a PARAM sin(30)", false),
+            (".meas tran a FIND atan2(V(a),V(b))*pi/180 AT 5u", false),
+            (".meas tran a AVG V(x)*time FROM 0 TO 1m", false),
+            (".meas tran a FIND sinh(time*1e3) AT 1m", false),
+        ] {
+            assert_eq!(p(card).radian_trig_hint(), want, "{card}");
+        }
     }
 
     #[test]

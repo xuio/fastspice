@@ -31,6 +31,13 @@ pub enum Ast {
     Un(char, Box<Ast>),
     Bin(BinOp, Box<Ast>, Box<Ast>),
     Tern(Box<Ast>, Box<Ast>, Box<Ast>),
+    /// The PSpice assertion `ERROR(cond, "message")` / `STOP(cond, "message")`: the only
+    /// place where an expression may hold a string.
+    Assert {
+        stop: bool,
+        cond: Box<Ast>,
+        msg: String,
+    },
 }
 
 /// Spellings LTspice accepts only in some contexts.
@@ -87,6 +94,13 @@ enum Tok {
     Id(String),
     Probe(String, Vec<String>),
     Op(&'static str),
+    /// `"..."`, only valid as the message of an assertion ([`Ast::Assert`]).
+    Str(String),
+}
+
+/// A string outside an assertion.
+fn stray_string(src: &str) -> ExprError {
+    ExprError(format!("unexpected character '\"' in {src:?}"))
 }
 
 /// Probe words: their argument is a node or element name, not an expression. `id ig is ib ic
@@ -129,6 +143,13 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, ExprError> {
             toks.push(Tok::Op(if quote_open { ")" } else { "(" }));
             quote_open = !quote_open;
             i += 1;
+            continue;
+        }
+        if c == '"' {
+            let body = &s[i + 1..];
+            let end = body.find('"').ok_or_else(|| stray_string(s))?;
+            toks.push(Tok::Str(body[..end].to_string()));
+            i += end + 2;
             continue;
         }
         if c.is_ascii_digit() || c == '.' {
@@ -189,7 +210,22 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, ExprError> {
                     return Err(ExprError(format!("unbalanced probe in {s:?}")));
                 }
                 let inner: String = s[k + 1..m].chars().filter(|c| !c.is_whitespace()).collect();
-                let args = inner.split(',').map(|a| a.to_string()).collect();
+                // split at depth-0 commas only: a `.func` named like a probe word takes
+                // expression arguments (`vr(f(a,b),c)`)
+                let mut args = vec![];
+                let (mut d, mut st) = (0i32, 0usize);
+                for (q, c) in inner.char_indices() {
+                    match c {
+                        '(' => d += 1,
+                        ')' => d -= 1,
+                        ',' if d == 0 => {
+                            args.push(inner[st..q].to_string());
+                            st = q + 1;
+                        }
+                        _ => {}
+                    }
+                }
+                args.push(inner[st..].to_string());
                 toks.push(Tok::Probe(low, args));
                 i = m + 1;
                 continue;
@@ -287,6 +323,8 @@ impl Parser<'_> {
         if self.peek_op(op) {
             self.pos += 1;
             Ok(())
+        } else if matches!(self.peek(), Some(Tok::Str(_))) {
+            Err(stray_string(self.src))
         } else {
             Err(ExprError(format!("expected {op:?} in {:?}", self.src)))
         }
@@ -398,6 +436,19 @@ impl Parser<'_> {
                         self.arg(pairs, &mut args)?;
                         while self.peek_op(",") {
                             self.pos += 1;
+                            if args.len() == 1
+                                && matches!(low.as_str(), "error" | "stop")
+                                && let Some(Tok::Str(msg)) = self.peek()
+                            {
+                                let msg = msg.clone();
+                                self.pos += 1;
+                                self.take_op(")")?;
+                                return Ok(Ast::Assert {
+                                    stop: low == "stop",
+                                    cond: Box::new(args.remove(0)),
+                                    msg,
+                                });
+                            }
                             self.arg(pairs, &mut args)?;
                         }
                     }
@@ -425,6 +476,7 @@ impl Parser<'_> {
                 };
                 Ok(Ast::Un(c, Box::new(self.expr(UNARY_BP)?)))
             }
+            Tok::Str(_) => Err(stray_string(self.src)),
             Tok::Op(op) => Err(ExprError(format!("unexpected {op:?} in {:?}", self.src))),
         }
     }
@@ -445,6 +497,9 @@ pub fn parse_with(src: &str, syn: Syntax) -> Result<Ast, ExprError> {
         syn,
     };
     let node = p.expr(0)?;
+    if matches!(p.peek(), Some(Tok::Str(_))) {
+        return Err(stray_string(src));
+    }
     if p.pos < p.toks.len() {
         return Err(ExprError(format!(
             "trailing tokens after {:?} in {src:?}",
@@ -462,7 +517,7 @@ impl Ast {
             Ast::Num(_) | Ast::Lit { .. } | Ast::Probe(..) => false,
             Ast::Syn(_, a) => a.mentions(name),
             Ast::Call(_, a) => a.iter().any(|x| x.mentions(name)),
-            Ast::Un(_, a) => a.mentions(name),
+            Ast::Un(_, a) | Ast::Assert { cond: a, .. } => a.mentions(name),
             Ast::Bin(_, a, b) => a.mentions(name) || b.mentions(name),
             Ast::Tern(c, a, b) => c.mentions(name) || a.mentions(name) || b.mentions(name),
         }

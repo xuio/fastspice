@@ -1,0 +1,7 @@
+* PSpice model library (fastspice public test, P3)
+.SUBCKT STD_X IN OUT
+D1 IN OUT Dbreak
+X1 CTL 0 REF OUT 0 ZX
+R2 REF 0 1
+V2 CTL 0 2
+.ENDS

@@ -1,0 +1,8 @@
+* non-rational Laplace H(s) with H(0) not finite (1/sqrt(s)): DC/OP contribution 0 with a WARNING; 1/(1+ln(s)) has H(0) = -0 (no warning)
+V1 a 0 DC 0.5 AC 1
+E1 b 0 a 0 Laplace=1/sqrt(s/1e3)
+R1 b 0 1k
+E2 c 0 a 0 Laplace=1/(1+ln(s/1e3))
+R2 c 0 1k
+.ac dec 2 1 1Meg
+.end

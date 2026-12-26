@@ -436,6 +436,26 @@ pub(crate) struct Rows<'a> {
     pub cols: &'a [u32],
 }
 
+/// G23: residual `r = rhs - A x` in double-double (TwoProduct by FMA, TwoSum; one
+/// rounding per row), into `r_out` (LU dimension). `fs_libm::fma` is correctly rounded on every
+/// platform (hardware or libm), so the result is bitwise the same everywhere.
+fn dd_residual(m: Rows, a: &[f64], x: &[f64], rhs: &[f64], r_out: &mut [f64]) {
+    for r in 1..m.n_unk {
+        let (lo, hi) = (m.ptr[r] as usize, m.ptr[r + 1] as usize);
+        let (mut s, mut c) = (rhs[r], 0.0f64);
+        for (&sl, &col) in m.slots[lo..hi].iter().zip(&m.cols[lo..hi]) {
+            let (av, xv) = (a[sl as usize], x[col as usize]);
+            let p = -(av * xv);
+            let pe = fs_libm::fma(-av, xv, -p);
+            let t = s + p;
+            let bp = t - s;
+            c += ((s - (t - bp)) + (p - bp)) + pe;
+            s = t;
+        }
+        r_out[r - 1] = s + c;
+    }
+}
+
 fn rows(p: &Plan) -> Rows<'_> {
     Rows {
         n_unk: p.n_unk,
@@ -1074,6 +1094,9 @@ pub(crate) trait Engine {
     /// Retry of a step: copy the latched-memory slots
     /// (`PlanCx::latch`) from state0 (the rejected attempt's last evaluation) into state1.
     fn latch_retry(&mut self);
+    /// Set the latched-memory slots of state1 to `v`, in `PlanCx::latch` order: the retry of a
+    /// G16 step cut takes back what `latch_retry` carried since the last accepted point.
+    fn latch_set(&mut self, v: &[f64]);
     /// G6 Def Con heightened gmin: forwarded to every group's
     /// `Group::defcon_gmin`.
     fn defcon_gmin(&mut self, gmin: f64);
@@ -1081,6 +1104,10 @@ pub(crate) trait Engine {
     /// estimate it, and whether every group does (false: some group stamps the heightened gmin
     /// without an estimate).
     fn defcon_gmin_vmax(&self) -> (f64, bool);
+    /// G23: after `commit`, whether one refinement step of the accepted iterate with
+    /// an extended-precision residual of the last load's system moves some unknown beyond the
+    /// node-test tolerance (the double-precision solve does not resolve the node test).
+    fn solve_unresolved(&mut self) -> bool;
     /// The OP was found by inspection: forwarded to every group's `Group::op_by_inspection`.
     fn op_by_inspection(&mut self);
     /// The OP last resort (op.rs `last_resort`): forwarded to every group's
@@ -1157,12 +1184,12 @@ pub(crate) trait Engine {
     /// builds the lanes inside the factorization instead.
     fn ac_solve_gc_lanes(
         &mut self,
-        g: &[f64],
-        c: &[f64],
+        gc: &fs_lu::GcSys,
         ws: &[f64],
         b: &[fs_lu::C64],
         xs: &mut [&mut [fs_lu::C64]],
     ) -> Result<(), (usize, IterOut)> {
+        let (g, c) = (gc.g(), gc.c());
         assert!(ws.len() == xs.len(), "lanes: ws/xs");
         let ys: Vec<Vec<fs_lu::C64>> = ws.iter().map(|&w| ac_y(g, c, w)).collect();
         for x in xs.iter_mut() {
@@ -1194,6 +1221,35 @@ pub(crate) trait Engine {
             self.ac_solve_t(cs[l]).map_err(|e| (l, e))?;
         }
         Ok(())
+    }
+    /// Frequency-independent `.noise` lanes: lane l is
+    /// `Y_l = G + j ws[l] C` (as [`Engine::ac_solve_gc_lanes`]) with the forward right-hand
+    /// side `b` and the adjoint one `cv` shared by all lanes, solutions into `bs[l]` / `cs[l]`:
+    /// exactly building those matrices and copies and calling [`Engine::ac_noise_lanes`]
+    /// (same verdicts, same bits; lanes from the failing one on are unspecified). T1 builds
+    /// the lanes inside the factorization instead.
+    #[allow(clippy::too_many_arguments)]
+    fn ac_noise_gc_lanes(
+        &mut self,
+        gc: &fs_lu::GcSys,
+        ws: &[f64],
+        b: &[fs_lu::C64],
+        cv: &[fs_lu::C64],
+        bs: &mut [&mut [fs_lu::C64]],
+        cs: &mut [&mut [fs_lu::C64]],
+    ) -> Result<(), (usize, IterOut)> {
+        let (g, c) = (gc.g(), gc.c());
+        assert!(
+            ws.len() == bs.len() && ws.len() == cs.len(),
+            "lanes: ws/bs/cs"
+        );
+        let ys: Vec<Vec<fs_lu::C64>> = ws.iter().map(|&w| ac_y(g, c, w)).collect();
+        for (x, z) in bs.iter_mut().zip(cs.iter_mut()) {
+            x.copy_from_slice(b);
+            z.copy_from_slice(cv);
+        }
+        let yr: Vec<&[fs_lu::C64]> = ys.iter().map(Vec::as_slice).collect();
+        self.ac_noise_lanes(&yr, bs, cs)
     }
     /// `.noise`: every group's noise sources (`Group::ac_noise`) at the converged OP, as
     /// `sink(plan group index, k, a, b, psd)`; once per analysis (`psd.at(f)` per frequency).
@@ -2056,13 +2112,18 @@ pub(crate) fn nonfinite_where(p: &Plan, b: &Bufs) -> String {
         }
     };
     let Some((what, val, rhs, idx)) = hit else {
-        // a finite system whose solve is not: the first non-finite unknown
-        if let Some(u) = first(&b.sol) {
-            return format!(
-                "linear solve result of '{}' = {:e} (finite system)",
-                unk(u),
-                b.sol[u]
-            );
+        // a finite system whose solve is not: the first non-finite unknown. The solution
+        // is in `x_new` (`take_solution` copies `sol` there; T1 swaps the two buffers, so `sol`
+        // then holds the previous, finite iterate), else still in `sol` (a failure
+        // before `take_solution`)
+        for v in [&b.x_new, &b.sol] {
+            if let Some(u) = first(v) {
+                return format!(
+                    "linear solve result of '{}' = {:e} (finite system)",
+                    unk(u),
+                    v[u]
+                );
+            }
         }
         return "no non-finite folded target found".into();
     };
@@ -3298,10 +3359,27 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         }
     }
 
+    fn latch_set(&mut self, v: &[f64]) {
+        for (&k, &x) in self.p.latch.iter().zip(v) {
+            self.b.st[1][k as usize] = x;
+        }
+    }
+
     fn defcon_gmin(&mut self, gmin: f64) {
         for (_, g) in self.b.groups.iter_mut() {
             g.defcon_gmin(gmin);
         }
+    }
+
+    fn solve_unresolved(&mut self) -> bool {
+        let (p, b) = (self.p, &mut self.b);
+        dd_residual(rows(p), &b.a, &b.x, &b.rhs, &mut b.g17_r);
+        b.lu.solve_scratch(&mut b.g17_r, &mut b.g17_ys, &mut b.g17_xs);
+        b.g17_x.copy_from_slice(&b.x);
+        for i in 1..p.n_unk {
+            b.g17_x[i] += b.g17_r[i - 1];
+        }
+        !(self.f.x_finite(&self.b.g17_x) && self.f.conv_test(self.p, &self.b.x, &self.b.g17_x))
     }
 
     fn defcon_gmin_vmax(&self) -> (f64, bool) {
@@ -3583,7 +3661,8 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
     fn ac_solve(&mut self, y: &[fs_lu::C64], b: &mut [fs_lu::C64]) -> Result<(), IterOut> {
         // AC pivots: finite and non-zero, no absolute floor (capacitor-only nodes at very low
         // frequencies have |Y| ~ 1e-20, LTspice solves them exactly: probe ac_float); the
-        // relative test of the spec LU applies at reorder points
+        // relative test of the spec LU applies at reorder points and its reuse screen
+        // on reuse of the program (`ComplexLu::factor`): a weak pivot reorders at that frequency
         let piv = lu::PivotParams {
             pivtol: 0.0,
             ..self.piv()
@@ -3636,12 +3715,12 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
 
     fn ac_solve_gc_lanes(
         &mut self,
-        g: &[f64],
-        c: &[f64],
+        gc: &fs_lu::GcSys,
         ws: &[f64],
         b: &[fs_lu::C64],
         xs: &mut [&mut [fs_lu::C64]],
     ) -> Result<(), (usize, IterOut)> {
+        let (g, c) = (gc.g(), gc.c());
         assert!(ws.len() == xs.len(), "lanes: ws/xs");
         let piv = lu::PivotParams {
             pivtol: 0.0,
@@ -3651,7 +3730,7 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         // as `ac_solve_lanes`: lanes with the current program, from the first failing lane on
         // one at a time
         let done = if a.ordered && a.lu.lanes() == ws.len() {
-            a.lu.factor_solve_gc_lanes(g, c, ws, b, xs, piv)
+            a.lu.factor_solve_gc_lanes(gc, ws, b, xs, piv)
         } else {
             0
         };
@@ -3698,6 +3777,42 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         self.solves += 2 * done as u64;
         for l in done..ys.len() {
             self.ac_solve(ys[l], bs[l]).map_err(|e| (l, e))?;
+            self.ac_solve_t(cs[l]).map_err(|e| (l, e))?;
+        }
+        Ok(())
+    }
+
+    fn ac_noise_gc_lanes(
+        &mut self,
+        gc: &fs_lu::GcSys,
+        ws: &[f64],
+        b: &[fs_lu::C64],
+        cv: &[fs_lu::C64],
+        bs: &mut [&mut [fs_lu::C64]],
+        cs: &mut [&mut [fs_lu::C64]],
+    ) -> Result<(), (usize, IterOut)> {
+        let (g, c) = (gc.g(), gc.c());
+        assert!(
+            ws.len() == bs.len() && ws.len() == cs.len(),
+            "lanes: ws/bs/cs"
+        );
+        let piv = lu::PivotParams {
+            pivtol: 0.0,
+            ..self.piv()
+        };
+        let a = self.ac.as_deref_mut().expect("ac_load ran");
+        // as `ac_noise_lanes`, the lane matrices built inside the factorization
+        let done = if a.ordered && a.lu.lanes() == ws.len() {
+            a.lu.factor_solve_noise_gc_lanes(gc, ws, b, cv, bs, cs, piv)
+        } else {
+            0
+        };
+        self.solves += 2 * done as u64;
+        for l in done..ws.len() {
+            let y = ac_y(g, c, ws[l]);
+            bs[l].copy_from_slice(b);
+            cs[l].copy_from_slice(cv);
+            self.ac_solve(&y, bs[l]).map_err(|e| (l, e))?;
             self.ac_solve_t(cs[l]).map_err(|e| (l, e))?;
         }
         Ok(())
@@ -4084,6 +4199,54 @@ mod own_seal_tests {
             assert!(
                 m.starts_with("Core write into device-owned"),
                 "{tier:?} {k}: {m}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod nonfinite_where_tests {
+    use super::{Rt, TierImpl, nonfinite_where};
+    use crate::{t0::T0, t1::T1};
+
+    /// A finite system whose solve is not. `take_solution` moves the solve result into
+    /// `x_new` (T1 by swapping it with `sol`, so `sol` then holds the previous, finite iterate);
+    /// the G1 stop message must still name the non-finite unknown in every tier.
+    fn named<F: TierImpl>() -> String {
+        let dir = std::env::temp_dir().join(format!("fs-nonfinite-solve-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rdiv.net");
+        std::fs::write(
+            &path,
+            "* divider\nV1 a 0 1\nR1 a b 1k\nR2 b 0 1k\n.op\n.end\n",
+        )
+        .unwrap();
+        let d = fs_front::load(&path, &fs_front::FrontOptions::default()).expect("deck loads");
+        std::fs::remove_dir_all(&dir).ok();
+        let c = d
+            .circuits
+            .into_iter()
+            .next()
+            .map(std::sync::Arc::unwrap_or_clone);
+        let p = crate::plan(&c.expect("one circuit"), &crate::PlanOptions::default())
+            .unwrap_or_else(|d| panic!("{d:?}"));
+        let dev = fs_dev::api::DevCaches::new();
+        let mut rt = Rt::<F>::new(&p, &dev).expect("engine");
+        let u = p.unk_name.iter().position(|s| s == "b").expect("unknown b");
+        rt.b.x_new.iter_mut().for_each(|v| *v = 0.5);
+        rt.b.sol.iter_mut().for_each(|v| *v = 0.25);
+        rt.b.sol[u] = f64::INFINITY;
+        let (finite, _) = rt.f.take_solution(&p, &mut rt.b, false);
+        assert!(!finite, "the solve result is not finite");
+        nonfinite_where(&p, &rt.b)
+    }
+
+    #[test]
+    fn nonfinite_solve_is_named_in_every_tier() {
+        for m in [named::<T0>(), named::<T1>()] {
+            assert!(
+                m.contains("linear solve result of 'b' = inf (finite system)"),
+                "{m}"
             );
         }
     }

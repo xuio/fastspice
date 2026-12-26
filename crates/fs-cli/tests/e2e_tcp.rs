@@ -236,7 +236,13 @@ fn modes_a_and_b_are_the_local_batch() {
     // cold cache, then warm
     for round in ["cold", "warm"] {
         let (par, w) = run(&format!("a-{round}"), &DECKS, &h, &ids.cdir());
-        assert!(w.is_empty(), "mode A {round}: {w}");
+        // only the host's speed line and its end line
+        let other: Vec<&str> = w
+            .lines()
+            .filter(|l| !l.contains(" slot(s), speed ") && !l.contains(" s wall summed, "))
+            .collect();
+        assert!(other.is_empty(), "mode A {round}: {w}");
+        assert_eq!(w.lines().count(), 2, "mode A {round}: {w}");
         same(&one, &par, &format!("mode A {round}"));
     }
     let pb = worker(&ids, ListenAuth::NoAuth, "b");

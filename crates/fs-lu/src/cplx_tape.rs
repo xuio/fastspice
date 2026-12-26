@@ -19,7 +19,8 @@
 //!   signalling NaNs: they come from arithmetic, and the AC/noise drivers reject non-finite
 //!   matrices (G1) before factoring.
 //! - **Pivot failure** returns at the first failing step in program order, as the literal
-//!   executor does, with the same step and column.
+//!   executor does, with the same step and column; the reuse screen ([`Screen`])
+//!   at the pivot, after the absolute test (it reads matrix values only, no factor entry).
 //! - **Solves** keep the literal row/column orders and accumulation orders.
 //!
 //! - **Lanes** ([`CTape::factor_lanes`], [`CTape::solve_lanes`],
@@ -38,10 +39,11 @@
 //! before running the unchecked loops.
 
 use crate::LuError;
+use crate::cplx::Screen;
 use crate::pattern::NONE;
-use crate::pivot_ok;
 use crate::program::Program;
 use crate::scalar::{C64, Scalar};
+use crate::{pivot_ok, screen_fold};
 
 /// Header words of a column record: `[nU, nL, d_piv, np_piv]`.
 const CH: usize = 4;
@@ -397,6 +399,7 @@ impl CTape {
         values: &[C64],
         lu: &mut [C64],
         pivtol: f64,
+        scr: Option<&Screen>,
     ) -> Result<(), LuError> {
         assert!(values.len() == self.n_slots && lu.len() == self.nent);
         match &self.copy {
@@ -445,7 +448,10 @@ impl CTape {
                     r = r.add(2);
                 }
                 let v = (*lp.add(dp)).sub(acc);
-                if !pivot_ok(v.mag(), pivtol) {
+                let pm = v.mag();
+                if !pivot_ok(pm, pivtol)
+                    || scr.is_some_and(|sc| !sc.ok(j, pm, || sc.scale(j, values)))
+                {
                     return Err(LuError::Pivot {
                         step: j as u32,
                         col: self.piv_col[j],
@@ -547,6 +553,8 @@ impl CTape {
         ys: [&[C64]; L],
         lub: &mut [CLanes<L>],
         pivtol: f64,
+        scr: Option<&Screen>,
+        thr: &mut Vec<f64>,
     ) -> u32 {
         assert!(L >= 1 && L <= 32 && lub.len() == self.nent);
         for y in &ys {
@@ -578,7 +586,38 @@ impl CTape {
                 }
             }
         }
-        self.factor_lanes_body(lub, pivtol)
+        // reuse screen, per lane as `factor` on one: the step's screened entries still hold
+        // their input values at its pivot (column j's lower entries are written after the
+        // pivot, row j's upper ones by later columns), the lane values of the slots
+        // `factor` folds (the copy above), folded lane-parallel
+        let bounds = |lp: *const CLanes<L>, j: usize| -> Option<[f64; L]> {
+            let sc = scr?;
+            let k = sc.k(j);
+            if k == 0.0 {
+                return None;
+            }
+            let (mut r, mut i) = ([0.0; L], [0.0; L]);
+            for &e in sc.ents(j) {
+                // SAFETY: screen entries are entries of the program (< nent == lub.len())
+                let v = unsafe { &*lp.add(e as usize) };
+                for l in 0..L {
+                    screen_fold(&mut r[l], v.re[l]);
+                    screen_fold(&mut i[l], v.im[l]);
+                }
+            }
+            Some(std::array::from_fn(|l| k * (r[l] + i[l])))
+        };
+        // the lane thresholds before the stream: the screened entries hold their input values
+        // from the copy on
+        let lp = lub.as_ptr();
+        thr.clear();
+        for j in 0..self.n {
+            match bounds(lp, j) {
+                Some(t) => thr.extend(t.iter().map(|&t| lane_threshold(t, pivtol))),
+                None => thr.extend([lane_threshold(pivtol, pivtol); L]),
+            }
+        }
+        self.factor_lanes_body::<L, true>(lub, thr)
     }
 
     /// [`CTape::factor_lanes`] of the frequency-independent AC systems `Y_l = G + j w_l C`
@@ -592,9 +631,50 @@ impl CTape {
         ws: [f64; L],
         lub: &mut [CLanes<L>],
         pivtol: f64,
+        gct: Option<&[[f64; 3]]>,
+        thr1: &[f64],
+        thr: &mut Vec<f64>,
     ) -> u32 {
         assert!(L >= 1 && L <= 32 && lub.len() == self.nent);
         assert!(g.len() == self.n_slots && c.len() == self.n_slots);
+        assert!(gct.is_none_or(|t| t.len() == self.n), "screen terms");
+        assert!(thr1.len() == self.n, "pass-1 thresholds");
+        // reuse screen from `Screen::gc_terms`: lane l's bound `t_l = k * (r + |w_l| c)` with
+        // `[k, r, c]` the step's terms (`k = 0`: the step is not screened). Pass 1
+        // one threshold per step, `thr1` ([`pass1_thresholds`] for some
+        // `a >= max_l |w_l|`, so each is >= `lane_threshold(t_l, pivtol)` of every lane): a
+        // lane it does not flag passes its exact tests. Its flags only accumulate (no per-step
+        // branch). Only if it flags a lane, pass 2 factors the batch again with each lane's own
+        // threshold: the verdicts of `factor`. The thresholds never change a value, so the
+        // factors are those of either pass.
+        if self.gc_run::<L, false>(g, c, ws, lub, thr1) == 0 {
+            return 0;
+        }
+        let aw: [f64; L] = std::array::from_fn(|l| ws[l].abs());
+        thr.clear();
+        for j in 0..self.n {
+            match gct {
+                Some(t) if t[j][0] != 0.0 => {
+                    let [k, r, ci] = t[j];
+                    thr.extend(aw.iter().map(|&a| lane_threshold(k * (r + a * ci), pivtol)));
+                }
+                _ => thr.extend([lane_threshold(pivtol, pivtol); L]),
+            }
+        }
+        self.gc_run::<L, true>(g, c, ws, lub, thr)
+    }
+
+    /// One factor pass of [`CTape::factor_lanes_gc`] with the thresholds `thr` (per step, or
+    /// with `PER_LANE` per step and lane).
+    #[inline(always)]
+    fn gc_run<const L: usize, const PER_LANE: bool>(
+        &self,
+        g: &[f64],
+        c: &[f64],
+        ws: [f64; L],
+        lub: &mut [CLanes<L>],
+        thr: &[f64],
+    ) -> u32 {
         let at = |s: usize| {
             let mut v = CLanes::<L>::ZERO;
             for l in 0..L {
@@ -605,12 +685,12 @@ impl CTape {
         };
         if self.fused {
             let src = &self.src[..];
-            return self.factor_lanes_run::<L, true>(
+            return self.factor_lanes_run::<L, true, PER_LANE>(
                 lub,
                 |_, e| {
                     // SAFETY: e < nent == src.len() (every index the body passes is
                     // validated); src[e] is NONE or < n_slots == g.len() == c.len()
-                    // (validated, asserted above)
+                    // (validated, asserted by the caller)
                     unsafe {
                         let s = *src.get_unchecked(e);
                         if s == NONE {
@@ -625,7 +705,7 @@ impl CTape {
                         v
                     }
                 },
-                pivtol,
+                thr,
             );
         }
         match &self.copy {
@@ -647,28 +727,39 @@ impl CTape {
                 }
             }
         }
-        self.factor_lanes_body(lub, pivtol)
+        self.factor_lanes_body::<L, PER_LANE>(lub, thr)
     }
 
     /// The factor stream over loaded lanes (`lub.len() == nent`, asserted by the callers).
     #[inline(always)]
-    fn factor_lanes_body<const L: usize>(&self, lub: &mut [CLanes<L>], pivtol: f64) -> u32 {
+    fn factor_lanes_body<const L: usize, const PER_LANE: bool>(
+        &self,
+        lub: &mut [CLanes<L>],
+        thr: &[f64],
+    ) -> u32 {
         // SAFETY (closure): e < nent == lub.len() (every index the body passes is validated)
-        self.factor_lanes_run::<L, false>(lub, |lp, e| unsafe { *lp.add(e) }, pivtol)
+        self.factor_lanes_run::<L, false, PER_LANE>(lub, |lp, e| unsafe { *lp.add(e) }, thr)
     }
 
     /// The factor stream; `orig(lub, e)` is entry e's input value, read where the stream first
     /// needs it. `FUSED` (only with `self.fused`): `lub` holds no input
     /// values, `orig` forms them, and each column first writes its `pre` entries; else `lub`
-    /// is loaded and `orig` reads it (the `pre` entries already hold their values).
+    /// is loaded and `orig` reads it (the `pre` entries already hold their values). Pivot
+    /// thresholds `thr`: per step (`thr[j]`), with `PER_LANE` per step and lane
+    /// (`thr[j * L + l]`, each a [`lane_threshold`]); lane l fails step j iff
+    /// `!lane_ok(|u_jj|, threshold)`.
     #[inline(always)]
-    fn factor_lanes_run<const L: usize, const FUSED: bool>(
+    fn factor_lanes_run<const L: usize, const FUSED: bool, const PER_LANE: bool>(
         &self,
         lub: &mut [CLanes<L>],
         orig: impl Fn(*const CLanes<L>, usize) -> CLanes<L>,
-        pivtol: f64,
+        thr: &[f64],
     ) -> u32 {
         assert!(lub.len() == self.nent && (!FUSED || self.fused));
+        assert!(
+            thr.len() == if PER_LANE { self.n * L } else { self.n },
+            "pivot thresholds"
+        );
         let lp = lub.as_mut_ptr();
         let mut bad = 0u32;
         // SAFETY: as in `factor`: every entry index is validated < nent == lub.len(), the pre
@@ -708,8 +799,18 @@ impl CTape {
                     r = r.add(2);
                 }
                 let v = orig(lp, dp).sub(&acc);
-                for l in 0..L {
-                    bad |= u32::from(!pivot_ok(v.get(l).mag(), pivtol)) << l;
+                // pivot tests: the absolute test and the reuse screen in one
+                // (`lane_threshold`)
+                if PER_LANE {
+                    let tj = thr.as_ptr().add(j * L);
+                    for l in 0..L {
+                        bad |= u32::from(!lane_ok(v.get(l).mag(), *tj.add(l))) << l;
+                    }
+                } else {
+                    let tj = *thr.get_unchecked(j);
+                    for l in 0..L {
+                        bad |= u32::from(!lane_ok(v.get(l).mag(), tj)) << l;
+                    }
                 }
                 let rp = v.recip();
                 *lp.add(dp) = rp;
@@ -1069,9 +1170,107 @@ impl<const L: usize> CLanes<L> {
     }
 }
 
+/// The pass-1 thresholds of [`CTape::factor_lanes_gc`] for lanes with `|w| <= a`
+/// `lane_threshold(k * (r + a c), pivtol)` per step from the screen terms `gct`
+/// (`lane_threshold(pivtol, pivtol)` everywhere without screen; an unscreened step has k = 0
+/// and finite r, c, so its threshold is that one; a NaN only sends a batch to pass 2). Monotone in `a` (k, r, c >= 0,
+/// every rounding monotone).
+pub(crate) fn pass1_thresholds(
+    gct: Option<&[[f64; 3]]>,
+    a: f64,
+    pivtol: f64,
+    n: usize,
+    out: &mut Vec<f64>,
+) {
+    out.clear();
+    out.resize(n, lane_threshold(pivtol, pivtol));
+    if let Some(t) = gct {
+        assert!(t.len() == n, "screen terms");
+        for (d, &[k, r, ci]) in out.iter_mut().zip(t) {
+            *d = lane_threshold(k * (r + a * ci), pivtol);
+        }
+    }
+}
+
+/// The least power of two `>= a` for a finite `a >= 0` (0 for 0; +inf past the largest).
+pub(crate) fn pow2_at_or_above(a: f64) -> f64 {
+    const MANT: u64 = (1 << 52) - 1;
+    let b = a.to_bits();
+    if a == 0.0 || b & MANT == 0 && a.is_normal() {
+        return a;
+    }
+    f64::from_bits((b & !MANT) + (1 << 52))
+}
+
+/// A lane's pivot threshold of a step: `pivtol` raised to the
+/// lane's reuse screen bound `t`, then a threshold `<= 0` raised to the least positive
+/// subnormal (NaN if `t` or `pivtol` is NaN). For a pivot magnitude `m` (`|re| + |im|`: `>= 0` or NaN),
+/// `lane_ok(m, lane_threshold(t, pivtol))` is exactly `pivot_ok(m, pivtol) && m >= t`, the two
+/// tests of `factor`, with one comparison fewer per lane than `pivot_ok`: `m > 0` is
+/// `m >= 5e-324`; for `max(t, pivtol) > 0`, `m >= max(t, pivtol)` gives `m > 0`, `m >= pivtol`
+/// and `m >= t`; for `max(t, pivtol) <= 0` the tests `m >= pivtol` and `m >= t` hold for every
+/// `m >= 0`; a NaN `t` or `pivtol` fails every form (no `m >= NaN`), as does a NaN `m`.
+#[inline(always)]
+fn lane_threshold(t: f64, pivtol: f64) -> f64 {
+    let t = if t > pivtol {
+        t
+    } else if t <= pivtol {
+        pivtol
+    } else {
+        f64::NAN
+    };
+    if t <= 0.0 { f64::from_bits(1) } else { t }
+}
+
+/// The lane pivot test for a [`lane_threshold`] `thr`: finite and at least `thr`.
+#[inline(always)]
+fn lane_ok(m: f64, thr: f64) -> bool {
+    m >= thr && m <= f64::MAX
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one-compare lane test is exactly the two tests of `factor`:
+    /// `lane_ok(m, lane_threshold(t, p)) == (pivot_ok(m, p) && m >= t)` for magnitudes
+    /// `m >= 0` or NaN and any `t`, `p` (signed zeros, subnormals, extremes, infinities, NaN).
+    #[test]
+    fn lane_ok_is_pivot_ok_and_screen() {
+        let ms = [
+            0.0,
+            -0.0,
+            5e-324,
+            1e-310,
+            2.2250738585072014e-308,
+            1e-300,
+            1e-12,
+            0.5,
+            1.0,
+            2.0,
+            1e300,
+            f64::MAX,
+            f64::INFINITY,
+            f64::NAN,
+        ];
+        let mut ts: Vec<f64> = ms.iter().flat_map(|&m| [m, -m]).collect();
+        ts.extend([f64::NEG_INFINITY, -1.0, -5e-324]);
+        let mut n = 0;
+        for &m in &ms {
+            for &t in &ts {
+                for &p in &ts {
+                    let want = pivot_ok(m, p) && m >= t;
+                    assert_eq!(
+                        lane_ok(m, lane_threshold(t, p)),
+                        want,
+                        "m {m:e} t {t:e} p {p:e}"
+                    );
+                    n += 1;
+                }
+            }
+        }
+        assert!(n > 10_000);
+    }
 
     /// The branch-free lane reciprocal is bitwise `C64::recip` on every lane:
     /// edge values (signed zeros, equal magnitudes, subnormals, extremes, infinities, a NaN in

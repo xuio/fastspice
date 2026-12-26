@@ -29,7 +29,7 @@
 //! | `a/b` | `B == 0 ? 0 : num/B`, `num = da - R*db`; only da: `da`; only db: `-(R*db)` |
 //! | `a**b` (pow) | `A > 0 ? ((B*pow(A, B-1))*da ⊕ (log(A)*R)*db) : 0` |
 //! | `a**n` (const int n) | `(B*pow(A, B-1))*da` |
-//! | `pwr` / `pwrs` | `A == 0 ? 0 : (((B*pow(\|A\|, B-1))*sgn(A))*da ⊕ (log(\|A\|)*R)*db)` (pwrs without `*sgn(A)`) |
+//! | `pwr` / `pwrs` | `A == 0 ? Z : (((B*pow(\|A\|, B-1))*sgn(A))*da ⊕ (log(\|A\|)*R)*db)` (pwrs without `*sgn(A)`); `Z = (pwrs and B == 1) ? da : 0` (the exact slope at 0 where it is finite and nonzero; B < 1 stays 0 like LTspice 17.2.4; .ac/.noise/.tf resolve compositions through it as a limit, `T0::singular_slopes`) |
 //! | `sqrt` | `A > 0 ? (0.5/R)*da : 0` |
 //! | `exp` | `R < 1e200 ? R*da : 0` |
 //! | `ln` / `log10` | `A < EPS ? da/EPS : da/A`; log10: `da/(EPS*LN_10)`, `da/(A*LN_10)` |
@@ -75,7 +75,7 @@ pub mod t1;
 pub mod testgen;
 
 pub use canon::{Call, CallKind, Canon, Unsupported};
-pub use t0::T0;
+pub use t0::{SING_FLOOR, SING_RATIO, SING_STEPS, SING_TOL, Singular, T0};
 pub use t1::{Consts, Program, Vm};
 
 /// Outputs of one evaluation (one lane), identical layout for T0 and T1.

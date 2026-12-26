@@ -270,6 +270,7 @@ fn k1_t0_equals_t1() {
         input: inp,
         num: vec![1.0, 2e-6],
         den: vec![1.0, 3e-6, 1e-12],
+        h: None,
     });
     l0.params.push(num("output", 0.0));
     l0.params[0].value = Value::Str("i".into());

@@ -49,7 +49,8 @@ temporary file that fs-out produces and fs-cli reads back and removes).
 `Result` fields: `deck`, `ok`, `error` (class), `failure` (label), `exit_code` (what `fastspice
 -b` exits with), `message` (the CLI's error text), `meas`, `failed_meas`, `vectors`,
 `missing_vectors`, `stats`, `steps`, `stepped`, `mode`, `spec_version`, `decline_keys`,
-`declines`, `warnings`, `meas_diags`, `raw_double`, `meas_precision`, `tstart`, `log`, `wall_s`;
+`declines`, `warnings`, `notices`, `meas_diags`, `raw_double`, `meas_precision`, `tstart`, `log`,
+`wall_s`;
 methods `exception()`, `raise_for_error()`, `to_dict()`, `bool(r) == r.ok`.
 
 - **`.meas`:** unstepped decks: `meas[name] -> float` (complex for AC), FAILed measurements
@@ -64,6 +65,23 @@ methods `exception()`, `raise_for_error()`, `to_dict()`, `bool(r) == r.ok`.
   it complex with imaginary part 0), every other column complex128. Exception: with `tstart > 0` the `.raw` stores
   `time - tstart` (and an `Offset:` header); vectors hold the absolute time. Unstepped:
   `vectors[name] -> array`; stepped: `vectors[name] -> [array per step]`; `steps[k].vectors`.
+- **Notices:** `notices` lists what the engine reported while it ran (the `NOTICE` and `WARNING`
+  lines of stderr and the `.log`), whatever `notices=` prints. `warnings` holds the findings on
+  the netlist; they are not repeated in `notices`. Each entry is a dict:
+  - `kind`: `"G16"`, `"G16-cut"`, `"G6"`, `"core:op:..."`, `"MEAS-DEG"`, a device key or `"other"`;
+  - `severity`: `"warning"` (a possibly wrong or less accurate result) or `"notice"`;
+  - `step`: index into `steps`, `None` for the whole deck;
+  - `t`: time of the first event in s, or `None`;
+  - `count`: number of events;
+  - `message`: the line.
+
+  There is one entry per line, with two exceptions: G16's lines of a step are one entry with the
+  total count, and equal lines (or lines that differ only in their numbers and name a count) of a
+  step add up. A failed simulation has the notices up to its failure (`step` may be the failed
+  step). A decline, timeout, cancellation or check mismatch has none.
+  `sum(n["count"] for n in r.notices if n["kind"] == "G16")` counts the G16 events of a run;
+  the steps `.options fs_g16cut` repeats (`"notice"`) or leaves unresolved (`"warning"`) are
+  entries of their own, `kind` `"G16-cut"`.
 - **Stats:** `stats` are the counters of `deck.stats.json` summed over the steps (`points`,
   `rows`, `rejected`, `rejected_newton`, `rejected_lte`, `iterations`, `op_iterations`, `loads`,
   `solves`, `reorders`, `pivot_failures`, `lu_fallbacks`, `newton_failures`, the guard counters
@@ -108,7 +126,12 @@ result file `deck.fspy`), so every `Result` equals the local one, plus `.host`. 
 run this build (handshake). No deck simulates in this process unless `local` is listed (the CLI
 falls back to this process for decks every host failed on; here they fail with `unavailable`).
 `exe`: the `fastspice` CLI of this build for `local` (default `$FASTSPICE_EXE`, else PATH).
-`estimates={path: seconds}` starts the long decks first. `progress(event)` runs on the calling
+`estimates={path: seconds}` starts the long decks first. The split follows each host's share
+of the work (measured speed x slots), not the deck count. Decks are queued largest first and the
+fast hosts take the front, so a fast host may run fewer, longer decks. The coordinator prints one
+stderr line per host with its slots and speed at the start, and one with its decks, summed wall
+time and wall time per slot at the end. The returned list (`Results`) has that end summary as
+`.hosts` (`[{host, slots, speed, decks, wall_s, per_slot_s}]`; `None` without `hosts=`). `progress(event)` runs on the calling
 thread; Ctrl-C or an exception in it stops the batch (remote units killed) and raises; a set
 `cancel` (`threading.Event`) returns the finished results and `cancelled` for the rest. No
 `.raw` is written or transferred (vectors come in memory via `vectors=`) unless `raw_dir=` is

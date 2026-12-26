@@ -38,7 +38,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 pub use bnum::BlockStats;
 pub use bsym::BlockSize;
-pub use cplx::{AC_LANES, AC_TAPE_MIN_POINTS, ComplexLu, G14_AC_LANES, TapeOver};
+pub use cplx::{AC_LANES, AC_TAPE_MIN_POINTS, ComplexLu, G14_AC_LANES, GcSys, TapeOver};
 pub use scalar::{C64, Scalar};
 pub use skip::IterSkip;
 
@@ -1282,6 +1282,17 @@ impl Numeric {
 pub(crate) fn pivot_ok(u: f64, pivtol: f64) -> bool {
     let a = u.abs();
     a > 0.0 && a >= pivtol && a <= f64::MAX
+}
+
+/// One value `x` (a real or an imaginary part) into a running maximum magnitude `m` of the
+/// complex LU's reuse screen (`cplx::Screen`): `|x|`, a non-finite `|x|` (NaN or +inf) entering as +inf.
+/// Maxima of finite magnitudes do not depend on the fold order, so every tier folds the
+/// same set to the same bits.
+#[inline(always)]
+pub(crate) fn screen_fold(m: &mut f64, x: f64) {
+    let a = x.abs();
+    let a = if a < f64::INFINITY { a } else { f64::INFINITY };
+    *m = if a > *m { a } else { *m };
 }
 
 #[cfg(test)]

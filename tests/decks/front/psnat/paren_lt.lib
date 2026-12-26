@@ -1,0 +1,6 @@
+* LTspice-dialect library: P1 does not apply
+.SUBCKT PAREN_L A K
+D1 A K D_L1
+.MODEL D_L1 D
+( IS=1e-15 N=1.5 )
+.ENDS

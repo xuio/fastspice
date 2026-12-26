@@ -54,7 +54,7 @@ impl Uf {
     }
 }
 
-fn is_switch(k: InstKind) -> bool {
+pub(crate) fn is_switch(k: InstKind) -> bool {
     matches!(
         k,
         InstKind::LtSwitch | InstKind::LtCSwitch | InstKind::PSwitch | InstKind::PCSwitch
@@ -137,6 +137,86 @@ pub fn switch_fed_free(c: &Circuit) -> SwFree {
         .map(|u| (u, anchor.find(u)))
         .collect();
     SwFree { nodes, switches }
+}
+
+/// Whether an instance holds charge between its terminals (a closure through it is a
+/// capacitive spike): capacitors of non-zero (or run-time) value, diodes with junction or
+/// transit-time charge, and every kind not listed as charge-free (an unknown kind can only
+/// add a switch, never hide one).
+fn charged(c: &Circuit, i: &fs_ir::Instance) -> bool {
+    use InstKind::*;
+    // the device's own keyword resolution (last given wins; a run-time value is not a number)
+    let num =
+        |ps: &[fs_ir::Param], keys: &[&str]| keys.iter().find_map(|k| fs_dev::params::num(ps, k));
+    match i.kind {
+        // a run-time value: assume charge
+        Capacitor => num(&i.params, &["value"]).is_none_or(|v| v != 0.0),
+        Diode => i
+            .model
+            .and_then(|m| c.models.get(m as usize))
+            .is_some_and(|m| {
+                num(&m.params, &["cjo", "cj0", "cj"]).is_some_and(|v| v != 0.0)
+                    || num(&m.params, &["tt"]).is_some_and(|v| v != 0.0)
+            }),
+        Resistor | Inductor | FluxInductor | Mutual | Isource | Vccs | Cccs | BehavioralI
+        | BehavioralR | IdealDiode | Vsource | Vcvs | Ccvs | BehavioralV | Laplace => false,
+        k if is_switch(k) => false,
+        _ => true,
+    }
+}
+
+/// (output only): the hard switches whose closure is a capacitive spike. A switch
+/// qualifies when its two switched terminals are joined by a path of resistors, voltage
+/// branches and charge-holding elements ([`charged`]) that needs at least one charge-holding
+/// element: closing the switch moves that charge through the switch resistance in a time
+/// (`Ron * C`, often picoseconds) far below any ordinary time step. Inductors, current
+/// sources, ideal diodes, charge-free diodes and the other switches block the path; a
+/// path of resistors and voltage branches alone makes the closure current algebraic
+/// (resolved by any step), so the switch does not qualify. Ascending instance ids.
+pub fn switch_cap_loops(c: &Circuit) -> Vec<InstId> {
+    use InstKind::*;
+    let n = c.unknowns.len();
+    if n == 0 || !c.instances.iter().any(|i| is_switch(i.kind)) {
+        return Vec::new();
+    }
+    let ok = |u: UnknownId| (u as usize) < n;
+    // rv: resistors and voltage branches; all: rv plus the charge-holding elements
+    let (mut rv, mut all) = (Uf::new(n), Uf::new(n));
+    for i in &c.instances {
+        let t: &[UnknownId] = match i.kind {
+            Resistor | BehavioralR | Vsource | Vcvs | Ccvs | BehavioralV | Laplace => {
+                &i.terminals[..i.terminals.len().min(2)]
+            }
+            _ if charged(c, i) => match i.kind {
+                Capacitor | ChargeCap | Diode => &i.terminals[..i.terminals.len().min(2)],
+                _ => &i.terminals,
+            },
+            _ => &[],
+        };
+        let fast = matches!(
+            i.kind,
+            Resistor | BehavioralR | Vsource | Vcvs | Ccvs | BehavioralV | Laplace
+        );
+        for w in t.windows(2) {
+            if ok(w[0]) && ok(w[1]) {
+                if fast {
+                    rv.union(w[0], w[1]);
+                }
+                all.union(w[0], w[1]);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (k, i) in c.instances.iter().enumerate() {
+        if !is_switch(i.kind) || i.terminals.len() < 2 {
+            continue;
+        }
+        let (a, b) = (i.terminals[0], i.terminals[1]);
+        if ok(a) && ok(b) && rv.find(a) != rv.find(b) && all.find(a) == all.find(b) {
+            out.push(k as InstId);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -232,6 +312,58 @@ mod tests {
                 switches: vec![]
             }
         );
+    }
+
+    /// One lane of a bank of switched coils: the switch closes the lane node onto the ground
+    /// return; the lane node's charge path is the diode junction (Cjo) and the decoupling cap.
+    #[test]
+    fn switch_cap_loops_coil_lane() {
+        use InstKind::*;
+        let p = |k: &str, v: f64| fs_ir::Param {
+            key: k.into(),
+            value: fs_ir::Value::Num(v),
+        };
+        // 1 aon, 2 lg, 3 c (lane), 4 d, 5 ctl
+        let lane = |cjo: f64| {
+            let mut c = circuit(
+                &["aon", "lg", "c", "d", "ctl"],
+                &[
+                    ("vsup", Vsource, &[1, 0]),
+                    ("cdec", Capacitor, &[1, 2]),
+                    ("rg", Resistor, &[2, 0]),
+                    ("lc", Inductor, &[1, 3]),
+                    ("rdd", Resistor, &[3, 4]),
+                    ("d1", Diode, &[4, 1]),
+                    ("s1", LtSwitch, &[3, 2, 5, 2]),
+                    ("vctl", Vsource, &[5, 2]),
+                ],
+            );
+            c.instances[1].params = vec![p("value", 1e-7)];
+            c.instances[5].model = Some(0);
+            c.models.push(fs_ir::Model {
+                name: "df".into(),
+                type_name: "d".into(),
+                params: vec![p("is", 1e-9), p("cjo", cjo)],
+                loc: None,
+            });
+            c
+        };
+        assert_eq!(switch_cap_loops(&lane(2e-12)), vec![6]);
+        // no junction charge: the lane node reaches the return only through the inductor
+        assert!(switch_cap_loops(&lane(0.0)).is_empty());
+        // a zero-valued capacitor at the lane node holds no charge either
+        let mut c = lane(0.0);
+        c.instances.push(c.instances[1].clone());
+        c.instances[8].terminals = vec![3, 0];
+        c.instances[8].params = vec![p("value", 0.0)];
+        assert!(switch_cap_loops(&c).is_empty());
+        // a node cap to ground closes the loop (ground - vsup - aon - cdec - lg)
+        c.instances[8].params = vec![p("value", 1e-9)];
+        assert_eq!(switch_cap_loops(&c), vec![6]);
+        // a switch across a voltage branch path (supply to ground through rg): algebraic
+        let mut c = lane(2e-12);
+        c.instances[6].terminals = vec![1, 0, 5, 2];
+        assert!(switch_cap_loops(&c).is_empty());
     }
 
     #[test]

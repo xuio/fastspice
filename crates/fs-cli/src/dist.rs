@@ -410,6 +410,10 @@ pub trait Sink: Sync {
     fn done(&self, deck: usize, r: DeckResult);
     /// Polled about every [`SINK_POLL`]: true stops the batch (running units are killed).
     fn cancelled(&self) -> bool;
+    /// A host was probed: its slots and speed (1 / probe seconds per slot).
+    fn probed(&self, _host: &str, _slots: usize, _speed: f64) {}
+    /// The end-of-batch per-host summary, once, before [`run`] returns.
+    fn summary(&self, _hosts: &[HostSummary]) {}
 }
 
 /// How often a [`Sink`] is asked whether the batch is cancelled.
@@ -502,6 +506,8 @@ struct Host {
     /// Decks whose result came from this host (the end-of-run summary names hosts
     /// with none).
     decks: usize,
+    /// Summed wall seconds of those decks (the end-of-batch per-host summary).
+    wall: f64,
     /// The last connection error of this host, for that summary.
     err: Option<String>,
     /// When the current connection was started.
@@ -594,6 +600,7 @@ pub fn run(d: &Dist<'_>) -> i32 {
             sent: HashSet::new(),
             failures: 0,
             decks: 0,
+            wall: 0.0,
             err: None,
             since: None,
         })
@@ -826,6 +833,12 @@ pub fn run(d: &Dist<'_>) -> i32 {
                 if secs > 0.0 {
                     hosts[h].speed = 1.0 / secs;
                     hosts[h].state = HState::Ready;
+                    // What the split works with, once per (re)connection
+                    let x = &hosts[h];
+                    eprintln!("{}", probe_line(&x.spec.name(), x.slots, x.speed));
+                    if let Some(s) = d.sink {
+                        s.probed(&x.spec.name(), x.slots, x.speed);
+                    }
                 } else {
                     recheck = true;
                     lose(
@@ -926,6 +939,7 @@ pub fn run(d: &Dist<'_>) -> i32 {
                 let name = hosts[h].spec.name();
                 match &results[i] {
                     None => {
+                        hosts[h].wall += r.wall;
                         let mut r = r;
                         if d.sink.is_some() {
                             deliver(d, i, &mut r, &name);
@@ -1002,6 +1016,14 @@ pub fn run(d: &Dist<'_>) -> i32 {
     // a stopped batch (TLS refusal, interrupt) already said why it ended
     if stop.is_none() {
         no_work_summary(&mut hosts, &rx);
+    }
+    // Per host, the decks whose results count and their summed wall time
+    let summary = host_summary(&hosts);
+    for s in &summary {
+        eprintln!("{}", summary_line(s));
+    }
+    if let Some(s) = d.sink {
+        s.summary(&summary);
     }
     // done: every worker ends (running duplicates are killed by the worker on BYE)
     for h in &mut hosts {
@@ -1143,6 +1165,63 @@ fn no_work_summary(hosts: &mut [Host], rx: &mpsc::Receiver<Ev>) {
             idle.join("; ")
         );
     }
+}
+
+/// One host's line of the end-of-batch summary: the decks whose results came from it,
+/// their summed wall seconds, and that sum per slot (about the host's busy time).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HostSummary {
+    pub host: String,
+    pub slots: usize,
+    /// 1 / probe seconds per slot (0: never probed).
+    pub speed: f64,
+    pub decks: usize,
+    pub wall: f64,
+}
+
+impl HostSummary {
+    /// Summed wall seconds per slot.
+    pub fn per_slot(&self) -> f64 {
+        self.wall / self.slots.max(1) as f64
+    }
+}
+
+/// The summary rows: every host that was probed or ran a deck, in `--hosts` order.
+fn host_summary(hosts: &[Host]) -> Vec<HostSummary> {
+    hosts
+        .iter()
+        .filter(|h| h.speed > 0.0 || h.decks > 0)
+        .map(|h| HostSummary {
+            host: h.spec.name(),
+            slots: h.slots,
+            speed: h.speed,
+            decks: h.decks,
+            wall: h.wall,
+        })
+        .collect()
+}
+
+/// The start line of a probed host: its slots and speed (the split's inputs).
+fn probe_line(name: &str, slots: usize, speed: f64) -> String {
+    format!(
+        "fastspice: --hosts {name}: {slots} slot(s), speed {speed:.3} (probe deck {:.3} s per \
+         slot)",
+        1.0 / speed
+    )
+}
+
+/// The end line of a host.
+fn summary_line(s: &HostSummary) -> String {
+    format!(
+        "fastspice: --hosts {}: {} deck(s), {:.3} s wall summed, {:.3} s per slot ({} slot(s), \
+         speed {:.3})",
+        s.host,
+        s.decks,
+        s.wall,
+        s.per_slot(),
+        s.slots,
+        s.speed
+    )
 }
 
 fn warn(h: &Host, msg: &str) {

@@ -1,0 +1,22 @@
+* model-parameter limits of LTspice 17.2.4: one WARNING per model and rule
+v1 a 0 1
+r1 a k 1k
+d1 k 0 dsmall
+d2 k 0 dsmall
+xu1 a 0 clampsub
+vcc c 0 5
+rb a b 10k
+q1 c b 0 qfc
+j1 c 0 0 jfc
+.model dsmall d(n=0.01 eg=0.05 fc=1)
+.model dok d(n=0.1 eg=0.1 fc=0.949)
+.model qfc npn(bf=100 fc=2 mjc=1.5 vaf=-10)
+.model jfc njf(beta=1m vto=-2 fc=1)
+.subckt clampsub p n
+r1 p q 1k
+d1 q n dsub
+d2 q n dok
+.model dsub d(n=0.001)
+.ends
+.op
+.end

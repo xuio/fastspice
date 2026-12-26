@@ -30,6 +30,11 @@
 //!   17.2.4 probes devprobe/d_ikf, d_ikf_temp, d_ikf_tt (law fit max rel. 5e-15).
 //! - plus `gmin*vd`, `gmin`.
 //! - Charge `q = TT*cd + qdep(vd)` (cd without gmin), depletion with the FC linearization.
+//! - Model-parameter limits (accuracy over LTspice
+//!   parity, each with a WARNING from `modelwarn`): FC above 0.95 is limited to 0.95 (as LTspice
+//!   17.2.4; FC >= 1 is ill-posed). N below 0.1 and EG below 0.1 are used as given (LTspice
+//!   limits both to 0.1; N in (0, 0.1) is well-posed and is how PSpice-style models write ideal
+//!   clamps, and LTspice's limit does not make N = 0.1 at T != TNOM sane either).
 //! - Limiting: pnjlim on `vd`, or on `-(vd + tBV)` when `vd < min(0, -tBV + 10*vte)`, the
 //!   latter with `vtb` and the forward `vcrit`.
 //! - Mode rules: INITJCT `vd = vcrit`; INITPRED `vd = (1 + xf)*vd1 - xf*vd2`, `xf = h/h_old`
@@ -558,7 +563,12 @@ pub fn resolve(
     let cjo = g(&["cjo", "cj0", "cj"], 0.0);
     let vj = g(&["vj", "pb"], 1.0);
     let mj = g(&["m", "mj"], 0.5);
+    // FC >= 1 is ill-posed (the depletion law's FC branch point at or beyond VJ: the transient
+    // fails with a device evaluation error) and [0.95, 1) is near-singular; LTspice 17.2.4
+    // limits FC to 0.95, and so does fastspice, with a WARNING
+    // (probes d3_*: fc=0.99 was 24 % below LTspice's vmax)
     let fc = g(&["fc"], 0.5);
+    let fc = if fc > 0.95 { 0.95 } else { fc };
     let tt = g(&["tt"], 0.0);
     let eg = g(&["eg"], 1.11);
     let xti = g(&["xti"], 3.0);

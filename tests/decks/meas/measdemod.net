@@ -1,0 +1,38 @@
+* meas of expressions in time (synchronous demodulation), analytic V(a)
+* LTspice 17.2.4 .meas trig takes DEGREES: s1..find1 measure sin(x deg), *r radians
+* V(a) = 1 + 0.5 sin(2 pi 100k t + 0.3) + 0.2 sin(2 pi 300k t)
+V1 a b SIN(1 0.5 100k 0 0 17.188733853924695)
+V2 b 0 SIN(0 0.2 300k 0 0 0)
+R1 a 0 1k
+B1 m 0 V=V(a)*sin(2*pi*100k*(time-1u))
+R2 m 0 1k
+.tran 0 60u 0 10n
+.options plotwinsize=0
+.meas tran s1 AVG V(a)*sin(2*pi*100k*(time-1u)) FROM 20u TO 50u
+.meas tran c1 AVG V(a)*cos(2*pi*100k*(time-1u)) FROM 20u TO 50u
+.meas tran s1lit AVG V(a)*sin(6.283185307179586*1*100000*(time-0.000001)) FROM 20u TO 50u
+.meas tran s3 AVG V(a)*sin(2*pi*300k*(time-1u)) FROM 20u TO 50u
+.meas tran c3 AVG V(a)*cos(2*pi*300k*(time-1u)) FROM 20u TO 50u
+.meas tran s2 AVG V(a)*sin(2*pi*200k*(time-1u)) FROM 20u TO 50u
+.meas tran s1n AVG V(a)*sin(2*pi*100k*(time-1u)) FROM 21.3u TO 47.9u
+.meas tran c1n AVG V(a)*cos(2*pi*100k*time) FROM 21.3u TO 47.9u
+.meas tran ctrl AVG V(m) FROM 20u TO 50u
+.meas tran ctrln AVG V(m) FROM 21.3u TO 47.9u
+.meas tran puresin AVG sin(2*pi*100k*time) FROM 21.3u TO 47.9u
+.meas tran avgt AVG time FROM 20u TO 50u
+.meas tran integ1 INTEG V(a)*sin(2*pi*100k*(time-1u)) FROM 21.3u TO 47.9u
+.meas tran rms1 RMS V(a)*sin(2*pi*100k*(time-1u)) FROM 20u TO 50u
+.meas tran max1 MAX V(a)*sin(2*pi*100k*(time-1u)) FROM 20u TO 50u
+.meas tran find1 FIND V(a)*sin(2*pi*100k*(time-1u)) AT 33.3u
+.meas tran find2 FIND V(a)*time AT 33.3u
+* the same in radians written for LTspice's degree-based .meas trig (x*180/pi)
+.meas tran s1r AVG V(a)*sin(2*pi*100k*(time-1u)*180/pi) FROM 20u TO 50u
+.meas tran c1r AVG V(a)*cos(2*pi*100k*(time-1u)*180/pi) FROM 20u TO 50u
+.meas tran s3r AVG V(a)*sin(2*pi*300k*(time-1u)*180/pi) FROM 20u TO 50u
+.meas tran s1nr AVG V(a)*sin(2*pi*100k*(time-1u)*180/pi) FROM 21.3u TO 47.9u
+.meas tran puresinr AVG sin(2*pi*100k*time*180/pi) FROM 21.3u TO 47.9u
+.meas tran integ1r INTEG V(a)*sin(2*pi*100k*(time-1u)*180/pi) FROM 21.3u TO 47.9u
+.meas tran rms1r RMS V(a)*sin(2*pi*100k*(time-1u)*180/pi) FROM 20u TO 50u
+.meas tran max1r MAX V(a)*sin(2*pi*100k*(time-1u)*180/pi) FROM 20u TO 50u
+.meas tran find1r FIND V(a)*sin(2*pi*100k*(time-1u)*180/pi) AT 33.3u
+.end

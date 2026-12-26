@@ -57,7 +57,7 @@
 use std::cell::RefCell;
 
 use fs_expr::t1::DecPlan;
-use fs_expr::{Canon, Consts, EvalOut, Program, T0, Vm, prim};
+use fs_expr::{Canon, Consts, EvalOut, Program, Singular, T0, Vm, prim};
 use fs_ir::{ExprNode, ExprPool, InstId, InstKind, Leaf, UnknownId, Value};
 
 use crate::api::{
@@ -192,6 +192,11 @@ struct BGroup {
     /// load after a commit that overwrites its `f0` saves the old one in `facc` and stamps
     /// `trip_ep` with this epoch, so a commit costs no per-lane copy.
     trip_ep: u64,
+    /// The lanes whose small-signal slope the last `ac_load` found forced to 0 at a
+    /// base of exactly 0 (`T0::zero_power_slope`); result-neutral NOTICE (`diagnostics`).
+    zero_pow: Vec<InstId>,
+    /// The lanes whose slopes the last `ac_load` resolved as a limit (NOTICE).
+    zero_lim: Vec<InstId>,
 }
 
 /// One expression shape: its program, the VM (and T2), and every lane's data.
@@ -860,6 +865,30 @@ impl Lanes {
         self.out_raw(l, eo.values[0]) * self.k
     }
 
+    /// lane `l`'s tangents at `x` (T0, the last load's leaf and state parameters)
+    /// with the slopes through a singular power root (`pwr`/`pwrs`/`**`/`sqrt` at a base of
+    /// exactly 0, exponent in (0, 1)) resolved as a limit (`T0::singular_slopes`) into `tans`
+    /// (`nv`): the outcome and the expression value. Reads only, like [`Lanes::value_at`].
+    fn singular_slopes(&self, l: usize, x: &[f64], tans: &mut [f64]) -> (Singular, f64) {
+        let nv = self.nv;
+        let mut cur = self.cur.borrow_mut();
+        let (inbuf, eo) = &mut *cur;
+        inbuf.clear();
+        inbuf.extend(
+            self.var_unk[l * nv..(l + 1) * nv]
+                .iter()
+                .map(|&u| x[u as usize]),
+        );
+        inbuf.extend(self.last_par.iter().map(|&b| f64::from_bits(b)));
+        if let Some(sx) = &self.sx {
+            inbuf.extend_from_slice(&sx.sp[l * sx.ns..(l + 1) * sx.ns]);
+        }
+        let (vars, pars) = inbuf.split_at(nv);
+        let mut t0 = self.t0s[l].borrow_mut();
+        let r = t0.singular_slopes(&self.canons[l], vars, pars, eo, tans);
+        (r, eo.values[0])
+    }
+
     /// T0: every lane through the tree interpreter.
     fn eval_ref(&mut self, kind: Out, x: &[f64], t: f64, temp: f64, ep: u64) {
         let (nv, nd) = (self.nv, self.nd);
@@ -1426,13 +1455,56 @@ impl Group for BGroup {
         _cx: &crate::api::AcCx,
         x: &[f64],
         _st: &mut States,
-        _ac: &mut crate::api::AcStamp,
+        ac: &mut crate::api::AcStamp,
     ) -> Result<(), EvalError> {
         let kind = match self.out {
             Out::V => SsOut::V,
             Out::I => SsOut::I,
             Out::R => SsOut::R,
         };
+        // slopes through a singular power root (base exactly 0, exponent in
+        // (0, 1)). Resolved as a limit (T0 only, so every tier gets the same bits) on V=/I=
+        // lanes without NoJacob, output saturation or state: the lane's own ITER cells of the
+        // OP load are rewritten with the T0 tangents, NOTICE zero-power-limit.
+        // Otherwise the rule slope 0 stays, NOTICE zero-power-slope.
+        self.zero_pow.clear();
+        self.zero_lim.clear();
+        let out = self.out;
+        let g = ac.g(Class::Iter);
+        let mut tans = Vec::new();
+        for sh in &self.shapes {
+            let ln = &sh.ln;
+            let nv = ln.nv;
+            tans.clear();
+            tans.resize(nv, 0.0);
+            for l in 0..ln.n {
+                if ln.nojac[l] {
+                    continue;
+                }
+                let (r, f) = ln.singular_slopes(l, x, &mut tans);
+                match r {
+                    Singular::None => {}
+                    Singular::Resolved
+                        if out != Out::R
+                            && ln.sx.is_none()
+                            && ln.out_raw(l, f).abs() != prim::BIG =>
+                    {
+                        let sb = ln.cell_beg[l] as usize;
+                        for (j, &t) in tans.iter().enumerate() {
+                            let dj = t * ln.k;
+                            if out == Out::V {
+                                g[ln.cells[sb + j] as usize] = -dj;
+                            } else {
+                                g[ln.cells[sb + j] as usize] = dj;
+                                g[ln.cells[sb + nv + j] as usize] = -dj;
+                            }
+                        }
+                        self.zero_lim.push(ln.insts[l]);
+                    }
+                    _ => self.zero_pow.push(ln.insts[l]),
+                }
+            }
+        }
         for ss in &mut self.ss {
             let ln = &mut self.shapes[ss.shape].ln;
             let (l, nv) = (ss.lane, ln.nv);
@@ -1758,6 +1830,22 @@ impl Group for BGroup {
     }
 
     fn diagnostics(&self, sink: &mut dyn FnMut(&Diagnostic)) {
+        for &inst in &self.zero_pow {
+            sink(&Diagnostic {
+                inst,
+                key: crate::api::ZERO_POWER_SLOPE_KEY,
+                count: 1,
+                message: crate::api::ZERO_POWER_SLOPE_MSG,
+            });
+        }
+        for &inst in &self.zero_lim {
+            sink(&Diagnostic {
+                inst,
+                key: crate::api::ZERO_POWER_LIMIT_KEY,
+                count: 1,
+                message: crate::api::ZERO_POWER_LIMIT_MSG,
+            });
+        }
         for sh in &self.shapes {
             if let Some(sx) = &sh.ln.sx {
                 if sx.floor_hits.get() > 0 {
@@ -2028,6 +2116,8 @@ impl DeviceKind for Behavioral {
             phase: Phase::DcOp,
             commits: 0,
             tstop: cx.run().tstop,
+            zero_pow: Vec::new(),
+            zero_lim: Vec::new(),
         })))
     }
 }

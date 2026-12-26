@@ -649,8 +649,16 @@ fn rule(
                 k.mul(lr, d)
             });
             let s = k.sum2(a, b);
+            // At A == 0 only pwrs(x, 1) has a finite nonzero slope (da); else 0.
+            let at0 = match t[0] {
+                Some(d) if op == Op::Pwrs => {
+                    let b1 = k.h2(H2::Eq, v[1], one);
+                    k.sel(b1, d, zero)
+                }
+                _ => zero,
+            };
             let c = k.h2(H2::Eq, v[0], zero);
-            k.sel(c, zero, s)
+            k.sel(c, at0, s)
         }
         Op::Sqrt => {
             let half = k.imm(0.5);

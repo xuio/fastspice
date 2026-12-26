@@ -1,0 +1,8 @@
+* SIMetrix .ERROR and .WHILE maximum (fastspice, own content)
+*?@ Start SIMPLIS deck marker: this deck is read as SIMetrix
+.include sxprim.sub
+V1 a 0 1
+XE a 0 BADERR
+XW a 0 SPIN
+.op
+.end

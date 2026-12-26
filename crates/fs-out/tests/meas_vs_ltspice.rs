@@ -184,6 +184,8 @@ fn meas_agrees_with_ltspice() {
         "tr2",
         "tr3step",
         "tr4tstart",
+        // Windows/points/TD/levels inside, across and outside the saved span 0..tstop-tstart
+        "meaststart",
         "tr5double",
         "tr6misc",
         "op2",
@@ -205,6 +207,9 @@ fn meas_agrees_with_ltspice() {
         // Trig in .meas works in degrees, .param/B sources in radians
         "mtrig",
         "actrig",
+        // Synchronous demodulation AVG/INTEG/RMS/MAX/FIND of V(a)*sin(...time...),
+        // degrees as written and with *180/pi (vs analytic: measdemod_matches_analytic)
+        "measdemod",
         // Function domain edges (inverse trig near and past +-1, acosh, ln, MAX/MIN over NaN)
         "measfn_dom",
         "measfn_trig",
@@ -236,6 +241,65 @@ fn meas_agrees_with_ltspice() {
     report.push_str(&format!("TOTAL {tg}/{} measurements agree\n", tg + tb));
     println!("{report}");
     assert_eq!(tb, 0, "{report}");
+}
+
+/// The `.meas` of tests/decks/meas/measdemod.net on LTspice's raw vs the analytic
+/// values of V(a) = 1 + 0.5 sin(2 pi 100k t + 0.3) + 0.2 sin(2 pi 300k t) (composite Simpson
+/// with 2e5 panels). The cards as written take sin/cos in
+/// DEGREES (LTspice 17.2.4); the `*r` cards (`*180/pi`) and the B-source control `ctrl*`
+/// are the radian values. Tolerance 1e-4 relative to max(|value|, floor): the raw holds float32
+/// values on LTspice's own time points (observed worst 2.9e-5 of 0.031, s3r).
+#[test]
+fn measdemod_matches_analytic() {
+    let want: &[(&str, f64, f64)] = &[
+        ("s1", 0.353805607815, 0.05),
+        ("c1", 0.930502534811, 0.05),
+        ("s1lit", 0.353805607815, 0.05),
+        ("s3", 0.851069854943, 0.05),
+        ("c3", 0.4439594024, 0.05),
+        ("s2", 0.652472900119, 0.05),
+        ("s1n", 0.353914390381, 0.05),
+        ("c1n", 0.924489909284, 0.05),
+        ("ctrl", 0.149795258955, 0.05),
+        ("ctrln", 0.234266323068, 0.05),
+        ("puresin", 0.369080627638, 0.05),
+        ("avgt", 3.5e-05, 0.0),
+        ("integ1", 9.41412278415e-06, 0.0),
+        ("rms1", 0.382445375937, 0.05),
+        ("max1", 0.67861341041, 0.05),
+        ("find1", 0.462988149334, 0.05),
+        ("find2", 4.44502318396e-05, 0.0),
+        ("s1r", 0.149795258955, 0.05),
+        ("c1r", 0.200153392164, 0.05),
+        ("s3r", -0.0309016994375, 0.05),
+        ("s1nr", 0.234266323068, 0.05),
+        ("puresinr", 0.0260785078378, 0.05),
+        ("integ1r", 6.2314841936e-06, 0.0),
+        ("rms1r", 0.741135499681, 0.05),
+        ("max1r", 1.36759962401, 0.05),
+        ("find1r", 1.32431617072, 0.05),
+    ];
+    let text = std::fs::read_to_string(decks().join("measdemod.net")).unwrap();
+    let d = scan(&text);
+    let (specs, errs) = specs_for(&d, AnalysisKind::Tran, &[]);
+    assert!(errs.is_empty(), "{errs:?}");
+    let raw = read_raw(&std::fs::read(fixtures().join("measdemod.raw")).unwrap()).unwrap();
+    let mut plots = Plots::default();
+    plots.set(&raw.plots[0]);
+    let res = evaluate(&specs, plots, &env_for(&d, &[], 0));
+    let mut bad = vec![];
+    for &(name, w, floor) in want {
+        let i = specs.iter().position(|s| s.key() == name).expect(name);
+        let got = match res[i].value {
+            Ok(Num::R(g)) => g,
+            ref v => panic!("{name}: {v:?}"),
+        };
+        let scale = if w.abs() > floor { w.abs() } else { floor };
+        if (got - w).abs() > 1e-4 * scale {
+            bad.push(format!("{name}: got {got:e} want {w:e}"));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 /// LTspice's brace warnings at the top of the log, line for line: a quoted `'expr'` is read as

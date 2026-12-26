@@ -1,0 +1,5 @@
+* PSpice model library (fastspice public test, P3: own definition wins)
+.SUBCKT OWN_X IN OUT
+D1 IN OUT Dbreak
+.MODEL Dbreak D IS=1e-12
+.ENDS

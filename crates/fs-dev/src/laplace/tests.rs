@@ -68,6 +68,7 @@ fn stamps() {
         input: sub,
         num: vec![2.0],
         den: vec![1.0, 1e-4],
+        h: None,
     });
     e.params.push(Param {
         key: "output".into(),
@@ -78,6 +79,7 @@ fn stamps() {
         input: mul,
         num: vec![1.0, 2e-4],
         den: vec![1.0, 5e-5],
+        h: None,
     });
     g.params.push(Param {
         key: "output".into(),

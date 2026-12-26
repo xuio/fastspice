@@ -531,9 +531,11 @@ fn g6_dc_crawl_warns_once_without_changing_outputs() {
     assert_eq!(on_log.matches(CRAWL_WARNING).count(), 1, "{on_log}");
     assert!(!off_err.contains(CRAWL_WARNING), "{off_err}");
     assert!(!off_log.contains(CRAWL_WARNING), "{off_log}");
+    // With G23 (default on) part of the crawl runs as Def Con points (G23 rejects at
+    // round-off-scale steps); they count too, so the WARNING comes earlier than without G23
     let ps = counter(&on_stats, "g6_crawl_dc_ps").unwrap_or_else(|| panic!("{on_stats}"));
     assert!(
-        (3.16e9..3.175e9).contains(&(ps as f64)),
+        (3.12e9..3.175e9).contains(&(ps as f64)),
         "g6_crawl_dc_ps {ps}"
     );
     assert!(
@@ -550,6 +552,35 @@ fn g6_dc_crawl_warns_once_without_changing_outputs() {
         plot_print(&on_plots) == plot_print(&off_plots),
         "plots differ on vs off"
     );
+    // mechanism sibling: without G23 and G24 (the v1.0.3 trajectory) the crawl is made
+    // of normal points only; the same single WARNING, later, and the same .meas values
+    let (g0, g0_stats, g0_log, _) = run_plots(
+        "crawl/g6_crawl_warn.net",
+        &[
+            "--option",
+            "fs_g6gminlevel=50",
+            "--option",
+            "fs_g23=0",
+            "--option",
+            "fs_g24=0",
+        ],
+        min_s,
+    )
+    .unwrap();
+    let g0_err = String::from_utf8_lossy(&g0.stderr);
+    assert!(g0.status.success(), "{g0_err}");
+    assert_eq!(g0_err.matches(CRAWL_WARNING).count(), 1, "{g0_err}");
+    assert_eq!(counter(&g0_stats, "g23_rejects"), Some(0), "{g0_stats}");
+    let ps0 = counter(&g0_stats, "g6_crawl_dc_ps").unwrap_or_else(|| panic!("{g0_stats}"));
+    assert!(
+        (3.16e9..3.175e9).contains(&(ps0 as f64)),
+        "g6_crawl_dc_ps {ps0} without G23/G24"
+    );
+    assert!(counter(&on_stats, "g23_rejects").unwrap() > 0, "{on_stats}");
+    for m in ["m3", "m5"] {
+        assert_eq!(meas_val(&on_log, m), meas_val(&g0_log, m), "{m}");
+        assert!(meas_val(&on_log, m).is_some(), "{m}");
+    }
 }
 
 /// A Def Con crawl that bridges below-floor points but stays far below the threshold

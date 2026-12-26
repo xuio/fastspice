@@ -1,0 +1,18 @@
+* small-signal slopes through a singular power root resolved as a limit (analytic)
+* each element: Y0*S*pwrs(tanh(pwrs(x/S,a)),1/a), slope Y0 at x = 0
+V1 in 0 AC 1
+Vf f 0 AC 1
+Rf f a 1
+L1 a 0 Flux=10u*0.1*pwrs(tanh(pwrs(x/0.1,0.4)),2.5)
+Rc f c 1
+C1 c 0 Q=10n*5*pwrs(tanh(pwrs(x/5,0.5)),2)
+B1 o1 0 I=2*1m*pwrs(tanh(pwrs(V(in)/1m,0.25)),4)
+R1 o1 0 1
+B2 o2 0 V=3*pwrs(tanh(pwrs(V(in),0.5)),2)
+R2 o2 0 1
+Vp p 0 2 AC 1
+Vq q 0 2
+B3 o3 0 I=0.5*pwrs(tanh(pwrs(V(p)-V(q),0.5)),2)
+R3 o3 0 1
+.ac list 1e3 15915.494309189535 1e6
+.end

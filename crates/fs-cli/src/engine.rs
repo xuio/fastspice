@@ -262,6 +262,13 @@ pub struct CoreRun {
     /// node group (up to `SW_JUMP_KEEP`) and those groups' nodes (name, anchor component).
     pub sw_jumps: Vec<f64>,
     pub sw_free: Vec<(String, u32)>,
+    /// (output only): the hard S/W switch flips `[t_p, t_f, h_ref]` (up to
+    /// `SW_JUMP_KEEP`) and the `fs_swloc` jump step (0: not in force; the switch-spike notice).
+    pub sw_flips: Vec<[f64; 3]>,
+    pub sw_hj: f64,
+    /// (output only): `fs_swloc=0` flips of hard switches whose closure is a capacitive
+    /// spike (the run-level notice).
+    pub sw_capflips: u64,
     /// The analysis' final time (the Def Con notice, G6; 0 without a transient).
     pub final_time: f64,
     /// One-line statistics for `--stats`.
@@ -1080,6 +1087,13 @@ mod imp {
             ("g6_gmin_hi_points", g.g6_gmin_hi_points),
             ("g6_law_points", g.g6_law_points),
             ("g6_law_rejects", g.g6_law_rejects),
+            ("g23_checks", g.g23_checks),
+            ("g23_rejects", g.g23_rejects),
+            ("g24_accepts", g.g24_accepts),
+            ("g24_floors", g.g24_floors),
+            ("g24_retries", g.g24_retries),
+            // LTE-exempt floor-step time, in fs (counters are integers)
+            ("g24_time_fs", (g.g24_time * 1e15).round() as u64),
             ("g7", g.g7),
             ("g7_waived", g.g7_waived),
             ("g7_void", g.g7_void),
@@ -1142,6 +1156,8 @@ mod imp {
             ("op_env", g.op_env),
             ("g12_points", g.g12_points),
             ("g16_points", g.g16_points),
+            ("g16_cuts", g.g16_cuts),
+            ("g16_cut_bound", g.g16_cut_bound),
             ("mos_region_points", g.mos_region_points),
             ("mos_region_lte_blind", g.mos_region_lte_blind),
             ("lu_iterations", lu.iterations),
@@ -1243,6 +1259,13 @@ mod imp {
         if s.guards.g6_ncrawl_raises > 0 {
             counters.push(("g6_ncrawl_raises", s.guards.g6_ncrawl_raises));
         }
+        // G24 crawl bound: only where G24 retried or the bound fired
+        if s.guards.g24_retries > 0 {
+            counters.push(("g24_crawl_max", s.guards.g24_crawl_max));
+        }
+        if s.guards.g24_crawl_stops > 0 {
+            counters.push(("g24_crawl_stops", s.guards.g24_crawl_stops));
+        }
         // only where a below-floor count carried across a Def Con raise or the crawl WARNING
         // fired
         if s.guards.g6_crawl_dc_bridged > 0 || s.guards.g6_crawl_dc_t.is_some() {
@@ -1306,6 +1329,9 @@ mod imp {
             defcon_count: s.guards.g6_entries,
             sw_jumps: s.guards.sw_jumps.clone(),
             sw_free: s.guards.sw_free.clone(),
+            sw_flips: s.guards.sw_flips.clone(),
+            sw_hj: s.guards.sw_hj,
+            sw_capflips: s.guards.sw_capflip_count,
             final_time: s.final_time,
             implausible: s.guards.g12_first.map(|h| {
                 format!(
@@ -1592,6 +1618,31 @@ mod imp {
         ));
         out
     }
+    /// The G16 step cut's lines (`.options fs_g16cut`): the cuts, and a WARNING when steps
+    /// were accepted at the cut's bound. Also on a failed run (the partial stats of
+    /// `Sim::last_stats`).
+    fn g16_cut_lines(sim: &Sim) -> Vec<String> {
+        let mut out = Vec::new();
+        let Some(g) = sim.last_stats().map(|s| &s.guards) else {
+            return out;
+        };
+        if g.g16_cuts > 0 {
+            out.push(format!(
+                "NOTICE: G16 step cut: {} step(s) across a discrete-state change retried at a \
+                 quarter of the step (.options fs_g16cut)",
+                g.g16_cuts
+            ));
+        }
+        if let Some(t) = g.g16_cut_bound_t {
+            out.push(format!(
+                "WARNING: G16 step cut: {} step(s) accepted at the cut's bound, first at \
+                 t = {t:.6e} s: the state change there still needed a long Newton path and may \
+                 be wrong; compare with a smaller maxstep",
+                g.g16_cut_bound
+            ));
+        }
+        out
+    }
     /// Never silent: a transient started without its OP is named on stderr, on a
     /// completed run and on one that fails later (`Partial::notes`).
     fn op_skip_warning(s: &RunStats) -> Option<String> {
@@ -1646,6 +1697,46 @@ mod imp {
             g.g6_law_worst,
             fs_spec::guards::G6_GMIN_LAW_I
         ));
+        v
+    }
+    /// G23: round-off-scale points the double-precision solve did not resolve.
+    fn g23_lines(sim: &Sim) -> Vec<String> {
+        let n = sim.last_stats().map_or(0, |s| s.guards.g23_rejects);
+        if n == 0 {
+            return Vec::new();
+        }
+        vec![format!(
+            "NOTICE: G23: {n} point(s) at a round-off-scale step were not resolved by the \
+             double-precision solve (one extended-precision refinement step moved them beyond \
+             the node tolerance; an ill-conditioned circuit at that step) and were replaced by a \
+             Def Con raise"
+        )]
+    }
+    /// G24: floor-step points accepted against a step-error test.
+    fn g24_lines(sim: &Sim) -> Vec<String> {
+        let Some(g) = sim.last_stats().map(|s| &s.guards) else {
+            return Vec::new();
+        };
+        let mut v = Vec::new();
+        if g.g24_accepts > 0 {
+            v.push(format!(
+                "NOTICE: G24: after {} G23 reject(s) at round-off-scale steps, {} point(s) at the \
+                 round-off floor step were accepted although a step-error test rejected them \
+                 ({:.3e} s in total; a current kink inside the step whose estimate does not fall \
+                 with the step; `.options fs_g24=0` turns the floor off)",
+                g.g24_retries, g.g24_accepts, g.g24_time
+            ));
+        }
+        // The crawl bound fired (once per run)
+        if g.g24_crawl_stops > 0 {
+            v.push(format!(
+                "NOTICE: G24: {} G23 reject(s) went to a Def Con raise instead of the round-off \
+                 floor step: {} or more accepted points in a row were below the step floor (the \
+                 floor points did not lift the step out of the round-off range)",
+                g.g24_crawl_stops,
+                fs_spec::guards::G24_CRAWL_POINTS
+            ));
+        }
         v
     }
     /// A failed run keeps its notices (`Partial::notes`, after the OP-skip warning).
@@ -1842,8 +1933,11 @@ mod imp {
             [
                 p.held_state_notices().to_vec(),
                 g16_lines(&sim, &p),
+                g16_cut_lines(&sim),
                 g21_lines(&sim),
                 g6_law_lines(&sim),
+                g23_lines(&sim),
+                g24_lines(&sim),
             ]
             .concat()
         };

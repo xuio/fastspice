@@ -8,6 +8,13 @@
 //! records; fs-py chains it in front of the previous hook); [`panic_location`] reads the
 //! location of the last panic on the current thread for the internal-error message.
 
+// The `.raw` header / `.log` program line print `fs_out::PRODUCT_VERSION`; keep it equal to
+// this crate's version (checked at compile time below).
+const _: () = assert!(
+    fs_out::same_str(fs_out::PRODUCT_VERSION, env!("CARGO_PKG_VERSION")),
+    "fs_out::PRODUCT_VERSION must equal this crate's version (bump crates/fs-out/src/lib.rs)"
+);
+
 pub mod analyze;
 pub mod analyze_power;
 pub mod analyze_stability;

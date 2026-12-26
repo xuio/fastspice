@@ -1,0 +1,6 @@
+* P1 only for the line right after the bare .MODEL card
+.include paren_gap.lib
+V1 a 0 0.6
+X1 a 0 PAREN_G
+.op
+.end

@@ -1,0 +1,18 @@
+* non-rational Laplace H(s) in .ac (evaluated directly at s = jw)
+V1 a 0 DC 0.5 AC 1
+E1 b 0 a 0 Laplace=exp(-s*1u)/(1+s/1e5)
+R1 b 0 1k
+E2 c 0 a 0 Laplace=1/(1+sqrt(s/1e3))
+R2 c 0 1k
+G1 0 d a 0 Laplace=1m*sqrt((1+s/1e4)/(1+s/1e5))
+R3 d 0 1k
+E3 e 0 LAPLACE {V(a)*2} = {1/(1+0.1*ln(1+s/1e3))}
+R4 e 0 1k
+E4 f 0 a 0 Laplace=1/cosh(sqrt(s*1e-5))
+R5 f 0 1k
+E5 g 0 a 0 Laplace=(s/1e4)**0.7/(1+(s/1e4)**0.7)
+R6 g 0 1k
+E6 h 0 a 0 Laplace=tanh(1+s/1e5)*exp(-s*2u)+log10(10+s/1e3)
+R7 h 0 1k
+.ac dec 10 1 1Meg
+.end

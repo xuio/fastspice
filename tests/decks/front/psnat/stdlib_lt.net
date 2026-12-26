@@ -1,0 +1,7 @@
+* P3 serves only cards of PS-dialect files: a card of this LT-dialect deck naming Dbreak stays unresolved
+.include stdlib.lib
+V1 in 0 1
+X1 in out STD_X
+D9 in 0 Dbreak
+.op
+.end

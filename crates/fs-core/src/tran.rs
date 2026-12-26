@@ -50,6 +50,7 @@ use fs_spec::{almost_equal_ulps as aeu, defaults, fmax, fmin};
 
 use crate::coeffs::{LteMemo, coefficients};
 use crate::engine::{Engine, IterOut};
+use crate::g16cut::{G16Act, G16Cut};
 use crate::guards::Guards;
 use crate::hooks::{AcceptHistory, FailHistory};
 use crate::ndiag::Outcome;
@@ -90,6 +91,32 @@ fn crawl_warning(count: u32, floor: f64, t: f64, h: f64, tstop: f64) -> String {
          at t = {t:.6e} s (step {h:.3e} s, tstop {tstop:.6e} s); the run may not finish in \
          reasonable time"
     )
+}
+
+/// G6 Def Con crawl: one more accepted point below the step floor (a normal point or
+/// a Def Con point); updates `g6_crawl_dc_max` and gives the WARNING once.
+#[allow(clippy::too_many_arguments)]
+fn crawl_dc_count(
+    crawl_dc: &mut u32,
+    g: &mut crate::sim::GuardStats,
+    dccrawl: bool,
+    notice: Option<&dyn Fn(&str)>,
+    floor: f64,
+    t: f64,
+    h: f64,
+    tstop: f64,
+) {
+    *crawl_dc = crawl_dc.saturating_add(1);
+    g.g6_crawl_dc_max = g.g6_crawl_dc_max.max(u64::from(*crawl_dc));
+    if crawl_warn_due(*crawl_dc, g.g6_crawl_dc_t.is_some()) {
+        g.g6_crawl_dc_t = Some(t);
+        if dccrawl {
+            g.g6_crawl_dc_warned = true;
+            if let Some(say) = notice {
+                say(&crawl_warning(*crawl_dc, floor, t, h, tstop));
+            }
+        }
+    }
 }
 
 /// Run `.tran` on an engine whose plan has a transient analysis.
@@ -171,6 +198,7 @@ fn run_inner<E: Engine>(
     // step past the located crossing is `maxstep * 10^-fs_swlocj` (fixed per run).
     let swloc_on = o.swloc && xhard_on && o.xhard == 2;
     let swloc_hj = maxstep * SWLOC_JUMP_REL[usize::from(o.swlocj.clamp(1, 9)) - 1];
+    stats.guards.sw_hj = if swloc_on { swloc_hj } else { 0.0 };
     // armed until a located retry fires; re-armed when a flip is accepted (once per flip)
     let mut sl_armed = true;
     // the located crossing time the next steps must cross with a jump step
@@ -189,6 +217,19 @@ fn run_inner<E: Engine>(
     // The end of the floor window of a located crossing (the crossing + `swloc_hj`),
     // from its location on; the step-error tests do not cut a step there below `swloc_hf`
     let mut sl_win: Option<f64> = None;
+    // G24: floor points accepted against a step-error test in a row up to the last
+    // accepted point (at most `G24_MAX_RUN`: a floor attempt that a step-error test rejects
+    // after that many is controlled as before, so the floor never crawls)
+    let mut g24_run: u32 = 0;
+    // G24 is armed only by a G23 reject (the solve was not resolved at a round-off-scale step)
+    // and disarmed by the next normally accepted point (one without the G24 exemption) or Def
+    // Con point: steps of runs without such a reject (LTspice's start and corner steps far
+    // below the floor) are not touched
+    let mut g24_armed = false;
+    // the accepted-point count at the last G24 floor retry: one retry per accepted point (a
+    // G23 reject before the next accepted point goes to the Def Con raise, so retries cannot
+    // cycle without progress)
+    let mut g24_retry_at: Option<u64> = None;
     let swloc_hf = swloc_hj * SWLOC_FLOOR_REL;
     // the margin by which the step before a located crossing ends short of it
     let swloc_hb = swloc_hj * SWLOC_BEFORE_REL;
@@ -370,6 +411,9 @@ fn run_inner<E: Engine>(
     let mut last_cut = false;
     // fs_itlb: soft-limit cuts in a row ending at this attempt
     let mut cut_chain = 0u32;
+    let mut g16c = G16Cut::new(o.g16cut);
+    // the latched memories of the last accepted point, saved before a retry overwrites them
+    let mut g16_latch: Vec<f64> = Vec::new();
     // fs_nfcap (study): the step ceiling after a Newton failure and the
     // accepted points it still holds for
     let mut nf_cap: Option<(f64, u32)> = None;
@@ -433,6 +477,34 @@ fn run_inner<E: Engine>(
                 .iter()
                 .map(|&(u, a)| (p.circuit.unknowns[u as usize].name.to_string(), a))
                 .collect();
+        }
+    }
+    // (output only): the on/off crossing decisions of the hard S/W switches (the
+    // switch-spike notice of the output stage)
+    {
+        let dec: Vec<u32> = (0..p.dec_inst.len() as u32)
+            .filter(|&d| {
+                !p.g4_mask[d as usize]
+                    && crate::swpeak::is_switch(
+                        p.circuit.instances[p.dec_inst[d as usize] as usize].kind,
+                    )
+            })
+            .collect();
+        if !dec.is_empty() {
+            // the switches whose closure is a capacitive spike, counted when the location is
+            // off (the run-level notice of the output stage)
+            if !swloc_on {
+                let cap = crate::swpeak::switch_cap_loops(&p.circuit);
+                let dc: Vec<u32> = dec
+                    .iter()
+                    .copied()
+                    .filter(|&d| cap.binary_search(&p.dec_inst[d as usize]).is_ok())
+                    .collect();
+                if !dc.is_empty() {
+                    guards.set_swc_decisions(dc);
+                }
+            }
+            guards.set_swh_decisions(dec);
         }
     }
     let mut row = vec![0.0; p.saves.len()];
@@ -577,6 +649,9 @@ fn run_inner<E: Engine>(
     // G6 Def Con crawl: below-floor normal points; the first normal point after a Def
     // Con point (`after_dc`) neither counts nor resets it
     let (mut crawl_dc, mut after_dc) = (0u32, false);
+    // G24 crawl bound: normally accepted points in a row below `floor`, as `crawl` but
+    // counted whether or not the G6 crawl guard is on; no G24 retry from `G24_CRAWL_POINTS` on
+    let mut g24_crawl: u32 = 0;
     // G6 noise crawl: the current window of normally accepted points (start
     // time, points, LTE rejections at its start) and the slow windows in a row
     let (mut win_t0, mut win_pts, mut win_rej0, mut slow) = (0.0f64, 0u32, 0u64, 0u32);
@@ -753,12 +828,35 @@ fn run_inner<E: Engine>(
         let mut xh_latched = false;
         // G2 floor rule (4.9): a Newton failure cut the step since the last accepted point
         let mut nf_cut = false;
+        // the retry of a G16 step cut starts from the accepted latched memories
+        let mut no_latch = false;
+        g16_latch.clear();
+        // debug builds check the restore against the memories at the start of the point
+        let latch_acc: Vec<f64> = if cfg!(debug_assertions) && g16c.min_loads != 0 {
+            p.latch.iter().map(|&k| e.state(1)[k as usize]).collect()
+        } else {
+            Vec::new()
+        };
 
         'attempt: loop {
             // 4.2 13: a retry starts from the latched memories
             // of the rejected attempt's last evaluation (a hysteresis switch keeps the state
             // the rejected attempt switched it to, as LTspice; probes tests/decks/sw_interrupt)
-            if retry && !p.latch.is_empty() {
+            if std::mem::take(&mut no_latch) {
+                // empty: no rejected attempt of this point has carried a memory yet
+                if !g16_latch.is_empty() {
+                    e.latch_set(&g16_latch);
+                }
+                debug_assert!(
+                    (p.latch.iter().zip(&latch_acc))
+                        .all(|(&k, &x)| e.state(1)[k as usize].to_bits() == x.to_bits()),
+                    "G16 step cut: the retry does not start from the accepted latched memories"
+                );
+            } else if retry && !p.latch.is_empty() {
+                if g16c.min_loads != 0 && g16_latch.is_empty() {
+                    let s1 = e.state(1);
+                    g16_latch.extend(p.latch.iter().map(|&k| s1[k as usize]));
+                }
                 if xhard_on {
                     // (`fs_xhard=2`, default): a free hard
                     // switch's flip in a rejected attempt is not carried into the retry; the
@@ -843,7 +941,11 @@ fn run_inner<E: Engine>(
                 lv.lda = calm && !cool && ab & 1 == 0;
                 let elte_cool = points < elte_off_until;
                 stats.elte_cool_skips += (calm && !cool && elte_cool) as u64;
-                lv.elte = (calm && !cool && !elte_cool && ab & 4 == 0).then(|| {
+                // G24: no early LTE abort at the floor step (the attempt is accepted there)
+                let g24_at = g24_armed
+                    && g24_run < gc::G24_MAX_RUN
+                    && h <= g24_floor(o.g24, t) * (1.0 + 1e-9);
+                lv.elte = (calm && !cool && !elte_cool && !g24_at && ab & 4 == 0).then(|| {
                     lte_memo.get(method, ord, &delta_old, trtol, o.reltol, o.abstol, o.chgtol)
                 });
                 // S2: linear prediction from the last two accepted points (from the third
@@ -965,6 +1067,8 @@ fn run_inner<E: Engine>(
             let mut converged = None;
             // a Def Con point's G2 firing under the floor rule: the step it asks for
             let mut floor_nf: Option<f64> = None;
+            // G23: a rejected point goes straight to the Def Con raise (no cut to hmin first)
+            let mut g23_raise = false;
             match res {
                 Err(NFail::Elte(est)) => {
                     // FSSPEC-2 S3: an LTE rejection decided at iteration 2 (order kept; not a
@@ -1001,6 +1105,14 @@ fn run_inner<E: Engine>(
                         &mut no_split,
                         dtq,
                     );
+                    // G24: the step-error retry is not below the round-off floor
+                    if g24_armed && g24_run < gc::G24_MAX_RUN && !(fast_lte || fctl.active) {
+                        let hf = g24_floor(o.g24, t);
+                        if h < hf {
+                            stats.guards.g24_floors += 1;
+                            h = hf;
+                        }
+                    }
                     continue;
                 }
                 Err(f) => {
@@ -1084,14 +1196,86 @@ fn run_inner<E: Engine>(
                             break 'ok;
                         }
                     }
+                    // G23 (`.options fs_g23=0` off): a normal point at a round-off-scale step
+                    // (h <= the G12 stop step, G12_STOP_HMIN_FACTOR * hmin(t)) whose solve one
+                    // extended-precision refinement step moves beyond the node tolerance is not
+                    // accepted: rejected as a Newton failure that goes straight to the Def Con
+                    // raise (a smaller step only worsens the conditioning, ~1/h^2). The Def Con
+                    // point itself is exempt, so each reject costs one raise (G6_MAX_RAISES)
+                    if o.g23 && !defcon_free && h <= g12_stop_step(t) && {
+                        stats.guards.g23_checks += 1;
+                        e.solve_unresolved()
+                    } {
+                        stats.guards.g23_rejects += 1;
+                        nd_attempt(e, Outcome::Fail, stats.iterations - it0, false);
+                        t -= h;
+                        stats.rejected += 1;
+                        stats.rejected_newton += 1;
+                        ord = 1;
+                        split_from = None;
+                        // G24: the reject arms the round-off floor; the
+                        // retry runs at the floor step (not past the next breakpoint), where a
+                        // step-error test cannot cut it again (at most `G24_MAX_RUN` such
+                        // points in a row, and one retry per accepted point: a reject before
+                        // the next accepted point goes to the Def Con raise as before).
+                        // Crawl bound: no retry once `G24_CRAWL_POINTS` (a quarter of
+                        // the G6 crawl budget) normal points in a row lie below the crawl
+                        // floor; a floor whose points do not lift the step out of the
+                        // round-off range only cycles (reject, floor points, LTE cuts back to
+                        // a round-off-scale step, reject: 17-point cycles of 3.6e-13 s on
+                        // one deck until the G6 crawl budget ended the run), so from there on
+                        // the reject goes to the Def Con raise as with `fs_g24=0`
+                        let g24_try = o.g24 > 0.0
+                            && g24_run < gc::G24_MAX_RUN
+                            && g24_retry_at != Some(points)
+                            && !(fast_lte || fctl.active);
+                        let g24_open = g24_crawl_open(g24_crawl);
+                        if g24_try && !g24_open {
+                            stats.guards.g24_crawl_stops += 1;
+                        }
+                        if g24_try && g24_open {
+                            stats.guards.g24_crawl_max =
+                                stats.guards.g24_crawl_max.max(u64::from(g24_crawl));
+                            g24_retry_at = Some(points);
+                            g24_armed = true;
+                            stats.guards.g24_retries += 1;
+                            let to_bk = bt.first() - t;
+                            h = g24_floor(o.g24, t);
+                            if to_bk > 0.0 && to_bk < h {
+                                h = to_bk;
+                            }
+                            continue 'attempt;
+                        }
+                        floor_nf = Some(h / 8.0);
+                        g23_raise = true;
+                        break 'ok;
+                    }
                     if defcon_free {
                         // G6: the Def Con point, accepted without the LTE test (uncontrolled)
                         nd_attempt(e, Outcome::Accept, stats.iterations - it0, false);
                         defcon_free = false;
                         after_dc = true;
+                        g24_run = 0;
+                        g24_armed = false;
                         stats.guards.g6_points += 1;
                         stats.guards.g6_uncontrolled += 1;
                         stats.guards.g6_uncontrolled_time += h;
+                        // G6 Def Con crawl: a Def Con point below the floor is a crawl
+                        // point too (G23 turns round-off-scale normal points into Def Con
+                        // points; uncounted, a crawl lost its WARNING); one at or above the
+                        // floor is bridged as before
+                        if h < floor {
+                            crawl_dc_count(
+                                &mut crawl_dc,
+                                &mut stats.guards,
+                                o.dccrawl,
+                                notice,
+                                floor,
+                                t,
+                                h,
+                                tstop,
+                            );
+                        }
                         if trace {
                             stats.step_trace.push(crate::sim::StepRec {
                                 t,
@@ -1408,6 +1592,31 @@ fn run_inner<E: Engine>(
                         accept = true;
                         stats.guards.swloc_ltex += 1;
                     }
+                    // G24 round-off step floor (`.options fs_g24`): a
+                    // converged attempt at the floor step (`G24_FLOOR_FACTOR` times the G12 stop
+                    // step) is accepted although a step-error test (charge or strict LTE, G5
+                    // band, band voltage guard) rejected it. Below it the solve's round-off
+                    // grows like 1/h^2 on stiff islands (capacitor nodes tied to the rest only
+                    // through nH inductors), so an estimate that does not fall with the step (a
+                    // current kink inside the step: est ~ 0.1 h at every h) only crawls the step
+                    // into the ill-conditioned range, where G23 rejects every point and Def Con
+                    // bridges the kink without error control (16744 raises, 0.6 % of the
+                    // time). The charge error of such a point is the kink's current step times
+                    // the floor step. Crossing cuts, the voltage-growth cut and Newton failures
+                    // still cut below the floor. Bound: at most `G24_MAX_RUN` such points in a row
+                    // (`g24_run`; an order-k estimate spans k + 1 steps, so a kink contaminates
+                    // at most 3 estimates); after them a rejected floor attempt is retried below
+                    // the floor as before.
+                    let g24_ex = g24_armed
+                        && g24_run < gc::G24_MAX_RUN
+                        && !accept
+                        && !fast_rule
+                        && h <= g24_floor(o.g24, t) * (1.0 + 1e-9);
+                    if g24_ex {
+                        accept = true;
+                        stats.guards.g24_accepts += 1;
+                        stats.guards.g24_time += h;
+                    }
                     // fast mode: the node-voltage LTE joins the charge estimates
                     let est_v = match vl.as_ref() {
                         Some(v) if fctl.active => v.est(
@@ -1496,6 +1705,27 @@ fn run_inner<E: Engine>(
                         btrip_on && sc.h > btrip_dt && accept && !xcut && e.btrip_event(&sc);
                     if btrip {
                         xcut = true;
+                    }
+                    // 4.2 16 G16 step cut (`.options fs_g16cut=N`, not the default;
+                    // `g16cut.rs`): a candidate across a discrete-state change whose Newton
+                    // needed at least N loads retries at h/4, order 1, from the accepted state
+                    // (no flip of a rejected attempt is carried). Bounds there; never below the
+                    // G24 floor (`g16_floor`), so it cannot undo a G24 floor retry.
+                    let mut g16_want = None;
+                    let mut g16_bound = false;
+                    if accept && !xcut && g16c.asks(stats.iterations - it0) {
+                        let changed = guards.g16_changed(e.decisions());
+                        let loads = stats.iterations - it0;
+                        let lim = g16_floor(hmin_at(t - h), o.g24, t - h);
+                        match g16c.act(t - h, h, loads, changed, points, lim) {
+                            G16Act::Pass => {}
+                            G16Act::Bound => g16_bound = true,
+                            G16Act::Cut(w) => {
+                                stats.guards.g16_cuts += 1;
+                                g16_want = Some(w);
+                                xcut = true;
+                            }
+                        }
                     }
                     // 4.2 16 free hard-switch cut (`.options fs_xhard=1`, not the default)
                     // a converged trapezoidal candidate holding a flip of a
@@ -1624,6 +1854,11 @@ fn run_inner<E: Engine>(
                     }
                     if xcut || vgrow {
                         accept = false;
+                    }
+                    if g16_bound && accept {
+                        g16c.bound_hit(points);
+                        stats.guards.g16_cut_bound += 1;
+                        stats.guards.g16_cut_bound_t.get_or_insert(t);
                     }
                     // (`fs_swloc`): an accepted point re-arms the location when a free hard
                     // switch flipped across it (a pending crossing is then passed) and records
@@ -1784,6 +2019,12 @@ fn run_inner<E: Engine>(
                         });
                     }
                     if accept {
+                        // G24 crawl bound: the same count, any `fs_crawl`
+                        g24_crawl = if h < floor {
+                            g24_crawl.saturating_add(1)
+                        } else {
+                            0
+                        };
                         // G6 safety net: a crawl; Def Con points do not count
                         if h < floor && o.crawl_guard {
                             crawl += 1;
@@ -1803,18 +2044,16 @@ fn run_inner<E: Engine>(
                         // only: finishing decks crawl as long as the ones
                         // that never end, so the count cannot stop a run; it says so once.
                         if h < floor {
-                            crawl_dc = crawl_dc.saturating_add(1);
-                            let g = &mut stats.guards;
-                            g.g6_crawl_dc_max = g.g6_crawl_dc_max.max(u64::from(crawl_dc));
-                            if crawl_warn_due(crawl_dc, g.g6_crawl_dc_t.is_some()) {
-                                g.g6_crawl_dc_t = Some(t);
-                                if o.dccrawl {
-                                    g.g6_crawl_dc_warned = true;
-                                    if let Some(say) = notice {
-                                        say(&crawl_warning(crawl_dc, floor, t, h, tstop));
-                                    }
-                                }
-                            }
+                            crawl_dc_count(
+                                &mut crawl_dc,
+                                &mut stats.guards,
+                                o.dccrawl,
+                                notice,
+                                floor,
+                                t,
+                                h,
+                                tstop,
+                            );
                         } else if after_dc {
                             stats.guards.g6_crawl_dc_bridged += u64::from(crawl_dc > 0);
                         } else {
@@ -1933,6 +2172,17 @@ fn run_inner<E: Engine>(
                                 newh = fmax(newh, swloc_hf);
                             } else {
                                 sl_win = None;
+                            }
+                        }
+                        // G24: the next step is not below the round-off floor (the
+                        // Newton-failure ceiling below still applies)
+                        g24_run = if g24_ex { g24_run + 1 } else { 0 };
+                        g24_armed &= g24_ex;
+                        if g24_armed && !fast_rule {
+                            let hf = g24_floor(o.g24, t);
+                            if newh < hf {
+                                stats.guards.g24_floors += 1;
+                                newh = hf;
                             }
                         }
                         // fs_nfcap: the ceiling of the last Newton failure, for its points
@@ -2066,6 +2316,11 @@ fn run_inner<E: Engine>(
                         sl_win = Some(t + fh + swloc_hj);
                         sl_rj = 0;
                         if sl_before { fh - swloc_hb } else { h }
+                    } else if let Some(w) = g16_want {
+                        no_latch = true;
+                        split_from = None;
+                        ord = 1;
+                        w
                     } else if xcut {
                         if btrip {
                             stats.guards.btrips += 1;
@@ -2095,8 +2350,19 @@ fn run_inner<E: Engine>(
                             retry_step(&rules, t, newh, ptol, &mut split_from, &mut no_split, dtq);
                         // (`fs_swloc`): the step-error retry in the floor window of a
                         // located crossing is not below the floor step (see the acceptance above)
-                        if swloc_on && sl_win.is_some_and(|win| t < win) {
+                        let w = if swloc_on && sl_win.is_some_and(|win| t < win) {
                             fmax(w, swloc_hf)
+                        } else {
+                            w
+                        };
+                        // G24: nor below the round-off floor
+                        if g24_armed
+                            && g24_run < gc::G24_MAX_RUN
+                            && !fast_rule
+                            && w < g24_floor(o.g24, t)
+                        {
+                            stats.guards.g24_floors += 1;
+                            g24_floor(o.g24, t)
                         } else {
                             w
                         }
@@ -2111,7 +2377,7 @@ fn run_inner<E: Engine>(
                 crawl_nf = 0;
                 fst.newton_crawl_raises += 1;
                 stats.guards.g6_ncrawl_raises += 1;
-            } else {
+            } else if !g23_raise {
                 if want >= hmin {
                     h = want;
                     continue;
@@ -3062,6 +3328,16 @@ fn accept_point<E: Engine>(
             stats.guards.sw_jumps.push(sc.t);
         }
     }
+    // (output only): a hard S/W switch flip and the step that crossed it
+    if guards.swc_flipped(e.decisions()) {
+        stats.guards.sw_capflip_count += 1;
+    }
+    if let Some(r) = guards.swh_flipped(e.decisions(), sc.h) {
+        stats.guards.sw_flip_count += 1;
+        if stats.guards.sw_flips.len() < fs_spec::guards::SW_JUMP_KEEP {
+            stats.guards.sw_flips.push([sc.t - sc.h, sc.t, r]);
+        }
+    }
     guards.commit_g4_with(e.decisions(), flips, &mut stats.guards);
     let g12_before = stats.guards.g12_points;
     // round-off jump notice (warn only): a pending jump's return, then a new jump
@@ -3193,6 +3469,24 @@ fn diverged(p: &Plan, hit: crate::sim::G12Hit) -> SimError {
 /// stops the run, `G12_STOP_HMIN_FACTOR * hmin(t)`.
 fn g12_stop_step(t: f64) -> f64 {
     gc::G12_STOP_HMIN_FACTOR * fmax(gc::G6_HMIN, gc::G6_HMIN_REL * t)
+}
+
+/// G24 crawl bound: a G23 reject may still be retried at the G24 floor
+/// while fewer than `G24_CRAWL_POINTS` normal points in a row lie below the G6 crawl floor.
+fn g24_crawl_open(crawl: u32) -> bool {
+    crawl < gc::G24_CRAWL_POINTS
+}
+
+/// G24: the round-off step floor at time `t`, `factor` times the G12 stop step.
+fn g24_floor(factor: f64, t: f64) -> f64 {
+    factor * g12_stop_step(t)
+}
+
+/// The smallest step a G16 step cut (`.options fs_g16cut`) asks for at time `t`: the minimum
+/// step, and with G24 on its round-off floor. Below that floor the solve may not be resolved: G23
+/// would reject the cut step, G24 retry it at the floor, and the cut ask again.
+fn g16_floor(hmin: f64, g24: f64, t: f64) -> f64 {
+    fmax(hmin, g24_floor(g24, t))
 }
 
 #[cfg(test)]
@@ -3698,6 +3992,68 @@ mod crawl_warn_tests {
         assert!(w.contains("t = 2.500000e-6 s"));
         assert!(w.contains("tstop 1.000000e-4 s"));
         assert!(!w.to_lowercase().contains("wrong"));
+    }
+}
+
+#[cfg(test)]
+mod g16_floor_tests {
+    use super::*;
+
+    /// A G16 step cut never goes below the G24 floor: a floor step that still fires is a bound
+    /// hit (accepted), not a cut into the range where G23 rejects and G24 retries at the floor.
+    #[test]
+    fn the_step_cut_stops_at_the_g24_floor() {
+        for t in [0.0, 1e-6, 0.5] {
+            let hmin = fmax(gc::G6_HMIN, gc::G6_HMIN_REL * t);
+            let floor = g24_floor(gc::G24_FLOOR_FACTOR, t);
+            let lim = g16_floor(hmin, gc::G24_FLOOR_FACTOR, t);
+            assert_eq!(lim, floor);
+            assert!(floor > g12_stop_step(t));
+            let mut c = G16Cut::new(8);
+            let mut h = 20.0 * floor;
+            let act = loop {
+                match c.act(t, h, 11, true, 0, lim) {
+                    G16Act::Cut(w) => {
+                        assert!(w >= floor, "{w:e} < {floor:e}");
+                        h = w;
+                    }
+                    a => break a,
+                }
+            };
+            assert_eq!(act, G16Act::Bound);
+            // the G24 retry of the same point, at the floor, is not cut either
+            assert_eq!(c.act(t, floor, 11, true, 0, lim), G16Act::Bound);
+            // `fs_g24=0`: the minimum step is the bound, as without G24
+            assert_eq!(g16_floor(hmin, 0.0, t), hmin);
+        }
+    }
+}
+
+#[cfg(test)]
+mod g24_crawl_tests {
+    use super::g24_crawl_open;
+    use fs_spec::guards::{G6_CRAWL_POINTS, G24_CRAWL_POINTS};
+
+    /// The G24 floor retries stop at a quarter of the G6 crawl budget, so a floor that
+    /// only cycles (seen on one deck: one retry per 17-point cycle, every point below the
+    /// crawl floor) hands over to the Def Con raise with three quarters of the budget left,
+    /// where the unbounded retries (one per accepted point, 2935 of them) ran into the budget.
+    #[test]
+    fn retries_stop_at_a_quarter_of_the_crawl_budget() {
+        assert_eq!(G24_CRAWL_POINTS, 12_500);
+        assert_eq!(G24_CRAWL_POINTS * 4, G6_CRAWL_POINTS);
+        assert!(g24_crawl_open(0));
+        assert!(g24_crawl_open(G24_CRAWL_POINTS - 1));
+        assert!(!g24_crawl_open(G24_CRAWL_POINTS));
+        assert!(!g24_crawl_open(u32::MAX));
+        // such a cycle: 17 points per retry, all below the crawl floor
+        let (cycle, mut crawl, mut retries) = (17u32, 0u32, 0u32);
+        while g24_crawl_open(crawl) {
+            retries += 1;
+            crawl += cycle;
+        }
+        assert_eq!(retries, 736);
+        assert!(crawl < G6_CRAWL_POINTS / 2);
     }
 }
 

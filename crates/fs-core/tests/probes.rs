@@ -282,6 +282,103 @@ fn tempco_sign_change_warnings_match_ltspice() {
     );
 }
 
+/// LTspice 17.2.4's model-parameter limits give one WARNING line
+/// per model and rule after the node warnings; no value changes (survey and LTspice probes)
+/// Models inside the limits give no line.
+#[test]
+fn model_parameter_limit_warnings() {
+    let w = plan(&deck("model_limits"), &PlanOptions::default())
+        .unwrap()
+        .floating_warnings()
+        .to_vec();
+    let used = "LTspice limits it to";
+    assert_eq!(
+        w,
+        vec![
+            format!("WARNING: Diode model dsmall: emission coefficient N=0.01 is below 0.1; {used} 0.1, fastspice uses it as given."),
+            format!("WARNING: Diode model dsmall: activation energy EG=0.05 is below 0.1; {used} 0.1, fastspice uses it as given."),
+            "WARNING: Diode model dsmall: coefficient FC=1 limited to 0.95 (as LTspice).".to_string(),
+            format!("WARNING: Diode model u1:dsub: emission coefficient N=0.001 is below 0.1; {used} 0.1, fastspice uses it as given."),
+            "WARNING: BJT model qfc: coefficient FC=2 limited to 0.9999 (as LTspice).".to_string(),
+            "WARNING: BJT model qfc: grading coefficient MJC=1.5 is above 1; used as given (as LTspice).".to_string(),
+            "WARNING: BJT model qfc: Early voltage VAF=-10 is negative; ignored (no Early effect, as LTspice).".to_string(),
+            "WARNING: JFET model jfc: depletion cap. coefficient FC=1 limited to 0.95 (as LTspice).".to_string(),
+        ]
+    );
+}
+
+/// Diode limits (accuracy over
+/// LTspice parity): FC above 0.95 is limited to 0.95 as LTspice 17.2.4 does (FC >= 1 failed
+/// with a device evaluation error); N and EG below 0.1 stay as given, where LTspice limits them
+/// to 0.1 (N = 0.01: LTspice v(kn) 0.0653 V; EG = 0 at 75 C: LTspice 0.6949 V): the fastspice
+/// values are the SPICE diode law with the given parameters.
+#[test]
+fn diode_parameter_limits() {
+    let (w, _) = run(&deck("model_limits_diode"));
+    let col = |n: &str| &w.waves.data[wcol(&w, n)];
+    for (a, b) in col("v(k)").iter().zip(col("v(k2)")) {
+        assert_close("fc=2 vs fc=0.95", *a, *b, 1e-9, 1e-12);
+    }
+    let vmax = col("v(k)").iter().cloned().fold(f64::MIN, fs_spec::fmax);
+    assert_close("vmax (fc limited to 0.95)", vmax, 0.614977, 2e-3, 0.0);
+    // v = N vt(T) ln(I/IS(T) + 1), I = (1 V - v)/1k; IS(T) = IS (T/TNOM)^(XTI/N) e^(...EG)
+    let diode_v = |n: f64, tk: f64, is_t: f64| {
+        let vt = 1.380_649e-23 * tk / 1.602_176_634e-19;
+        let mut v = 0.5;
+        for _ in 0..50 {
+            v = n * vt * fs_libm::log((1.0 - v) / 1e3 / is_t + 1.0);
+        }
+        v
+    };
+    let ratio: f64 = 348.15 / 300.15;
+    assert_close(
+        "N=0.01 kept",
+        col("v(kn)")[0],
+        diode_v(0.01, 300.15, 1e-14),
+        1e-4,
+        0.0,
+    );
+    let eg0 = diode_v(1.0, 348.15, 1e-14 * ratio * ratio * ratio);
+    assert_close("EG=0 kept (75 C)", col("v(ke)")[0], eg0, 1e-4, 0.0);
+}
+
+/// BJT limits: a negative VAF/VAR is ignored (no
+/// Early effect) as LTspice 17.2.4 does (as given, the collector sat at 11.09 V from 5 V); MJC
+/// 1.5 is used as given as LTspice does (fastspice limited it to 0.999: 1.900 V vs 0.915 V);
+/// MJC 1 and 1.001 as given.
+#[test]
+fn bjt_parameter_limits() {
+    let (w, _) = run(&deck("model_limits_bjt"));
+    let col = |n: &str| &w.waves.data[wcol(&w, n)];
+    for (a, b) in col("v(c1)").iter().zip(col("v(c2)")) {
+        assert_close("vaf/var < 0 vs no Early effect", *a, *b, 1e-9, 1e-12);
+    }
+    assert_close("v(c2)", col("v(c2)")[0], 0.0346229, 1e-4, 0.0);
+    assert_close(
+        "v(c3) at 30 ns, MJC=1.5",
+        at(&w, "v(c3)", 30e-9),
+        0.91495,
+        5e-3,
+        0.0,
+    );
+    // MJC = 1 and 1.001 (no limit; the charge law's well-conditioned form
+    // near 1, the exact logarithmic law at 1; the 0.999 limit gave 1.90019 for both)
+    assert_close(
+        "v(c4) at 30 ns, MJC=1",
+        at(&w, "v(c4)", 30e-9),
+        1.89806,
+        1e-3,
+        0.0,
+    );
+    assert_close(
+        "v(c5) at 30 ns, MJC=1.001",
+        at(&w, "v(c5)", 30e-9),
+        1.89494,
+        1e-3,
+        0.0,
+    );
+}
+
 /// Floating DC components (probes `core/float_*`): LTspice keeps the
 /// 1e-12 S shunt in the transient (a 1 pA injection lifts the island to 1 V; a capacitor-coupled
 /// node discharges through it) and writes one warning line per component. A resistor-only
@@ -506,6 +603,15 @@ fn g7_accepts_roundoff_limited_islands() {
         key: "fs_ncrawl".into(),
         value: fs_ir::Value::Num(0.0),
     });
+    // The default G23/G24 rescue of round-off-scale steps changes the G7-off path; the
+    // mechanism run below pins both off (the default's result is asserted separately)
+    let c0_default = c0.clone();
+    for key in ["fs_g23", "fs_g24"] {
+        c0.options.other.push(fs_ir::Param {
+            key: key.into(),
+            value: fs_ir::Value::Num(0.0),
+        });
+    }
     // FSSPEC-1, pinned: the G7-off failure below is FSSPEC-1's (FSSPEC-2's S1/S2 change the
     // Newton path; the default since 2026-10-09)
     let pl = |c: &fs_ir::Circuit| {
@@ -518,23 +624,32 @@ fn g7_accepts_roundoff_limited_islands() {
         )
         .unwrap()
     };
-    let (p, p0) = (pl(&c), pl(&c0));
+    let (p, p0, pd) = (pl(&c), pl(&c0), pl(&c0_default));
     let mut res = Vec::new();
-    // G7 on; G7 off with the Newton-fail ceiling; G7 off without it (the default)
-    for (on, p) in [(true, &p), (false, &p), (false, &p0)] {
+    // G7 on; G7 off with the Newton-fail ceiling; G7 off without it, G23 and G24; G7 off
+    // without the ceiling, G23 and G24 on (their default)
+    // (the last run takes ~6M points: tier T0 only, not the T0/T1/T2 check)
+    for (on, p, tier) in [
+        (true, &p, ExecTier::Check),
+        (false, &p, ExecTier::Check),
+        (false, &p0, ExecTier::Check),
+        (false, &pd, ExecTier::T0),
+    ] {
         let mut sim = Sim::new(p).unwrap();
         sim.set_g7(on);
         let mut w = FlaggedWaveforms::default();
-        let r = sim.run_tran(ExecTier::Check, &mut w);
+        let r = sim.run_tran(tier, &mut w);
         match &r {
             Ok(s) => println!(
-                "G7 {on}: points {} rejected {} (newton {}) iterations {} g7 {} g6 {} final {:e}",
+                "G7 {on}: points {} rejected {} (newton {}) iterations {} g7 {} g6 {} g23 {} g24 {} final {:e}",
                 s.points,
                 s.rejected,
                 s.rejected_newton,
                 s.iterations,
                 s.guards.g7,
                 s.guards.g6_entries,
+                s.guards.g23_rejects,
+                s.guards.g24_retries,
                 s.final_time
             ),
             Err(e) => println!("G7 {on}: {e}"),
@@ -555,6 +670,20 @@ fn g7_accepts_roundoff_limited_islands() {
     assert!(
         matches!(res[2], Err(fs_core::SimError::RescueBudget { .. })),
         "without G7 and fs_nfcap the run dies at the falling edge"
+    );
+    // the default since then: G23 rejects the unresolved round-off-scale island points
+    // and its Def Con raises (G24 retries the floor first) carry the G7-off run past the edge,
+    // at a Newton-failure cost far above the fs_nfcap run: G7 stays the mechanism that avoids
+    // the failures
+    let dflt = res[3]
+        .as_ref()
+        .expect("without G7 and fs_nfcap, G23/G24 on: completes");
+    assert!(dflt.guards.g23_rejects > 0, "G23 fired");
+    assert!(
+        dflt.rejected_newton > 100 * off.rejected_newton,
+        "G7 off, default: {} Newton failures (fs_nfcap run {})",
+        dflt.rejected_newton,
+        off.rejected_newton
     );
     // G7 never fires on the ordinary probe decks
     for name in ["ic_hold", "caponly", "cshunt", "startup_rc", "tstart"] {

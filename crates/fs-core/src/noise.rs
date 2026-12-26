@@ -354,6 +354,10 @@ pub(crate) fn run_noise<E: Engine>(
             reason: "non-finite small-signal matrix (G1)".into(),
         });
     }
+    // one immutable `G + jwC` system per sweep (`fs_lu::GcSys`: the LU keeps its per-sweep
+    // screen terms by its id)
+    let gc = fs_lu::GcSys::new(g, c);
+    let (g, c) = (gc.g(), gc.c());
     let lay = layout(p);
     let cols = noise_columns(p, spec);
     // the unit input (unknown, value) and the output selector
@@ -371,15 +375,15 @@ pub(crate) fn run_noise<E: Engine>(
     // consecutive frequencies are solved in lanes (T1: in lockstep, `Engine::ac_noise_lanes`);
     // frequency-dependent groups keep one frequency at a time (as in `ac::run_ac`)
     let lanes = if freq_dep { 1 } else { fs_lu::AC_LANES };
-    let mut ys: Vec<Vec<C64>> = (0..lanes)
-        .map(|_| {
-            if freq_dep {
-                vec![C64::ZERO; n_slots]
-            } else {
-                g.iter().map(|&gs| C64::new(gs, 0.0)).collect()
-            }
-        })
+    // frequency-dependent: the lane matrices are built here; otherwise the engine builds
+    // `G + j w C` itself (`Engine::ac_noise_gc_lanes`), as `ac::run_ac` does
+    let mut ys: Vec<Vec<C64>> = (0..if freq_dep { 1 } else { 0 })
+        .map(|_| vec![C64::ZERO; n_slots])
         .collect();
+    // G1 on `w * c[s]` for every slot without forming it (as `ac::run_ac`): every product is
+    // finite iff the one with the largest |c| is (all c finite, checked above)
+    let c_max = c.iter().fold(0.0f64, |m, v| fs_spec::fmax(m, v.abs()));
+    let mut ws = [0.0f64; fs_lu::AC_LANES];
     // the forward right-hand side (unit input) and the adjoint one (output selector)
     let mut b0 = vec![C64::ZERO; p.n];
     for &(r, v) in &unit {
@@ -447,55 +451,51 @@ pub(crate) fn run_noise<E: Engine>(
         _ => singular(f),
     };
     for chunk in spec.freqs.chunks(lanes) {
-        // y = G + jwC per lane with the G1 check folded in (as in `ac::run_ac`); a failing
+        // y = G + jwC per lane (frequency-dependent: built here with the G1 check folded in;
+        // else G1 by `c_max` and the engine builds it), as in `ac::run_ac`; a failing
         // lane ends the chunk: the lanes before it are solved and written first, as one
         // frequency at a time would
         let mut m = chunk.len();
         for (l, &f) in chunk.iter().enumerate() {
             let w = 2.0 * std::f64::consts::PI * f;
-            if freq_dep {
-                e.ac_freq(w);
-                let a = e.ac_bufs();
-                fold_slots(p, [&a.fre[0], &a.fre[1], &a.fre[2]], &mut fre);
-                fold_slots(p, [&a.fim[0], &a.fim[1], &a.fim[2]], &mut fim);
+            if !freq_dep {
+                ws[l] = w;
+                if n_slots > 0 && !(w * c_max).is_finite() {
+                    m = l;
+                    break;
+                }
+                continue;
             }
+            e.ac_freq(w);
+            let a = e.ac_bufs();
+            fold_slots(p, [&a.fre[0], &a.fre[1], &a.fre[2]], &mut fre);
+            fold_slots(p, [&a.fim[0], &a.fim[1], &a.fim[2]], &mut fim);
             let y = &mut ys[l];
             let mut fin = true;
-            if freq_dep {
-                for s in 0..n_slots {
-                    let v = C64::new(g[s] + fre[s], w * c[s] + fim[s]);
-                    fin &= v.re.is_finite() & v.im.is_finite();
-                    y[s] = v;
-                }
-            } else {
-                // the real parts are `g` (set once below the G1 check before the loop, all finite)
-                for (ys, &cs) in y.iter_mut().zip(&c) {
-                    let im = w * cs;
-                    fin &= im.is_finite();
-                    ys.im = im;
-                }
+            for s in 0..n_slots {
+                let v = C64::new(g[s] + fre[s], w * c[s] + fim[s]);
+                fin &= v.re.is_finite() & v.im.is_finite();
+                y[s] = v;
             }
-            debug_assert!(
-                freq_dep
-                    || y.iter()
-                        .zip(&g)
-                        .all(|(v, gs)| v.re.to_bits() == gs.to_bits())
-            );
             if !fin {
                 m = l;
                 break;
             }
         }
         // forward: the gain from the input source; adjoint: z = Y^-T e_out
-        for (b, cv) in bl[..m].iter_mut().zip(&mut cl[..m]) {
-            b.copy_from_slice(&b0);
-            cv.copy_from_slice(&c0);
-        }
         let r = {
-            let yr: Vec<&[C64]> = ys[..m].iter().map(Vec::as_slice).collect();
             let mut br: Vec<&mut [C64]> = bl[..m].iter_mut().map(Vec::as_mut_slice).collect();
             let mut cr: Vec<&mut [C64]> = cl[..m].iter_mut().map(Vec::as_mut_slice).collect();
-            e.ac_noise_lanes(&yr, &mut br, &mut cr)
+            if freq_dep {
+                for (b, cv) in br.iter_mut().zip(cr.iter_mut()) {
+                    b.copy_from_slice(&b0);
+                    cv.copy_from_slice(&c0);
+                }
+                let yr: Vec<&[C64]> = ys[..m].iter().map(Vec::as_slice).collect();
+                e.ac_noise_lanes(&yr, &mut br, &mut cr)
+            } else {
+                e.ac_noise_gc_lanes(&gc, &ws[..m], &b0, &c0, &mut br, &mut cr)
+            }
         };
         let done = match &r {
             Ok(()) => m,

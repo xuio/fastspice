@@ -1,0 +1,8 @@
+* rc_tabs
+.options numdgt=15 plotwinsize=0
+V1 a 0 1
+R1 a 0 RMOD 100
+.model RMOD RES(TC1=1m T_ABS=125)
+.temp 85
+.op
+.end

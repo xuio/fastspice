@@ -15,6 +15,13 @@
 //! - results and errors cross as plain dicts, lists and `bytes`; the Python side builds the
 //!   `Result` objects, numpy arrays and exceptions.
 
+// The `.raw` header / `.log` program line print `fs_out::PRODUCT_VERSION`; keep it equal to
+// this crate's version (checked at compile time below).
+const _: () = assert!(
+    fs_out::same_str(fs_out::PRODUCT_VERSION, env!("CARGO_PKG_VERSION")),
+    "fs_out::PRODUCT_VERSION must equal this crate's version (bump crates/fs-out/src/lib.rs)"
+);
+
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -25,6 +32,7 @@ use fs_cli::engine::Mode;
 use fs_cli::job::{
     self, Control, Finding, JobError, JobOutput, JobRequest, Opts, PlanReport, VecData, VectorSel,
 };
+use fs_cli::notices::Notice;
 use fs_cli::pyres::{self, PyJob};
 use fs_cli::{bundle, dist};
 use fs_front::Severity;
@@ -223,6 +231,22 @@ fn findings_list<'py>(py: Python<'py>, f: &[Finding]) -> PyResult<Bound<'py, PyL
     Ok(l)
 }
 
+/// `Result.notices`.
+fn notices_list<'py>(py: Python<'py>, v: &[Notice]) -> PyResult<Bound<'py, PyList>> {
+    let l = PyList::empty(py);
+    for n in v {
+        let d = PyDict::new(py);
+        d.set_item("kind", &n.kind)?;
+        d.set_item("severity", if n.warning { "warning" } else { "notice" })?;
+        d.set_item("step", n.step)?;
+        d.set_item("t", n.t)?;
+        d.set_item("count", n.count)?;
+        d.set_item("message", &n.message)?;
+        l.append(d)?;
+    }
+    Ok(l)
+}
+
 /// Error class of a job error (the Python exception is chosen by it, see `_errors.py`).
 fn error_kind(e: &JobError, deck: &Path) -> &'static str {
     match e {
@@ -291,6 +315,7 @@ fn output_dict<'py>(py: Python<'py>, o: &JobOutput) -> PyResult<Bound<'py, PyDic
     d.set_item("wall_s", o.wall_s)?;
     d.set_item("log", &o.log)?;
     d.set_item("warnings", findings_list(py, &o.warnings)?)?;
+    d.set_item("notices", notices_list(py, &o.notices)?)?;
     let md = PyList::empty(py);
     for g in &o.meas_diags {
         let x = PyDict::new(py);
@@ -593,6 +618,11 @@ fn result_dict<'py>(
         Err(e) => {
             d.set_item("exit_code", e.exit_code())?;
             d.set_item("error", error_dict(py, e, p)?)?;
+            let notices: &[Notice] = match e {
+                JobError::Failed(f) => &f.notices,
+                _ => &[],
+            };
+            d.set_item("notices", notices_list(py, notices)?)?;
         }
     }
     Ok(d)
@@ -616,6 +646,10 @@ struct Hosts<'a> {
 enum HostEv {
     Start(usize, String),
     End(usize, String, f64, Result<JobOutput, JobError>),
+    /// A host was probed: name, slots, speed.
+    Probed(String, usize, f64),
+    /// The per-host summary at the batch's end.
+    Summary(Vec<dist::HostSummary>),
 }
 
 /// The coordinator's sink: results decoded from the returned `deck.fspy`.
@@ -721,6 +755,26 @@ impl dist::Sink for PySink<'_> {
     fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
+    fn probed(&self, host: &str, slots: usize, speed: f64) {
+        let _ = self.tx.send(HostEv::Probed(host.to_string(), slots, speed));
+    }
+    fn summary(&self, hosts: &[dist::HostSummary]) {
+        let _ = self.tx.send(HostEv::Summary(hosts.to_vec()));
+    }
+}
+
+/// A host's `progress` dict of the `"host"` (probed) and `"summary"` events.
+fn host_dict<'p>(
+    py: Python<'p>,
+    host: &str,
+    slots: usize,
+    speed: f64,
+) -> PyResult<Bound<'p, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("host", host)?;
+    d.set_item("slots", slots)?;
+    d.set_item("speed", speed)?;
+    Ok(d)
 }
 
 /// `run_many(..., hosts=...)`: the decks run on worker hosts through fs-cli `dist` (the CLI's
@@ -730,6 +784,9 @@ impl dist::Sink for PySink<'_> {
 /// every host failed on with `unavailable`. `progress(event)` and the signal / `cancel.is_set()`
 /// checks run on the calling thread; Ctrl-C or a raising `progress` stops the batch (running
 /// units are killed) and raises; `cancel` returns the finished results, the rest `cancelled`.
+/// Besides `start`/`end`, `progress` gets `{"event": "host", host, slots, speed}` per probed
+/// host and `{"event": "summary", "hosts": [...]}` once at the end; the Python side
+/// keeps those two for `Results.hosts` and passes only `start`/`end` to the caller's callback.
 fn run_hosts<'py>(
     py: Python<'py>,
     paths: &[PathBuf],
@@ -909,6 +966,29 @@ fn run_hosts<'py>(
                                 Ok(d)
                             });
                             results[i] = Some((host, res));
+                            call(e)
+                        }
+                        Some(HostEv::Probed(host, slots, speed)) => {
+                            call(host_dict(py, &host, slots, speed).and_then(|d| {
+                                d.set_item("event", "host")?;
+                                Ok(d)
+                            }))
+                        }
+                        Some(HostEv::Summary(rows)) => {
+                            let e = (|| {
+                                let l = PyList::empty(py);
+                                for s in &rows {
+                                    let d = host_dict(py, &s.host, s.slots, s.speed)?;
+                                    d.set_item("decks", s.decks)?;
+                                    d.set_item("wall_s", s.wall)?;
+                                    d.set_item("per_slot_s", s.per_slot())?;
+                                    l.append(d)?;
+                                }
+                                let d = PyDict::new(py);
+                                d.set_item("event", "summary")?;
+                                d.set_item("hosts", l)?;
+                                Ok(d)
+                            })();
                             call(e)
                         }
                         None => Ok(()),

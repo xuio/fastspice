@@ -13,7 +13,7 @@
 //! reuses the previous output bitwise. Stamps are not cached: the integration (history,
 //! coefficients) is recomputed on every evaluation.
 
-use fs_expr::{Canon, Consts, EvalOut, Program, T0, Vm};
+use fs_expr::{Canon, Consts, EvalOut, Program, Singular, T0, Vm};
 use fs_ir::{Circuit, ExprNode, ExprPool, InstId, Leaf, UnknownId, Value};
 
 use crate::api::{DecisionId, Decisions, Decline, PlanCx, Tier};
@@ -348,6 +348,46 @@ impl<D> Exprs<D> {
                         sh.lanes[k].take(&sh.eo);
                     }
                 }
+            }
+        }
+    }
+
+    /// (small signal): per lane in [`Exprs::lanes`] order, its tangents at `x` by
+    /// T0 with the slopes through a singular power root (`pwr`/`pwrs`/`**`/`sqrt` at a base of
+    /// exactly 0, exponent in (0, 1)) resolved as a limit (`T0::singular_slopes`; the same
+    /// bits on every tier): `fix[i]` = Some(tangents) for a resolved lane (its instance
+    /// pushed to `lim`), None otherwise (an unresolved one's instance pushed to `zero`: the
+    /// rule slope 0 stays). Touches no lane output.
+    pub fn singular_slopes(
+        &mut self,
+        x: &[f64],
+        t: f64,
+        temp: f64,
+        fix: &mut Vec<Option<Vec<f64>>>,
+        zero: &mut Vec<InstId>,
+        lim: &mut Vec<InstId>,
+    ) {
+        fix.clear();
+        for sh in &mut self.shapes {
+            for lane in &mut sh.lanes {
+                lane.inputs(x, t, temp, &mut sh.inbuf);
+                let nv = lane.canon.n_vars();
+                let (vars, pars) = sh.inbuf.split_at(nv);
+                let mut tans = vec![0.0; nv];
+                let r = lane
+                    .t0
+                    .singular_slopes(&lane.canon, vars, pars, &mut sh.eo, &mut tans);
+                fix.push(match r {
+                    Singular::None => None,
+                    Singular::Unresolved => {
+                        zero.push(lane.inst);
+                        None
+                    }
+                    Singular::Resolved => {
+                        lim.push(lane.inst);
+                        Some(tans)
+                    }
+                });
             }
         }
     }

@@ -24,9 +24,11 @@ rerun yourself.
 - **Built for many runs.** `.step` sweeps on all cores (`--jobs 8` is about 3x faster than one
   thread, with byte-identical output), `fastspice batch --hosts ...` across machines, and
   `run_many()` in Python. For sweeps, regression suites, design-space exploration and CI.
-- **Reproducible and honest.** Every deck gives the same bytes on every run and at every
-  thread count. If a deck uses something fastspice does not reproduce faithfully, it stops
-  with exit code 3 and a stable key instead of returning a quietly different answer.
+- **Reproducible and honest.** For a given deck and build, the waveform samples and
+  measurement results are the same on every run and at every thread count; dates, elapsed
+  times and timing-dependent performance counters can vary. If a deck uses something
+  fastspice does not reproduce faithfully, it stops with exit code 3 and a stable key
+  instead of returning a quietly different answer.
 - **Try it without installing:** the [browser playground](https://xuio.github.io/fastspice/)
   runs the same engine as WebAssembly on your machine.
 
@@ -40,14 +42,14 @@ x64 and arm64 are attached to the [releases](https://github.com/xuio/fastspice/r
 brew install xuio/tap/fastspice
 
 # Linux x86-64 or arm64, without Homebrew (static binary)
-curl -L https://github.com/xuio/fastspice/releases/download/v1.0.3/fastspice-1.0.3-$(uname -m)-unknown-linux-musl.tar.gz | tar xz
+curl -L https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-$(uname -m)-unknown-linux-musl.tar.gz | tar xz
 
 # Windows, with Scoop (or download the .zip from the releases and put fastspice.exe on your PATH)
 scoop bucket add xuio https://github.com/xuio/scoop-bucket
 scoop install fastspice
 
 # Python package (CPython 3.9+; one wheel per platform, pick yours from the releases)
-pip install https://github.com/xuio/fastspice/releases/download/v1.0.3/fastspice-1.0.3-cp39-abi3-macosx_11_0_arm64.whl
+pip install https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-cp39-abi3-macosx_11_0_arm64.whl
 ```
 
 Python wheels exist for macOS arm64 and Linux x86-64/arm64. On macOS, a binary downloaded with
@@ -58,7 +60,7 @@ From source (Rust 1.93 or newer, or Nix; source builds are plain release builds 
 profile-guided optimisation):
 
 ```sh
-cargo install --locked --git https://github.com/xuio/fastspice --tag v1.0.3 fs-cli
+cargo install --locked --git https://github.com/xuio/fastspice --tag v1.0.4 fs-cli
 nix run github:xuio/fastspice -- -b deck.net
 pip install ./crates/fs-py        # the Python package, in a checkout
 ```
@@ -88,7 +90,7 @@ $ fastspice -b sweep.net --jobs auto       # .step points on all performance cor
 $ fastspice batch a.net b.net c.net -j 4   # several decks, four at a time
 $ fastspice emi flyback.raw "V(lisn_l)"    # EMI receiver on a finished run
 $ fastspice --help                         # overview; fastspice help run: every option
-$ fastspice completions zsh > ~/.zfunc/_fastspice   # zsh completion (bash too; new after v1.0.3)
+$ fastspice completions zsh > ~/.zfunc/_fastspice   # zsh completion (bash too)
 ```
 
 From Python:
@@ -121,16 +123,19 @@ you can check the numbers on your own machine:
 | `tl_pll_bjt` | bipolar PLL, pull-in and lock | 2.08x |
 
 The other nine come from circuit collections that are not part of this repository; the chart
-above lists them by circuit type. To compare, run `fastspice -b deck.net` and
-`LTspice -b deck.net` on the same idle machine and compare the `Total elapsed time` lines of
-the two logs. Small decks finish in milliseconds, where process start-up dominates; no ratio
-is claimed for them, nor for x86-64 against LTspice. `--jobs 8` speeds up `.step` sweeps that
-take a second or more by about 3x over one thread (geometric mean of 109 decks on an x86-64
-Linux server), with byte-identical output.
+above lists them by circuit type. To compare, time `fastspice -b deck.net` and
+`LTspice -b deck.net` as whole processes with an external timer (for example `hyperfine` or
+`/usr/bin/time`) on the same idle machine, over several runs. Small decks finish in
+milliseconds, where process start-up dominates; no ratio is claimed for them, nor for x86-64
+against LTspice. `--jobs 8` speeds up `.step` sweeps that take a second or more by about 3x
+over one thread (geometric mean of 109 decks on an x86-64 Linux server), with byte-identical
+output.
 
-The v1.0.3 release binaries add profile-guided optimisation, 1.08x (macOS) to 1.17x (Windows
-x64) faster than a plain release build of the same code. The comparison with LTspice above
-has not been re-measured with them, so the two factors should not be multiplied.
+The release binaries add profile-guided optimisation. In v1.0.3 it made them 1.08x (macOS) to
+1.17x (Windows x64) faster than a plain release build of the same code; the
+[release notes](https://github.com/xuio/fastspice/releases) give the figures of later versions.
+The comparison with LTspice above has not been re-measured with v1.0.4 or with profile-guided
+builds, so the two factors should not be multiplied.
 
 ## Try it in your browser
 
@@ -176,12 +181,12 @@ little to gain on them. Its speed against LTspice is measured on Apple M4 only, 
 
 ## Status
 
-Version 1.0.3. The reference is LTspice 17.2.4 in batch mode; accuracy is checked against it
+Version 1.0.4. The reference is LTspice 17.2.4 in batch mode; accuracy is checked against it
 on measurements and waveforms. Platforms: macOS arm64, Linux x86-64 and arm64, Windows x64
 and arm64. The full test suite is run before each release. Results are designed to be
 bit-identical across platforms; this was verified on the test decks during 1.0 development
 (macOS arm64, Linux x86-64 and arm64, Windows x64 and arm64) but has not been re-checked on the
-1.0.3 release builds.
+1.0.4 release builds.
 
 fastspice is not affiliated with Analog Devices or Cadence. LTspice is a trademark of Analog
 Devices, Inc.; PSpice is a trademark of Cadence Design Systems, Inc.

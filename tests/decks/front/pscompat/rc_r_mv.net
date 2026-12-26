@@ -1,0 +1,8 @@
+* rc_r_mv
+.options numdgt=15 plotwinsize=0
+V1 a 0 1
+R1 a 0 RMOD 100
+.model RMOD RES(R=2 TC1=1m)
+.temp 85
+.op
+.end

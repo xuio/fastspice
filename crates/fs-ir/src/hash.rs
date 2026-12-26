@@ -129,6 +129,9 @@ pub fn hash_structure(c: &Circuit) -> u64 {
         if let Some(l) = &mut i.laplace {
             l.num.iter_mut().for_each(|x| *x = 0.0);
             l.den.iter_mut().for_each(|x| *x = 0.0);
+            if let Some(h) = &mut l.h {
+                h.consts_mut(&mut |x| *x = 0.0);
+            }
         }
     }
     for m in &mut s.models {

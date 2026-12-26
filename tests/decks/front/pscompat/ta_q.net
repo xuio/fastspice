@@ -1,0 +1,9 @@
+* ta_q
+.options numdgt=15 plotwinsize=0
+V1 c 0 5
+V2 b 0 0.65
+Q1 c b 0 MX
+.model MX NPN(IS=1f BF=100 VAF=50 T_ABS=85)
+.temp 50
+.op
+.end

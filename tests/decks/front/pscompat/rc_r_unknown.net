@@ -1,0 +1,8 @@
+* rc_r_unknown
+.options numdgt=15 plotwinsize=0
+V1 a 0 1
+R1 a 0 100 NOSUCH
+
+.temp 85
+.op
+.end

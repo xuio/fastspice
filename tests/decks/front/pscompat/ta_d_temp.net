@@ -1,0 +1,7 @@
+* ta_d_temp
+.options numdgt=15 plotwinsize=0
+V1 a 0 0.6
+D1 a 0 MX temp=100
+.model MX D(IS=1f T_ABS=85)
+.op
+.end

@@ -9,6 +9,7 @@
 
 use crate::ast::{Ast, BinOp};
 use crate::elab::{LErr, decline};
+use fs_ir::{HBin, HExpr, HFn};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rat {
@@ -141,6 +142,60 @@ pub fn rational(h: &Ast, konst: &mut dyn FnMut(&Ast) -> Result<f64, LErr>) -> Re
         }
         _ => Err(not_rational("unsupported operation on s")),
     }
+}
+
+/// A non-rational `h` as a tree of s for direct evaluation at s = jω (`.ac` and the OP
+/// only, the device declines it in `.tran`). Same constant folding as [`rational`]; functions of s
+/// limited to [`HFn`]; anything else stays `lt:laplace:non-rational`.
+pub fn direct(h: &Ast, konst: &mut dyn FnMut(&Ast) -> Result<f64, LErr>) -> Result<HExpr, LErr> {
+    if !has_s(h) {
+        return Ok(HExpr::K(konst(h)?));
+    }
+    let b = |x: HExpr| Box::new(x);
+    Ok(match h {
+        Ast::Name(_) => HExpr::S,
+        Ast::Un('-', a) => HExpr::Neg(b(direct(a, konst)?)),
+        Ast::Un('+', a) => direct(a, konst)?,
+        Ast::Bin(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Pow), x, y) => {
+            let op = match op {
+                BinOp::Add => HBin::Add,
+                BinOp::Sub => HBin::Sub,
+                BinOp::Mul => HBin::Mul,
+                BinOp::Div => HBin::Div,
+                _ => HBin::Pow,
+            };
+            HExpr::Bin(op, b(direct(x, konst)?), b(direct(y, konst)?))
+        }
+        Ast::Call(n, args) if n == "if" && args.len() == 3 && !has_s(&args[0]) => {
+            let c = konst(&args[0])?;
+            direct(if c > 0.5 { &args[1] } else { &args[2] }, konst)?
+        }
+        Ast::Tern(c, x, y) if !has_s(c) => {
+            let c = konst(c)?;
+            direct(if c > 0.5 { x } else { y }, konst)?
+        }
+        Ast::Call(n, args) if matches!(n.as_str(), "pow" | "pwr") && args.len() == 2 => HExpr::Bin(
+            HBin::Pow,
+            b(direct(&args[0], konst)?),
+            b(direct(&args[1], konst)?),
+        ),
+        Ast::Call(n, args) if args.len() == 1 => {
+            let f = match n.as_str() {
+                "sqrt" => HFn::Sqrt,
+                "exp" => HFn::Exp,
+                "ln" | "log" => HFn::Ln,
+                "log10" => HFn::Log10,
+                "sin" => HFn::Sin,
+                "cos" => HFn::Cos,
+                "sinh" => HFn::Sinh,
+                "cosh" => HFn::Cosh,
+                "tanh" => HFn::Tanh,
+                _ => return Err(not_rational(format!("{n}() of s is not supported"))),
+            };
+            HExpr::Fn(f, b(direct(&args[0], konst)?))
+        }
+        _ => return Err(not_rational("unsupported operation on s")),
+    })
 }
 
 /// Cancel common powers of s; decline improper transfer functions. Ascending powers.

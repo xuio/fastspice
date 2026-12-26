@@ -73,6 +73,43 @@ def test_hosts_cancel_and_callback_errors(cli, tmp_path):
         fastspice.run_many(decks, hosts=["nope://x"], exe=str(cli))
 
 
+def test_hosts_notices(cli, g16_deck, tmp_path):
+    """A worker host returns the same `Result.notices`, of a failed run too."""
+    text = g16_deck.read_text()
+    bad = tmp_path / "bad.net"
+    bad.write_text(text.replace(
+        ".end\n", ".step param kf list 0 1\nBf f 0 V=if({kf}>0.5,V(f)+1,1)\n.end\n"))
+    decks = [str(g16_deck), str(bad)]
+    a = fastspice.run_many(decks)
+    b = fastspice.run_many(decks, hosts=["local"], exe=str(cli))
+    assert [r.ok for r in b] == [True, False]
+    assert [r.notices for r in a] == [r.notices for r in b]
+    assert all(any(n["kind"] == "G16" for n in r.notices) for r in b)
+
+
+def test_hosts_speed_lines_and_summary(cli, capfd):
+    """One stderr line per probed host (slots, speed) at the start, one per host at the
+    end (decks, summed wall, per slot); the end summary is `Results.hosts`."""
+    decks = [str(d) for d in CORPUS[:3]]
+    events = []
+    rs = fastspice.run_many(decks, hosts=["local?jobs=2"], exe=str(cli),
+                            progress=events.append)
+    err = capfd.readouterr().err.splitlines()
+    assert all(r.ok for r in rs)
+    probe = [ln for ln in err if ln.startswith("fastspice: --hosts local: 2 slot(s), speed ")]
+    end = [ln for ln in err if ln.startswith("fastspice: --hosts local: 3 deck(s), ")]
+    assert len(probe) == 1 and len(end) == 1, err
+    assert err.index(probe[0]) < err.index(end[0])
+    assert isinstance(rs, fastspice.Results) and isinstance(rs, list)
+    [h] = rs.hosts
+    assert (h["host"], h["slots"], h["decks"]) == ("local", 2, 3)
+    assert h["speed"] > 0 and h["wall_s"] > 0
+    assert h["per_slot_s"] == pytest.approx(h["wall_s"] / 2)
+    # the user's progress sees start/end events only (as before)
+    assert {e["event"] for e in events} == {"start", "end"}
+    assert fastspice.run_many(decks[:1]).hosts is None
+
+
 def test_hosts_notices_summary(cli, capfd):
     """Notices="summary" with hosts=: the workers' NOTICE lines are counted into the
     call's summary (one line per kind at the end), the results equal the default mode."""

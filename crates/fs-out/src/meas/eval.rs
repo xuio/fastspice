@@ -188,6 +188,108 @@ enum State {
 
 /// Evaluate measurements in deck order (PARAM forward references resolve on demand).
 pub fn evaluate(specs: &[MeasSpec], plots: Plots<'_>, env: &MeasEnv) -> Vec<MeasResult> {
+    evaluate_spikes(specs, plots, env, SpikeCx::default()).0
+}
+
+/// switch-spike notice (output only; [`switch_spike`]): a transient MAX/MIN/PP extremum
+/// sample that sits in the fast transient right after a hard S/W switch flip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SwSpike {
+    /// The extremum sample and its value.
+    pub x: f64,
+    pub value: f64,
+    /// The end of the accepted step that crossed the flip (the first point after it) and the
+    /// window length after it.
+    pub t_flip: f64,
+    pub window: f64,
+    /// The best value of the measured interval outside the flip step and the window.
+    pub rest: f64,
+}
+
+/// The switch flips of a transient for [`switch_spike`]: `[t_p, t_f, h_ref]` per accepted point
+/// at which a hard S/W switch changed state (ascending), and the `fs_swloc` jump step (0: the
+/// location was not in force).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SpikeCx<'a> {
+    pub flips: &'a [[f64; 3]],
+    pub hj: f64,
+}
+
+/// switch-spike rule (output only, never changes a value). The extremum sample `xs[i]`
+/// (value `ys[i]`, `max`: a maximum, else a minimum) of a transient MAX/MIN/PP is in a
+/// switch-closure spike when all of these hold:
+/// 1. *window*: the last flip `[t_p, t_f, h_ref]` with `t_f <= x` has `x <= t_f + w`, where `w`
+///    is the step resolution around the flip: `h_ref` (the largest of the flip step and the two
+///    accepted steps before it), or, for a flip that `fs_swloc` located (`t_f - t_p <= hj`),
+///    the jump step `hj` (the floor window, where steps are not error-controlled);
+/// 2. *decay*: by `t_f + w` the waveform has come back from the extremum by at least
+///    `SWSPIKE_DECAY` of the excursion from its value at `t_p` (`|y_x - y_e| >= SWSPIKE_DECAY *
+///    |y_x - y_p| > 0`): a jump that stays (a load switched in) is no spike;
+/// 3. *material*: the extremum beats every sample outside `(t_p, t_f + w]` by at least
+///    `SWSPIKE_MATERIAL` of the interval's range (`max - min`).
+///
+/// Values at `t_p` and `t_f + w` are linearly interpolated (clamped to the interval). Such a
+/// spike is faster than the step that resolves it, so the extremum depends on the time step.
+pub fn switch_spike(
+    cx: SpikeCx<'_>,
+    xs: &[f64],
+    ys: &[f64],
+    i: usize,
+    max: bool,
+) -> Option<SwSpike> {
+    use fs_spec::guards::{SWSPIKE_DECAY, SWSPIKE_MATERIAL};
+    let (&x, &y) = (xs.get(i)?, ys.get(i)?);
+    let k = cx.flips.partition_point(|f| f[1] <= x);
+    let [tp, tf, href] = *cx.flips.get(k.checked_sub(1)?)?;
+    let w = if cx.hj > 0.0 && tf - tp <= cx.hj * (1.0 + 1e-9) {
+        cx.hj
+    } else {
+        href
+    };
+    let te = tf + w;
+    if !(x <= te && y.is_finite()) {
+        return None;
+    }
+    let (yp, ye) = (np_interp(tp, xs, ys), np_interp(te, xs, ys));
+    let exc = (y - yp).abs();
+    if !(exc > 0.0 && (y - ye).abs() >= SWSPIKE_DECAY * exc) {
+        return None;
+    }
+    let sgn = if max { 1.0 } else { -1.0 };
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut rest = f64::NAN;
+    for (&t, &v) in xs.iter().zip(ys) {
+        if !v.is_finite() {
+            continue;
+        }
+        lo = fs_spec::fmin(lo, v);
+        hi = fs_spec::fmax(hi, v);
+        if (t <= tp || t > te) && (rest.is_nan() || sgn * v > sgn * rest) {
+            rest = v;
+        }
+    }
+    if rest.is_nan() {
+        // the window covers the interval: the values at its ends stand for the rest
+        rest = if sgn * yp > sgn * ye { yp } else { ye };
+    }
+    let range = hi - lo;
+    (range > 0.0 && sgn * (y - rest) >= SWSPIKE_MATERIAL * range).then_some(SwSpike {
+        x,
+        value: y,
+        t_flip: tf,
+        window: w,
+        rest,
+    })
+}
+
+/// [`evaluate`] with the switch flips of the transient: also the [`SwSpike`]s per measurement
+/// (the results are the same as [`evaluate`]'s).
+pub fn evaluate_spikes(
+    specs: &[MeasSpec],
+    plots: Plots<'_>,
+    env: &MeasEnv,
+    cx: SpikeCx<'_>,
+) -> (Vec<MeasResult>, Vec<Vec<SwSpike>>) {
     // a .dc sweep that runs downwards (`.dc V1 5 1 -1`) is measured on its points in ascending
     // order; crossings, PARAM's last point and the default FROM/TO keep the sweep order (W5,
     // LTspice 17.2.4 gives the same AVG/MAX/FIND/DERIV on `.dc V1 5 1 -1` as on
@@ -199,10 +301,15 @@ pub fn evaluate(specs: &[MeasSpec], plots: Plots<'_>, env: &MeasEnv) -> Vec<Meas
     }
     let mut ev = Evaluator::new(specs, asc, env);
     ev.orig = plots;
+    ev.spike_cx = cx;
     for i in 0..specs.len() {
         let _ = ev.lookup_index(i);
     }
-    ev.results()
+    let spikes = specs
+        .iter()
+        .map(|s| std::mem::take(&mut ev.spikes[ev.index[&s.key()]]))
+        .collect();
+    (ev.results(), spikes)
 }
 
 /// Evaluate an expression with parameters and `.func`s only (no measurements, no waveforms),
@@ -227,6 +334,10 @@ struct Evaluator<'a> {
     decided: Vec<Vec<f64>>,
     /// The decision abscissae of the measurement being evaluated.
     cur_decided: Vec<f64>,
+    /// The switch flips, the [`SwSpike`]s per measurement and of the one being evaluated.
+    spike_cx: SpikeCx<'a>,
+    spikes: Vec<Vec<SwSpike>>,
+    cur_spikes: Vec<SwSpike>,
     /// The plots with every axis ascending (a downward .dc sweep reversed).
     plots: Plots<'a>,
     /// The plots in sweep order.
@@ -276,6 +387,9 @@ impl<'a> Evaluator<'a> {
             extra: vec![(None, None, None); specs.len()],
             decided: vec![Vec::new(); specs.len()],
             cur_decided: Vec::new(),
+            spike_cx: SpikeCx::default(),
+            spikes: vec![Vec::new(); specs.len()],
+            cur_spikes: Vec::new(),
             plots,
             orig: plots,
             param_src,
@@ -329,6 +443,7 @@ impl<'a> Evaluator<'a> {
         let mut extra = (None, None, None);
         let saved_scopes = std::mem::take(&mut self.scopes);
         let saved_decided = std::mem::take(&mut self.cur_decided);
+        let saved_spikes = std::mem::take(&mut self.cur_spikes);
         let specs = self.specs;
         let saved_ac = std::mem::replace(&mut self.ac, specs[i].analysis == AnalysisKind::Ac);
         let r = self.measure(&specs[i], &mut extra);
@@ -336,6 +451,7 @@ impl<'a> Evaluator<'a> {
         self.scopes = saved_scopes;
         self.extra[i] = extra;
         self.decided[i] = std::mem::replace(&mut self.cur_decided, saved_decided);
+        self.spikes[i] = std::mem::replace(&mut self.cur_spikes, saved_spikes);
         match r {
             Ok(v) => {
                 self.state[i] = State::Done(v);
@@ -854,6 +970,10 @@ impl<'a> Evaluator<'a> {
                     }
                 };
                 self.cur_decided.push(xs[i]);
+                if !complex && s.analysis == AnalysisKind::Tran && !self.spike_cx.flips.is_empty() {
+                    self.cur_spikes
+                        .extend(switch_spike(self.spike_cx, &xs, &key, i, max));
+                }
                 return Ok(if complex {
                     Num::C(ys.c_at(i))
                 } else {
@@ -871,6 +991,14 @@ impl<'a> Evaluator<'a> {
                 let r: Vec<f64> = (0..npts).map(|i| ys.re_at(i)).collect();
                 self.cur_decided.push(xs[lt_argmax(&r).unwrap_or(0)]);
                 self.cur_decided.push(xs[lt_argmin(&r).unwrap_or(0)]);
+                if s.analysis == AnalysisKind::Tran && !self.spike_cx.flips.is_empty() {
+                    for (pick, max) in [(lt_argmax(&r), true), (lt_argmin(&r), false)] {
+                        if let Some(i) = pick {
+                            self.cur_spikes
+                                .extend(switch_spike(self.spike_cx, &xs, &r, i, max));
+                        }
+                    }
+                }
                 // all NaN: -inf - inf = -inf, as LTspice prints (probe measfn_nan a03)
                 let hi = lt_argmax(&r).map_or(f64::NEG_INFINITY, |i| r[i]);
                 let lo = lt_argmin(&r).map_or(f64::INFINITY, |i| r[i]);
@@ -1753,6 +1881,66 @@ const LT_MEAS_FUNCS_UNSUPPORTED: [&str; 3] = ["rand", "random", "white"];
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// switch-spike rule ([`switch_spike`]): window, decay and materiality.
+    #[test]
+    fn switch_spike_rule() {
+        // flip step (1, 2], resolution 1: window (1, 3]
+        let flips = [[1.0, 2.0, 1.0]];
+        let cx = SpikeCx {
+            flips: &flips,
+            hj: 0.0,
+        };
+        let xs = [0.0, 1.0, 2.0, 2.5, 3.0, 4.0, 5.0];
+        // a spike at the flip that is gone by the window end: fires
+        let spike = [0.0, 0.0, 10.0, 1.0, 0.5, 0.5, 0.5];
+        let h = switch_spike(cx, &xs, &spike, 2, true).expect("spike fires");
+        assert_eq!((h.x, h.t_flip, h.window, h.rest), (2.0, 2.0, 1.0, 0.5));
+        // a jump that stays (a load switched in): no spike
+        let step = [0.0, 0.0, 10.0, 10.0, 9.9, 9.8, 9.7];
+        assert_eq!(switch_spike(cx, &xs, &step, 2, true), None);
+        // decayed by less than half of the excursion at the window end: no spike
+        let slow = [0.0, 0.0, 10.0, 8.0, 6.0, 1.0, 0.0];
+        assert_eq!(switch_spike(cx, &xs, &slow, 2, true), None);
+        // the extremum after the window: not the flip's
+        assert_eq!(switch_spike(cx, &xs, &spike, 5, true), None);
+        // before the first flip: none
+        assert_eq!(switch_spike(cx, &xs, &spike, 1, true), None);
+        // immaterial: a larger value elsewhere comes within 1 % of the range
+        let flat = [9.95, 0.0, 10.0, 1.0, 0.5, 0.5, 0.5];
+        assert_eq!(switch_spike(cx, &xs, &flat, 2, true), None);
+        // a downward spike for MIN
+        let dip: Vec<f64> = spike.iter().map(|v| -v).collect();
+        assert!(switch_spike(cx, &xs, &dip, 2, false).is_some());
+        // a located flip (`fs_swloc`, flip step <= hj): the window is hj, not h_ref
+        let xs3 = [0.0, 1.0, 1.9, 2.0, 2.05, 3.0, 4.0];
+        let ys3 = [0.0, 0.0, 0.0, 10.0, 0.5, 0.5, 0.5];
+        let flips = [[1.9, 2.0, 1.0]];
+        let cx = SpikeCx {
+            flips: &flips,
+            hj: 0.2,
+        };
+        let h = switch_spike(cx, &xs3, &ys3, 3, true).expect("located spike fires");
+        assert_eq!(h.window, 0.2);
+        // a flip step longer than hj was not located: the window is h_ref
+        let cx = SpikeCx {
+            flips: &flips,
+            hj: 0.04,
+        };
+        let h = switch_spike(cx, &xs3, &ys3, 3, true).expect("unlocated spike fires");
+        assert_eq!(h.window, 1.0);
+        // ... and its window ends before the decay: the value at 2.2 (interpolated, 6.4) is
+        // not back by half of the excursion
+        let late = [0.0, 0.0, 0.0, 10.0, 1.0, 0.5, 0.5];
+        let xs2 = [0.0, 1.0, 1.9, 2.0, 2.5, 3.0, 4.0];
+        let flips = [[1.9, 2.0, 1.0]];
+        let cx = SpikeCx {
+            flips: &flips,
+            hj: 0.1,
+        };
+        // value at 2.1: 10 - 9 * 0.2 = 8.2, back by 1.8 of 10: no spike
+        assert_eq!(switch_spike(cx, &xs2, &late, 3, true), None);
+    }
 
     #[test]
     fn interp_rules() {

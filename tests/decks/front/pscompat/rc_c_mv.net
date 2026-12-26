@@ -1,0 +1,7 @@
+* rc_c_mv
+.options numdgt=15 plotwinsize=0
+V1 a 0 AC 1
+C1 a 0 CMOD 1u
+.model CMOD CAP(C=2)
+.ac lin 1 1k 1k
+.end

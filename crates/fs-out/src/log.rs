@@ -142,7 +142,7 @@ impl Default for LogInfo {
     fn default() -> Self {
         LogInfo {
             preamble: vec![],
-            program: format!("fastspice {} for {OS_NAME}", env!("CARGO_PKG_VERSION")),
+            program: format!("fastspice {} for {OS_NAME}", crate::PRODUCT_VERSION),
             title: String::new(),
             start_time: String::new(),
             tnom: 27.0,
@@ -260,6 +260,68 @@ pub fn defcon_notice(
             names.join(", ")
         )
     })
+}
+
+/// switch-spike notice (output only, never changes a value; also in the `.log`): the
+/// transient MAX/MIN/PP results whose extremum sits in a switch-closure spike
+/// ([`crate::meas::switch_spike`]; `spikes[i]` belongs to `specs[i]`). `hj`: the `fs_swloc`
+/// jump step, 0 when the location was not in force (the text names the mode). `None` when
+/// none fired. The kind `core:meas:switch-spike` is always printed, also with
+/// `--notices summary`.
+pub fn swspike_notice(
+    specs: &[MeasSpec],
+    spikes: &[Vec<crate::meas::SwSpike>],
+    hj: f64,
+) -> Option<String> {
+    const SHOW: usize = 10;
+    let fired: Vec<(usize, &crate::meas::SwSpike)> = spikes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, k)| k.first().map(|h| (i, h)))
+        .collect();
+    let first = fired.first()?.1;
+    let mut names: Vec<String> = fired
+        .iter()
+        .take(SHOW)
+        .map(|(i, h)| format!("{} (t = {})", specs[*i].key(), g6(h.x)))
+        .collect();
+    if fired.len() > SHOW {
+        names.push(format!("+{} more", fired.len() - SHOW));
+    }
+    let mode = if hj > 0.0 {
+        format!(
+            "fs_swloc=1 resolves the spike only down to its jump step {} s, so check convergence \
+             with a smaller maxstep; `.options fs_swloc=0` gives LTspice/1.0.2-compatible values",
+            g6(hj)
+        )
+    } else {
+        "fs_swloc=0 (LTspice/1.0.2-compatible stepping) does not resolve the spike; \
+         `.options fs_swloc=1` resolves it better, a smaller maxstep checks convergence"
+            .to_string()
+    };
+    Some(format!(
+        "NOTICE: core:meas:switch-spike: .meas {} decided in a switch-closure spike (first: \
+         extremum {} s after the ideal S/W switch flip at t = {}, back within {} s): the peak of \
+         the ideal switch model is faster than the time step, so its value depends on the time \
+         step ({mode}). For a hardware-relevant value model the parasitics: a few nH lead \
+         inductance, a snubber, a smooth switch (Vh < 0) or a MOSFET",
+        names.join(", "),
+        g6(first.x - first.t_flip),
+        g6(first.t_flip),
+        g6(first.window),
+    ))
+}
+
+/// run-level notice (output only): with the switch-crossing location off
+/// (`.options fs_swloc=0`) the run had `flips` state changes of hard switches whose closure is
+/// a capacitive spike (`fs_core::swpeak::switch_cap_loops`). The location-off stepping smears
+/// such a spike, so the per-`.meas` notice cannot see it: one line per run instead.
+pub fn swloc_off_notice(flips: u64) -> String {
+    format!(
+        "NOTICE: core:tran:swloc-off: fs_swloc=0: switch-closure spikes are not resolved \
+         ({flips} flips of ideal switches that close onto a capacitance); peaks after switch \
+         flips may be underestimated; the default (fs_swloc=1) resolves them"
+    )
 }
 
 /// switch-peak candidate (output only; [`swpeak_hits`]).
@@ -1075,6 +1137,41 @@ Total elapsed time: 0.1 seconds.\r\n";
 
     /// A transient MAX/MIN decided at most SWPEAK_POINTS samples after a switch jump,
     /// with a v() probe node in a switch-fed capacitance-free group.
+    /// The switch-spike notice names the fired measurements and the mode.
+    #[test]
+    fn swspike_notice_text() {
+        use crate::meas::{SwSpike, parse_meas};
+        let spec = |l: &str| parse_meas(l, AnalysisKind::Tran).unwrap();
+        let specs = vec![
+            spec(".meas tran pk MAX I(V1)"),
+            spec(".meas tran av AVG I(V1)"),
+        ];
+        let hit = SwSpike {
+            x: 2e-6,
+            value: 15.0,
+            t_flip: 2e-6,
+            window: 1e-8,
+            rest: 0.27,
+        };
+        assert_eq!(swspike_notice(&specs, &[vec![], vec![]], 0.0), None);
+        let on = swspike_notice(&specs, &[vec![hit.clone()], vec![]], 1e-8).unwrap();
+        assert!(
+            on.starts_with("NOTICE: core:meas:switch-spike: .meas pk (t = 2e-06)"),
+            "{on}"
+        );
+        assert!(on.contains("depends on the time step") && on.contains("smaller maxstep"));
+        assert!(on.contains("`.options fs_swloc=0` gives LTspice/1.0.2-compatible values"));
+        assert!(
+            on.contains("nH lead inductance") && on.contains("Vh < 0") && on.contains("MOSFET")
+        );
+        let off = swspike_notice(&specs, &[vec![hit], vec![]], 0.0).unwrap();
+        assert!(
+            off.contains("`.options fs_swloc=1` resolves it better"),
+            "{off}"
+        );
+        assert!(!off.contains("av (t"));
+    }
+
     #[test]
     fn swpeak_hits_rule() {
         use crate::meas::parse_meas;

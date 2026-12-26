@@ -28,7 +28,7 @@ Contents: 1 Install · 2 Quick start · 3 CLI reference · 4 Netlist support · 
   [crates/fs-py/README.md](../crates/fs-py/README.md).
 - Cross-platform bit identity was verified on the test decks during 1.0 development on macOS
   arm64 (the reference), Linux x86-64 and arm64, and Windows x64 and arm64 (MSVC); it has not
-  been re-checked on the 1.0.3 release builds. x86-64 builds need an x86-64-v3 CPU (AVX2 and FMA).
+  been re-checked on the 1.0.4 release builds. x86-64 builds need an x86-64-v3 CPU (AVX2 and FMA).
 - Browser: the same CLI builds for `wasm32-wasip1` and runs in a web page, single-threaded and
   without the JIT. Try it at [xuio.github.io/fastspice](https://xuio.github.io/fastspice/);
   the package and playground sources are in `web/` (build: `web/scripts/build-wasm.sh`, then
@@ -73,9 +73,6 @@ mistyped (`did you mean '--jobs'?`), and `Run 'fastspice --help' for usage.`; th
 is 2. A missing deck or a directory given as deck is reported before any output file is
 touched (`fastspice: I/O error: deck not found: x.net`, exit 4). On a terminal `error:` and
 `hint:` are coloured unless `NO_COLOR` is set; piped output is always plain.
-
-The help layout, the `run` and `help` commands and `completions` are new after v1.0.3: they
-are in builds from the main branch now and in the release binaries from the next release.
 
 | Command | Meaning |
 |---|---|
@@ -125,7 +122,7 @@ Simulation options:
 | `--no-ltspice-lib` | off | Do not search the LTspice install's library folders (host-independent runs). |
 | `--dialect ltspice\|pspice\|ngspice` | from the deck | Force the main deck's dialect. |
 | `--stats` | off | Per-step engine statistics on stderr and `deck.stats.json` (section 5.5). |
-| `--notices all\|summary` | `all` | `NOTICE` lines on stderr: every one as it comes, or `summary`: counted per kind (`G16`, `G21`, `G6`, a device key, `core:...`, ...) with one line each at the end, `fastspice: NOTICE summary: G16: 1234 line(s) not shown ...`. For long stepped or tuned decks that print thousands of guard notices. Only stderr changes: the `.log` keeps every line, outputs are identical; `WARNING` lines are always printed. Python: `fastspice.run(..., notices="summary")`, same for `run_many`. |
+| `--notices all\|summary` | `all` | `NOTICE` lines on stderr: every one as it comes, or `summary`: counted per kind (`G16`, `G16-cut`, `G21`, `G6`, a device key, `core:...`, ...) with one line each at the end, `fastspice: NOTICE summary: G16: 1234 line(s) not shown ...`. For long stepped or tuned decks that print thousands of guard notices. Only stderr changes: the `.log` keeps every line, outputs are identical; `WARNING` lines are always printed. Python: `fastspice.run(..., notices="summary")`, same for `run_many`. |
 | `--meas-f64` (`--meas-double`), `--meas-f32` | as LTspice | `.meas` evaluated on double or float32 values (default: the stored precision, float32 unless `numdgt>=7`). |
 | `--no-lrpar` | off | No default inductor damping `Rpar = L*1e12` in `.tran` (same as `--option fs_lrpar=0`). |
 | `--option KEY=NUM` | none | Append `.options KEY=NUM` after the deck's own, repeatable. `--option maxstep=1e-7` |
@@ -197,6 +194,32 @@ An unknown dot card is an error.
 
 Other letters (e.g. `U`, `O`, `Z`) are declined: `lt:elem:U ... element type U is not
 supported`. An unsupported MOSFET level declines `lt:model:<type>:level<n>`.
+
+- **Model name of a resistor or capacitor.** It stands before the value (`R1 a b RMOD 100`). The
+  model's `R` (`C`) multiplies the value, and its `TC1`/`TC2` apply. After the value
+  (`R1 a b 100 RMOD`), LTspice ignores the model name and the rest of the line. fastspice does the
+  same in an LTspice deck, with the warning `lt:elem:R:model-ignored`. In PSpice and ngspice decks,
+  and for a resistor line of a PSpice library in any deck, both orders mean the same. One exception
+  is a model whose own `R` (`C`) is not 1: an ngspice deck uses the resistor's value alone, every
+  other case is declined (`lt:elem:R:model`).
+- **`T_ABS`** in a resistor, D, Q or M model is the absolute temperature of its devices in C.
+  `.temp` and temperature sweeps do not move them.
+  - LTspice decks: an instance `temp=` wins over it. Level-2, BSIM3/BSIM4 and VDMOS models have no
+    `T_ABS` in LTspice; there it is ignored with the warning `lt:model:M:t_abs-ignored`.
+  - PSpice decks and libraries (a PSpice library follows PSpice in any deck): it also holds on
+    level-2 and VDMOS models. Together with `temp=`, and on BSIM3/BSIM4, it is declined
+    (`lt:model:<D|Q|M>:t_abs`).
+  - ngspice decks: declined on every D, Q and M model.
+  - `T_REL_GLOBAL`/`T_REL_LOCAL` are declined.
+- **`FREQ` tables** on E and G sources are declined in every analysis (`ps:abm:freq`,
+  `lt:abm:freq`).
+- **PSpice assertions**: a parameter whose value is `ERROR(condition, "message")` or
+  `STOP(condition, "message")` (in `.subckt ... PARAMS:` and `.param`) is checked for every
+  instance, also when nothing reads it. A true condition stops the run with `ps:assert:error`, the
+  instance and the message. A false one does nothing. Declined are a condition that cannot be
+  evaluated, an assertion inside a larger expression, one whose value is read
+  (`ps:expr:assert-*`), and any assertion in an ngspice deck (`ng:expr:assert`). Strings elsewhere
+  in expressions are a syntax error.
 
 LTspice A-devices: gates (`BUF`, `AND`, `OR`, `XOR`), `SCHMITT` triggers, flip-flops (`DFLOP`,
 `SRFLOP`), `COUNTER`, `PHASEDET`, `PWMLATCH`, timers and oscillators (`TIMER`, `EXTOSC`) as used
@@ -692,15 +715,39 @@ fastspice writes LTspice's own warnings where LTspice does, and its own lines on
 | `WARNING: Def Con ...`, `WARNING: G6 crawl: ...` | the step control forced steps without error control over an interval (LTspice's "Def Con"), or progressed very slowly | results there are less accurate; check with a smaller `maxstep`, or a smoother model |
 | `WARNING: voltage jump ...`, `inaccurate linear solve ...`, `implausible node voltage ...` | a guard saw a possibly wrong point | compare with a smaller `maxstep` / LTspice |
 | `NOTICE: G6 heightened gmin: ...` | points were solved with a large Def Con gmin shunt; the device laws there are off by about the named current | compare with a smaller `maxstep` or a smoother switch model |
+| `NOTICE: core:meas:switch-spike: ...` | a transient `.meas` MAX/MIN/PP extreme sits in a switch-closure spike right after an ideal S/W switch flip; its value depends on the time step. Printed with `--notices summary` too | section 9.1 |
+| `NOTICE: core:tran:swloc-off: ...` | once per run with `.options fs_swloc=0` when an ideal switch that closes onto a capacitance flipped: the spikes are smeared, peaks after the flips may be underestimated. Printed with `--notices summary` too | section 9.1 |
 | `NOTICE: G<n> ...`, `NOTICE: G-OPPIN ...` | a guard fired and handled the case; result-neutral information | none needed; it says what was done |
 | `NOTICE: core:op:...`, `NOTICE: operating point found only by the OP last resort` | the operating point needed a fallback method | check the OP if it matters (`.op`) |
+| `WARNING: G16 step cut: ...` | with `.options fs_g16cut`: a logic change stayed unresolved at the shortest step the cut takes | compare with a smaller `maxstep` (below, "Logic pulses shorter than the time step") |
 | `NOTICE: device ...`, `NOTICE: adev:...` | a device-level note (e.g. an A-device behaviour that is measured only partly) | the note names the device and the parameter |
 | `NOTICE summary: <kind>: N line(s) not shown` | `--notices summary`: N notice lines of that kind were counted, not printed | read them in the `.log` |
 | `Fatal Error:` in the `.log` | the run failed (exit 1) or was declined (exit 3) | the message names the cause |
 
+**Logic pulses shorter than the time step.** A pulse the circuit makes itself (the edge detector
+of a flip-flop, a one-shot from gate delays) can fall between two time points; the latch behind it
+then misses its clock and the run goes on with the wrong logic state. A sign of it is
+`NOTICE: G16 long Newton path ...`, or a result that changes with `maxstep`. In this order:
+
+1. Set a smaller `maxstep` (a fraction of the pulse width). Simple and reliable, slower everywhere.
+2. Tighten `reltol` (e.g. `1e-3` instead of `3e-3`): the step control then often sees the edge.
+3. `.options fs_g16cut=1` (off by default): fastspice repeats a step with a quarter of its length
+   when logic changed state in it and the solver needed 8 or more iterations; another number sets
+   that limit. It shortens the steps only around such events, down to 1/64 of the step. It does not
+   see a pulse the solver crosses in fewer iterations, so check the result once against a smaller
+   `maxstep`. The `.log` and stderr give the number of repeated steps; `WARNING: G16 step cut: ...`
+   means some changes stayed unresolved. A circuit with constant fast logic activity can become
+   much slower.
+
 The guards (G-series) are fastspice's runtime safety checks on step control and Newton; each
 has stated firing bounds. A guard never silently changes a result: it rejects a
 point, retries, or stops loudly.
+
+In Python, `Result.notices` has these runtime lines as dicts (`kind`, `severity`, `step`, `t`,
+`count`, `message`), also for `run_many`, worker hosts and failed simulations. `kind` is the name
+`--notices summary` uses (the lines of `fs_g16cut` have their own, `G16-cut`). `Result.warnings`
+holds the netlist warnings
+([crates/fs-py/README.md](../crates/fs-py/README.md)).
 
 ## 7. Multi-machine batch
 
@@ -726,7 +773,18 @@ a listening worker takes it as `--qos CLASS`.
 The coordinator measures each host with a built-in probe deck, run once per slot at the same
 time (the speed of one slot of the loaded host), and gives the long decks to the fast hosts: a
 host leaves a deck to the hosts more than 1.25x faster when they would finish it sooner (after
-their running decks and the decks ahead of it in the queue).
+their running decks and the decks ahead of it in the queue). The split follows each host's
+share of the work, not the deck count. Decks are queued largest first (by `estimates` in Python,
+else by deck plus include size), and the fast hosts take them from the front. So a fast host may
+finish with fewer, longer decks than a slow host with many short ones. When file size is a poor
+measure of a deck's run time, pass `estimates=` (Python) to order the queue.
+
+At the start the coordinator prints one line per probed host with its slots and speed
+(`fastspice: --hosts NAME: 6 slot(s), speed 2.600 (probe deck 0.385 s per slot)`; speed = 1 /
+probe seconds per slot), and at the end one line per host with the decks whose results came
+from it, their summed wall time and that sum per slot (`fastspice: --hosts NAME: 40 deck(s),
+812.400 s wall summed, 135.400 s per slot (6 slot(s), speed 2.600)`). Python `run_many(hosts=)`
+prints the same lines and returns the end summary as `Results.hosts`.
 
 `--hosts` is not combined with `--jobs` (use `?jobs=` per host). `--ssh-cmd CMD` replaces the
 `ssh` program and its options. `--remote-raw fetch` (default) returns the `.raw` files, `keep`
@@ -816,3 +874,32 @@ Other `FASTSPICE_*`/`FS_*` variables are developer diagnostics.
   deck.net` on copies of the deck), then compare the `.meas` lines of the two `.log` files and
   the waveforms of the two `.raw` files (same variable names; the time points differ, so
   compare interpolated values or measurements, not rows).
+
+### 9.1 FAQ: switch-closure spikes
+
+An ideal S/W switch with `Vh >= 0` changes its resistance in zero time. When it closes onto a
+node with capacitance (a diode's `Cjo`, a snubber cap), that capacitance charges through `Ron`
+with `tau = Ron * C`, often picoseconds (0.8 ohm * 2 pF = 1.6 ps), and the initial current is
+about `V / R_loop`. A `.meas MAX`/`MIN`/`PP` over that current or a node it disturbs then reports
+the peak of a spike far shorter than any time step, so its value depends on the step:
+
+- `.options fs_swloc=1` (the default since 1.0.3) locates the switch crossing and steps across
+  it with a jump step of `maxstep * 10^-fs_swlocj` (`fs_swlocj` 1..9, default 1). This resolves
+  the spike much better than LTspice's stepping, but the peak still depends on `maxstep`
+  (measured 30-100 % of the converged value): check convergence with a smaller `maxstep`.
+- `.options fs_swloc=0` gives the LTspice 17.2.4 / fastspice 1.0.2 stepping and values; it
+  smears the spike over a full step.
+- fastspice prints `NOTICE: core:meas:switch-spike` (stderr, also with `--notices summary`, and
+  in the `.log`) for each such `.meas`, in both modes. With `fs_swloc=0` the smeared spike is
+  often no longer the extreme. So that mode also prints one `NOTICE: core:tran:swloc-off` per run
+  when an ideal switch flipped whose two terminals are joined through a capacitance (a capacitor, a
+  diode with `Cjo`/`TT`, or another charge-holding device, possibly in series with resistors and
+  voltage sources; not through inductors or current sources). This looks at the circuit only, not
+  at whether the step happened to resolve the spike.
+- The `switch-spike` notice needs all of these: the extreme sits right after the switch flip
+  (within the step size used around the flip, or the jump step for a located flip); the waveform
+  has come back by at least half of the excursion at the end of that window (a level that stays
+  switched is no spike); and the extreme beats every value outside the window by at least 1 % of
+  the measured range.
+- For a hardware-relevant value, model the real transition: a few nH of lead or trace
+  inductance, an RC snubber at the switch node, a smooth switch (`Vh < 0`), or a MOSFET.

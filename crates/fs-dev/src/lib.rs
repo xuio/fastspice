@@ -26,6 +26,7 @@ pub mod linear;
 pub mod ltadev;
 pub mod ltasf;
 pub mod ltmachine;
+pub mod modelwarn;
 pub mod mos1;
 pub mod mos23;
 pub mod mosprobe;

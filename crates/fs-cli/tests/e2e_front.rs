@@ -549,3 +549,27 @@ fn ptrantau_is_accepted_and_ignored_loudly() {
         assert_eq!(real(p, &c), real(q, &c), "{col}");
     }
 }
+
+/// `.subckt`/`X` parameter values written with blanks are read like LTspice 17.2.4
+/// (`tests/fixtures/ltspice/front/fe2/parse/subckt_param_blank.log`): a bare token continues the
+/// value (`P=2 + 3`), a token starting with `*` ends the list (`PkZ=94.2 * {L} *1e6` is 94.2),
+/// with a warning naming the ignored tokens.
+#[test]
+fn subckt_param_values_with_blanks_match_ltspice() {
+    let Some(r) = run_in("fe2/parse", "subckt_param_blank") else {
+        return;
+    };
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let lt = lt_log_in("fe2/parse", "subckt_param_blank");
+    for i in 1..=18 {
+        let m = format!("r{i}");
+        let (o, l) = (
+            meas(&r.log, &m).unwrap_or_else(|| panic!("{m}: {}", r.log)),
+            meas(&lt, &m).unwrap_or_else(|| panic!("LTspice {m}")),
+        );
+        assert!((o - l).abs() <= 1e-9 * l.abs(), "{m}: {o} vs LTspice {l}");
+    }
+    let said = format!("{}\n{}", r.stderr, r.log);
+    assert!(said.contains("`* {L} *1e6` ignored"), "{said}");
+    assert!(said.contains("x7: `* 3` ignored"), "{said}");
+}

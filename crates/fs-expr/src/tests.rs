@@ -1377,3 +1377,356 @@ fn atanh_follows_the_ltspice_law() {
     // LTspice's AC slope beyond the switch point (atanh_b, every |x| >= 1 - 1e-9 step)
     assert!((fs_spec::exprop::ATANH_K - 1634508.93638).abs() <= 2e-10 * 1634508.93638);
 }
+
+/// Pwr/pwrs tangents at an operand of exactly 0: the exact slope where it is finite
+/// (pwrs(x,1) = x: 1; B > 1: 0; pwr(x,1) = |x|: 0), 0 for B < 1 (infinite slope, LTspice 17.2.4
+/// gives 0 too); the exponent tangent is 0. T0 and T1 agree bitwise.
+#[test]
+fn pwr_pwrs_slope_at_zero() {
+    let cases: &[(Op, f64, f64)] = &[
+        (Op::Pwrs, 1.0, 1.0),
+        (Op::Pwrs, 0.5, 0.0),
+        (Op::Pwrs, 2.0, 0.0),
+        (Op::Pwrs, 0.0, 0.0),
+        (Op::Pwrs, -1.0, 0.0),
+        (Op::Pwr, 1.0, 0.0),
+        (Op::Pwr, 0.5, 0.0),
+        (Op::Pwr, 2.0, 0.0),
+    ];
+    for &op in &[Op::Pwr, Op::Pwrs] {
+        let (pool, e) = single(op, 2);
+        let c = Canon::new(&pool, &[e]).unwrap();
+        let p = Program::compile(&c);
+        let mut vm = Vm::new(&p, 1);
+        let mut t0 = T0::new(&c);
+        for &(o, b, want) in cases.iter().filter(|q| q.0 == op) {
+            for x in [0.0, -0.0] {
+                let mut a = EvalOut::default();
+                t0.eval(&c, &[x, b], &[], &mut a);
+                vm.set_var(0, 0, x);
+                vm.set_var(0, 1, b);
+                vm.run(&p, 1);
+                let mut r = EvalOut::default();
+                vm.read(&p, 0, &mut r);
+                assert!(a.bit_eq(&r), "T0 != T1 {o:?}({x},{b}): {a:?} {r:?}");
+                assert_eq!(a.tans[0], want, "d/dx {o:?}({x},{b})");
+                assert_eq!(a.tans[1], 0.0, "d/dB {o:?}({x},{b})");
+            }
+        }
+    }
+    // composition with a constant exponent: pwrs(tanh(pwrs(x,1)),1) = tanh(x), slope 1 at 0
+    let mut pool = ExprPool::default();
+    let x = pool.push(ExprNode::Leaf(Leaf::V(1)));
+    let one = pool.push(ExprNode::Const(1.0));
+    let i = pool.push(ExprNode::Op(Op::Pwrs, vec![x, one]));
+    let t = pool.push(ExprNode::Op(Op::Tanh, vec![i]));
+    let e = pool.push(ExprNode::Op(Op::Pwrs, vec![t, one]));
+    let c = Canon::new(&pool, &[e]).unwrap();
+    let p = Program::compile(&c);
+    let mut vm = Vm::new(&p, 1);
+    let mut a = EvalOut::default();
+    T0::new(&c).eval(&c, &[0.0], &[], &mut a);
+    for (s, &k) in c.consts.iter().enumerate() {
+        vm.set_const(&p, s, 0, k);
+    }
+    vm.set_var(0, 0, 0.0);
+    vm.run(&p, 1);
+    let mut r = EvalOut::default();
+    vm.read(&p, 0, &mut r);
+    assert!(a.bit_eq(&r), "T0 != T1 composite: {a:?} {r:?}");
+    assert_eq!(a.tans[0], 1.0);
+}
+
+/// notice detector: fires only for a base of exactly 0, 0 < exponent < 1 (sqrt) and a
+/// nonzero base tangent; never changes the evaluation.
+#[test]
+fn zero_power_slope_detector() {
+    // pwrs(tanh(pwrs(x*k, a)), b) with x = V1, k = V2, a = V3, b = 2
+    let mut pool = ExprPool::default();
+    let x = pool.push(ExprNode::Leaf(Leaf::V(1)));
+    let k = pool.push(ExprNode::Leaf(Leaf::V(2)));
+    let a = pool.push(ExprNode::Leaf(Leaf::V(3)));
+    let two = pool.push(ExprNode::Const(2.0));
+    let xk = pool.push(ExprNode::Op(Op::Mul, vec![x, k]));
+    let i = pool.push(ExprNode::Op(Op::Pwrs, vec![xk, a]));
+    let t = pool.push(ExprNode::Op(Op::Tanh, vec![i]));
+    let e = pool.push(ExprNode::Op(Op::Pwrs, vec![t, two]));
+    let c = Canon::new(&pool, &[e]).unwrap();
+    let mut t0 = T0::new(&c);
+    let mut o = EvalOut::default();
+    let cases: &[([f64; 3], bool)] = &[
+        ([0.0, 1.0, 0.5], true),    // the shape
+        ([-0.0, 1.0, 0.5], true),   // signed zero is zero
+        ([1e-12, 1.0, 0.5], false), // off zero: exact rules
+        ([0.0, 1.0, 1.0], false),   // exponent 1: finite slope
+        ([0.0, 1.0, 1.5], false),   // exponent > 1: slope 0 is exact
+        ([0.0, 0.0, 0.5], false),   // base tangent (k, x) = (0, 0)
+    ];
+    for &(v, want) in cases {
+        t0.eval(&c, &v, &[], &mut o);
+        let before = o.clone();
+        let hit = t0.zero_power_slope(&c);
+        assert_eq!(hit, want.then_some(Op::Pwrs), "{v:?}");
+        t0.eval(&c, &v, &[], &mut o);
+        assert!(before.bit_eq(&o), "detector changed the evaluation");
+    }
+    // sqrt alone at 0
+    let (pool, e) = single(Op::Sqrt, 1);
+    let c = Canon::new(&pool, &[e]).unwrap();
+    let mut t0 = T0::new(&c);
+    t0.eval(&c, &[0.0], &[], &mut o);
+    assert_eq!(t0.zero_power_slope(&c), Some(Op::Sqrt));
+    t0.eval(&c, &[4.0], &[], &mut o);
+    assert_eq!(t0.zero_power_slope(&c), None);
+}
+
+/// test builder: a tiny expression pool with V(1).. as variables.
+struct Eb(ExprPool);
+
+impl Eb {
+    fn v(&mut self, k: u32) -> ExprId {
+        self.0.push(ExprNode::Leaf(Leaf::V(k)))
+    }
+    fn k(&mut self, c: f64) -> ExprId {
+        self.0.push(ExprNode::Const(c))
+    }
+    fn op(&mut self, op: Op, a: &[ExprId]) -> ExprId {
+        self.0.push(ExprNode::Op(op, a.to_vec()))
+    }
+    /// pwrs(tanh(pwrs(x*k, a)), 1/a): the flux-inductor shape (slope k at x = 0)
+    fn flux(&mut self, x: ExprId, k: f64, a: f64) -> ExprId {
+        let kk = self.k(k);
+        let xk = self.op(Op::Mul, &[x, kk]);
+        let ae = self.k(a);
+        let i = self.op(Op::Pwrs, &[xk, ae]);
+        let t = self.op(Op::Tanh, &[i]);
+        let b = self.k(1.0 / a);
+        self.op(Op::Pwrs, &[t, b])
+    }
+}
+
+/// `T0::singular_slopes` of root `e` at `vars`: outcome and tangents; checks that the
+/// evaluation output and T0's state equal a plain `eval` and that a repeat is bitwise equal.
+fn sing(pool: &ExprPool, e: ExprId, vars: &[f64]) -> (crate::Singular, Vec<f64>) {
+    let c = Canon::new(pool, &[e]).unwrap();
+    let mut t0 = T0::new(&c);
+    let (mut o, mut o2) = (EvalOut::default(), EvalOut::default());
+    let mut tans = vec![0.0; c.n_vars()];
+    let r = t0.singular_slopes(&c, vars, &[], &mut o, &mut tans);
+    t0.eval(&c, vars, &[], &mut o2);
+    assert!(o.bit_eq(&o2), "singular_slopes left a different evaluation");
+    let mut tans2 = vec![0.0; c.n_vars()];
+    let r2 = t0.singular_slopes(&c, vars, &[], &mut o2, &mut tans2);
+    assert_eq!(r, r2);
+    assert!(
+        tans.iter()
+            .zip(&tans2)
+            .all(|(a, b)| a.to_bits() == b.to_bits())
+    );
+    if r != crate::Singular::Resolved {
+        // the rule tangents are kept
+        assert!(
+            tans.iter()
+                .zip(&o.tans)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+        );
+    }
+    (r, tans)
+}
+
+/// Composed slopes through a singular power root resolve to the analytic limit.
+#[test]
+fn singular_slopes_accept_analytic() {
+    use crate::Singular;
+    let close = |got: f64, want: f64| (got - want).abs() <= 2e-6 * want.abs();
+    // flux shape, several exponents and scales (slope k)
+    for &(k, a) in &[
+        (1.0, 0.5),
+        (1e3, 0.5),
+        (1e-3, 0.5),
+        (1.0, 0.25),
+        (1e6, 0.3),
+        (2.0, 0.9),
+    ] {
+        let mut b = Eb(ExprPool::default());
+        let x = b.v(1);
+        let e = b.flux(x, k, a);
+        let (r, t) = sing(&b.0, e, &[0.0]);
+        assert_eq!(r, Singular::Resolved, "k {k} a {a}");
+        assert!(close(t[0], k), "k {k} a {a}: {}", t[0]);
+        // off zero the rules are exact and nothing is probed
+        let (r, _) = sing(&b.0, e, &[1e-3 / k]);
+        assert_eq!(r, Singular::None);
+    }
+    // pwrs(pwrs(x - y, 0.5), 2) + 3 y at x = y = 5: slopes (1, -1 + 3); base off-zero vars
+    let mut b = Eb(ExprPool::default());
+    let (x, y) = (b.v(1), b.v(2));
+    let d = b.op(Op::Sub, &[x, y]);
+    let h = b.k(0.5);
+    let two = b.k(2.0);
+    let i = b.op(Op::Pwrs, &[d, h]);
+    let s = b.op(Op::Pwrs, &[i, two]);
+    let three = b.k(3.0);
+    let y3 = b.op(Op::Mul, &[three, y]);
+    let e = b.op(Op::Add, &[s, y3]);
+    let (r, t) = sing(&b.0, e, &[5.0, 5.0]);
+    assert_eq!(r, Singular::Resolved);
+    assert!(close(t[0], 1.0) && close(t[1], 2.0), "{t:?}");
+    // pwrs(sin(pwrs(x, 1/3)), 3): slope 1, error ~ h^(2/3)
+    let mut b = Eb(ExprPool::default());
+    let x = b.v(1);
+    let third = b.k(1.0 / 3.0);
+    let p = b.op(Op::Pwrs, &[x, third]);
+    let sn = b.op(Op::Sin, &[p]);
+    let three = b.k(3.0);
+    let e = b.op(Op::Pwrs, &[sn, three]);
+    let (r, t) = sing(&b.0, e, &[0.0]);
+    assert_eq!(r, Singular::Resolved);
+    assert!(close(t[0], 1.0), "{t:?}");
+    // 1 + flux shape (value offset 1, error ~ h): slope 1 within the resolution floor
+    let mut b = Eb(ExprPool::default());
+    let x = b.v(1);
+    let f = b.flux(x, 1.0, 0.5);
+    let one = b.k(1.0);
+    let e = b.op(Op::Add, &[one, f]);
+    let (r, t) = sing(&b.0, e, &[0.0]);
+    assert_eq!(r, Singular::Resolved);
+    assert!(close(t[0], 1.0), "{t:?}");
+    // x * ln(|x|): ln's floor at EPS (LTspice law) makes the implemented function's slope at
+    // 0 ln(EPS), the same as the rule tangent of x * ln(|x|) without a power root
+    let mut b = Eb(ExprPool::default());
+    let x = b.v(1);
+    let h = b.k(0.5);
+    let two = b.k(2.0);
+    let i = b.op(Op::Pwrs, &[x, h]);
+    let s = b.op(Op::Pwrs, &[i, two]);
+    let ax = b.op(Op::Abs, &[x]);
+    let l = b.op(Op::Ln, &[ax]);
+    let e = b.op(Op::Mul, &[s, l]);
+    let (r, t) = sing(&b.0, e, &[0.0]);
+    let e2 = b.op(Op::Mul, &[x, l]);
+    let c2 = Canon::new(&b.0, &[e2]).unwrap();
+    let mut o = EvalOut::default();
+    T0::new(&c2).eval(&c2, &[0.0], &[], &mut o);
+    assert_eq!(r, Singular::Resolved);
+    assert!(
+        close(t[0], o.tans[0]) && o.tans[0] < -50.0,
+        "{t:?} {:?}",
+        o.tans
+    );
+}
+
+/// Every fallback keeps the rule tangents (slope 0 through the singular root).
+#[test]
+fn singular_slopes_fallbacks() {
+    use crate::Singular;
+    let unres = |b: &Eb, e: ExprId, v: &[f64], what: &str| {
+        let (r, t) = sing(&b.0, e, v);
+        assert_eq!(r, Singular::Unresolved, "{what}: {t:?}");
+    };
+    // the infinite slope itself: pwrs(x, 0.5) (divergent quotients)
+    let mut b = Eb(ExprPool::default());
+    let x = b.v(1);
+    let h = b.k(0.5);
+    let e = b.op(Op::Pwrs, &[x, h]);
+    unres(&b, e, &[0.0], "divergent");
+    // one-sided domain: pwrs(x**0.5, 2) (= x for x >= 0; ** is 0 for a negative base)
+    let mut b = Eb(ExprPool::default());
+    let x = b.v(1);
+    let h = b.k(0.5);
+    let two = b.k(2.0);
+    let p = b.op(Op::Pow, &[x, h]);
+    let e = b.op(Op::Pwrs, &[p, two]);
+    unres(&b, e, &[0.0], "one-sided domain");
+    // kink: pwr(pwr(x, 0.5), 2) = |x| (sides +1 / -1)
+    let mut b = Eb(ExprPool::default());
+    let x = b.v(1);
+    let h = b.k(0.5);
+    let two = b.k(2.0);
+    let i = b.op(Op::Pwr, &[x, h]);
+    let e = b.op(Op::Pwr, &[i, two]);
+    unres(&b, e, &[0.0], "kink");
+    // slow convergence: flux shape with a = 0.05 (error ~ h^0.1, contraction 16^-0.1 > 1/2)
+    let mut b = Eb(ExprPool::default());
+    let x = b.v(1);
+    let e = b.flux(x, 1.0, 0.05);
+    unres(&b, e, &[0.0], "slow");
+    // logarithmic divergence: pwrs(pwrs(x, 0.5), 2) * ln(|x| * 1e60) ~ x ln|x| (ln's floor
+    // at EPS lies below every probe step: the quotients grow by ln(16) per step)
+    let mut b = Eb(ExprPool::default());
+    let x = b.v(1);
+    let h = b.k(0.5);
+    let two = b.k(2.0);
+    let i = b.op(Op::Pwrs, &[x, h]);
+    let s = b.op(Op::Pwrs, &[i, two]);
+    let ax = b.op(Op::Abs, &[x]);
+    let big = b.k(1e60);
+    let at = b.op(Op::Mul, &[ax, big]);
+    let l = b.op(Op::Ln, &[at]);
+    let e = b.op(Op::Mul, &[s, l]);
+    unres(&b, e, &[0.0], "log divergence");
+    // floor before convergence: 1 + pwrs(sin(pwrs(x, 1/3)), 3) (error ~ h^(2/3) needs
+    // h ~ 1e-9, where the change of f is below 2^-30 * 1)
+    let mut b = Eb(ExprPool::default());
+    let x = b.v(1);
+    let third = b.k(1.0 / 3.0);
+    let p = b.op(Op::Pwrs, &[x, third]);
+    let sn = b.op(Op::Sin, &[p]);
+    let three = b.k(3.0);
+    let c3 = b.op(Op::Pwrs, &[sn, three]);
+    let one = b.k(1.0);
+    let e = b.op(Op::Add, &[one, c3]);
+    unres(&b, e, &[0.0], "offset floor");
+    // cancellation floor: 1e6 + flux shape (the value change drops below 2^-30 * 1e6 first)
+    let mut b = Eb(ExprPool::default());
+    let x = b.v(1);
+    let f = b.flux(x, 1.0, 0.5);
+    let big = b.k(1e6);
+    let e = b.op(Op::Add, &[big, f]);
+    unres(&b, e, &[0.0], "cancellation floor");
+    // all-or-nothing: x resolvable, y divergent -> both directions keep the rule tangents
+    let mut b = Eb(ExprPool::default());
+    let (x, y) = (b.v(1), b.v(2));
+    let f = b.flux(x, 1.0, 0.5);
+    let h = b.k(0.5);
+    let g = b.op(Op::Pwrs, &[y, h]);
+    let e = b.op(Op::Add, &[f, g]);
+    unres(&b, e, &[0.0, 0.0], "all-or-nothing");
+}
+
+/// cross-platform identity: the resolved slopes are fixed bits (T0 with fs_libm and
+/// exact power-of-2 steps; the suite runs this on arm64 and x86-64).
+#[test]
+fn singular_slopes_bits() {
+    let mut got = Vec::new();
+    for &(k, a) in &[(1e3, 0.5), (1.0, 0.25), (1e6, 0.3)] {
+        let mut b = Eb(ExprPool::default());
+        let x = b.v(1);
+        let e = b.flux(x, k, a);
+        let (r, t) = sing(&b.0, e, &[0.0]);
+        assert_eq!(r, crate::Singular::Resolved);
+        got.push(t[0].to_bits());
+    }
+    let mut b = Eb(ExprPool::default());
+    let x = b.v(1);
+    let third = b.k(1.0 / 3.0);
+    let p = b.op(Op::Pwrs, &[x, third]);
+    let sn = b.op(Op::Sin, &[p]);
+    let three = b.k(3.0);
+    let e = b.op(Op::Pwrs, &[sn, three]);
+    let (r, t) = sing(&b.0, e, &[0.0]);
+    assert_eq!(r, crate::Singular::Resolved);
+    got.push(t[0].to_bits());
+    let want: [u64; 4] = [
+        4652007308755856042,
+        4607182415936706493,
+        4696837146131759732,
+        4607182418531581968,
+    ];
+    assert_eq!(
+        got,
+        want,
+        "{:?}",
+        got.iter().map(|&b| f64::from_bits(b)).collect::<Vec<_>>()
+    );
+}

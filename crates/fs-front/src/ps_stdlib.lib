@@ -1,0 +1,23 @@
+* fastspice built-in PSpice standard-library parts (reading rule P3).
+* Clean-room definitions written from the documented behaviour of the parts (PSpice Reference
+* Guide: breakout devices, ZX impedance multiplier), not from any vendor library. Read only for
+* PSpice-dialect cards that name a part no file of the run defines.
+*
+* Breakout models: the device type with every parameter at its reference-manual default.
+.model Dbreak D
+.model Qbreakn NPN
+.model Qbreakp PNP
+.model Mbreakn NMOS
+.model Mbreakp PMOS
+.model Jbreakn NJF
+.model Jbreakp PJF
+*
+* ZX impedance multiplier: pins IN+ IN- REF OUT+ OUT-. The impedance seen between OUT+ and
+* OUT- is V(IN+,IN-) times the reference impedance connected from REF to ground: the port
+* current is sensed (Vsense) and injected into REF, so V(REF) = Zref * I, and the port voltage
+* is V(IN+,IN-) * V(REF).
+.subckt ZX 1 2 3 4 5
+E1 4 6 VALUE={V(1,2)*V(3)}
+Vsense 6 5 0
+F1 0 3 Vsense 1
+.ends ZX

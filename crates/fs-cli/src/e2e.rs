@@ -302,6 +302,57 @@ fn batch(name: &str, text: &str, mode: Mode) -> (String, String, Vec<u8>) {
     (log, stats, raw)
 }
 
+/// front-end warnings (here an unknown subcircuit instance parameter, which LTspice
+/// ignores) are in the `.log` as `WARNING:` lines and in `stats.json`, not only on stderr; the
+/// library job ([`crate::job::run_job`]) logs them too.
+#[test]
+fn frontend_warnings_in_log_and_stats() {
+    let deck = "* xpar\nv1 in 0 1\nrin in n 1k\nx1 n s params: zz=5\n.subckt s a params: r=1k\n\
+                r1 a 0 {r}\n.ends\n.tran 0 1u\n.meas tran vn find v(n) at=1u\n";
+    let line = "WARNING: lt:elem:X:unknown-param at fe_warn.net:4: x1: s has no parameter zz";
+    let (log, stats, _) = batch("fe_warn", deck, Mode::Run);
+    assert_eq!(log.matches(line).count(), 1, "{log}");
+    // after the header, before the run's messages (as LTspice's parse-time lines)
+    assert!(
+        log.find("method = ").unwrap() < log.find(line).unwrap(),
+        "{log}"
+    );
+    assert!(log.find(line).unwrap() < log.find("vn: ").unwrap(), "{log}");
+    assert!(
+        stats.contains(&format!("\"warnings\": [\"{line}\"]")),
+        "{stats}"
+    );
+    // the library job: same log line, the finding in `warnings`
+    let dir = std::env::temp_dir().join(format!("fs-cli-fe-warn-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("fe_warn.net");
+    std::fs::write(&p, deck).unwrap();
+    let o = crate::job::Opts {
+        mode: Mode::Run,
+        spec: SpecVersion::LATEST,
+        raw_double: false,
+        write_raw: false,
+        raw_stream: None,
+        lib_dirs: vec![],
+        dialect: None,
+        stats: false,
+        meas_precision: None,
+        options: vec![],
+        rows_mem: None,
+        spill_dir: None,
+        remote: None,
+    };
+    let req = crate::job::JobRequest {
+        log: true,
+        ..Default::default()
+    };
+    let r = crate::job::run_job(&p, &o, &req, crate::job::Control::default()).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(r.warnings.len(), 1);
+    let jlog = r.log.unwrap_or_default();
+    assert_eq!(jlog.matches(line).count(), 1, "{jlog}");
+}
+
 /// A failed run still writes `<deck>.stats.json` with `--stats`: the counters up
 /// to the failure and a `failed` object with the label, the message (naming the failing
 /// instance) and the failure time. A stand-alone `.op`: the failed OP of a `.tran` is skipped

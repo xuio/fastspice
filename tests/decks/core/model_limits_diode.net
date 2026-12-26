@@ -1,0 +1,19 @@
+* diode model-parameter limits: FC > 0.95 limited to 0.95, N and EG < 0.1 kept
+* FC: d1 (fc=2) equals d2 (fc=0.95); LTspice 17.2.4 vmax 0.614977 for every fc >= 0.95 (d3_*)
+v1 a 0 pulse(0 3 0 2n 2n 100n 200n)
+r1 a k 50
+d1 k 0 dfc2
+r2 a k2 50
+d2 k2 0 dfc095
+* N=0.01 kept (LTspice: 0.1, v(kn) 10x); EG=0 at 75 C kept (LTspice: 0.1)
+v3 an 0 1
+r3 an kn 1k
+d3 kn 0 dn
+r4 an ke 1k
+d4 ke 0 deg temp=75
+.model dfc2 d(cjo=200p vj=0.4 m=0.5 is=1e-16 fc=2)
+.model dfc095 d(cjo=200p vj=0.4 m=0.5 is=1e-16 fc=0.95)
+.model dn d(n=0.01)
+.model deg d(eg=0)
+.tran 0 20n 0 0.01n
+.end

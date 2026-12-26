@@ -1,0 +1,46 @@
+*?@ Start SIMPLIS library marker: fastspice test library (own content)
+* Exercises the SIMetrix netlist preprocessor: vars:, .VAR, .IF/.ELSE, .WHILE, { lines,
+* ! lines, ignored SIMetrix cards and a skipped encrypted-library trailer line.
+.var GSCALE=2
+.subckt LADDER IN OUT vars: N=3 RTOT=3k
+.NODE_MAP IN IN
+.NODE_MAP OUT OUT
+.if {N<1}
+.error "LADDER: N must be at least 1"
+.endif
+.var RSEG={RTOT/N}
+.var idx=1
+.WHILE {idx<N}
+{'R' & idx & ' n' & (idx-1) & ' n' & idx} {RSEG}
+.var idx={idx+1}
+.ENDWHILE
+{ '* a comment line made by the preprocessor' }
+RIN IN n0 1m
+{'R' & N & ' n' & (N-1)} OUT {RSEG}
+.ends LADDER
+.subckt PICK A B vars: MODE='low' G=2
+.if {MODE == 'HIGH'}
+.var RV={10k*G}
+.else
+.if {G > 1}
+.var RV={1k*G}
+.else
+.var RV=1k
+.endif
+.endif
+!R1 A B {RV}
+.GRAPH A curvelabel=A
+.KEEP A
+.ends PICK
+.subckt DMOD A K vars: ISV=1e-14
+.model DX D(IS={ISV})
+D1 A K DX
+.ends DMOD
+.subckt GS A B
+.if {ExistVec('GSCALE')}
+R1 A B {1k*GSCALE}
+.else
+R1 A B 1k
+.endif
+.ends GS
+?#@thisisnotdecodedtrailertext

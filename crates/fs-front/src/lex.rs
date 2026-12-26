@@ -74,6 +74,44 @@ fn starts_kv(s: &str) -> bool {
     b.get(i) == Some(&b'=') && b.get(i + 1) != Some(&b'=')
 }
 
+/// LTspice 17.2.4's reading of a `.subckt` / `X` parameter list: `toks` are the tokens from the first
+/// `name=value` (or `params:` marker) on. A bare token continues the value before it,
+/// joined with a blank (`P=2 + 3` is 5, `P=2 / 4` is 0.5, `P=2 3` is the unresolvable `2 3`);
+/// a token that starts with `*` ends the list: it and every later token are ignored
+/// (`PkZ=94.2 * {L} *1e6` is 94.2, and a `Q=5` after it is not read). Returns the glued tokens
+/// and the ignored tail (empty when nothing was dropped).
+pub fn glue_param_list(toks: &[String]) -> (Vec<String>, &[String]) {
+    let mut out: Vec<String> = Vec::with_capacity(toks.len());
+    for (i, t) in toks.iter().enumerate() {
+        if t.starts_with('*') {
+            return (out, &toks[i..]);
+        }
+        let tl = t.to_ascii_lowercase();
+        let item = kv(t).is_some()
+            || ["params:", "optional:", "text:"]
+                .iter()
+                .any(|m| tl.starts_with(m));
+        // (`params:` alone is a marker: a bare token after it has no value to continue)
+        match out.last_mut() {
+            Some(last) if !item && is_param_kv(last) => {
+                last.push(' ');
+                last.push_str(t);
+            }
+            _ => out.push(t.clone()),
+        }
+    }
+    (out, &[])
+}
+
+/// `name=value`, optionally written `params:name=value`.
+fn is_param_kv(t: &str) -> bool {
+    let t = match t.get(..7) {
+        Some(p) if p.eq_ignore_ascii_case("params:") => &t[7..],
+        _ => t,
+    };
+    kv(t).is_some()
+}
+
 /// `name=value` with a SPICE identifier name.
 pub fn kv(tok: &str) -> Option<(&str, &str)> {
     let eq = tok.find('=')?;
@@ -181,6 +219,27 @@ pub fn split_args(s: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (LTspice 17.2.4 probes).
+    #[test]
+    fn param_list_glue() {
+        let g = |s: &str| {
+            let t = split_tokens(s);
+            let (a, b) = glue_param_list(&t);
+            (a.join("|"), b.join(" "))
+        };
+        assert_eq!(
+            g("L=1 PkZ=94.2 * {L} *1e6"),
+            ("L=1|PkZ=94.2".into(), "* {L} *1e6".into())
+        );
+        assert_eq!(g("P=2 + 3 Q=5"), ("P=2 + 3|Q=5".into(), String::new()));
+        assert_eq!(g("P=2 *3 Q=5"), ("P=2".into(), "*3 Q=5".into()));
+        assert_eq!(
+            g("params: P=2 / 4 params:Q=1 - 2"),
+            ("params:|P=2 / 4|params:Q=1 - 2".into(), String::new())
+        );
+        assert_eq!(g("params: 3"), ("params:|3".into(), String::new()));
+    }
 
     #[test]
     fn tokens() {

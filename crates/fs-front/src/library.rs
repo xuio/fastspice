@@ -18,8 +18,9 @@ use std::rc::Rc;
 use fs_ir::SrcLoc;
 
 use crate::diag::Diags;
-use crate::lex::{kv, split_tokens};
+use crate::lex::{glue_param_list, kv, split_tokens};
 use crate::source::{self, Card, SplitFile};
+use crate::sx;
 use crate::{FrontOptions, Severity};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +30,10 @@ pub enum Dialect {
     /// ngspice 47: forced by `FrontOptions::dialect` or a `.control` block in the
     /// main deck; an ngspice run reads every file it includes as ngspice.
     Ngspice,
+    /// SIMetrix/SIMPLIS: a library file whose header carries the
+    /// SIMPLIS library marker (`*?@ Start SIMPLIS ...`); read with the netlist preprocessor
+    /// ([`crate::sx`]).
+    Simetrix,
 }
 
 impl Dialect {
@@ -37,6 +42,7 @@ impl Dialect {
             Dialect::LtSpice => "lt",
             Dialect::PSpice => "ps",
             Dialect::Ngspice => "ng",
+            Dialect::Simetrix => "sx",
         }
     }
 }
@@ -110,6 +116,10 @@ pub struct Scope {
     /// `params:` defaults on the `.subckt` line (name, value text).
     pub defaults: Vec<(String, String)>,
     pub params: HashMap<String, ParamDef>,
+    /// The parameters (`params:` defaults and `.param`) that hold an `ERROR`/`STOP` assertion
+    /// with a message ([`is_assertion`]), in card order: evaluated for every instance, used or
+    /// not.
+    pub asserts: Vec<ParamDef>,
     pub funcs: HashMap<String, FuncDef>,
     pub models: HashMap<String, usize>,
     /// Every definition of a model name in this scope, in card order. LTspice keeps one
@@ -118,6 +128,12 @@ pub struct Scope {
     pub model_defs: HashMap<String, Vec<usize>>,
     pub subckts: HashMap<String, usize>,
     pub elems: Vec<ElemCard>,
+    /// `vars:` defaults on a SIMetrix `.subckt` line (name, expression text).
+    pub sx_vars: Vec<(String, String)>,
+    /// The preprocessor program of a SIMetrix body: set once the body uses `vars:`,
+    /// `.VAR`, `.IF`, `.WHILE`, `.ERROR` or a `{` line; then it holds every element card of
+    /// the body (and `elems` stays empty), run per instance by the elaborator.
+    pub sx: Option<Vec<crate::sx::Node>>,
     /// `.ic` / `.nodeset` cards (true = nodeset), applied per instance of this scope.
     pub ics: Vec<(ElemCard, bool)>,
     /// Card texts of the body, for duplicate comparison.
@@ -135,12 +151,15 @@ impl Scope {
             parent,
             ports: Vec::new(),
             defaults: Vec::new(),
+            asserts: Vec::new(),
             params: HashMap::new(),
             funcs: HashMap::new(),
             models: HashMap::new(),
             model_defs: HashMap::new(),
             subckts: HashMap::new(),
             elems: Vec::new(),
+            sx_vars: Vec::new(),
+            sx: None,
             ics: Vec::new(),
             signature: String::new(),
             encrypted: false,
@@ -185,7 +204,20 @@ pub struct Lib {
     /// `.hdl "file.va"` cards: resolved Verilog-A source paths in card order
     /// (deck syntax); compiled by fs-front (module names) and fs-dev (the kind).
     pub hdl: Vec<HdlFile>,
+    /// Scope of the built-in PSpice standard-library parts ([`PS_STDLIB`], P3), read
+    /// only when a PSpice-dialect file names one of them that no file defines; its parts serve
+    /// PSpice-dialect cards only, after every scope of the run.
+    pub ps_stdlib: Option<usize>,
+    /// File id of the built-in library text (not a file of the run: kept out of `Deck::files`).
+    pub ps_stdlib_file: Option<u32>,
 }
+
+/// Text of the built-in PSpice standard-library parts (clean-room, P3).
+pub const PS_STDLIB: &str = include_str!("ps_stdlib.lib");
+/// Lower-case names [`PS_STDLIB`] defines.
+pub const PS_STDLIB_NAMES: [&str; 8] = [
+    "dbreak", "qbreakn", "qbreakp", "mbreakn", "mbreakp", "jbreakn", "jbreakp", "zx",
+];
 
 /// One `.hdl` Verilog-A source.
 #[derive(Debug)]
@@ -214,6 +246,8 @@ pub struct Loader<'a> {
     /// Ngspice once the main deck is read as ngspice: every included file follows it (ngspice
     /// reads all files of a run with one parser).
     run_dialect: Option<Dialect>,
+    /// Open `.IF`/`.WHILE` blocks of SIMetrix bodies, per scope.
+    sx_open: HashMap<usize, Vec<crate::sx::Frame>>,
 }
 
 /// Dot cards of the SIMetrix/SIMPLIS dialect that neither LTspice nor PSpice has (survey of
@@ -246,6 +280,13 @@ const SIMETRIX_CARDS: [&str; 19] = [
 fn detect_dialect(text: &str) -> Dialect {
     let head: String = text.chars().take(4000).collect::<String>().to_lowercase();
     let first: String = head.lines().take(60).collect::<Vec<_>>().join("\n");
+    // the SIMPLIS library marker as the first text of a line
+    if first
+        .lines()
+        .any(|l| l.trim_start().starts_with("*?@ start simplis"))
+    {
+        return Dialect::Simetrix;
+    }
     if first.contains("ltspice") && first.contains("port") {
         return Dialect::LtSpice;
     }
@@ -370,6 +411,13 @@ pub fn split_assignments(rest: &str) -> Vec<(String, String)> {
     while i < b.len() {
         let c = b[i];
         match c {
+            // the message of an assertion: its brackets do not count
+            b'"' if depth > 0 => {
+                if let Some(n) = rest[i + 1..].find('"') {
+                    i += n + 2;
+                    continue;
+                }
+            }
             b'(' | b'{' => depth += 1,
             b')' | b'}' => depth -= 1,
             _ => {}
@@ -430,13 +478,14 @@ impl<'a> Loader<'a> {
             deck_dir: deck_dir.to_path_buf(),
             sx_files: Vec::new(),
             run_dialect: None,
+            sx_open: HashMap::new(),
         }
     }
 
     /// One card of an ngspice `.control` ... `.endc` block (the control language is a script
     /// run around the simulation, not netlist cards). The block is skipped with a note; one that
     /// runs an analysis command itself declines the deck (`ng:control:analysis`): its results
-    /// come from the script, which is not implemented yet (rank 2).
+    /// come from the script, which is not implemented yet.
     fn control_card(
         &mut self,
         word: &str,
@@ -510,7 +559,12 @@ impl<'a> Loader<'a> {
             if is_deck && dialect == Dialect::Ngspice {
                 self.run_dialect = Some(Dialect::Ngspice);
             }
-            (source::split(&text, is_deck), dialect)
+            let split = if dialect == Dialect::PSpice {
+                source::split_ps(&text, is_deck)
+            } else {
+                source::split(&text, is_deck)
+            };
+            (split, dialect)
         };
         let split = Rc::new(split);
         let id = self.lib.files.len() as u32;
@@ -518,6 +572,10 @@ impl<'a> Loader<'a> {
             path: canon.clone(),
             dialect,
         });
+        for (l, sev, key, msg) in &split.ps_rules {
+            self.diags
+                .push(*sev, *key, Some(SrcLoc { file: id, line: *l }), msg.clone());
+        }
         for &l in &split.orphan_continuations {
             self.diags.push(
                 Severity::Warning,
@@ -575,7 +633,54 @@ impl<'a> Loader<'a> {
             false,
         );
         self.stack.pop();
+        self.ps_stdlib();
         Ok(())
+    }
+
+    /// Reads [`PS_STDLIB`] into its own scope when a PSpice-dialect file of the run names one of
+    /// its parts (a whole token of a card) and no scope defines that name (P3). Runs
+    /// without such a name are unchanged.
+    fn ps_stdlib(&mut self) {
+        let defined = |lib: &Lib, n: &str| {
+            lib.scopes
+                .iter()
+                .any(|s| s.subckts.contains_key(n) || s.models.contains_key(n))
+        };
+        let mut wanted = false;
+        'files: for l in self.cache.values() {
+            if self.lib.files[l.id as usize].dialect != Dialect::PSpice {
+                continue;
+            }
+            for c in &l.split.cards {
+                for t in c.text.split(|ch: char| ch.is_ascii_whitespace()) {
+                    let t = t.to_ascii_lowercase();
+                    if PS_STDLIB_NAMES.contains(&t.as_str()) && !defined(&self.lib, &t) {
+                        wanted = true;
+                        break 'files;
+                    }
+                }
+            }
+        }
+        if !wanted {
+            return;
+        }
+        let id = self.lib.files.len() as u32;
+        self.lib.files.push(FileInfo {
+            path: PathBuf::from("<fastspice PSpice standard library>"),
+            dialect: Dialect::PSpice,
+        });
+        let split = source::split_ps(PS_STDLIB, false);
+        let sc = self.lib.scopes.len();
+        self.lib.scopes.push(Scope::new(
+            "",
+            None,
+            SrcLoc { file: id, line: 1 },
+            Dialect::PSpice,
+        ));
+        let mut scopes = vec![sc];
+        self.process(id, &split.cards, &split, &mut scopes, None, true);
+        self.lib.ps_stdlib = Some(sc);
+        self.lib.ps_stdlib_file = Some(id);
     }
 
     /// An LTspice-encrypted binary model file (D19): declined, never read as text.
@@ -765,6 +870,229 @@ impl<'a> Loader<'a> {
         }
     }
 
+    /// Append an element card to scope `sc`: to its preprocessor program once the body has
+    /// one (the innermost open block first), else to its element list.
+    fn push_elem(&mut self, sc: usize, card: ElemCard) {
+        if self.lib.scopes[sc].sx.is_some() {
+            self.sx_push(sc, sx::Node::Card(card));
+        } else {
+            self.lib.scopes[sc].elems.push(card);
+        }
+    }
+
+    /// Switch scope `sc` to program mode: its element cards so far become the first
+    /// program nodes.
+    fn sx_program(&mut self, sc: usize) {
+        let scope = &mut self.lib.scopes[sc];
+        if scope.sx.is_none() {
+            let nodes = std::mem::take(&mut scope.elems)
+                .into_iter()
+                .map(sx::Node::Card)
+                .collect();
+            scope.sx = Some(nodes);
+        }
+    }
+
+    fn sx_push(&mut self, sc: usize, node: sx::Node) {
+        self.sx_program(sc);
+        if let Some(f) = self.sx_open.get_mut(&sc).and_then(|v| v.last_mut()) {
+            match f {
+                sx::Frame::If { items, .. } | sx::Frame::While { items, .. } => items.push(node),
+            }
+        } else if let Some(p) = self.lib.scopes[sc].sx.as_mut() {
+            p.push(node);
+        }
+    }
+
+    /// Report blocks left open (`.IF` without `.ENDIF`, `.WHILE` without `.ENDWHILE`).
+    fn sx_nesting(&mut self, frames: &[sx::Frame], at: &str) {
+        for f in frames {
+            let (w, loc) = match f {
+                sx::Frame::If { loc, .. } => (".IF", *loc),
+                sx::Frame::While { loc, .. } => (".WHILE", *loc),
+            };
+            self.diags.push(
+                Severity::Error,
+                "sx:pp:nesting",
+                Some(loc),
+                format!("{w} block not closed {at}"),
+            );
+        }
+    }
+
+    /// A card of a SIMetrix file that the preprocessor or the SIMetrix dialect handles;
+    /// false: the card is processed as usual.
+    fn sx_card(&mut self, sc: usize, word: &str, rest: &str, text: &str, loc: SrcLoc) -> bool {
+        let in_block = self.sx_open.get(&sc).is_some_and(|f| !f.is_empty());
+        match word {
+            ".node_map" => self.diags.feature("sx:dot:node_map"),
+            ".graph" | ".print" | ".credit" | ".required_version" | ".post_process" | ".keep" => {
+                self.diags.push(
+                    Severity::Note,
+                    format!("sx:dot:{}", &word[1..]),
+                    Some(loc),
+                    format!("{word} ignored (no effect on results)"),
+                )
+            }
+            ".var" => {
+                let (name, expr) = match rest.split_once('=') {
+                    Some((n, e)) => (n.trim(), e.trim()),
+                    None => rest
+                        .split_once(char::is_whitespace)
+                        .map_or((rest.trim(), ""), |(n, e)| (n.trim(), e.trim())),
+                };
+                if name.is_empty() || expr.is_empty() || name.contains(char::is_whitespace) {
+                    self.diags.push(
+                        Severity::Error,
+                        "sx:pp:syntax",
+                        Some(loc),
+                        format!("unparsable .VAR {rest}"),
+                    );
+                    return true;
+                }
+                self.diags.feature("sx:pp:var");
+                self.sx_push(
+                    sc,
+                    sx::Node::Var {
+                        name: name.to_ascii_lowercase(),
+                        expr: expr.to_string(),
+                        loc,
+                    },
+                );
+            }
+            ".if" | ".while" => {
+                let (cond, tail) = sx_control(rest);
+                let max = if word == ".while" {
+                    match tail.trim() {
+                        "" => Some(sx::WHILE_DEFAULT),
+                        t => t
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|m| m.fract() == 0.0 && *m >= 1.0)
+                            .map(|m| {
+                                let lim = f64::from(sx::WHILE_LIMIT);
+                                (if m < lim { m } else { lim }) as u32
+                            }),
+                    }
+                } else if tail.trim().is_empty() {
+                    Some(0)
+                } else {
+                    None
+                };
+                let (Some(max), false) = (max, cond.is_empty()) else {
+                    self.diags.push(
+                        Severity::Error,
+                        "sx:pp:syntax",
+                        Some(loc),
+                        format!("unparsable {word} {rest}"),
+                    );
+                    return true;
+                };
+                self.diags.feature(format!("sx:pp:{}", &word[1..]));
+                self.sx_program(sc);
+                let frame = if word == ".if" {
+                    sx::Frame::If {
+                        cond,
+                        loc,
+                        then: None,
+                        items: Vec::new(),
+                    }
+                } else {
+                    sx::Frame::While {
+                        cond,
+                        max,
+                        loc,
+                        items: Vec::new(),
+                    }
+                };
+                self.sx_open.entry(sc).or_default().push(frame);
+            }
+            ".else" | ".endif" | ".endwhile" => {
+                let frames = self.sx_open.entry(sc).or_default();
+                let node = match (word, frames.last_mut()) {
+                    (".else", Some(sx::Frame::If { then, items, .. })) if then.is_none() => {
+                        *then = Some(std::mem::take(items));
+                        return true;
+                    }
+                    (".endif", Some(sx::Frame::If { .. }))
+                    | (".endwhile", Some(sx::Frame::While { .. })) => frames.pop().map(frame_node),
+                    _ => None,
+                };
+                match node {
+                    Some(n) => self.sx_push(sc, n),
+                    None => self.diags.push(
+                        Severity::Error,
+                        "sx:pp:nesting",
+                        Some(loc),
+                        format!("{word} without a matching open block"),
+                    ),
+                }
+            }
+            ".elseif" => self.diags.push(
+                Severity::Unsupported,
+                "sx:pp:elseif",
+                Some(loc),
+                ".ELSEIF is not a documented preprocessor statement",
+            ),
+            ".error" => {
+                self.diags.feature("sx:pp:error");
+                self.sx_push(
+                    sc,
+                    sx::Node::Error {
+                        msg: rest.to_string(),
+                        loc,
+                    },
+                );
+            }
+            ".ends" => {
+                if in_block {
+                    let frames = self.sx_open.remove(&sc).unwrap_or_default();
+                    self.sx_nesting(&frames, "before .ends");
+                }
+                return false;
+            }
+            _ if word.starts_with('{') => {
+                self.diags.feature("sx:pp:textline");
+                self.sx_push(
+                    sc,
+                    sx::Node::Text {
+                        text: text.to_string(),
+                        loc,
+                    },
+                );
+            }
+            ".model" | ".subckt" | ".param" | ".params" | ".func" | ".ic" | ".nodeset"
+            | ".include" | ".inc" | ".lib" | ".global"
+                if in_block =>
+            {
+                self.diags.push(
+                    Severity::Unsupported,
+                    "sx:pp:def-in-block",
+                    Some(loc),
+                    format!("{word} inside a .IF/.WHILE block is not supported"),
+                );
+                return false;
+            }
+            _ if is_machine_open(word) => {
+                self.diags.push(
+                    Severity::Unsupported,
+                    "sx:dot:machine",
+                    Some(loc),
+                    ".machine in a SIMetrix file is not supported",
+                );
+                return true;
+            }
+            _ if SIMETRIX_CARDS.contains(&word) => self.diags.push(
+                Severity::Unsupported,
+                format!("sx:dot:{}", &word[1..]),
+                Some(loc),
+                format!("{word} is not supported"),
+            ),
+            _ => return false,
+        }
+        true
+    }
+
     /// Process the cards of one file. `lib_mode`: the file was reached through `.lib` (directly
     /// or through files that one includes). LTspice 17.2.4 then reads only definitions from the
     /// file's top level (outside the subcircuits it defines): probes `tests/decks/front/fe/lb_*`:
@@ -795,6 +1123,8 @@ impl<'a> Loader<'a> {
         let mut ended = false;
         // an open ngspice `.control` block: its location and the analysis commands seen
         let mut control: Option<(SrcLoc, Vec<String>)> = None;
+        // SIMetrix encrypted-library trailer lines (`?#@...`), counted, never decoded
+        let mut sx_trailer = 0u32;
         for card in cards {
             // encrypted blocks: attribute to the scope open at that point
             while enc_i < enc_lines.len() && enc_lines[enc_i] < card.line {
@@ -804,7 +1134,18 @@ impl<'a> Loader<'a> {
             }
             let lib_top = lib_mode && scopes.len() == base;
             let loc = Self::loc(file, card);
-            let text = card.text.trim();
+            let mut text = card.text.trim();
+            if dialect == Dialect::Simetrix {
+                if text.starts_with("?#@") {
+                    sx_trailer += 1;
+                    continue;
+                }
+                // `!` before an element: a SIMPLIS line marker, the element follows
+                if let Some(t) = text.strip_prefix('!') {
+                    self.diags.feature("sx:bang");
+                    text = t.trim_start();
+                }
+            }
             let low = text.to_ascii_lowercase();
             let word = low.split_whitespace().next().unwrap_or("").to_string();
             if let Some((buf, msc, mloc)) = machine.as_mut() {
@@ -877,6 +1218,9 @@ impl<'a> Loader<'a> {
                 );
                 continue;
             }
+            if dialect == Dialect::Simetrix && self.sx_card(sc, &word, &rest, text, loc) {
+                continue;
+            }
             if SIMETRIX_CARDS.contains(&word.as_str()) {
                 // SIMetrix/SIMPLIS dialect (M2): LTspice reports "Unknown control
                 // card" and runs on without the card (probes parity/sx_*), i.e. a different
@@ -914,8 +1258,58 @@ impl<'a> Loader<'a> {
                     let name = name.to_ascii_lowercase();
                     let mut s = Scope::new(&name, Some(sc), loc, dialect);
                     let mut in_params = false;
-                    for t in &toks[1..] {
+                    // ports, then the parameter list read the LTspice way; a SIMetrix
+                    // body keeps the unglued token list (its own `vars:` reading; the
+                    // glue is an LTspice rule, not probed for SIMetrix)
+                    let p0 = if dialect == Dialect::Simetrix {
+                        toks.len()
+                    } else {
+                        toks[1..]
+                            .iter()
+                            .position(|t| {
+                                let tl = t.to_ascii_lowercase();
+                                kv(t).is_some()
+                                    || ["params:", "optional:", "text:"]
+                                        .iter()
+                                        .any(|m| tl.starts_with(m))
+                            })
+                            .map_or(toks.len(), |i| i + 1)
+                    };
+                    let (glued, ignored) = glue_param_list(&toks[p0..]);
+                    if !ignored.is_empty() {
+                        self.diags.push(
+                            Severity::Warning,
+                            "lt:subckt:param-tail-ignored",
+                            Some(loc),
+                            format!(
+                                ".subckt {name}: `{}` ignored (LTspice ends the parameter list at a token starting with `*`)",
+                                ignored.join(" ")
+                            ),
+                        );
+                    }
+                    let mut in_vars = false;
+                    for t in toks[1..p0].iter().chain(&glued) {
                         let tl = t.to_ascii_lowercase();
+                        if dialect == Dialect::Simetrix && (in_vars || tl.starts_with("vars:")) {
+                            // `vars:` preprocessor variables
+                            in_vars = true;
+                            let t2 = &t[if tl.starts_with("vars:") { 5 } else { 0 }..];
+                            if t2.is_empty() {
+                                continue;
+                            }
+                            match kv(t2) {
+                                Some((k, v)) => {
+                                    s.sx_vars.push((k.to_ascii_lowercase(), v.to_string()))
+                                }
+                                None => self.diags.push(
+                                    Severity::Error,
+                                    "syntax:subckt-param",
+                                    Some(loc),
+                                    format!("unexpected token {t} among subcircuit vars:"),
+                                ),
+                            }
+                            continue;
+                        }
                         if tl == "params:" || tl == "optional:" || tl == "text:" {
                             if tl != "params:" {
                                 self.diags.push(
@@ -933,7 +1327,15 @@ impl<'a> Loader<'a> {
                             .or_else(|| t.strip_prefix("PARAMS:"))
                             .unwrap_or(t);
                         if let Some((k, v)) = kv(t2) {
-                            s.defaults.push((k.to_ascii_lowercase(), v.to_string()));
+                            let key = k.to_ascii_lowercase();
+                            if is_assertion(v) {
+                                s.asserts.push(ParamDef {
+                                    name: key.clone(),
+                                    text: v.to_string(),
+                                    loc,
+                                });
+                            }
+                            s.defaults.push((key, v.to_string()));
                             in_params = true;
                         } else if in_params {
                             self.diags.push(
@@ -945,6 +1347,10 @@ impl<'a> Loader<'a> {
                         } else {
                             s.ports.push(tl);
                         }
+                    }
+                    if in_vars {
+                        s.sx = Some(Vec::new());
+                        self.diags.feature("sx:subckt:vars");
                     }
                     let id = self.lib.scopes.len();
                     self.lib.scopes.push(s);
@@ -1176,14 +1582,15 @@ impl<'a> Loader<'a> {
                             );
                             continue;
                         }
-                        scope.params.insert(
-                            key.clone(),
-                            ParamDef {
-                                name: key,
-                                text: v,
-                                loc,
-                            },
-                        );
+                        let def = ParamDef {
+                            name: key.clone(),
+                            text: v,
+                            loc,
+                        };
+                        if is_assertion(&def.text) {
+                            scope.asserts.push(def.clone());
+                        }
+                        scope.params.insert(key, def);
                     }
                 }
                 ".func" => {
@@ -1238,7 +1645,12 @@ impl<'a> Loader<'a> {
                 }
                 ".model" => {
                     self.diags.feature(format!("{dprefix}:dot:model"));
-                    match parse_model(&rest) {
+                    let parsed = parse_model(&rest).or_else(|| {
+                        (dialect == Dialect::Simetrix)
+                            .then(|| parse_sx_model(&rest))
+                            .flatten()
+                    });
+                    match parsed {
                         Some((name, type_name, ako, body)) => {
                             let id = self.lib.models.len();
                             if ako.is_some() {
@@ -1401,13 +1813,38 @@ impl<'a> Loader<'a> {
                     });
                 }
                 _ => {
-                    self.lib.scopes[sc].elems.push(ElemCard {
-                        text: text.to_string(),
-                        loc,
-                        dialect,
-                    });
+                    self.push_elem(
+                        sc,
+                        ElemCard {
+                            text: text.to_string(),
+                            loc,
+                            dialect,
+                        },
+                    );
                 }
             }
+        }
+        if sx_trailer > 0 {
+            self.diags.push(
+                Severity::Warning,
+                "sx:trailer",
+                Some(SrcLoc { file, line: 1 }),
+                format!(
+                    "{sx_trailer} encrypted-library trailer line(s) (?#@) skipped, not decoded"
+                ),
+            );
+        }
+        // preprocessor blocks left open at the end of the file
+        let mut open: Vec<usize> = self
+            .sx_open
+            .iter()
+            .filter(|(_, f)| !f.is_empty())
+            .map(|(&k, _)| k)
+            .collect();
+        open.sort_unstable();
+        for k in open {
+            let frames = self.sx_open.remove(&k).unwrap_or_default();
+            self.sx_nesting(&frames, "at the end of the file");
         }
         if let Some((_, _, mloc)) = machine {
             self.diags.push(
@@ -1440,6 +1877,69 @@ impl<'a> Loader<'a> {
             );
         }
     }
+}
+
+/// The program node of a closed block.
+fn frame_node(f: sx::Frame) -> sx::Node {
+    match f {
+        sx::Frame::If {
+            cond,
+            loc,
+            then: Some(then),
+            items,
+        } => sx::Node::If {
+            cond,
+            loc,
+            then,
+            els: items,
+        },
+        sx::Frame::If {
+            cond,
+            loc,
+            then: None,
+            items,
+        } => sx::Node::If {
+            cond,
+            loc,
+            then: items,
+            els: Vec::new(),
+        },
+        sx::Frame::While {
+            cond,
+            max,
+            loc,
+            items,
+        } => sx::Node::While {
+            cond,
+            max,
+            loc,
+            body: items,
+        },
+    }
+}
+
+/// The condition of a `.IF`/`.WHILE` card (`{expr}` or bare text) and the text after it.
+fn sx_control(rest: &str) -> (String, &str) {
+    let t = rest.trim();
+    if t.starts_with('{') {
+        let mut depth = 0i32;
+        let mut quote = false;
+        for (i, c) in t.char_indices() {
+            match c {
+                '\'' => quote = !quote,
+                '{' if !quote => depth += 1,
+                '}' if !quote => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return (t[1..i].trim().to_string(), &t[i + 1..]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        return (String::new(), "");
+    }
+    (t.to_string(), "")
 }
 
 /// `.func name(args) {body}` / `= body` / `body`.
@@ -1505,6 +2005,29 @@ pub fn parse_model(rest: &str) -> Option<(String, String, Option<String>, String
         body
     };
     Some((name, type_name, ako, drop_unmatched_close(body)))
+}
+
+/// A SIMetrix `.model name {expr} ...` whose type a preprocessor variable chooses: the
+/// type is kept as the braced text, resolved per instance.
+fn parse_sx_model(rest: &str) -> Option<(String, String, Option<String>, String)> {
+    let rest = rest.trim();
+    let sp = rest.find(char::is_whitespace)?;
+    let r = rest[sp..].trim_start();
+    if !r.starts_with('{') {
+        return None;
+    }
+    let close = r.find('}')?;
+    let body = r[close + 1..].trim();
+    let body = match body.strip_prefix('(').and_then(|b| b.strip_suffix(')')) {
+        Some(b) => b.trim(),
+        None => body,
+    };
+    Some((
+        rest[..sp].to_ascii_lowercase(),
+        r[..=close].to_ascii_lowercase(),
+        None,
+        body.to_string(),
+    ))
 }
 
 /// Bracket depth (`(`/`{` minus `)`/`}`, quotes skipped) at the end of `s`.
@@ -1803,6 +2326,23 @@ pub fn random_calls(text: &str) -> usize {
         }
     }
     n
+}
+
+/// Whether a parameter value holds a string and, outside of strings, a call of `error` or
+/// `stop`: the PSpice assertion `ERROR(cond, "message")`.
+fn is_assertion(text: &str) -> bool {
+    text.contains('"')
+        && text.split('"').step_by(2).any(|part| {
+            part.match_indices('(').any(|(i, _)| {
+                let head = part[..i].trim_end();
+                let word = head
+                    .rfind(|c: char| !(c.is_ascii_alphanumeric() || "_.$#".contains(c)))
+                    .map_or(head, |k| {
+                        &head[k + head[k..].chars().next().map_or(0, char::len_utf8)..]
+                    });
+                word.eq_ignore_ascii_case("error") || word.eq_ignore_ascii_case("stop")
+            })
+        })
 }
 
 /// Whether `text` calls a random function ([`random_calls`]).

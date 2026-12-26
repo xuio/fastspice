@@ -1,0 +1,105 @@
+* subckt / X parameter values written with blanks: a bare token continues the value, a token starting with * ends the list
+.subckt sa a b L=1 PkZ=94.2 * {L} *1e6
+R1 a b {PkZ}
+.ends
+.subckt sb a b P=2 * 3 Q=5
+R1 a b {P}
+.ends
+.subckt sc a b P=2 + 3
+R1 a b {P}
+.ends
+.subckt sc2 a b P=2 +3
+R1 a b {P}
+.ends
+.subckt sd a b P=7 Q= 2 * {P}
+R1 a b {Q}
+.ends
+.subckt se a b P=1
+R1 a b {P}
+.ends
+.subckt sf a b L=1 PkZ=94.2*{L}*1e6
+R1 a b {PkZ}
+.ends
+.subckt sg a b P={2} * 3
+R1 a b {P}
+.ends
+.subckt sj a b L=3 P=L * 2
+R1 a b {P}
+.ends
+.subckt sk a b P=1 Q=5
+R1 a b {P+Q}
+.ends
+.subckt sl a b P=2 / 4 Q=5
+R1 a b {P*Q}
+.ends
+.subckt so a b P=5 - 3
+R1 a b {P}
+.ends
+.subckt sq a b Q=5 P=2 * 3
+R1 a b {Q*P}
+.ends
+.subckt st a b P=2*3 *4
+R1 a b {P}
+.ends
+.subckt su a b P=2 + 3 * 4
+R1 a b {P}
+.ends
+.subckt sz a b params: P=2 + {3} Q=5
+R1 a b {P*Q}
+.ends
+V1 n1 0 1
+X1 n1 0 sa L=2
+V2 n2 0 1
+X2 n2 0 sa
+V3 n3 0 1
+X3 n3 0 sb
+V4 n4 0 1
+X4 n4 0 sc
+V5 n5 0 1
+X5 n5 0 sc2
+V6 n6 0 1
+X6 n6 0 sd
+V7 n7 0 1
+X7 n7 0 se P=2 * 3
+V8 n8 0 1
+X8 n8 0 sf L=2
+V9 n9 0 1
+X9 n9 0 sg
+V10 n10 0 1
+X10 n10 0 sj
+V11 n11 0 1
+X11 n11 0 sk P=2 * 3 Q=7
+V12 n12 0 1
+X12 n12 0 sl
+V13 n13 0 1
+X13 n13 0 so
+V14 n14 0 1
+X14 n14 0 sq
+V15 n15 0 1
+X15 n15 0 st
+V16 n16 0 1
+X16 n16 0 su
+V17 n17 0 1
+X17 n17 0 sz
+V18 n18 0 1
+X18 n18 0 se P=3 + 4
+.tran 1n
+.meas tran r1 FIND 1/(-I(V1)) AT=0
+.meas tran r2 FIND 1/(-I(V2)) AT=0
+.meas tran r3 FIND 1/(-I(V3)) AT=0
+.meas tran r4 FIND 1/(-I(V4)) AT=0
+.meas tran r5 FIND 1/(-I(V5)) AT=0
+.meas tran r6 FIND 1/(-I(V6)) AT=0
+.meas tran r7 FIND 1/(-I(V7)) AT=0
+.meas tran r8 FIND 1/(-I(V8)) AT=0
+.meas tran r9 FIND 1/(-I(V9)) AT=0
+.meas tran r10 FIND 1/(-I(V10)) AT=0
+.meas tran r11 FIND 1/(-I(V11)) AT=0
+.meas tran r12 FIND 1/(-I(V12)) AT=0
+.meas tran r13 FIND 1/(-I(V13)) AT=0
+.meas tran r14 FIND 1/(-I(V14)) AT=0
+.meas tran r15 FIND 1/(-I(V15)) AT=0
+.meas tran r16 FIND 1/(-I(V16)) AT=0
+.meas tran r17 FIND 1/(-I(V17)) AT=0
+.meas tran r18 FIND 1/(-I(V18)) AT=0
+.end

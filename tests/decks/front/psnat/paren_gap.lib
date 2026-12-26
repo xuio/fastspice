@@ -1,0 +1,7 @@
+* PSpice model library (fastspice public test, P1: not adjacent)
+.SUBCKT PAREN_G A K
+D1 A K D_G1
+.MODEL D_G1 D
+* a comment line between the card and the '(' line
+( IS=1e-15 N=1.5 )
+.ENDS

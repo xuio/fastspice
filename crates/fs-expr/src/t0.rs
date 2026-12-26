@@ -13,6 +13,26 @@ use crate::EvalOut;
 use crate::canon::{CNode, Canon, decide};
 use crate::prim::{self, BIG, LN_EPS_X, sat, sgn, truth};
 
+/// Outcome of [`T0::singular_slopes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Singular {
+    /// No singular power root: the rule tangents are exact.
+    None,
+    /// Every slope through a singular power root was resolved as a limit.
+    Resolved,
+    /// Some slope has no accepted limit: the rule tangents (slope 0 there) are kept.
+    Unresolved,
+}
+
+/// limit check: relative tolerance of the tail bound and of the two sides' agreement.
+pub const SING_TOL: f64 = 1e-6;
+/// Step ratio 2^-4 (exact) and the number of steps per side (down to 2^-240 * scale).
+pub const SING_RATIO: f64 = 1.0 / 16.0;
+pub const SING_STEPS: usize = 60;
+/// Resolution floor of a value change, relative to |f0| (2^-30: the round-off of a
+/// quotient stays below SING_TOL / 4).
+pub const SING_FLOOR: f64 = 1.0 / 1_073_741_824.0;
+
 /// Scratch state of the T0 interpreter for one canonical form (allocated once).
 pub struct T0 {
     nv: usize,
@@ -72,6 +92,182 @@ impl T0 {
             out.bits[k] = bit;
             out.cross[k] = cross;
         }
+    }
+
+    /// diagnostic, result-neutral (reads the state the last [`T0::eval`] left): the op of
+    /// the first evaluated `pwr` / `pwrs` / `**` (pow) / `sqrt` node whose base is exactly 0,
+    /// whose exponent `B` has `0 < B < 1` (sqrt: 1/2) and whose base has a nonzero tangent. Its
+    /// true slope is infinite and the rules force it to 0 (as LTspice 17.2.4 does)
+    /// so a small-signal result through it can be wrong (e.g. a flux
+    /// `pwrs(tanh(pwrs(x,a)),1/a)` gives L = 0 at x = 0, true slope 1).
+    pub fn zero_power_slope(&self, c: &Canon) -> Option<Op> {
+        self.singular_roots(c, None)
+    }
+
+    /// [`T0::zero_power_slope`] that also marks, in `dirs` (length `nv`), every direction `j`
+    /// in which some such singular base has a nonzero tangent.
+    fn singular_roots(&self, c: &Canon, mut dirs: Option<&mut [bool]>) -> Option<Op> {
+        let mut first = None;
+        for (i, n) in c.nodes.iter().enumerate() {
+            if !self.done[i] {
+                continue;
+            }
+            let (op, a, b) = match n {
+                CNode::Op(op @ (Op::Pwr | Op::Pwrs | Op::Pow), args) => {
+                    (*op, args[0], Some(args[1]))
+                }
+                CNode::Op(Op::Sqrt, args) => (Op::Sqrt, args[0], None),
+                _ => continue,
+            };
+            if self.val[a as usize] != 0.0 {
+                continue;
+            }
+            if let Some(b) = b {
+                let e = self.val[b as usize];
+                if !(e > 0.0 && e < 1.0) {
+                    continue;
+                }
+            }
+            let mut hit = false;
+            for j in 0..self.nv {
+                if self.tz(c, a, j) != 0.0 {
+                    hit = true;
+                    match dirs.as_deref_mut() {
+                        Some(d) => d[j] = true,
+                        None => break,
+                    }
+                }
+            }
+            if hit {
+                first.get_or_insert(op);
+                if dirs.is_none() {
+                    break;
+                }
+            }
+        }
+        first
+    }
+
+    /// (small signal only): root 0's linearisation
+    /// at `vars` with the slopes through a singular power root resolved as a limit.
+    ///
+    /// Evaluates at `vars` (into `eo`, as [`T0::eval`]) and copies root 0's tangents into
+    /// `tans` (length `nv`). If a `pwr`/`pwrs`/`**`/`sqrt` has a base of exactly 0, an
+    /// exponent in (0, 1) and a nonzero base tangent in direction `j` (the rules force its
+    /// infinite slope to 0), the composed slope in every such `j` is the limit of the one-sided
+    /// difference quotients of root 0's value (T0 only: bitwise the same on every tier and
+    /// platform), see [`T0::side_limit`]: `(E+ + E-)/2` when both sides converge and agree
+    /// within `2 * SING_TOL` relative. All-or-nothing: if any such direction fails, `tans`
+    /// keeps the rule tangents and the result is [`Singular::Unresolved`]. Cost: at most
+    /// `2 * SING_STEPS` evaluations per such direction, plus two at `vars`; T0's state is
+    /// left as after `eval(vars)`.
+    pub fn singular_slopes(
+        &mut self,
+        c: &Canon,
+        vars: &[f64],
+        pars: &[f64],
+        eo: &mut EvalOut,
+        tans: &mut [f64],
+    ) -> Singular {
+        let nv = self.nv;
+        self.eval(c, vars, pars, eo);
+        tans[..nv].copy_from_slice(&eo.tans[..nv]);
+        let mut dirs = vec![false; nv];
+        if self.singular_roots(c, Some(&mut dirs)).is_none() {
+            return Singular::None;
+        }
+        let f0 = eo.values[0];
+        let mut res = Singular::Unresolved;
+        if !eo.flags[0] && f0.is_finite() {
+            let mut v = vars.to_vec();
+            let mut pe = EvalOut::default();
+            let mut out = tans[..nv].to_vec();
+            let mut ok = true;
+            for j in (0..nv).filter(|&j| dirs[j]) {
+                let p = self.side_limit(c, &mut v, pars, j, 1.0, f0, &mut pe);
+                let m = self.side_limit(c, &mut v, pars, j, -1.0, f0, &mut pe);
+                match (p, m) {
+                    (Some(p), Some(m))
+                        if (p - m).abs() <= 2.0 * SING_TOL * fmax(p.abs(), m.abs()) =>
+                    {
+                        out[j] = (p + m) * 0.5;
+                    }
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                tans[..nv].copy_from_slice(&out);
+                res = Singular::Resolved;
+            }
+            // leave the state of the evaluation at `vars`
+            self.eval(c, vars, pars, eo);
+        }
+        res
+    }
+
+    /// One side (`s` = +1 / -1) of [`T0::singular_slopes`] in direction `j`: steps
+    /// `h_k = max(|v_j|, 1) * 2^(-4k)`, k = 1..=SING_STEPS (exact), realised step
+    /// `h' = (v_j + s h_k) - v_j`, quotients `D_k = (f(v + s h_k e_j) - f0) / h'`. Accepts
+    /// `D_{k+3}` at the first k with two consecutive contractions `|D_{k+1}-D_{k+2}| <=
+    /// |D_k-D_{k+1}|/2`, `|D_{k+2}-D_{k+3}| <= |D_{k+1}-D_{k+2}|/2` and the tail bound
+    /// `|D_{k+2}-D_{k+3}| <= SING_TOL |D_{k+3}|` (a power law `L + c h^p` with `p >= 1/4`
+    /// contracts by `16^-p <= 1/2`, so `|D_{k+3} - L| <= |D_{k+2}-D_{k+3}|`). None if no k
+    /// passes, a perturbed value is flagged or not finite, `h' = 0`, or the change of `f` falls
+    /// below the resolution floor `2^-30 |f0|` (round-off would reach the tolerance).
+    #[allow(clippy::too_many_arguments)]
+    fn side_limit(
+        &mut self,
+        c: &Canon,
+        v: &mut [f64],
+        pars: &[f64],
+        j: usize,
+        s: f64,
+        f0: f64,
+        pe: &mut EvalOut,
+    ) -> Option<f64> {
+        let vj = v[j];
+        let mut h = fmax(vj.abs(), 1.0);
+        let floor = f0.abs() * SING_FLOOR;
+        let mut d = [0.0f64; 4];
+        let mut n = 0usize;
+        let mut got = None;
+        for _ in 0..SING_STEPS {
+            h *= SING_RATIO;
+            let xp = vj + s * h;
+            let hr = xp - vj;
+            if hr == 0.0 {
+                break;
+            }
+            v[j] = xp;
+            self.eval(c, v, pars, pe);
+            v[j] = vj;
+            let f = pe.values[0];
+            if pe.flags[0] || !f.is_finite() {
+                break;
+            }
+            let df = f - f0;
+            if df.abs() < floor {
+                break;
+            }
+            let dk = df / hr;
+            if !dk.is_finite() {
+                break;
+            }
+            d = [d[1], d[2], d[3], dk];
+            n += 1;
+            if n >= 4 {
+                let (a, b, cc, e) = (d[0], d[1], d[2], d[3]);
+                let (d01, d12, d23) = ((a - b).abs(), (b - cc).abs(), (cc - e).abs());
+                if d12 <= 0.5 * d01 && d23 <= 0.5 * d12 && d23 <= SING_TOL * e.abs() {
+                    got = Some(e);
+                    break;
+                }
+            }
+        }
+        got
     }
 
     fn tz(&self, c: &Canon, node: u32, j: usize) -> f64 {
@@ -243,7 +439,12 @@ impl T0 {
             }
             Op::Pwr | Op::Pwrs => {
                 if v(0) == 0.0 {
-                    0.0
+                    // The exact slope at 0 where it is finite: pwrs(x,1) = x has slope 1
+                    // (B > 1: 0; B < 1: infinite, kept 0 like LTspice; pwr(x,1) = |x|: 0).
+                    match t(0) {
+                        Some(d) if op == Op::Pwrs && v(1) == 1.0 => d,
+                        _ => 0.0,
+                    }
                 } else {
                     let x = v(0).abs();
                     sum2(

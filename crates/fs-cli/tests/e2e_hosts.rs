@@ -213,9 +213,49 @@ fn hosts_batch_is_the_local_batch() {
     // cold caches, then warm ones (no blob sent again)
     for round in ["cold", "warm"] {
         let (par, w) = run(&format!("ok-{round}"), &decks, &h);
-        assert!(w.is_empty(), "{round}: {w}"); // no summary either: every host worked
+        // only the per-host speed and end lines; no summary either: every host worked
+        let (start, end, rest) = speed_lines(&w);
+        assert!(rest.is_empty(), "{round}: {w}");
+        assert_eq!(start.len(), end.len(), "{round}: {w}");
         same(&one, &par, &format!("--hosts {round}"));
+        // Each host that took part is named at the start with its slots and speed and
+        // at the end with its decks (those whose result came from it: all but `missing`)
+        let decks_of = |l: &str| -> usize {
+            let n = l.split(": ").nth(2).and_then(|s| s.split(' ').next());
+            n.and_then(|n| n.parse().ok()).unwrap_or(usize::MAX)
+        };
+        assert_eq!(end.iter().map(|l| decks_of(l)).sum::<usize>(), 4, "{w}");
+        for e in &end {
+            let name = e.split(": ").nth(1).unwrap().trim_start_matches("--hosts ");
+            assert!(
+                start
+                    .iter()
+                    .any(|s| s.starts_with(&format!("fastspice: --hosts {name}: 2 slot(s), "))),
+                "{round}: {w}"
+            );
+            assert!(e.contains(" s wall summed, ") && e.contains("(2 slot(s), speed "));
+        }
     }
+}
+
+/// The per-host start lines (`<n> slot(s), speed <s> ...`), the per-host end lines
+/// (`<n> deck(s), <s> s wall summed, ...`) and the other lines of host output `w`.
+fn speed_lines(w: &str) -> (Vec<&str>, Vec<&str>, Vec<&str>) {
+    let (mut start, mut end, mut rest) = (vec![], vec![], vec![]);
+    for l in w.lines() {
+        let tail = l
+            .strip_prefix("fastspice: --hosts ")
+            .and_then(|t| t.split_once(": "))
+            .map_or("", |(_, t)| t);
+        if tail.contains(" slot(s), speed ") && tail.contains(" s per slot)") {
+            start.push(l);
+        } else if tail.contains(" deck(s), ") && tail.contains(" s wall summed, ") {
+            end.push(l);
+        } else {
+            rest.push(l);
+        }
+    }
+    (start, end, rest)
 }
 
 #[test]

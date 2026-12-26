@@ -38,6 +38,9 @@ pub struct SplitFile {
     pub encoding: &'static str,
     /// The file is an LTspice-encrypted binary model file ([`is_lt_binary`]); no cards.
     pub binary: bool,
+    /// PSpice-dialect reading rules that fired ([`split_ps`]): (line, feature key, message),
+    /// reported as notes by the loader.
+    pub ps_rules: Vec<(u32, crate::Severity, &'static str, String)>,
 }
 
 /// LTspice's encrypted model format: the file starts (after line breaks) with `<Binary File>`
@@ -146,8 +149,139 @@ fn contains_upper(line: &str, needle: &[u8]) -> bool {
 
 /// Split decoded text into cards.
 pub fn split(text: &str, has_title: bool) -> SplitFile {
+    split_with(text, has_title, false)
+}
+
+/// [`split`] of a PSpice-dialect file (PSpice reading rules P1/P1b/P2):
+/// - P1: a physical line that starts with `(` directly after a `.MODEL <name> <type>` card that
+///   has no parameters yet (the previous physical line) continues that card, as if it started
+///   with `+` (vendor libraries write `.MODEL D_D1 D` / `( IS=1e-15 ... )`). PSpice Reference
+///   Guide, ".MODEL" and "continuation lines" (not checked against PSpice yet). Any other
+///   `(`-started line stays a card of its own and is declined as before.
+/// - P1b: `name=value` parameters on that line without `+` decline with
+///   `ps:model:params-without-plus` (PSpice's reading unverified).
+/// - P2: inside a `{...}` expression, inner braces whose nesting crosses parentheses
+///   (`{ IF(c,0, {2u*(1+x))} }`) are accepted only when both readings (inner braces as
+///   parentheses, inner braces dropped) parse to the same expression; the card text then gets
+///   the parenthesis reading. Otherwise the text is kept and the expression is declined
+///   (`syntax:expr`). Properly nested inner braces need no rule (they already group).
+pub fn split_ps(text: &str, has_title: bool) -> SplitFile {
+    let mut out = split_with(text, has_title, true);
+    for c in &mut out.cards {
+        if let Some(t) = ps_brace_crossing(&c.text) {
+            out.ps_rules.push((
+                c.line,
+                crate::Severity::Note,
+                "ps:expr:brace-crossing",
+                "inner braces crossing parentheses read as parentheses (both readings agree)"
+                    .to_string(),
+            ));
+            c.text = t;
+        }
+    }
+    out
+}
+
+/// True if `card` is `.model <name> <type>` with nothing after the type (P1).
+fn is_bare_model_header(card: &str) -> bool {
+    let mut it = card.split_ascii_whitespace();
+    let first = it.next().unwrap_or("");
+    first.eq_ignore_ascii_case(".model")
+        && it.next().is_some()
+        && it.next().is_some_and(|t| !t.contains(['(', '=', '{']))
+        && it.next().is_none()
+}
+
+/// P2: the card text with crossing inner braces resolved, or `None` if no top-level brace
+/// expression of the card crosses (or the readings disagree / do not parse).
+fn ps_brace_crossing(text: &str) -> Option<String> {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut changed = false;
+    let mut i = 0;
+    let mut last = 0;
+    while i < b.len() {
+        if b[i] != b'{' {
+            i += 1;
+            continue;
+        }
+        // region = this `{` up to its matching `}` counted over braces only
+        let mut d = 0i32;
+        let mut end = None;
+        for (j, &c) in b.iter().enumerate().skip(i) {
+            match c {
+                b'{' => d += 1,
+                b'}' => {
+                    d -= 1;
+                    if d == 0 {
+                        end = Some(j);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let e = end?;
+        let inner = &text[i + 1..e];
+        if inner.contains('{') && crosses(inner) {
+            let as_paren: String = inner
+                .chars()
+                .map(|c| match c {
+                    '{' => '(',
+                    '}' => ')',
+                    c => c,
+                })
+                .collect();
+            let dropped: String = inner.chars().filter(|&c| c != '{' && c != '}').collect();
+            match (crate::ast::parse(&as_paren), crate::ast::parse(&dropped)) {
+                (Ok(a), Ok(d)) if a == d => {
+                    out.push_str(&text[last..i + 1]);
+                    out.push_str(&as_paren);
+                    last = e;
+                    changed = true;
+                }
+                _ => {}
+            }
+        }
+        i = e + 1;
+    }
+    if !changed {
+        return None;
+    }
+    out.push_str(&text[last..]);
+    Some(out)
+}
+
+/// True if the brackets of `s` do not nest properly (a `)` closes a `{` or a `}` closes a `(`)
+/// while the combined bracket count stays balanced.
+fn crosses(s: &str) -> bool {
+    let mut st: Vec<char> = Vec::new();
+    let mut crossed = false;
+    for c in s.chars() {
+        match c {
+            '(' | '{' => st.push(c),
+            ')' | '}' => {
+                let want = if c == ')' { '(' } else { '{' };
+                match st.pop() {
+                    Some(o) if o == want => {}
+                    Some(_) => crossed = true,
+                    None => return false,
+                }
+            }
+            _ => {}
+        }
+    }
+    crossed && st.is_empty()
+}
+
+fn split_with(text: &str, has_title: bool, ps: bool) -> SplitFile {
     let mut out = SplitFile::default();
     let mut in_enc = false;
+    // P1: slot of the per-file note in `ps_rules` and number of `(` continuation lines
+    let mut paren_note: Option<usize> = None;
+    let mut paren_uses = 0usize;
+    // last physical line that contributed to the last card (P1 adjacency)
+    let mut last_line = 0u32;
     for (idx, raw) in physical_lines(text).enumerate() {
         let lineno = idx as u32 + 1;
         if idx == 0 && has_title {
@@ -169,9 +303,63 @@ pub fn split(text: &str, has_title: bool) -> SplitFile {
         if t.is_empty() || t.starts_with('*') || t.starts_with('#') || t.starts_with(';') {
             continue;
         }
+        let paren_cont = ps
+            && t.starts_with('(')
+            && last_line + 1 == lineno
+            && out
+                .cards
+                .last()
+                .is_some_and(|c| is_bare_model_header(&c.text));
+        if paren_cont {
+            let seg = strip_comment(t);
+            let seg = seg.trim();
+            if let Some(last) = out.cards.last_mut() {
+                last.text.push(' ');
+                last.text.push_str(seg);
+                // one note per file (at the first use) naming the lenient rule; its text with
+                // the count is filled in after the split
+                paren_uses += 1;
+                if paren_note.is_none() {
+                    paren_note = Some(out.ps_rules.len());
+                    out.ps_rules.push((
+                        lineno,
+                        crate::Severity::Note,
+                        "ps:model:paren-continuation",
+                        String::new(),
+                    ));
+                }
+            }
+            last_line = lineno;
+            continue;
+        }
+        // P1b: `name=value` parameters on the line after a bare `.MODEL` card without `+`:
+        // whether PSpice reads them as the model's is unverified, so the
+        // deck is declined with that cause instead of reading the line as an element card
+        let kv_cont = ps
+            && last_line + 1 == lineno
+            && t.split_ascii_whitespace()
+                .next()
+                .is_some_and(|w| crate::lex::kv(w).is_some())
+            && out
+                .cards
+                .last()
+                .is_some_and(|c| is_bare_model_header(&c.text));
+        if kv_cont {
+            out.ps_rules.push((
+                lineno,
+                crate::Severity::Unsupported,
+                "ps:model:params-without-plus",
+                "model parameters continued on the next line without '+' (PSpice's reading is \
+                 unverified, so it is not guessed)"
+                    .to_string(),
+            ));
+            last_line = lineno;
+            continue;
+        }
         if let Some(rest) = t.strip_prefix('+') {
             match out.cards.last_mut() {
                 Some(last) => {
+                    last_line = lineno;
                     let seg = strip_comment(rest);
                     let seg = seg.trim();
                     if !seg.is_empty() {
@@ -193,6 +381,14 @@ pub fn split(text: &str, has_title: bool) -> SplitFile {
             text: seg.to_string(),
             line: lineno,
         });
+        last_line = lineno;
+    }
+    if let Some(i) = paren_note {
+        out.ps_rules[i].3 = format!(
+            "lenient PSpice reading: a line starting with '(' \
+             directly after a bare '.MODEL <name> <type>' card continues that card; {paren_uses} \
+             such line(s) in this file, first here"
+        );
     }
     out
 }

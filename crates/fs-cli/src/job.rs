@@ -29,6 +29,7 @@ use fs_out::{Column, Plot};
 use fs_spec::SpecVersion;
 
 use crate::engine::{self, CoreError, Counters, Mode, Partial};
+use crate::notices::Notice;
 use crate::par::{self, MemBudget};
 
 #[derive(Clone, Debug)]
@@ -301,7 +302,10 @@ pub struct Finding {
 pub struct Failure {
     pub label: &'static str,
     pub message: String,
-    pub partial: Partial,
+    pub partial: Box<Partial>,
+    /// The runtime notices up to the failure, of the finished points too ([`run_job`] only;
+    /// empty from [`run_batch`], which prints and logs `partial`'s lines).
+    pub notices: Vec<Notice>,
 }
 
 /// Every way a job can end without results, with its exit code (documented in `main.rs`).
@@ -585,6 +589,28 @@ pub fn render_diags(d: &Deck, min: Severity) -> String {
     render_findings(&findings(d, min))
 }
 
+/// The `.log` lines of front-end warnings, LTspice style: `WARNING: <key> at
+/// <file>:<line>: <message>`. The location names the file without its directory, so a deck's
+/// log is the same wherever it runs (a `--hosts` worker, another checkout).
+pub fn warning_lines(f: &[Finding]) -> Vec<String> {
+    f.iter()
+        .map(|g| {
+            let at = g.loc.as_deref().map_or(String::new(), |l| {
+                let (file, line) = l.rsplit_once(':').unwrap_or((l, ""));
+                let name = Path::new(file)
+                    .file_name()
+                    .map_or_else(|| file.to_string(), |n| n.to_string_lossy().into_owned());
+                if line.is_empty() {
+                    format!(" at {name}")
+                } else {
+                    format!(" at {name}:{line}")
+                }
+            });
+            format!("WARNING: {}{at}: {}", g.key, g.message)
+        })
+        .collect()
+}
+
 /// A decline found by the job layer (no source location).
 fn decline(key: String, message: String) -> JobError {
     decline_at(key, message, None)
@@ -725,7 +751,8 @@ fn core_err(e: CoreError) -> JobError {
         CoreError::Failed(label, message, partial) => JobError::Failed(Failure {
             label,
             message,
-            partial,
+            partial: Box::new(partial),
+            notices: Vec::new(),
         }),
         CoreError::Mismatch(m) => JobError::Mismatch(m),
         CoreError::Unavailable(m) => JobError::Unavailable(m),
@@ -1324,6 +1351,9 @@ pub(crate) fn simulate_point_warm(
     out.defcon_final = run.final_time;
     out.sw_jumps = run.sw_jumps;
     out.sw_free = run.sw_free;
+    out.sw_flips = run.sw_flips;
+    out.sw_hj = run.sw_hj;
+    out.sw_capflips = run.sw_capflips;
     // G12: never silent: in the log and on stderr
     if let Some(w) = run.implausible {
         notes.push(w.clone());
@@ -1772,8 +1802,16 @@ fn failed_summary(p: &engine::Partial) -> String {
 /// point. Hand-written JSON: the values are integers and plain strings. A failed job
 /// lists the finished points, then the failing point's counters up to the failure, and
 /// `"failed": {"step", "label", "message", "t"}` (`t`: the last accepted time, 0 for an OP
-/// failure); the `nsteps` field counts the points listed.
-fn stats_json(o: &Opts, per_step: &[Counters], wall_s: f64, failed: Option<&FailedStep>) -> String {
+/// failure); the `nsteps` field counts the points listed. A deck with front-end warnings
+/// gets `"warnings": [...]`, its `.log`'s `WARNING:` lines ([`warning_lines`]); a
+/// deck without has no such field.
+fn stats_json(
+    o: &Opts,
+    per_step: &[Counters],
+    wall_s: f64,
+    failed: Option<&FailedStep>,
+    warnings: &[String],
+) -> String {
     let obj = |v: &[(&'static str, u64)]| {
         v.iter()
             .map(|(k, x)| format!("\"{k}\": {x}"))
@@ -1795,8 +1833,14 @@ fn stats_json(o: &Opts, per_step: &[Counters], wall_s: f64, failed: Option<&Fail
     // an empty counter set (a failure before the run started) leaves no dangling comma
     let total = obj(&total);
     let sep = if total.is_empty() { "" } else { ", " };
+    let warn = if warnings.is_empty() {
+        String::new()
+    } else {
+        let w: Vec<String> = warnings.iter().map(|w| json_str(w)).collect();
+        format!(", \"warnings\": [{}]", w.join(", "))
+    };
     format!(
-        "{{\"spec\": \"{}\", \"mode\": \"{mode}\", \"wall_s\": {wall_s:.6}, \"nsteps\": {}{sep}{total}, \"steps\": [{}]{fail}}}\n",
+        "{{\"spec\": \"{}\", \"mode\": \"{mode}\", \"wall_s\": {wall_s:.6}, \"nsteps\": {}{sep}{total}, \"steps\": [{}]{fail}{warn}}}\n",
         o.spec.name(),
         per_step.len(),
         steps.join(", ")
@@ -2143,10 +2187,16 @@ fn run_batch_run(
     for w in &fast_note {
         let _ = writeln!(err, "fastspice: {w}");
     }
-    let warnings = render_diags(&d, Severity::Warning);
-    if !warnings.is_empty() {
-        let _ = writeln!(err, "fastspice: warnings:\n{warnings}");
+    let fe_warnings = findings(&d, Severity::Warning);
+    if !fe_warnings.is_empty() {
+        let _ = writeln!(
+            err,
+            "fastspice: warnings:\n{}",
+            render_findings(&fe_warnings)
+        );
     }
+    // The front end's warnings also go into the `.log` (and `--stats`), not only stderr
+    let fe_lines = warning_lines(&fe_warnings);
     let c0 = &d.circuits[0];
     let n = d.circuits.len();
     // the points of a `.dc temp` sweep run in order, each from the previous one's solution
@@ -2361,7 +2411,13 @@ fn run_batch_run(
                     let fail = FailedStep { step: i, f };
                     if let Err(w) = std::fs::write(
                         &p,
-                        stats_json(o, &counters, t0.elapsed().as_secs_f64(), Some(&fail)),
+                        stats_json(
+                            o,
+                            &counters,
+                            t0.elapsed().as_secs_f64(),
+                            Some(&fail),
+                            &fe_lines,
+                        ),
                     ) {
                         e = JobError::Io(format!("{}: {w}", p.display()));
                     }
@@ -2380,6 +2436,7 @@ fn run_batch_run(
         // the failure line); the exit code stays the failure's
         if let JobError::Failed(f) = &e {
             let mut job = job_spec(c0, o);
+            job.option_lines.extend(fe_lines);
             job.option_lines.extend(env_warnings);
             job.option_lines.extend(fast_note);
             let p = out_path(deck, o, "log");
@@ -2399,6 +2456,7 @@ fn run_batch_run(
             live,
         });
     }
+    job.option_lines.extend(fe_lines.iter().cloned());
     job.option_lines.extend(env_warnings);
     job.option_lines.extend(fast_note);
     job.option_lines.extend(net_warnings);
@@ -2432,9 +2490,10 @@ fn run_batch_run(
     for g in &res.diags {
         let _ = writeln!(err, "fastspice: {}: {} ({})", g.key, g.message, g.card);
     }
-    // G6 Def Con notice: never silent, also in the .log
-    for (k, w) in res.notices.iter().enumerate() {
-        if let Some(w) = w {
+    // G6 Def Con notice and the switch-spike notice: never silent, also in
+    // the .log
+    for (k, ws) in res.notices.iter().enumerate() {
+        for w in ws {
             if nsteps > 1 {
                 crate::notices::emit(err, &format!("step {}: ", k + 1), w);
             } else {
@@ -2446,7 +2505,7 @@ fn run_batch_run(
         let p = out_path(deck, o, "stats.json");
         std::fs::write(
             &p,
-            stats_json(o, &counters, t0.elapsed().as_secs_f64(), None),
+            stats_json(o, &counters, t0.elapsed().as_secs_f64(), None, &fe_lines),
         )
         .map_err(|e| JobError::Io(format!("{}: {e}", p.display())))?;
     }
@@ -2540,6 +2599,9 @@ pub struct JobOutput {
     /// `.tran` tstart (the `.raw` stores `time - tstart`; vectors hold absolute time).
     pub tstart: f64,
     pub log: Option<String>,
+    /// The runtime notices and warnings (guards, OP fallbacks, device notes) of the run, as
+    /// structured entries: those of `messages` per step, and the deck-wide lines.
+    pub notices: Vec<Notice>,
     /// Wall time of the whole job (load, simulation, outputs).
     pub wall_s: f64,
 }
@@ -2576,6 +2638,59 @@ fn column_data(p: &Plot, i: usize, raw_double: bool, abs_axis: Option<&[f64]>) -
         Column::Real(v) => VecData::F32(v.iter().map(|&x| x as f32).collect()),
         Column::Complex(v) => VecData::Complex(v.iter().map(|z| (z.re, z.im)).collect()),
     }
+}
+
+/// The deck-wide lines of a job's notices: the run-level notes, the plan's netlist
+/// warnings (the first point's, as in the log) and what a point only tells stderr (its rows
+/// spill). The device lines of a stepped run follow ([`place_device_lines`]).
+fn deck_lines(env_warnings: &[String], fast_note: &[String], points: &[Point]) -> Vec<String> {
+    let mut v = [env_warnings, fast_note].concat();
+    if let Some(p) = points.first() {
+        v.extend_from_slice(&p.warnings);
+    }
+    for p in points {
+        v.extend(
+            p.notes
+                .iter()
+                .filter(|n| !p.out.messages.contains(n))
+                .cloned(),
+        );
+    }
+    v
+}
+
+/// The `.meas` diagnostics that are notices about how a card was measured, as
+/// notice lines: the output stage tells them as diagnostics, not as run messages. The others
+/// name a card that was not measured and stay in `JobOutput::meas_diags` only.
+fn meas_notices(diags: &[fs_out::post::MeasDiag]) -> Vec<String> {
+    let line = |g: &fs_out::post::MeasDiag| match g.key {
+        // the `.log`'s own line (the text starts with `MEAS-DEG: `)
+        "meas:degrees" => Some(format!("NOTICE: {}", g.message)),
+        "meas:tstart-axis" => Some(format!("NOTICE: {}: {} ({})", g.key, g.message, g.card)),
+        _ => None,
+    };
+    diags.iter().filter_map(line).collect()
+}
+
+/// The notices of a run that failed after `points`: theirs and the failing point's (`partial`)
+/// up to the failure. `dct`: the points per sweep of a `.dc temp` deck ([`join_dc_temp`]).
+fn failed_notices(
+    mut deck: Vec<String>,
+    points: &[Point],
+    partial: &Partial,
+    dct: Option<usize>,
+) -> Vec<Notice> {
+    let device: Vec<Vec<DeviceGroup>> = points.iter().map(|p| p.device.clone()).collect();
+    deck.extend(device_lines(&device, points.len()));
+    let last = [&partial.log.lines[..], &partial.notes[..]].concat();
+    let g = dct.unwrap_or(1).max(1);
+    let lines: Vec<&[String]> = points
+        .iter()
+        .map(|p| &p.out.messages[..])
+        .chain([&last[..]])
+        .collect();
+    let steps: Vec<Vec<String>> = lines.chunks(g).map(|c| c.concat()).collect();
+    crate::notices::collect(&deck, steps.iter().enumerate().map(|(k, m)| (k, &m[..])))
 }
 
 /// [`run_batch`] in memory for library callers: same load, simulation, smoothing and `.meas`;
@@ -2623,7 +2738,16 @@ pub fn run_job(
             Some(g) if i % g != 0 => warm.take(),
             _ => None,
         };
-        let mut p = simulate_point_warm(c, &counted, ctl, plan, &caches, None, start)?;
+        let mut p = simulate_point_warm(c, &counted, ctl, plan, &caches, None, start).map_err(
+            |e| match e {
+                JobError::Failed(mut f) => {
+                    let lines = deck_lines(&env_warnings, &fast_note, &points);
+                    f.notices = failed_notices(lines, &points, &f.partial, dct);
+                    JobError::Failed(f)
+                }
+                e => e,
+            },
+        )?;
         if dct.is_some() {
             warm = Some(std::mem::take(&mut p.op_x));
         }
@@ -2632,7 +2756,10 @@ pub fn run_job(
         }
         points.push(p);
     }
+    let mut deck_notices = deck_lines(&env_warnings, &fast_note, &points);
     let mut job = job_spec(c0, o);
+    // front-end warnings in the `.log` too (they are also in `JobOutput::warnings`)
+    job.option_lines.extend(warning_lines(&warnings));
     job.option_lines.extend(env_warnings);
     job.option_lines.extend(fast_note);
     if let Some(p) = points.first_mut() {
@@ -2646,7 +2773,9 @@ pub fn run_job(
         .iter_mut()
         .map(|p| std::mem::take(&mut p.device))
         .collect();
+    let placed = job.option_lines.len();
     place_device_lines(&mut job, &mut steps, &device);
+    deck_notices.extend_from_slice(&job.option_lines[placed..]);
     let mut runs: Vec<(Counters, String)> = points
         .into_iter()
         .map(|p| (p.counters, p.summary))
@@ -2731,7 +2860,13 @@ pub fn run_job(
         s.meas = r;
         s.messages.extend(w);
     }
+    deck_notices.extend(meas_notices(&res.diags));
+    let notices = crate::notices::collect(
+        &deck_notices,
+        out.iter().enumerate().map(|(k, s)| (k, &s.messages[..])),
+    );
     Ok(JobOutput {
+        notices,
         stepped: out.len() > 1,
         steps: out,
         warnings,
@@ -3024,6 +3159,7 @@ mod tests {
             ],
             0.5,
             None,
+            &[],
         );
         assert!(
             s.contains("\"nsteps\": 2, \"points\": 7, \"iterations\": 8,"),
@@ -3035,6 +3171,37 @@ mod tests {
         );
         assert!(s.contains("\"mode\": \"run\""), "{s}");
         assert!(!s.contains("failed"), "{s}");
+        assert!(!s.contains("warnings"), "{s}");
+        // front-end warnings are listed (as the log's lines)
+        let w = stats_json(
+            &opts(),
+            &[vec![("points", 3)]],
+            0.5,
+            None,
+            &["WARNING: k at d.net:4: x \"y\"".into()],
+        );
+        assert!(
+            w.ends_with("}], \"warnings\": [\"WARNING: k at d.net:4: x \\\"y\\\"\"]}\n"),
+            "{w}"
+        );
+    }
+
+    #[test]
+    fn warning_lines_name_the_file_without_its_directory() {
+        let f = |loc: Option<&str>| Finding {
+            key: "lt:elem:X:unknown-param".into(),
+            severity: Severity::Warning,
+            loc: loc.map(str::to_string),
+            message: "x1: s has no parameter zz".into(),
+            text: String::new(),
+        };
+        assert_eq!(
+            warning_lines(&[f(Some("/a/b/p7.net:4")), f(None)]),
+            [
+                "WARNING: lt:elem:X:unknown-param at p7.net:4: x1: s has no parameter zz",
+                "WARNING: lt:elem:X:unknown-param: x1: s has no parameter zz"
+            ]
+        );
     }
 
     #[test]
@@ -3042,12 +3209,13 @@ mod tests {
         let f = Failure {
             label: "timestep too small",
             message: "Timestep too small at t=1e-6 (h=1e-19) \"x\"".into(),
-            partial: Partial {
+            partial: Box::new(Partial {
                 counters: vec![("points", 5), ("g6_entries", 1)],
                 time: 1e-6,
                 notes: Vec::new(),
                 ..Partial::default()
-            },
+            }),
+            notices: Vec::new(),
         };
         let fail = FailedStep { step: 1, f: &f };
         let s = stats_json(
@@ -3055,6 +3223,7 @@ mod tests {
             &[vec![("points", 3)], f.partial.counters.clone()],
             0.5,
             Some(&fail),
+            &[],
         );
         assert!(
             s.contains("\"nsteps\": 2, \"points\": 8, \"g6_entries\": 1,"),
@@ -3068,7 +3237,7 @@ mod tests {
             "{s}"
         );
         // no counters at all (failed before the run): still valid JSON
-        let empty = stats_json(&opts(), &[vec![]], 0.5, Some(&fail));
+        let empty = stats_json(&opts(), &[vec![]], 0.5, Some(&fail), &[]);
         assert!(
             empty.contains("\"nsteps\": 1, \"steps\": [{}], \"failed\""),
             "{empty}"

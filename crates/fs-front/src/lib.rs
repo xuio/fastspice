@@ -21,6 +21,7 @@ pub mod options;
 pub mod pool;
 pub mod source;
 pub mod step;
+pub mod sx;
 pub mod vfs;
 
 use std::collections::BTreeMap;
@@ -283,7 +284,13 @@ pub fn load(path: &Path, opts: &FrontOptions) -> std::io::Result<Deck> {
         circuits,
         diagnostics: diags.list,
         features: diags.features,
-        files: lib.files.iter().map(|f| f.path.clone()).collect(),
+        files: lib
+            .files
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| Some(i as u32) != lib.ps_stdlib_file)
+            .map(|(_, f)| f.path.clone())
+            .collect(),
     };
     if opts.one_shot {
         // the process exits after this deck: leave the library text and parse cache to the OS

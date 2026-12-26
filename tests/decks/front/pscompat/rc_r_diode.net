@@ -1,0 +1,8 @@
+* rc_r_diode
+.options numdgt=15 plotwinsize=0
+V1 a 0 1
+R1 a 0 100 DX
+.model DX D(IS=1f)
+.temp 85
+.op
+.end
