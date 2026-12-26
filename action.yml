@@ -1,0 +1,23 @@
+name: FastSpice circuit simulation
+description: Install the pinned FastSpice CLI on Linux or Apple silicon and optionally simulate a netlist or directory.
+branding:
+  icon: activity
+  color: blue
+inputs:
+  path:
+    description: Optional .net or .cir file or directory of netlists (non-recursive)
+    required: false
+    default: ''
+  jobs:
+    description: Parallel workers (auto, max, or a positive integer)
+    required: false
+    default: auto
+runs:
+  using: composite
+  steps:
+    - name: Install FastSpice and run simulations
+      shell: bash
+      env:
+        FS_INPUT: ${{ inputs.path }}
+        FS_JOBS: ${{ inputs.jobs }}
+      run: bash "$GITHUB_ACTION_PATH/packaging/action.sh"

@@ -1,0 +1,73 @@
+# Release packaging
+
+Run from a clean **public** FastSpice checkout matching the release. Use Python 3.11+
+with `python -m pip install wheel twine tomlkit`. Run `cargo fetch --locked` and
+`python packaging/notices.py` first. The notices include the workspace dependency
+inventory, license texts found in the Cargo cache and device model notices.
+
+## Python wheels
+
+Download the matching release wheels into a clean directory and verify their SHA-256
+digests against the release. For example, from the public repo with the GitHub CLI,
+
+```sh
+gh release download v1.0.4 -p '*.whl' -p SHA256SUMS -D out/release
+(cd out/release && grep '\.whl$' SHA256SUMS | sed 's|wheels/||' | shasum -a 256 -c -)
+python packaging/wheels.py out/release/*.whl
+python -m twine check --strict out/pypi/*.whl
+```
+
+The script adds project URLs, keywords and notices to the wheel metadata. It leaves
+the native module and Python files intact. Test the repacked wheel in a fresh environment
+with `python examples/circuit-regression-testing/check.py`. Publish the checked files with
+`python -m twine upload out/pypi/*.whl` using PyPI publisher credentials.
+
+## WebAssembly
+
+Use Node 24+, Rust with the wasm32-wasip1 and wasm32-wasip1-threads targets, and
+Binaryen. Keep the package and playground dependency versions in sync with the release.
+
+```sh
+cd web
+npm ci
+bash scripts/build-wasm.sh
+npm run build
+npm run typecheck
+npm test
+cd packages/fastspice
+cp ../../../out/THIRD_PARTY_LICENSES.txt dist/
+npm pack --pack-destination ../../../out
+```
+
+Install the resulting tarball into a separate app and check a known measurement.
+From the repository root, an npm publisher can run
+`npm publish ./out/fastspice-1.0.4.tgz --access public` for this version.
+The same tarball can be installed from GitHub Releases.
+
+## Rust CLI
+
+```sh
+python packaging/crates.py
+cd out/crates-io
+cargo package --locked --workspace --allow-dirty
+target/debug/fastspice --version
+```
+
+Use a fresh staging directory each time. This creates a separate workspace of
+`fastspice-*` dependencies and the `fastspice` CLI, pinned to the same version.
+The original checkout retains its private Cargo publication setting. The staged
+workspace is ignored by Git, hence `--allow-dirty`. The staged build embeds a
+distribution-specific source identity for worker compatibility. Use matching
+registry builds with each other. Restage after any source change.
+
+Review `publish-order.txt` and the package contents under `target/package`. A crates.io
+publisher with a verified email can run `cargo publish --locked --workspace --allow-dirty`
+in the staging directory. If a partial upload stops, check which versions were
+published and resume with the remaining packages in dependency order using
+`cargo publish --locked --allow-dirty -p PACKAGE`. Use the same staged files.
+
+## GitHub Action
+
+On each release, update the version and archive digests in [action.sh](action.sh)
+and the installation example in the top-level README. Test with an empty input
+(install only), a single file and a directory of independent decks.

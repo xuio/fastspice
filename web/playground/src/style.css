@@ -135,7 +135,10 @@ button { white-space: nowrap; }
 .bar #example { max-width: 16em; }
 .bar .status { flex: 0 1 auto; min-width: 0; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; }
 .bar .runstats { flex: 1 1 0; }
-@media (max-width: 900px) { .bar .runstats { display: none; } }
+@media (max-width: 980px) { .bar .runstats { display: none; } }
+.repo-link { color: var(--accent); text-decoration: none; font-weight: 600; white-space: nowrap; padding: 4px 0; }
+.repo-link:hover, .repo-link:focus-visible { text-decoration: underline; }
+.embed .repo-link { display: none; }
 .bar h1 { font-size: var(--fs); margin: 0 var(--space-1) 0 0; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
 .bar h1 span { font-weight: 400; color: var(--muted); }
 .field { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
@@ -328,7 +331,7 @@ pre.panel { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; fo
 @media (min-width: 900px) { .bar { flex-wrap: nowrap; } .bar .status { min-width: 6em; } .bar .runstats { flex-grow: 100; } }
 @media (min-width: 801px) and (max-width: 1100px) {
   .bar h1 span, .bar .field-label { display: none; }
-  .bar #example { max-width: 12em; }
+  .bar #example { max-width: clamp(9em, 100vw - 800px, 12em); }
   .layout { grid-template-columns: clamp(240px, var(--left-w, 32%), calc(100% - 366px)) 6px minmax(0, 1fr); }
   .trace-pick { width: 150px; }
   .toolbar .tool-group { padding: 0 var(--space-1); }

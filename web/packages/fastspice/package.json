@@ -1,8 +1,7 @@
 {
   "name": "fastspice",
-  "version": "1.0.0",
-  "private": true,
-  "description": "fastspice SPICE simulator in the browser (WebAssembly in a Web Worker)",
+  "version": "1.0.4",
+  "description": "High-performance LTspice-compatible circuit simulation in WebAssembly and Web Workers",
   "license": "MIT-0",
   "type": "module",
   "main": "./dist/index.js",
@@ -32,12 +31,27 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/copy-wasm.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "prepack": "npm run build && node scripts/check-package.mjs"
   },
   "dependencies": {
     "@bjorn3/browser_wasi_shim": "0.4.2"
   },
   "devDependencies": {
     "typescript": "7.0.2"
-  }
+  },
+  "homepage": "https://xuio.github.io/fastspice/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xuio/fastspice.git",
+    "directory": "web/packages/fastspice"
+  },
+  "keywords": [
+    "ltspice",
+    "spice",
+    "circuit-simulator",
+    "eda",
+    "electronics",
+    "webassembly"
+  ]
 }

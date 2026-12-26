@@ -1,0 +1,7 @@
+* RC step
+V1 in 0 PULSE(0 1 1u 1n 1n 1m 2m)
+R1 in out 2k
+C1 out 0 100n
+.tran 0 300u 0 1u
+.meas TRAN vout FIND V(out) AT 101u
+.end

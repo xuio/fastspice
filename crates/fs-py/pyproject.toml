@@ -4,7 +4,8 @@ build-backend = "maturin"
 
 [project]
 name = "fastspice"
-description = "Fast headless circuit simulator for LTspice/PSpice netlists (Rust engine)"
+description = "High-performance LTspice-compatible circuit simulation and parallel batch automation in Python"
+keywords = ["ltspice", "spice", "circuit-simulation", "eda", "automation"]
 readme = "README.md"
 license = "MIT-0"
 requires-python = ">=3.9"
@@ -14,6 +15,11 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
 ]
+
+[project.urls]
+Repository = "https://github.com/xuio/fastspice"
+Documentation = "https://github.com/xuio/fastspice/tree/main/crates/fs-py"
+Examples = "https://github.com/xuio/fastspice/tree/main/examples"
 
 [project.optional-dependencies]
 numpy = ["numpy"]
