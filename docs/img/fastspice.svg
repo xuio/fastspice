@@ -41,16 +41,16 @@
   <path d="M0 244H1040 M508 269V347" fill="none" stroke="#30455d" stroke-width="1.5"/>
   <g font-family="Helvetica Neue,Helvetica,Arial,sans-serif">
     <g font-size="54" font-weight="700" letter-spacing="-2">
-      <text x="45" y="324" fill="#52f0cc">1.15 s</text>
-      <text x="546" y="324" fill="#ffb661">2.63×</text>
+      <text x="45" y="324" fill="#52f0cc">3.18×</text>
+      <text x="546" y="324" fill="#ffb661">1.15 s</text>
     </g>
     <g fill="#f3f8ff" font-size="23" font-weight="600">
-      <text x="211" y="302">10,000 RC transients</text>
-      <text x="708" y="302">Speedup vs LTspice</text>
+      <text x="211" y="302">Speedup vs LTspice</text>
+      <text x="708" y="302">10,000 RC transients</text>
     </g>
     <g fill="#adc4df" font-size="19">
-      <text x="211" y="332">M4 Pro · 16 workers</text>
-      <text x="708" y="332">M4 Pro · 3 public circuits</text>
+      <text x="211" y="332">M4 · 12 long transients</text>
+      <text x="708" y="332">M4 Pro · 16 workers</text>
     </g>
   </g>
 </g>

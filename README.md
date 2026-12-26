@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="#performance"><img src="docs/img/fastspice.svg" width="1040" alt="FastSpice · Parallel circuit simulation. 10,000 RC transients in 1.15 seconds on an M4 Pro. 2.63× geometric mean speedup over LTspice on three public transients on the same M4 Pro."></a>
+  <a href="#performance"><img src="docs/img/fastspice.svg" width="1040" alt="FastSpice · Parallel circuit simulation. 3.18× geometric mean speedup over LTspice on 12 long transients on an Apple M4. 10,000 RC transients in 1.15 seconds on an M4 Pro."></a>
 </p>
 
 <p align="center">
@@ -137,38 +137,23 @@ waveform samples repeat across worker counts. Timestamps and timing counters can
 
 ## Performance
 
-### FastSpice vs LTspice
+### 3.18× speedup over LTspice
 
-**2.63× geometric mean speedup** on three public transient simulations. Both
-programs ran single-threaded on the same Apple M4 Pro. Times are medians of
-three runs per circuit, including process startup and waveform output.
-
-<p><a href="examples/performance-benchmarks/">
-  <img src="docs/img/transients.svg" width="920" alt="FastSpice 1.0.4 vs LTspice 17.2.4. Filter bank 11.95 vs 39.56 seconds, amplifier 14.71 vs 38.88 seconds, PLL 13.38 vs 27.77 seconds.">
-</a></p>
-
-[Run the comparison](examples/performance-benchmarks/#fastspice-and-ltspice-on-the-same-three-circuits) ·
-[Browse the circuits](tests/decks/bench/tierl/) ·
-[Inspect all 18 trials](examples/performance-benchmarks/transients-m4-pro-v1.0.4.jsonl)
-
-Both simulators returned all 20 requested measurements. In the PLL, their
-100-cycle times differed by 3 ns and the average phase detector voltage differed
-by 19.86 mV. Check the [measurement details](examples/performance-benchmarks/#measurement-differences)
-against your own design limits.
-
-<details>
-<summary><strong>Earlier 12-circuit benchmark · 3.18× geometric mean speedup</strong></summary>
-
-FastSpice v1.0.0 and LTspice 17.2.4 ran on one thread of an Apple M4 Mac mini.
-The earlier study took the best whole-process time of three runs. All 12 circuits
-passed its waveform comparison. Nine circuits came from private collections.
+FastSpice v1.0.0 ran every circuit in a 12-deck transient benchmark at least
+**twice as fast** as LTspice 17.2.4. Speedups ranged from 2.04× to 11.92×.
+All 12 circuits passed the waveform comparison.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/speedup-dark.svg">
-  <img src="docs/img/speedup-light.svg" width="860" alt="Historical speedups over LTspice, from 2.04× for a crystal oscillator to 11.92× for a large linear RC network.">
+  <img src="docs/img/speedup-light.svg" width="920" alt="Speedup across 12 long transients, from 2.04× for a crystal oscillator to 11.92× for a large linear RC network.">
 </picture>
 
-</details>
+Both simulators used one thread on the same Apple M4 Mac mini. The benchmark
+took the best whole-process time of three runs per circuit. Three decks are
+[public](tests/decks/bench/tierl/) and nine came from private collections.
+
+[Run the public decks with v1.0.4](examples/performance-benchmarks/#fastspice-and-ltspice-on-the-same-three-circuits) ·
+[Inspect timings and measurement differences](examples/performance-benchmarks/#public-transient-results)
 
 ### Parallel throughput
 

@@ -96,8 +96,11 @@ varied, so the results include all three trials for each engine and circuit.
 | [Class-AB amplifier](../../tests/decks/bench/tierl/tl_classab_bjt.net) | 14.71 s | 38.88 s | 2.64× |
 | [Bipolar PLL](../../tests/decks/bench/tierl/tl_pll_bjt.net) | 13.38 s | 27.77 s | 2.08× |
 
-The geometric mean speedup is **2.63×**. Short circuits can spend much of
-their runtime starting a process. For those, use the batch API above.
+![FastSpice and LTspice wall times for the three public circuits](../../docs/img/transients.svg)
+
+The [12-circuit benchmark](../../README.md#performance) used FastSpice 1.0.0,
+an Apple M4 and the best of three runs. This separate test uses
+FastSpice 1.0.4 on the public subset with a different CPU and median timings.
 
 ### Measurement differences
 
