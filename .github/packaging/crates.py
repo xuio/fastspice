@@ -10,7 +10,7 @@ from pathlib import Path
 
 import tomlkit
 
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[2]
 stage = root / "out" / "crates-io"
 stage.mkdir(parents=True, exist_ok=False)
 manifest = tomlkit.parse((root / "Cargo.toml").read_text())

@@ -2,7 +2,7 @@
 <title id="t">fastspice speed-up over LTspice 17.2.4</title>
 <desc id="d">Geometric mean 3.18x over 12 long transient simulations, range 2.04x to 11.92x, single-threaded on an Apple M4.</desc>
 <rect width="860" height="544" rx="8" fill="#0d1117"/>
-<text x="24" y="34" font-size="19" font-weight="600" fill="#f0f6fc">fastspice vs LTspice 17.2.4: 3.18x faster (geometric mean)</text>
+<text x="24" y="34" font-size="19" font-weight="600" fill="#f0f6fc">FastSpice vs LTspice 17.2.4 · 3.18× geometric mean speedup</text>
 <text x="24" y="58" font-size="13" fill="#9198a1">12 long transient simulations (6-50 s in LTspice), both single-threaded on an Apple M4, best of 3, whole process. Higher is better.</text>
 <line x1="270.0" y1="84" x2="270.0" y2="452" stroke="#3d444d" stroke-width="1"/>
 <text x="270.0" y="470" font-size="12" fill="#9198a1" text-anchor="middle">0x</text>
@@ -58,6 +58,6 @@
 <path d="M270.0,428.0 h84.4 a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-84.4 z" fill="#3987e5"><title>Crystal (Pierce) oscillator: 2.04x</title></path>
 <text x="260" y="441.5" font-size="13" fill="#f0f6fc" text-anchor="end">Crystal (Pierce) oscillator</text>
 <text x="364.4" y="441.5" font-size="13" fill="#f0f6fc" stroke="#0d1117" stroke-width="5" stroke-linejoin="round" paint-order="stroke">2.04x</text>
-<text x="24" y="510" font-size="12" fill="#9198a1">* in this repository (bench/tierl/decks/): rerun it yourself. The other decks are private circuits, listed by type.</text>
-<text x="24" y="528" font-size="12" fill="#9198a1">fastspice v1.0.0, measured 2026-10-26. A deck counts only if its waveforms match LTspice's; all 12 do.</text>
+<text x="24" y="510" font-size="12" fill="#9198a1">* Public decks in tests/decks/bench/tierl/. The other nine are listed by circuit type.</text>
+<text x="24" y="528" font-size="12" fill="#9198a1">FastSpice v1.0.0, measured 2026-10-26. All 12 circuits passed the waveform comparison.</text>
 </svg>

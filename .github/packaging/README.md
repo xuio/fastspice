@@ -2,7 +2,7 @@
 
 Run from a clean **public** FastSpice checkout matching the release. Use Python 3.11+
 with `python -m pip install wheel twine tomlkit`. Run `cargo fetch --locked` and
-`python packaging/notices.py` first. The notices include the workspace dependency
+`python .github/packaging/notices.py` first. The notices include the workspace dependency
 inventory, license texts found in the Cargo cache and device model notices.
 
 ## Python wheels
@@ -13,7 +13,7 @@ digests against the release. For example, from the public repo with the GitHub C
 ```sh
 gh release download v1.0.4 -p '*.whl' -p SHA256SUMS -D out/release
 (cd out/release && grep '\.whl$' SHA256SUMS | sed 's|wheels/||' | shasum -a 256 -c -)
-python packaging/wheels.py out/release/*.whl
+python .github/packaging/wheels.py out/release/*.whl
 python -m twine check --strict out/pypi/*.whl
 ```
 
@@ -47,7 +47,7 @@ The same tarball can be installed from GitHub Releases.
 ## Rust CLI
 
 ```sh
-python packaging/crates.py
+python .github/packaging/crates.py
 cd out/crates-io
 cargo package --locked --workspace --allow-dirty
 target/debug/fastspice --version
@@ -66,8 +66,8 @@ in the staging directory. If a partial upload stops, check which versions were
 published and resume with the remaining packages in dependency order using
 `cargo publish --locked --allow-dirty -p PACKAGE`. Use the same staged files.
 
-## GitHub Action
+## Installer and GitHub Action
 
-On each release, update the version and archive digests in [action.sh](action.sh)
-and the installation example in the top-level README. Test with an empty input
+On each release, update the version and archive digests in [install.sh](install.sh)
+and check the pinned links in the installation guide and README. The [action](action.sh) uses the same installer. Test with an empty input
 (install only), a single file and a directory of independent decks.

@@ -32,7 +32,6 @@
               ./.cargo
               ./crates
               ./tests
-              ./bench
             ];
           };
           fastspice = pkgs.rustPlatform.buildRustPackage {

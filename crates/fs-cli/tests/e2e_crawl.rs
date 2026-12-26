@@ -723,7 +723,7 @@ fn g18_junction_link_skips_bjts_outside_latch_pairs() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(counter_u64(&s, "g18_jpairs"), 2, "{s}");
     assert!(counter_u64(&s, "g18_junction") >= 1, "{s}");
-    let pll = "../../bench/tierl/decks/tl_pll_bjt.net";
+    let pll = "bench/tierl/tl_pll_bjt.net";
     let Some((o, s, _)) = run_tran(pll, &[], Some("0 0.5m 0")) else {
         return;
     };

@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("wheels", nargs="+", type=Path)
 args = parser.parse_args()
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[2]
 dest = root / "out/pypi"
 dest.mkdir(parents=True, exist_ok=True)
 project = tomllib.loads((root / "crates/fs-py/pyproject.toml").read_text())["project"]

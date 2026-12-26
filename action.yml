@@ -20,4 +20,4 @@ runs:
       env:
         FS_INPUT: ${{ inputs.path }}
         FS_JOBS: ${{ inputs.jobs }}
-      run: bash "$GITHUB_ACTION_PATH/packaging/action.sh"
+      run: bash "$GITHUB_ACTION_PATH/.github/packaging/action.sh"

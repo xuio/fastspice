@@ -200,9 +200,9 @@ LTspice 6–50 seconds each. To compare on your system, time `fastspice -b deck.
 
 | Public deck | Circuit | Speedup |
 | :--- | :--- | ---: |
-| [Filter bank](bench/tierl/decks/tl_filtbank_b3.net) | Two channels, eight bands, BSIM3 op-amps | 2.74× |
-| [Class-AB amplifier](bench/tierl/decks/tl_classab_bjt.net) | Six channels with rectifier supply | 2.40× |
-| [Bipolar PLL](bench/tierl/decks/tl_pll_bjt.net) | Pull-in and lock | 2.08× |
+| [Filter bank](tests/decks/bench/tierl/tl_filtbank_b3.net) | Two channels, eight bands, BSIM3 op-amps | 2.74× |
+| [Class-AB amplifier](tests/decks/bench/tierl/tl_classab_bjt.net) | Six channels with rectifier supply | 2.40× |
+| [Bipolar PLL](tests/decks/bench/tierl/tl_pll_bjt.net) | Pull-in and lock | 2.08× |
 
 The other nine circuits come from collections outside this repository. Startup time
 dominates small decks. The LTspice comparison covers Apple M4 only and has not been
@@ -277,7 +277,7 @@ Simulation errors fail the step. Check design limits separately with the
 ## Documentation
 
 [User guide](docs/USER-GUIDE.md) · [Python API](crates/fs-py/) · [Browser API](web/packages/fastspice/) ·
-[Examples](examples/) · [Packaging](packaging/) · [Releases](https://github.com/xuio/fastspice/releases)
+[Examples](examples/) · [Packaging](.github/packaging/) · [Releases](https://github.com/xuio/fastspice/releases)
 
 <details>
 <summary><strong>Validation and compatibility</strong></summary>
