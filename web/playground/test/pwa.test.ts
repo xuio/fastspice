@@ -5,7 +5,7 @@ import { RELAXED_PROBE, THREADS_PROBE } from "fastspice/probes";
 import { engineKind, precacheList, serviceWorkerSource } from "../src/pwa/sw-source.ts";
 
 test("precache list: shell first, sorted, no sw.js or maps", () => {
-  assert.deepEqual(precacheList(["index.html", "assets/b.js", "sw.js", "assets/b.js.map", "assets/a.wasm"]), [
+  assert.deepEqual(precacheList(["gallery/index.html", "gallery/plots/a.png", "sitemap.xml", "index.html", "assets/b.js", "sw.js", "assets/b.js.map", "assets/a.wasm"]), [
     "./", "./assets/a.wasm", "./assets/b.js", "./index.html",
   ]);
 });
@@ -60,6 +60,10 @@ test("service worker: precache on install, cached shell for page loads, network 
     return `${r.status} ${await r.text()} | ${r.headers.get("Content-Type") ?? "-"} | ${coi}`;
   };
   const COI = "same-origin require-corp";
+  for (const path of ["gallery", "gallery/?q=RC", "gallery/555-timer/", "gallery/555-timer/example.net", "sitemap.xml"]) {
+    assert.equal(await get("https://x.io/app/" + path, "navigate"), "not handled");
+  }
+  assert.equal(await get("https://x.io/app/?example=rc", "navigate"), `200 body of https://x.io/app/ | text/plain | ${COI}`);
   assert.equal(await get("https://x.io/app/?embed#s=1", "navigate"), `200 body of https://x.io/app/ | text/plain | ${COI}`);
   assert.equal(await get("https://x.io/app/assets/a.js"), `200 body of https://x.io/app/assets/a.js | text/plain | ${COI}`);
   assert.equal(await get("https://x.io/app/assets/c.js"), `200 network | text/plain;charset=UTF-8 | ${COI}`);

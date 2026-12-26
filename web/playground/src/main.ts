@@ -13,6 +13,7 @@ import { RunGate } from "./rungate";
 import { lazyEditor } from "./editor/lazy"; // Editor (CodeMirror loads as its own chunk)
 import { problemsPanel } from "./editor/problems"; // Problems panel
 import { parseProblems } from "./editor/spice-syntax";
+import { parseLinkParams } from "./share/codec";
 import { attachShare } from "./share/share"; // Share
 import { initEmbed } from "./embed/embed"; // Embed
 import { registerServiceWorker } from "./pwa/register"; // PWA
@@ -159,7 +160,12 @@ let applyViewHint = (h: Example["view"] | null): void => {
 let savedNetlist: string | null = null;
 /** The user changed the deck since start-up: the IndexedDB restore must not replace it. */
 let touched = false;
-let embedMode = false; // set once the share/embed params are known (below)
+const link = parseLinkParams(location.hash, location.search);
+const embedMode = link.embed;
+const exampleId = new URLSearchParams(location.search).get("example");
+const linkedExample = link.state || link.gist ? undefined : EXAMPLES.find(ex => ex.id === exampleId);
+// A gallery visit is a scratch session. Never mix its files or edits with the saved workspace.
+const temporary = embedMode || !!linkedExample;
 /** Added files not kept across reloads (over the size cap, or the browser refused). */
 let unsavedFiles: ReadonlySet<string> = new Set();
 const project = new ProjectStore(
@@ -172,7 +178,7 @@ const project = new ProjectStore(
 );
 function saveDeck(text: string): void {
   touched = true;
-  if (embedMode) return;
+  if (temporary) return;
   savedNetlist = text;
   storeSet(STORE, text); // false over the quota: the IndexedDB copy still keeps it
   storeSet(DECK_STORE, deckName);
@@ -180,20 +186,25 @@ function saveDeck(text: string): void {
 }
 function forgetDeck(): void {
   touched = true;
+  if (temporary) return;
   const had = savedNetlist !== null;
   savedNetlist = null;
   storeRemove(STORE);
   storeRemove(DECK_STORE);
-  if (had && !embedMode) project.schedule();
+  if (had) project.schedule();
 }
 function filesChanged(): void {
   renderFiles();
   problems.refresh();
-  if (!embedMode) project.schedule();
+  if (!temporary) project.schedule();
 }
 
-const saved = storeGet(STORE);
-if (saved !== null) {
+const saved = temporary ? null : storeGet(STORE);
+if (linkedExample) {
+  ui.example.value = linkedExample.id;
+  loadExample(linkedExample.id);
+  $("example-note").hidden = embedMode;
+} else if (saved !== null) {
   ui.netlist.value = saved;
   savedNetlist = saved;
   deckName = storeGet(DECK_STORE) ?? "deck.net";
@@ -253,7 +264,6 @@ const shared = attachShare(ui.open, {
   status: setStatus,
 });
 // Embed mode (?embed / #embed=1): compact view, runs once engine and deck are ready
-embedMode = !!shared.params.embed;
 const embed = initEmbed(shared.params, { loaded: shared.loaded, run: () => requestRun(), netlist: ui.netlist });
 registerServiceWorker({ showPrompt: !shared.params.embed }); // PWA (offline, update prompt)
 // Model library ("Models" button after Share)
@@ -298,7 +308,7 @@ ui.filesInput.addEventListener("change", async () => {
 function renderFiles(): void {
   ui.files.replaceChildren();
   if (extraFiles.size === 0) return;
-  const kept = project.available && !embedMode;
+  const kept = project.available && !temporary;
   const label = document.createElement("span");
   label.textContent = "Files next to the deck:";
   label.title = kept ? "Kept in this browser with the deck until you remove them (×)" : "Kept for this session only";
@@ -339,7 +349,7 @@ function renderFiles(): void {
 
 // Restore the added files saved with the deck (and the deck itself when localStorage could
 // not keep it). Saves requested before this ran wait for it (ProjectStore.restore).
-if (!embedMode) {
+if (!temporary) {
   void project.restore((p) => {
     if (!p) return;
     let restored = 0;
@@ -1014,7 +1024,8 @@ for (const b of document.querySelectorAll<HTMLButtonElement>(".tabs [data-tab]")
 // Persisted as JSON under UI_STATE_KEY (sanitised by parseUiState); embeds keep their own layout.
 const uiEditorBtn = $<HTMLButtonElement>("ui-editor");
 const uiPanelBtn = $<HTMLButtonElement>("ui-panel");
-let uiState: UiState = embedMode ? parseUiState(null) : parseUiState(storeGet(UI_STATE_KEY));
+let uiState: UiState = parseUiState(temporary ? null : storeGet(UI_STATE_KEY));
+if (linkedExample && !embedMode && matchMedia("(max-width: 600px)").matches) uiState.editorCollapsed = true;
 function applyUi(): void {
   const layout = document.querySelector<HTMLElement>(".layout")!;
   const right = document.querySelector<HTMLElement>(".right")!;
@@ -1027,7 +1038,7 @@ function applyUi(): void {
 function setUi(p: Partial<UiState>): void {
   uiState = { ...uiState, ...p };
   applyUi();
-  if (!embedMode) storeSet(UI_STATE_KEY, serializeUiState(uiState));
+  if (!temporary) storeSet(UI_STATE_KEY, serializeUiState(uiState));
 }
 applyUi();
 const toggleEditor = (): void => setUi({ editorCollapsed: !uiState.editorCollapsed });

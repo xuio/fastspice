@@ -1,0 +1,533 @@
+[
+  {
+    "id": "lorenz",
+    "slug": "lorenz-attractor",
+    "name": "Lorenz attractor",
+    "group": "Oscillators",
+    "kind": "XY",
+    "traces": [
+      "V(x)",
+      "V(z)"
+    ],
+    "body": "Watch a chaotic trajectory alternate between two lobes in an analog computer.",
+    "experiment": "Set the initial voltage at x to 1.001 V. Compare the x traces after 30 ms to see two nearly identical starts diverge.",
+    "source": "web/playground/examples/lorenz.net"
+  },
+  {
+    "id": "classd",
+    "slug": "class-d-amplifier",
+    "name": "Class-D amplifier",
+    "group": "Audio",
+    "kind": "Transient",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "Follow a 1 kHz sine through a PWM half bridge and its LC reconstruction filter.",
+    "experiment": "Plot V(sw) alongside V(out). Zoom in to see the pulse widths change as the output rises and falls.",
+    "source": "web/playground/examples/class_d.net"
+  },
+  {
+    "id": "curves",
+    "slug": "bjt-characteristic-curves",
+    "name": "BJT characteristic curves",
+    "group": "Analog",
+    "kind": "DC sweep",
+    "traces": [
+      "Ic(Q1)"
+    ],
+    "body": "Trace the collector current of an NPN transistor at ten different base currents.",
+    "experiment": "Zoom into the first volt of the sweep. Find the knee where each trace leaves saturation and compare its slope with the flatter region.",
+    "source": "web/playground/examples/bjt_curves.net"
+  },
+  {
+    "id": "buck",
+    "slug": "synchronous-buck-converter",
+    "name": "Synchronous buck converter",
+    "group": "Power",
+    "kind": "Transient",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "See a pair of switches turn 12 V into about 6 V, including the startup overshoot.",
+    "experiment": "Double C1 to 20 µF. Compare the first peak and the time it takes the output to settle.",
+    "source": "tests/decks/analytic/buck_sync.net"
+  },
+  {
+    "id": "distortion",
+    "slug": "guitar-distortion-pedal",
+    "name": "Guitar distortion pedal",
+    "group": "Audio",
+    "kind": "Transient",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "Compare three drive settings as feedback diodes clip a decaying 220 Hz note.",
+    "experiment": "Switch to FFT and compare the odd harmonics. Replace D2 with two series diodes to make the clipping asymmetric and look for even harmonics.",
+    "source": "web/playground/examples/distortion_pedal.net"
+  },
+  {
+    "id": "inv3",
+    "slug": "three-phase-pwm-inverter",
+    "name": "Three-phase PWM inverter",
+    "group": "Power",
+    "kind": "Transient",
+    "traces": [
+      "I(La)",
+      "I(Lb)",
+      "I(Lc)"
+    ],
+    "body": "Compare the phase currents in three inductive loads driven by PWM.",
+    "experiment": "Zoom into one current peak to separate the switching ripple from the sinusoidal envelope. Measure the time between two phase peaks.",
+    "source": "web/playground/examples/inverter_3ph.net"
+  },
+  {
+    "id": "timer555",
+    "slug": "555-timer",
+    "name": "555 timer LED blinker",
+    "group": "Basics",
+    "kind": "Transient",
+    "traces": [
+      "V(cap)"
+    ],
+    "body": "See how three timing resistors change the charge and discharge cycles of a 555 timer.",
+    "experiment": "Select one run and plot V(out) with V(cap). Check the capacitor voltages at the two output transitions.",
+    "source": "web/playground/examples/timer555_blinker.net"
+  },
+  {
+    "id": "nested",
+    "slug": "rlc-filter-sweep",
+    "name": "RLC resonance sweep",
+    "group": "Filters",
+    "kind": "AC sweep",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "Explore 15 combinations of damping resistance and capacitance in a low-pass filter.",
+    "experiment": "Hold C constant and increase R to see the peak shrink. Then hold R constant and find which C moves the peak to the lowest frequency.",
+    "source": "web/playground/examples/nested_step_rlc.net"
+  },
+  {
+    "id": "adapter",
+    "slug": "usb-charger-emi-filter",
+    "name": "USB charger EMI filter",
+    "group": "Power",
+    "kind": "EMI",
+    "traces": [
+      "V(lisn_l)"
+    ],
+    "body": "Compare conducted noise at the mains input of a flyback converter across three filter stages.",
+    "experiment": "In the EMI receiver, compare the modeled margin for each stage. Change CW to 15 pF and inspect the peak near 3.2 MHz. A compliance test requires physical measurements.",
+    "source": "web/playground/examples/flyback_offline.net"
+  },
+  {
+    "id": "rc",
+    "slug": "rc-step-response",
+    "name": "RC step response",
+    "group": "Basics",
+    "kind": "Transient",
+    "traces": [
+      "V(in)",
+      "V(out)"
+    ],
+    "body": "Measure the rise time of a 1 kΩ resistor and a 1 µF capacitor after a voltage step.",
+    "experiment": "Double R1 and measure the time to reach half the final voltage. Compare it with the original t50 measurement.",
+    "source": "tests/decks/analytic/rc_step.net"
+  },
+  {
+    "id": "chua",
+    "slug": "chua-circuit",
+    "name": "Chua’s circuit",
+    "group": "Oscillators",
+    "kind": "XY",
+    "traces": [
+      "V(c1)",
+      "V(c2)"
+    ],
+    "body": "Plot two capacitor voltages against each other to reveal a double-scroll attractor.",
+    "experiment": "Raise R1 from 1.75 kΩ to 1.9 kΩ. Compare the number of scrolls in the XY view.",
+    "source": "web/playground/examples/chua.net"
+  },
+  {
+    "id": "motor",
+    "slug": "h-bridge-motor",
+    "name": "H-bridge motor drive",
+    "group": "Power",
+    "kind": "Transient",
+    "traces": [
+      "V(rpm)"
+    ],
+    "body": "Track motor speed during PWM acceleration, braking and reversal.",
+    "experiment": "Double the inertia capacitor Cj to 2 µF and compare how long the motor takes to reverse direction.",
+    "source": "web/playground/examples/motor_hbridge.net"
+  },
+  {
+    "id": "mc",
+    "slug": "sallen-key-monte-carlo",
+    "name": "Sallen-Key Monte Carlo",
+    "group": "Filters",
+    "kind": "AC sweep",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "Check how component tolerances spread the response of a 1 kHz active filter over 100 runs.",
+    "experiment": "Zoom around the corner frequency. Tighten the capacitor tolerance and compare the spread of the measured cutoff frequencies.",
+    "source": "web/playground/examples/mc_sallen_key.net"
+  },
+  {
+    "id": "am",
+    "slug": "am-radio-detector",
+    "name": "AM radio receiver",
+    "group": "Audio",
+    "kind": "Transient",
+    "traces": [
+      "V(ant)",
+      "V(det)"
+    ],
+    "body": "Recover the audio envelope of a modulated carrier with a diode and an RC detector.",
+    "experiment": "Raise Cd to 100 nF. Compare the detector output with the carrier envelope to see where it can no longer follow the falling signal.",
+    "source": "web/playground/examples/am_radio.net"
+  },
+  {
+    "id": "rlc",
+    "slug": "rlc-step-response",
+    "name": "RLC step response",
+    "group": "Basics",
+    "kind": "Transient",
+    "traces": [
+      "V(b)"
+    ],
+    "body": "Inspect overshoot and damped ringing in a series RLC circuit.",
+    "experiment": "Change R1 from 20 Ω to 60 Ω. Compare the maximum voltage at b and count how many peaks remain.",
+    "source": "tests/decks/analytic/rlc_step.net"
+  },
+  {
+    "id": "qi",
+    "slug": "wireless-charging",
+    "name": "Wireless charging",
+    "group": "Power",
+    "kind": "Transient",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "Compare the rectified output of two resonant coils at four magnetic coupling factors.",
+    "experiment": "Inspect the vdc measurements for each coupling factor. Change the drive frequency to 105 kHz and compare the ranking.",
+    "source": "web/playground/examples/qi_wireless.net"
+  },
+  {
+    "id": "ring",
+    "slug": "cmos-ring-oscillator",
+    "name": "CMOS ring oscillator",
+    "group": "Digital",
+    "kind": "Transient",
+    "traces": [
+      "V(div4)"
+    ],
+    "body": "Divide the frequency of a 21-stage CMOS oscillator with a six-bit ripple counter.",
+    "experiment": "Plot V(n1), V(div4) and V(div64). Count input edges in a single period of each divided signal.",
+    "source": "web/playground/examples/cmos_ring.net"
+  },
+  {
+    "id": "snubber",
+    "slug": "flyback-rc-snubber",
+    "name": "Flyback RC snubber",
+    "group": "Power",
+    "kind": "EMI",
+    "traces": [
+      "V(vds)"
+    ],
+    "body": "Compare drain ringing, conducted noise and loss with a snubber or a slower gate drive.",
+    "experiment": "Change CSN to 100 pF. Compare snubber power in the measurements with the worst noise margin in the EMI receiver.",
+    "source": "web/playground/examples/flyback_snubber.net"
+  },
+  {
+    "id": "ac",
+    "slug": "rlc-low-pass-filter",
+    "name": "RLC low-pass filter",
+    "group": "Filters",
+    "kind": "AC sweep",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "Read the gain, bandwidth and phase of a loaded RLC network from its Bode plot.",
+    "experiment": "Compare the bandwidth measurement against the point 3 dB below the low-frequency gain. Double C1 and repeat.",
+    "source": "web/playground/examples/ac_rlc.net"
+  },
+  {
+    "id": "thd",
+    "slug": "common-emitter-distortion",
+    "name": "Common-emitter distortion",
+    "group": "Audio",
+    "kind": "Transient",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "See how asymmetric clipping in a transistor stage changes harmonic distortion.",
+    "experiment": "Reduce the input amplitude from 400 mV to 200 mV. Inspect the Fourier table in the log and compare the second harmonic.",
+    "source": "web/playground/examples/ce_amp_thd.net"
+  },
+  {
+    "id": "rect",
+    "slug": "half-wave-rectifier",
+    "name": "Half-wave rectifier",
+    "group": "Basics",
+    "kind": "Transient",
+    "traces": [
+      "V(in)",
+      "V(out)"
+    ],
+    "body": "See which half of a 1 kHz waveform passes through a diode into a resistive load.",
+    "experiment": "Lower the input amplitude to 2 V. Measure the difference between the input and output peaks to see why diode drop matters.",
+    "source": "tests/decks/analytic/rect_diode.net"
+  },
+  {
+    "id": "bandgap",
+    "slug": "bandgap-reference",
+    "name": "Bandgap reference",
+    "group": "Analog",
+    "kind": "DC sweep",
+    "traces": [
+      "V(ref)"
+    ],
+    "body": "Sweep supply voltage and temperature to see where a bipolar reference regulates.",
+    "experiment": "Expand the vertical scale near the regulated voltage and compare the coldest and hottest traces.",
+    "source": "web/playground/examples/bandgap_temp.net"
+  },
+  {
+    "id": "crystal",
+    "slug": "pierce-crystal-oscillator",
+    "name": "Pierce crystal oscillator",
+    "group": "Oscillators",
+    "kind": "Transient",
+    "traces": [
+      "V(xout)"
+    ],
+    "body": "Watch a small current impulse start a CMOS crystal oscillator.",
+    "experiment": "Raise the motional resistance Rm to 10 kΩ. Check whether oscillations build up or decay after the initial kick.",
+    "source": "web/playground/examples/crystal_pierce.net"
+  },
+  {
+    "id": "opnoise",
+    "slug": "op-amp-noise",
+    "name": "Op-amp noise density",
+    "group": "Analog",
+    "kind": "Noise",
+    "traces": [
+      "V(onoise)"
+    ],
+    "body": "Compare output noise density with the noise referred to the input of a BJT amplifier.",
+    "experiment": "Turn on V(inoise) alongside V(onoise). Compare their ratio in the passband with the closed-loop gain.",
+    "source": "web/playground/examples/bjt_opamp_noise.net"
+  },
+  {
+    "id": "ledboost",
+    "slug": "led-boost-driver",
+    "name": "LED boost driver",
+    "group": "Power",
+    "kind": "Transient",
+    "traces": [
+      "I(D1)"
+    ],
+    "body": "Follow regulated current through a string of eight white LEDs during PWM dimming.",
+    "experiment": "Shorten the Vdim pulse to 0.1 ms. Compare the peak current during the burst with the average over the full period.",
+    "source": "web/playground/examples/led_boost.net"
+  },
+  {
+    "id": "lissajous",
+    "slug": "lissajous-figures",
+    "name": "Lissajous figures",
+    "group": "Basics",
+    "kind": "XY",
+    "traces": [
+      "V(x)",
+      "V(y)"
+    ],
+    "body": "Trace the changing geometry of two sine waves with a 3:2 frequency ratio.",
+    "experiment": "Change 2 kHz to 2.01 kHz. Inspect the end of the trace to see why the figure no longer closes after one millisecond.",
+    "source": "web/playground/examples/lissajous.net"
+  },
+  {
+    "id": "flyback",
+    "slug": "closed-loop-flyback",
+    "name": "Closed-loop flyback",
+    "group": "Power",
+    "kind": "Transient",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "Inspect soft start and load-step recovery in a regulated 12 V to 5 V converter.",
+    "experiment": "Add V(comp) to the output trace and compare the controller response with the voltage dip at the load change.",
+    "source": "web/playground/examples/flyback_cl.net"
+  },
+  {
+    "id": "acstep",
+    "slug": "rc-filter-sweep",
+    "name": "RC cutoff sweep",
+    "group": "Filters",
+    "kind": "AC sweep",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "Compare three RC cutoff frequencies with a stepped resistor in an AC analysis.",
+    "experiment": "Add a 10 kΩ value to the RL list and check the new f3 measurement against 1 divided by 2πRC.",
+    "source": "tests/decks/ac/ac_step.net"
+  },
+  {
+    "id": "ecg",
+    "slug": "instrumentation-amplifier",
+    "name": "Instrumentation amplifier",
+    "group": "Analog",
+    "kind": "Transient",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "Separate a small synthetic ECG waveform from 50 Hz common-mode interference.",
+    "experiment": "Change R4 to 10.1 kΩ. Inspect the output for residual 50 Hz interference introduced by resistor mismatch.",
+    "source": "web/playground/examples/ecg_amp.net"
+  },
+  {
+    "id": "sd",
+    "slug": "sigma-delta-modulator",
+    "name": "Sigma-delta modulator",
+    "group": "Digital",
+    "kind": "Transient",
+    "traces": [
+      "V(vin)",
+      "V(rec)"
+    ],
+    "body": "Compare the analog input with the signal recovered from a one-bit stream.",
+    "experiment": "Add V(q) and zoom into the positive and negative peaks. Count how often the output is high in equal time windows.",
+    "source": "web/playground/examples/sigma_delta.net"
+  },
+  {
+    "id": "lc",
+    "slug": "lc-tank-oscillator",
+    "name": "LC tank oscillator",
+    "group": "Basics",
+    "kind": "Transient",
+    "traces": [
+      "V(a)"
+    ],
+    "body": "Measure the resonant period and amplitude decay of an LC tank over 100 cycles.",
+    "experiment": "Compare the first and last voltage peaks. Add series resistance to L1 to increase damping.",
+    "source": "tests/decks/guards/lc_osc.net"
+  },
+  {
+    "id": "vdp",
+    "slug": "van-der-pol-oscillator",
+    "name": "Van der Pol oscillator",
+    "group": "Oscillators",
+    "kind": "XY",
+    "traces": [
+      "V(v)",
+      "I(L1)"
+    ],
+    "body": "Follow a nonlinear oscillator as it settles onto a stable limit cycle.",
+    "experiment": "Set G to 3 mS and watch the shape in the XY view approach an ellipse.",
+    "source": "web/playground/examples/van_der_pol.net"
+  },
+  {
+    "id": "tesla",
+    "slug": "tesla-coil",
+    "name": "Tesla coil resonance",
+    "group": "Power",
+    "kind": "Transient",
+    "traces": [
+      "V(top)"
+    ],
+    "body": "Follow energy transfer between magnetically coupled resonant circuits.",
+    "experiment": "Change C2 to 70 pF to detune the secondary. Compare the maximum top voltage with the original setting.",
+    "source": "web/playground/examples/tesla_coil.net"
+  },
+  {
+    "id": "wien",
+    "slug": "wien-bridge-oscillator",
+    "name": "Wien bridge oscillator",
+    "group": "Oscillators",
+    "kind": "Transient",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "Watch a tiny initial signal grow until a pair of diodes limits the amplitude.",
+    "experiment": "Comment out D1 and D2. Inspect the waveform as it approaches the amplifier limits.",
+    "source": "web/playground/examples/wien_bridge.net"
+  },
+  {
+    "id": "mains",
+    "slug": "linear-power-supply",
+    "name": "Linear power supply",
+    "group": "Power",
+    "kind": "Transient",
+    "traces": [
+      "V(raw)",
+      "V(out)"
+    ],
+    "body": "Compare reservoir ripple with the regulated 5 V output of a transformer supply.",
+    "experiment": "Halve Cres to 1,100 µF and inspect the ripple and the secondary charging pulses in I(Ls).",
+    "source": "web/playground/examples/mains_linear.net"
+  },
+  {
+    "id": "colpitts",
+    "slug": "colpitts-oscillator",
+    "name": "Colpitts oscillator",
+    "group": "Oscillators",
+    "kind": "Transient",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "Watch the amplitude build up in a 10 MHz transistor oscillator.",
+    "experiment": "Zoom into the settled waveform and measure the time between adjacent peaks. Compare it with the startup period.",
+    "source": "web/playground/examples/colpitts.net"
+  },
+  {
+    "id": "hh",
+    "slug": "neuron-action-potential",
+    "name": "Hodgkin–Huxley neuron",
+    "group": "Analog",
+    "kind": "Transient",
+    "traces": [
+      "V(vm)"
+    ],
+    "body": "View a train of action potentials in an electrical model of a neuron.",
+    "experiment": "Reduce the current step to 5 in the pulse source and compare the number of spikes with the original trace.",
+    "source": "web/playground/examples/hodgkin_huxley.net"
+  },
+  {
+    "id": "pll",
+    "slug": "bipolar-phase-locked-loop",
+    "name": "Bipolar phase-locked loop",
+    "group": "Analog",
+    "kind": "Benchmark",
+    "traces": [
+      "V(vout)"
+    ],
+    "body": "Study the lock transient of a transistor-level oscillator and phase detector.",
+    "experiment": "Compare the spacing of V(c1) transitions early and late in the run against the reference V(refp).",
+    "source": "web/playground/examples/tl_pll_bjt.net"
+  },
+  {
+    "id": "classab",
+    "slug": "class-ab-amplifier",
+    "name": "Six-channel class-AB amplifier",
+    "group": "Audio",
+    "kind": "Benchmark",
+    "traces": [
+      "V(out1)"
+    ],
+    "body": "Simulate six discrete audio channels sharing a rectifier supply under a two-tone test.",
+    "experiment": "Compare the output spectrum of the first channel with ripple on V(vp). Inspect the sidebands around the high-frequency tone.",
+    "source": "web/playground/examples/tl_classab_bjt.net"
+  },
+  {
+    "id": "filtbank",
+    "slug": "cmos-filter-bank",
+    "name": "CMOS filter bank",
+    "group": "Filters",
+    "kind": "Benchmark",
+    "traces": [
+      "V(envl2)"
+    ],
+    "body": "Follow the envelope output of an eight-band spectrum analyzer built from 384 MOSFETs.",
+    "experiment": "Plot V(envl2) with V(envl4) and compare which band responds most strongly during each part of the input signal.",
+    "source": "web/playground/examples/tl_filtbank_b3.net"
+  }
+]

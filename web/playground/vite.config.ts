@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
+import { circuitGallery } from "./gallery/site";
 import { pwaServiceWorker } from "./src/pwa/vite-plugin"; // PWA
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
@@ -47,5 +48,5 @@ export default defineConfig({
   // Example decks are read from tests/decks of the repository.
   server: { fs: { allow: [repo] } },
   build: { target: "es2022", chunkSizeWarningLimit: 1024 },
-  plugins: [thirdPartyLicences(), pwaServiceWorker(["manifest.webmanifest", "icon.svg"])], // PWA
+  plugins: [circuitGallery(), thirdPartyLicences(), pwaServiceWorker(["manifest.webmanifest", "icon.svg"])], // PWA
 });

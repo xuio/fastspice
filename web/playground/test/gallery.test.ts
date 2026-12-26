@@ -1,0 +1,55 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
+import circuits from "../gallery/circuits.json" with { type: "json" };
+import plots from "../gallery/plots.json" with { type: "json" };
+import { galleryFiles } from "../gallery/site.ts";
+
+const files = galleryFiles();
+const root = "https://xuio.github.io/fastspice/";
+const index = files.get("gallery/index.html").toString();
+
+test("each bundled example has one gallery page, the original deck and its simulation", () => {
+  const examples = readFileSync(new URL("../src/examples.ts", import.meta.url), "utf8");
+  const sources = new Map(Array.from(examples.matchAll(/import (\w+) from "(.+?)\?raw"/g),
+    ([, key, path]) => [key, new URL("../src/" + path, import.meta.url).href]));
+  const bundled = new Map(Array.from(examples.matchAll(/id: "(\w+)".*?text: (\w+)/g),
+    ([, id, key]) => [id, sources.get(key)]));
+  assert.ok(bundled.size > 0);
+  assert.equal(circuits.length, bundled.size);
+  assert.equal(new Set(circuits.map(c => c.id)).size, bundled.size);
+  for (const c of circuits) {
+    const source = new URL("../../../" + c.source, import.meta.url);
+    assert.equal(bundled.get(c.id), source.href);
+    const dir = "gallery/" + c.slug + "/";
+    const html = files.get(dir + "index.html").toString();
+    assert.ok(index.includes('href="./' + c.slug + '/"'));
+    assert.ok(html.includes('href="../../?example=' + c.id + '"'));
+    assert.ok(html.includes('href="./' + basename(c.source) + '" download'));
+    assert.deepEqual(files.get(dir + basename(c.source)), readFileSync(source));
+    const image = files.get("gallery/plots/" + c.id + ".png");
+    assert.equal(image.readUInt32BE(16), 1200);
+    assert.equal(image.readUInt32BE(20), 520);
+    assert.ok(plots[c.id].runs >= 1);
+    assert.ok(html.includes(c.experiment.slice(0, 10)));
+  }
+});
+
+test("sitemap lists one canonical URL per page, with unique titles and descriptions", () => {
+  const sitemap = files.get("sitemap.xml").toString();
+  const urls = Array.from(sitemap.matchAll(/<loc>(.*?)<\/loc>/g), m => m[1]);
+  assert.equal(urls.length, circuits.length + 2);
+  assert.ok(urls.includes(root));
+  const titles = new Set(), descriptions = new Set();
+  for (const [path, content] of files) {
+    if (!path.endsWith("index.html")) continue;
+    const url = root + path.slice(0, -"index.html".length);
+    assert.ok(urls.includes(url));
+    assert.ok(content.includes('<link rel="canonical" href="' + url + '">'));
+    titles.add(content.match(/<title>(.+?)<\/title>/)[1]);
+    descriptions.add(content.match(/<meta name="description" content="(.+?)">/)[1]);
+  }
+  assert.equal(titles.size, circuits.length + 1);
+  assert.equal(descriptions.size, titles.size);
+});

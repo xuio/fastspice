@@ -111,7 +111,7 @@ select { border: 1px solid var(--line); border-radius: var(--radius-sm); padding
    to a second row instead of overflowing (every item is narrower than the bar). */
 .bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2);
-  padding: var(--space-1) var(--space-3); min-height: calc(var(--chrome-h) + 2 * var(--space-1));
+  padding: var(--space-2) var(--space-3); min-height: calc(var(--chrome-h) + 2 * var(--space-2));
   border-bottom: 1px solid var(--line); background: var(--bg2); font-size: var(--fs-sm);
 }
 /* every control in the chrome bars has the same height */
@@ -122,6 +122,7 @@ select { border: 1px solid var(--line); border-radius: var(--radius-sm); padding
 .bar .icon-btn, .toolbar .icon-btn { padding: 0; width: calc(var(--chrome-h) - 4px); }
 .bar .bar-group { display: inline-flex; align-items: center; gap: var(--space-1); padding-left: var(--space-2); border-left: 1px solid var(--line); }
 .bar .bar-group > .share-wrap { display: inline-flex; }
+#ui-editor span { display: none; }
 #ui-editor { color: var(--muted); background: transparent; border-color: transparent; }
 #ui-editor:hover { background: var(--hover); color: var(--fg); }
 #ui-editor.on { color: var(--accent); }
@@ -136,9 +137,31 @@ button { white-space: nowrap; }
 .bar .status { flex: 0 1 auto; min-width: 0; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; }
 .bar .runstats { flex: 1 1 0; }
 @media (max-width: 980px) { .bar .runstats { display: none; } }
-.repo-link { color: var(--accent); text-decoration: none; font-weight: 600; white-space: nowrap; padding: 4px 0; }
+.gallery-link, .repo-link { color: var(--accent); text-decoration: none; font-weight: 600; white-space: nowrap; padding: 4px 0; }
 .repo-link:hover, .repo-link:focus-visible { text-decoration: underline; }
-.embed .repo-link { display: none; }
+.gallery-link { display: inline-flex; gap: 5px; align-items: center; padding: 6px 9px; border-radius: 6px; background: var(--select); }
+.gallery-link:hover { text-decoration: underline; }
+#example-note { padding: 5px 12px; text-align: center; background: var(--select); font-size: var(--fs-sm); }
+#example-note a { white-space: nowrap; color: var(--accent); margin-left: 6px; }
+.embed :is(.repo-link, .gallery-link) { display: none; }
+.bar h1 { display: inline-flex; align-items: center; gap: 5px; }
+.bar button.primary:not(.stop)::before { content: ""; display: inline-block; border-block: 4px solid transparent; border-left: 7px solid currentColor; margin-right: 6px; }
+@media (max-width: 1199px) { .bar .repo-link { display: none; } }
+@media (max-width: 800px) {
+  .bar h1 span, .bar .field-label { display: none; }
+  .bar .bar-files { order: 2; padding: 0; border: 0; flex: 1 1 calc(100% - 40px); min-width: 0; }
+  .bar .bar-more { order: 3; }
+  .bar .status { order: 4; flex: 1 0 100%; max-width: 100%; }
+  .bar .field { flex: 1; min-width: 0; }
+  .bar #example { width: 100%; min-width: 0; max-width: none; }
+  #ui-editor { width: auto; gap: 4px; }
+  #ui-editor span { display: inline; }
+  .bar { padding: 6px 8px; }
+}
+@media (max-width: 400px) {
+  .bar h1 img, .gallery-link svg { display: none; }
+  .bar .bar-files button { padding: 0 6px; }
+}
 .bar h1 { font-size: var(--fs); margin: 0 var(--space-1) 0 0; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
 .bar h1 span { font-weight: 400; color: var(--muted); }
 .field { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
@@ -323,6 +346,22 @@ pre.panel { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; fo
   .right { overflow-y: visible; }
   .trace-pick { width: 140px; }
   .bar { flex-wrap: wrap; }
+}
+
+/* Keep the plot full width and place its trace picker directly below it on phones. */
+@media (max-width: 600px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .right .plot-area { flex: none; flex-direction: column; min-height: 0; }
+  .plot-col { flex: 0 0 max(320px, 42vh); }
+  .trace-pick { order: 1; width: 100%; height: 136px; border-right: 0; border-top: 1px solid var(--line); }
+  .traces { display: flex; flex-wrap: wrap; gap: 0 6px; }
+  .tabs { flex-wrap: wrap; flex: none; }
+  .downloads { order: 1; width: 100%; padding: 4px; flex-wrap: wrap; overflow-wrap: anywhere; }
+  .downloads:empty { display: none; }
+  .toolbar .tool-group { padding: 0 2px; }
+  .toolbar button { padding: 0 5px; }
+  .plot-head { flex-wrap: wrap; padding: 4px 8px; gap: 4px; }
+  .plot-head select { max-width: 60vw; }
 }
 
 /* from 900 px on the bar is one row: the status/run strip shrink (ellipsis) instead

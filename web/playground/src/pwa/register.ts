@@ -32,6 +32,7 @@ export function registerServiceWorker(opts: { showPrompt?: boolean } = {}): void
     } catch {
       return; // e.g. file:// or a private window: the page works without it
     }
+    if (!reg) return; // worker registration disabled by the browser
     // Reload only after the user accepted the update (the first install also changes the
     // controller, through clients.claim(), and must not reload the page).
     let accepted = false;

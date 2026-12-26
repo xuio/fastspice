@@ -1,0 +1,242 @@
+{
+  "lorenz": {
+    "horizontal": "V(x)",
+    "domain": "−17.6 V to 19.6 V",
+    "range": "962 mV to 47.8 V",
+    "runs": 1
+  },
+  "classd": {
+    "horizontal": "time",
+    "domain": "0 s to 3 ms",
+    "range": "−14.2 V to 19.8 V",
+    "runs": 1
+  },
+  "curves": {
+    "horizontal": "vce",
+    "domain": "0 V to 10 V",
+    "range": "−96.6 µA to 17.7 mA",
+    "runs": 10
+  },
+  "buck": {
+    "horizontal": "time",
+    "domain": "0 s to 550 µs",
+    "range": "1.2 nV to 8.08 V",
+    "runs": 1
+  },
+  "distortion": {
+    "horizontal": "time",
+    "domain": "0 s to 15 ms",
+    "range": "−505 mV to 505 mV",
+    "runs": 3
+  },
+  "inv3": {
+    "horizontal": "time",
+    "domain": "0 s to 100 ms",
+    "range": "−5.84 A to 5.76 A",
+    "runs": 1
+  },
+  "timer555": {
+    "horizontal": "time",
+    "domain": "0 s to 4 s",
+    "range": "0 V to 6 V",
+    "runs": 3
+  },
+  "nested": {
+    "horizontal": "frequency",
+    "domain": "100 Hz to 100 kHz",
+    "range": "-65.4 dB to 20.4 dB",
+    "runs": 15
+  },
+  "adapter": {
+    "horizontal": "time",
+    "domain": "1 ms to 1.05 ms",
+    "range": "−1.66 V to 1.06 V",
+    "runs": 3
+  },
+  "rc": {
+    "horizontal": "time",
+    "domain": "0 s to 5 ms",
+    "range": "0 V to 1 V",
+    "runs": 1
+  },
+  "chua": {
+    "horizontal": "V(c1)",
+    "domain": "−3.64 V to 3.59 V",
+    "range": "−675 mV to 692 mV",
+    "runs": 1
+  },
+  "motor": {
+    "horizontal": "time",
+    "domain": "0 s to 40 ms",
+    "range": "-4,122 rpm to 4,118 rpm",
+    "runs": 1
+  },
+  "mc": {
+    "horizontal": "frequency",
+    "domain": "501 Hz to 2 kHz",
+    "range": "-13.1 dB to -0.0958 dB",
+    "runs": 100
+  },
+  "am": {
+    "horizontal": "time",
+    "domain": "0 s to 6 ms",
+    "range": "−3.39 V to 3.39 V",
+    "runs": 1
+  },
+  "rlc": {
+    "horizontal": "time",
+    "domain": "0 s to 698 µs",
+    "range": "0 V to 1.35 V",
+    "runs": 1
+  },
+  "qi": {
+    "horizontal": "time",
+    "domain": "0 s to 500 µs",
+    "range": "−59.2 zV to 14 V",
+    "runs": 4
+  },
+  "ring": {
+    "horizontal": "time",
+    "domain": "0 s to 80 ns",
+    "range": "0 V to 1 V",
+    "runs": 1
+  },
+  "snubber": {
+    "horizontal": "time",
+    "domain": "1 ms to 1.03 ms",
+    "range": "−3.17 V to 438 V",
+    "runs": 3
+  },
+  "ac": {
+    "horizontal": "frequency",
+    "domain": "10 Hz to 100 kHz",
+    "range": "-71.9 dB to -9.54 dB",
+    "runs": 1
+  },
+  "thd": {
+    "horizontal": "time",
+    "domain": "10 ms to 14 ms",
+    "range": "−3.47 V to 3.41 V",
+    "runs": 1
+  },
+  "rect": {
+    "horizontal": "time",
+    "domain": "0 s to 5 ms",
+    "range": "−100 V to 100 V",
+    "runs": 1
+  },
+  "bandgap": {
+    "horizontal": "vdd",
+    "domain": "0 V to 5 V",
+    "range": "0 V to 1.24 V",
+    "runs": 12
+  },
+  "crystal": {
+    "horizontal": "time",
+    "domain": "0 s to 700 µs",
+    "range": "0 V to 3.31 V",
+    "runs": 1
+  },
+  "opnoise": {
+    "horizontal": "frequency",
+    "domain": "10 Hz to 10 MHz",
+    "range": "12.3 nV/√Hz to 68.7 nV/√Hz",
+    "runs": 1
+  },
+  "ledboost": {
+    "horizontal": "time",
+    "domain": "1.21 ms to 1.6 ms",
+    "range": "−173 mA to 141 mA",
+    "runs": 1
+  },
+  "lissajous": {
+    "horizontal": "V(x)",
+    "domain": "−1 V to 1 V",
+    "range": "−1 V to 1 V",
+    "runs": 4
+  },
+  "flyback": {
+    "horizontal": "time",
+    "domain": "0 s to 5 ms",
+    "range": "−2.44 mV to 5.2 V",
+    "runs": 1
+  },
+  "acstep": {
+    "horizontal": "frequency",
+    "domain": "10 Hz to 100 kHz",
+    "range": "-49.9 dB to -0.000171 dB",
+    "runs": 3
+  },
+  "ecg": {
+    "horizontal": "time",
+    "domain": "0 s to 4 s",
+    "range": "−306 mV to 971 mV",
+    "runs": 1
+  },
+  "sd": {
+    "horizontal": "time",
+    "domain": "0 s to 5 ms",
+    "range": "0 V to 850 mV",
+    "runs": 1
+  },
+  "lc": {
+    "horizontal": "time",
+    "domain": "0 s to 320 µs",
+    "range": "−1 V to 1 V",
+    "runs": 1
+  },
+  "vdp": {
+    "horizontal": "V(v)",
+    "domain": "−2.02 V to 2.02 V",
+    "range": "−100 mA to 100 mA",
+    "runs": 1
+  },
+  "tesla": {
+    "horizontal": "time",
+    "domain": "0 s to 300 µs",
+    "range": "−28.3 kV to 29 kV",
+    "runs": 1
+  },
+  "wien": {
+    "horizontal": "time",
+    "domain": "0 s to 40 ms",
+    "range": "−4.17 V to 4.17 V",
+    "runs": 1
+  },
+  "mains": {
+    "horizontal": "time",
+    "domain": "0 s to 100 ms",
+    "range": "0 V to 14.7 V",
+    "runs": 1
+  },
+  "colpitts": {
+    "horizontal": "time",
+    "domain": "39 µs to 40 µs",
+    "range": "−518 mV to 522 mV",
+    "runs": 1
+  },
+  "hh": {
+    "horizontal": "time",
+    "domain": "0 s to 100 ms",
+    "range": "−75.1 mV to 40.3 mV",
+    "runs": 1
+  },
+  "pll": {
+    "horizontal": "time",
+    "domain": "19.95 ms to 20 ms",
+    "range": "7.31 V to 7.54 V",
+    "runs": 1
+  },
+  "classab": {
+    "horizontal": "time",
+    "domain": "900 ms to 950 ms",
+    "range": "−18.4 V to 18.4 V",
+    "runs": 1
+  },
+  "filtbank": {
+    "horizontal": "time",
+    "domain": "0 s to 200 ms",
+    "range": "−101 µV to 465 mV",
+    "runs": 1
+  }
+}

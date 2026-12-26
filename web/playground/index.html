@@ -5,6 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>FastSpice playground · Run LTspice netlists in your browser</title>
     <meta name="description" content="Simulate circuits locally with FastSpice. Open an LTspice netlist or try an example, then explore waveforms and measurements in your browser." />
+    <link rel="canonical" href="https://xuio.github.io/fastspice/" />
+    <link rel="sitemap" type="application/xml" href="./sitemap.xml" />
+    <meta property="og:url" content="https://xuio.github.io/fastspice/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="FastSpice playground · Run LTspice netlists in your browser" />
+    <meta property="og:description" content="Edit a SPICE circuit, run the simulation on your device and inspect the waveforms. Explore 40 working examples." />
+    <meta property="og:image" content="https://xuio.github.io/fastspice/gallery/plots/lorenz.png" />
+    <meta name="twitter:card" content="summary_large_image" />
     <!-- PWA -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -21,8 +29,9 @@
   </head>
   <body>
     <header class="bar">
-      <button id="ui-editor" type="button" class="icon-btn" aria-pressed="true" aria-label="Show / hide the netlist editor" title="Show / hide the netlist editor"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg></button>
-      <h1>fastspice <span>playground</span></h1>
+      <button id="ui-editor" type="button" class="icon-btn" aria-pressed="true" aria-label="Show / hide the netlist editor" title="Show / hide the netlist editor"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg><span>Editor</span></button>
+      <h1><img src="/icon.svg" width="24" height="24" alt="">FastSpice <span>Playground</span></h1>
+      <a class="gallery-link" href="./gallery/" title="Browse and search circuit examples"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 1h5.5v5.5H1zM9.5 1H15v5.5H9.5zM1 9.5h5.5V15H1zM9.5 9.5H15V15H9.5z"/></svg> Gallery</a>
       <a class="repo-link" href="https://github.com/xuio/fastspice" target="_blank" rel="noopener noreferrer"
          aria-label="FastSpice on GitHub (opens in a new tab)" title="Source, CLI and Python on GitHub">GitHub <span aria-hidden="true">★</span></a>
       <div class="bar-group bar-files" role="group" aria-label="Deck">
@@ -53,6 +62,7 @@
       <span id="runstats" class="runstats" aria-live="off" hidden></span>
       <button id="run" type="button" class="primary" title="Run (Ctrl+Enter)">Run</button>
     </header>
+    <aside id="example-note" hidden>Temporary edits · Save via Share <a href="./">My workspace</a></aside>
     <main class="layout">
       <section class="left">
         <textarea id="netlist" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Netlist"></textarea>

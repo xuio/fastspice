@@ -107,7 +107,8 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== scope.origin) return;
   url.hash = "";
   url.search = "";
-  // Page loads (any query or fragment) get the cached shell.
+  // The gallery is a separate static site under the same Pages scope.
+  if (url.href === urlOf("gallery") || url.href.startsWith(urlOf("gallery/")) || url.href === urlOf("sitemap.xml")) return;
   if (ENGINE_URLS.has(url.href)) {
     // an engine build: from the cache, else from the network into the cache (on demand)
     e.respondWith(
@@ -128,11 +129,15 @@ self.addEventListener("fetch", (e) => {
 `;
 }
 
-/** Asset list for the service worker: "./" plus every emitted file except the worker itself and source maps. */
+export function appAsset(path: string): boolean {
+  return !path.startsWith("gallery/") && path !== "sitemap.xml" && path !== "sw.js" && !path.endsWith(".map");
+}
+
+/** Asset list for the service worker: "./" plus the app assets, without the static site, worker or source maps. */
 export function precacheList(files: string[]): string[] {
   const out = new Set<string>(["./"]);
   for (const f of [...files].sort()) {
-    if (f === "sw.js" || f.endsWith(".map")) continue;
+    if (!appAsset(f)) continue;
     out.add(`./${f}`);
   }
   return [...out];

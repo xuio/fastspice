@@ -1,8 +1,8 @@
 // Vite plugin: emits sw.js with the precache list of the build, versioned by a hash over the
-// content of all emitted files (and the names of the extra public files), so every change to
+// content of the app files (and the names of the extra public files), so every change to
 // the app, the worker or the wasm yields a new service worker and an update prompt.
 import type { Plugin } from "vite";
-import { precacheList, serviceWorkerSource } from "./sw-source";
+import { appAsset, precacheList, serviceWorkerSource } from "./sw-source";
 
 export function pwaServiceWorker(publicFiles: string[]): Plugin {
   return {
@@ -10,7 +10,7 @@ export function pwaServiceWorker(publicFiles: string[]): Plugin {
     apply: "build",
     enforce: "post",
     async generateBundle(_opts, bundle) {
-      const names = Object.keys(bundle).sort();
+      const names = Object.keys(bundle).filter(appAsset).sort();
       const enc = new TextEncoder();
       const parts: Uint8Array[] = [];
       for (const n of names) {
