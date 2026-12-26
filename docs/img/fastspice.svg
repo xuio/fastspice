@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="244" viewBox="0 0 1040 244" role="img" aria-labelledby="title description">
+<title id="title">FastSpice</title>
+<desc id="description">Simulated capacitor voltage after a 1 V step for a 100 nF capacitor. At 100 microseconds the 1 and 2 kilohm traces reach 632 and 393 millivolts.</desc>
+<defs>
+  <linearGradient id="bg" x2="1" y2=".2"><stop stop-color="#08172c"/><stop offset="1" stop-color="#102b48"/></linearGradient>
+  <pattern id="grid" width="38" height="38" x="4" y="12" patternUnits="userSpaceOnUse"><path d="M38 0H0V38" fill="none" stroke="#8ab9d8" stroke-opacity=".20" stroke-width="1"/><circle r="1.5" fill="#87badf" opacity=".42"/></pattern>
+  <linearGradient id="fade"><stop stop-color="#0a1a30"/><stop offset="1" stop-color="#0a1a30" stop-opacity="0"/></linearGradient>
+  <clipPath id="frame"><rect width="1040" height="244" rx="18"/></clipPath>
+</defs>
+<g clip-path="url(#frame)">
+  <rect width="1040" height="244" fill="url(#bg)"/>
+  <rect x="310" width="730" height="244" fill="url(#grid)"/>
+  <rect x="310" width="224" height="244" fill="url(#fade)"/>
+  <path d="M498 202H1040M536 202V12" stroke="#7099b8" stroke-width="1.4" fill="none"/>
+  <path d="M536 12H1040M726 12V202" stroke="#bbd6e8" stroke-opacity=".65" stroke-width="1.5" stroke-dasharray="4 6" fill="none"/>
+  <path d="M464 202H536V12H677" stroke="#d3e1f4" stroke-width="2.4" stroke-linejoin="round" fill="none"/>
+  <g font-family="ui-monospace,Menlo,Consolas,monospace" font-size="16" fill="#acc6df">
+    <text x="517" y="26" text-anchor="end">1 V</text>
+    <text x="536" y="228" text-anchor="middle">0</text>
+    <text x="726" y="228" text-anchor="middle">100 µs</text>
+    <text x="916" y="228" text-anchor="middle">200 µs</text>
+  </g>
+  <polyline stroke="#52f0cc" stroke-width="3.6" opacity="1" fill="none" points="536,202.0 545.5,192.7 555,183.9 564.5,175.5 574,167.6 583.5,160.0 593,152.8 602.5,145.9 612,139.4 621.5,133.2 631,127.2 640.5,121.6 650,116.3 659.5,111.2 669,106.4 678.5,101.8 688,97.4 697.5,93.2 707,89.3 716.5,85.5 726,81.9 735.5,78.5 745,75.2 754.5,72.2 764,69.2 773.5,66.4 783,63.8 792.5,61.3 802,58.9 811.5,56.6 821,54.4 830.5,52.3 840,50.4 849.5,48.5 859,46.7 868.5,45.0 878,43.4 887.5,41.9 897,40.4 906.5,39.0 916,37.7 925.5,36.5 935,35.3 944.5,34.1 954,33.1 963.5,32.0 973,31.0 982.5,30.1 992,29.2 1001.5,28.4 1011,27.6 1020.5,26.8 1030,26.1 1039.5,25.4 1049,24.8"/>
+  <circle cx="726" cy="81.9" r="6.3" stroke="#0e233a" stroke-width="3" fill="#52f0cc"/>
+  <text x="714" y="71.9" text-anchor="end" font-size="19" font-weight="600" font-family="ui-monospace,Menlo,Consolas,monospace" fill="#52f0cc">632 mV</text>
+  <polyline stroke="#54afdf" stroke-width="1.7" opacity="0.74" fill="none" points="536,202.0 545.5,194.6 555,187.4 564.5,180.5 574,173.9 583.5,167.6 593,161.5 602.5,155.6 612,150.0 621.5,144.6 631,139.4 640.5,134.4 650,129.6 659.5,125.0 669,120.5 678.5,116.3 688,112.2 697.5,108.3 707,104.5 716.5,100.9 726,97.4 735.5,94.0 745,90.8 754.5,87.7 764,84.8 773.5,81.9 783,79.2 792.5,76.5 802,74.0 811.5,71.6 821,69.2 830.5,67.0 840,64.8 849.5,62.8 859,60.8 868.5,58.9 878,57.0 887.5,55.3 897,53.6 906.5,51.9 916,50.4 925.5,48.9 935,47.4 944.5,46.0 954,44.7 963.5,43.4 973,42.2 982.5,41.0 992,39.9 1001.5,38.8 1011,37.7 1020.5,36.7 1030,35.7 1039.5,34.8 1049,33.9"/>
+  <polyline stroke="#7f9afa" stroke-width="1.7" opacity="0.74" fill="none" points="536,202.0 545.5,195.8 555,189.7 564.5,183.9 574,178.3 583.5,172.8 593,167.6 602.5,162.5 612,157.5 621.5,152.8 631,148.1 640.5,143.7 650,139.4 659.5,135.2 669,131.1 678.5,127.2 688,123.5 697.5,119.8 707,116.3 716.5,112.9 726,109.6 735.5,106.4 745,103.3 754.5,100.3 764,97.4 773.5,94.6 783,91.9 792.5,89.2 802,86.7 811.5,84.3 821,81.9 830.5,79.6 840,77.4 849.5,75.2 859,73.2 868.5,71.2 878,69.2 887.5,67.4 897,65.5 906.5,63.8 916,62.1 925.5,60.4 935,58.9 944.5,57.3 954,55.8 963.5,54.4 973,53.0 982.5,51.7 992,50.4 1001.5,49.1 1011,47.9 1020.5,46.7 1030,45.6 1039.5,44.5 1049,43.4"/>
+  <polyline stroke="#ba9bee" stroke-width="1.7" opacity="0.74" fill="none" points="536,202.0 545.5,196.7 555,191.4 564.5,186.4 574,181.5 583.5,176.7 593,172.1 602.5,167.6 612,163.2 621.5,158.9 631,154.8 640.5,150.8 650,146.9 659.5,143.1 669,139.4 678.5,135.8 688,132.3 697.5,128.9 707,125.6 716.5,122.4 726,119.3 735.5,116.3 745,113.3 754.5,110.5 764,107.7 773.5,105.0 783,102.4 792.5,99.8 802,97.4 811.5,95.0 821,92.6 830.5,90.4 840,88.2 849.5,86.0 859,83.9 868.5,81.9 878,79.9 887.5,78.0 897,76.2 906.5,74.3 916,72.6 925.5,70.9 935,69.2 944.5,67.6 954,66.0 963.5,64.5 973,63.0 982.5,61.6 992,60.2 1001.5,58.9 1011,57.5 1020.5,56.3 1030,55.0 1039.5,53.8 1049,52.6"/>
+  <polyline stroke="#ffb661" stroke-width="3.6" opacity="1" fill="none" points="536,202.0 545.5,197.3 555,192.7 564.5,188.3 574,183.9 583.5,179.7 593,175.5 602.5,171.5 612,167.6 621.5,163.7 631,160.0 640.5,156.3 650,152.8 659.5,149.3 669,145.9 678.5,142.6 688,139.4 697.5,136.2 707,133.2 716.5,130.2 726,127.2 735.5,124.4 745,121.6 754.5,118.9 764,116.3 773.5,113.7 783,111.2 792.5,108.7 802,106.4 811.5,104.0 821,101.8 830.5,99.5 840,97.4 849.5,95.3 859,93.2 868.5,91.2 878,89.2 887.5,87.3 897,85.5 906.5,83.7 916,81.9 925.5,80.2 935,78.5 944.5,76.8 954,75.2 963.5,73.7 973,72.2 982.5,70.7 992,69.2 1001.5,67.8 1011,66.4 1020.5,65.1 1030,63.8 1039.5,62.5 1049,61.3"/>
+  <circle cx="726" cy="127.2" r="6.3" stroke="#0e233a" stroke-width="3" fill="#ffb661"/>
+  <text x="742" y="154.2" text-anchor="start" font-size="19" font-weight="600" font-family="ui-monospace,Menlo,Consolas,monospace" fill="#ffb661">393 mV</text>
+  <g transform="translate(48 70)">
+    <rect width="66" height="66" rx="15" fill="#216de1"/>
+    <path d="M8 41h8l6-18 8 28 9-35 6 25h13" fill="none" stroke="#fff" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g font-family="Helvetica Neue,Helvetica,Arial,sans-serif">
+    <text x="131" y="127" font-size="68" letter-spacing="-3" font-weight="700" fill="#f3f8ff">FastSpice</text>
+    <text x="49" y="174" font-size="26" font-weight="400" fill="#b9d1ea">Parallel circuit simulation</text>
+  </g>
+</g>
+</svg>

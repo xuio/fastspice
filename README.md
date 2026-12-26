@@ -1,265 +1,300 @@
-# FastSpice
+<p align="center">
+  <a href="https://xuio.github.io/fastspice/"><img src="docs/img/fastspice.svg" width="1040" alt="FastSpice — Parallel circuit simulation. Two RC circuits reach 632 mV and 393 mV after 100 µs."></a>
+</p>
 
-**High-performance circuit simulation for engineers and AI agents.**
+<p align="center">
+  <strong>High-performance SPICE simulation for engineers and AI agents</strong><br>
+  FastSpice runs LTspice netlists from the command line, Python or your browser.<br>
+  One open-source Rust engine for single circuits and parallel batches.
+</p>
 
-Run LTspice netlists in parallel from the command line or Python. FastSpice is an
-open-source SPICE simulator written in Rust for workloads ranging from a single
-transient to thousands of circuit variants across multiple machines.
+<p align="center">
+  <a href="https://xuio.github.io/fastspice/"><strong>Open playground ↗</strong></a> &nbsp;·&nbsp;
+  <a href="#install">Install</a> &nbsp;·&nbsp;
+  <a href="#performance">Benchmarks</a> &nbsp;·&nbsp;
+  <a href="examples/">Examples</a> &nbsp;·&nbsp;
+  <a href="skills/fastspice/SKILL.md">Agent skill</a> &nbsp;·&nbsp;
+  <a href="docs/USER-GUIDE.md">User guide</a>
+</p>
 
-[Try it in your browser](https://xuio.github.io/fastspice/) · [Install](#install) ·
-[Run a batch](#simulation-at-scale) · [Examples](examples/) · [Agent skill](skills/fastspice/SKILL.md)
+<p align="center">
+  <a href="https://github.com/xuio/fastspice/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/xuio/fastspice?label=release&amp;color=2563eb"></a>
+  <a href="https://pypi.org/project/fastspice/"><img alt="PyPI" src="https://img.shields.io/pypi/v/fastspice?label=PyPI&amp;color=087f8c"></a>
+  <a href="LICENSE"><img alt="MIT-0 license" src="https://img.shields.io/badge/license-MIT--0-58677c"></a>
+</p>
 
-[![Release](https://img.shields.io/github/v/release/xuio/fastspice)](https://github.com/xuio/fastspice/releases)
-[![License: MIT-0](https://img.shields.io/badge/license-MIT--0-blue.svg)](LICENSE)
-![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)
+| [3.18× faster than LTspice](#performance) | [10,000 simulations in 1.15 seconds](examples/performance-benchmarks/) |
+| :--- | :--- |
+| 12 long transients on an Apple M4. Geometric mean, one thread per simulator. | Independent RC circuits on an M4 Pro. Median of three Python runs with 16 workers. |
 
-**3.18× faster than LTspice 17.2.4** on 12 long transient simulations
-(geometric mean, 2.04× to 11.9× per circuit). FastSpice v1.0.0 and LTspice each used one
-thread on an Apple M4. All 12 circuits passed the waveform comparison. See the
-[benchmark method and three public decks](#performance) or
-[measure batch throughput on your machine](examples/performance-benchmarks/).
+## Quick start
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/speedup-dark.svg">
-  <img alt="Bar chart: fastspice speed-up over LTspice 17.2.4 on 12 long transient simulations, geometric mean 3.18x, from 2.04x (crystal oscillator) to 11.92x (large linear RC network)" src="docs/img/speedup-light.svg" width="860">
-</picture>
+[Open the playground](https://xuio.github.io/fastspice/), pick a circuit and press **Run**. Simulation happens locally in your browser.
+
+Already have an LTspice netlist? [Install the CLI](#install) and run it directly.
+
+```sh
+fastspice -b amplifier.net
+fastspice -b sweep.net --jobs auto
+fastspice batch designs/*.net \
+  --jobs auto --jobs-report runs.jsonl
+```
+
+FastSpice writes LTspice-compatible `.log` and `.raw` files beside each netlist. Open the `.raw`
+in LTspice or the playground, or keep using your existing analysis scripts.
+
+<details>
+<summary><strong>Reproduce the 632 mV and 393 mV RC traces</strong></summary>
+
+Paste this into a macOS or Linux shell after installing the CLI.
+
+```sh
+cat > rc.net <<'NET'
+* RC step
+V1 in 0 PULSE(0 1 1u 1n 1n 1m 2m)
+R1 in out 1k
+C1 out 0 100n
+.tran 0 300u 0 1u
+.meas TRAN vout FIND V(out) AT 101u
+.end
+NET
+fastspice -b rc.net
+```
+
+At 100 µs after the rising edge, `rc.log` reports **0.632108 V**.
+Change `1k` to `2k` and run again to get **0.393463 V**.
+
+</details>
+
+## Install
+
+**CLI** · macOS Apple silicon and Linux with Homebrew
+
+```sh
+brew install xuio/tap/fastspice
+```
+
+**Python** · [PyPI](https://pypi.org/project/fastspice/) · CPython 3.9+ on macOS arm64 or Linux x64 and arm64
+
+```sh
+python -m pip install fastspice
+```
+
+**[Download binaries for macOS, Linux and Windows](https://github.com/xuio/fastspice/releases/latest)**
+
+The CLI and Python package install separately. Native x86-64 builds require
+AVX2 and FMA (x86-64-v3).
+
+<details>
+<summary><strong>Linux archives, Windows Scoop and macOS downloads</strong></summary>
+
+**Linux x86-64 or arm64** · Extract the static binary, then put `fastspice` on your PATH.
+
+```sh
+base=https://github.com/xuio/fastspice/releases/download/v1.0.4
+curl -fsSL "$base/fastspice-1.0.4-$(uname -m)-unknown-linux-musl.tar.gz" | tar xz
+```
+
+**Windows x64 or arm64** · Install with Scoop or extract a release ZIP and put
+`fastspice.exe` on your PATH.
+
+```powershell
+scoop bucket add xuio https://github.com/xuio/scoop-bucket
+scoop install fastspice
+```
+
+**macOS arm64** · For a browser download, verify the archive against the release
+checksums. If macOS quarantines the downloaded binary, run
+`xattr -d com.apple.quarantine fastspice` in the extracted directory.
+
+</details>
+
+<details>
+<summary><strong>JavaScript and TypeScript</strong></summary>
+
+```sh
+npm install https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4.tgz
+```
+
+The [browser package](web/packages/fastspice/) includes TypeScript declarations,
+a pool of Web Workers and three WebAssembly builds. See the Vite setup in the package guide.
+
+</details>
+
+<details>
+<summary><strong>Build from source with Cargo, Nix or pip</strong></summary>
+
+Use Rust 1.93 or newer. The prebuilt releases add profile-guided optimization.
+
+```sh
+cargo install --locked --git https://github.com/xuio/fastspice --tag v1.0.4 fs-cli
+nix run github:xuio/fastspice -- -b deck.net
+
+# Python binding from a checkout
+python -m pip install ./crates/fs-py
+```
+
+</details>
 
 ## Simulation at scale
 
-**10,000 RC simulations in 1.15 seconds.** FastSpice v1.0.4 ran 10,000 independent
-netlists through Python with 16 workers on an Apple M4 Pro. Each returned a measurement
-that agreed with the analytic result within 100 µV. This is the median of three runs,
-excluding deck generation and waveform export.
-[See results for 1–16 workers and rerun the benchmark](examples/performance-benchmarks/).
+An agent with shell access can generate netlists, run a batch and score each design
+directly. The [FastSpice skill](skills/fastspice/SKILL.md) covers worker limits,
+measurement checks and failures. Copy [the skill folder](skills/fastspice/) into
+your agent’s skills directory. No MCP server is required.
 
-An agent with shell access can generate netlists, run them in parallel, and score the
-results directly. No MCP server or GUI is required. Start with the two
-[RC designs](examples/batch-simulation/) in this repository.
+### Screen designs with Python
 
-```sh
-fastspice batch examples/batch-simulation/*.net --jobs auto --jobs-report jobs.jsonl --notices summary
-```
-
-The CLI writes LTspice-compatible `.log` and `.raw` files next to each netlist.
-Use `--jobs auto` for parallel decks or parallel `.step` points within a single deck.
-With [multiple machines](examples/distributed-simulation/), set concurrency per host.
-
-For large searches, Python can return just the measurements in input order.
-This example screens two resistor values against a voltage target.
+Which resistor gets the capacitor into the 0.60–0.65 V window? From the repository
+root, run both [example netlists](examples/batch-simulation/) and keep only the measurements.
 
 ```python
 from pathlib import Path
 import fastspice
 
-paths = sorted(Path("examples/batch-simulation").glob("*.net"))
-for path, result in zip(paths, fastspice.run_many(paths, jobs=2, timeout=60)):
+decks = sorted(Path("examples/batch-simulation").glob("*.net"))
+results = fastspice.run_many(decks, jobs=2, timeout=60)
+
+for deck, result in zip(decks, results):
     result.raise_for_error()
     volts = result.meas["vout"]
-    print(path.name, round(volts, 4), "keep" if 0.60 <= volts <= 0.65 else "reject")
-# nominal.net 0.6321 keep
-# slow.net 0.3935 reject
+    verdict = "keep" if 0.60 <= volts <= 0.65 else "reject"
+    print(f"{deck.name:12} {volts:.4f} V  {verdict}")
 ```
 
-For a given build, waveform samples and measurements repeat across worker counts.
-Unsupported features return exit code 3 and a diagnostic key. The
-[agent example](examples/ai-agent-workflow/run.py) distinguishes failed simulations,
-unsupported decks and valid designs outside the target range.
-
-Copy [skills/fastspice](skills/fastspice/) into your agent's skills directory for guidance
-on running and checking batches. See also [parameter optimization](examples/parameter-optimization/),
-[Monte Carlo](examples/monte-carlo/), [spicelib](examples/spicelib/) and the
-[GitHub Action](#github-action).
-
-## Install
-
-Prebuilt, profile-guided optimised binaries for macOS arm64, Linux x86-64 and arm64, Windows
-x64 and arm64 are attached to the [releases](https://github.com/xuio/fastspice/releases).
-
-```sh
-# macOS (Apple silicon) and Linux, with Homebrew
-brew install xuio/tap/fastspice
-
-# Linux x86-64 or arm64, without Homebrew (static binary)
-curl -L https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-$(uname -m)-unknown-linux-musl.tar.gz | tar xz
-
-# Windows, with Scoop (or download the .zip from the releases and put fastspice.exe on your PATH)
-scoop bucket add xuio https://github.com/xuio/scoop-bucket
-scoop install fastspice
-
-# Python (CPython 3.9+, macOS arm64 or Linux x86-64/arm64)
-python -m pip install fastspice
-
-# Browser package with TypeScript declarations and WebAssembly engines
-npm install https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4.tgz
+```text
+nominal.net  0.6321 V  keep
+slow.net     0.3935 V  reject
 ```
 
-[PyPI](https://pypi.org/project/fastspice/) · [Browser API and Vite setup](web/packages/fastspice/)
+`run_many()` returns results in input order. For a given build, measurements and
+waveform samples repeat across worker counts. Timestamps and timing counters can vary.
 
-On macOS, a binary downloaded with a web browser needs
-`xattr -d com.apple.quarantine fastspice` once. x86-64 builds need a CPU
-with AVX2 and FMA (x86-64-v3).
+| Next step | Working example |
+| :--- | :--- |
+| Separate unsupported decks, simulation errors and out-of-spec designs | [Agent workflow with JSONL output](examples/ai-agent-workflow/) |
+| Find the best resistor and check component tolerances | [Parameter search](examples/parameter-optimization/) · [Monte Carlo](examples/monte-carlo/) |
+| Read waveforms from Python | [Native API](examples/python-automation/) · [spicelib adapter](examples/spicelib/) |
+| Distribute decks over multiple machines | [Batch CLI](examples/batch-simulation/) · [SSH and local workers](examples/distributed-simulation/) |
+| Check designs on every change | [GitHub Action](#github-action) · [Regression test](examples/circuit-regression-testing/) |
 
-From source (Rust 1.93 or newer, or Nix; source builds are plain release builds without
-profile-guided optimisation):
+## Performance
 
-```sh
-cargo install --locked --git https://github.com/xuio/fastspice --tag v1.0.4 fs-cli
-nix run github:xuio/fastspice -- -b deck.net
-pip install ./crates/fs-py        # the Python package, in a checkout
-```
+### Single-thread speed
 
-## Quick start
+FastSpice v1.0.0 and LTspice 17.2.4 each ran on one thread of an Apple M4 Mac mini.
+All 12 long transient simulations passed the waveform comparison. The speedup ranged
+from **2.04× to 11.92×**, with a geometric mean of **3.18×**.
 
-```console
-$ cat > rc.net <<'EOF'
-* RC step
-V1 in 0 PULSE(0 1 0.1m 1u 1u 0.3m 1m)
-R1 in out 1k
-C1 out 0 100n
-.tran 0 1m 0 5u
-.meas TRAN f1 FIND V(out) AT 0.3m
-.end
-EOF
-$ fastspice -b rc.net
-fastspice: 1 step(s), 1 measurement(s), 0 failed; log rc.log
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/speedup-dark.svg">
+  <img src="docs/img/speedup-light.svg" width="860" alt="Per-circuit speedups over LTspice, from 2.04× for a crystal oscillator to 11.92× for a large linear RC network.">
+</picture>
 
-This writes `rc.log` (with `f1: v(out)=0.863939 at 0.0003`) and `rc.raw` next to the deck.
-Open the `.raw` in the LTspice waveform viewer, in the playground (Open...), or in any tool
-that reads LTspice raw files.
+<details>
+<summary><strong>Benchmark method, public decks and limits</strong></summary>
 
-```console
-$ fastspice -b sweep.net --jobs auto       # .step points on all performance cores
-$ fastspice batch a.net b.net c.net -j 4   # several decks, four at a time
-$ fastspice emi flyback.raw "V(lisn_l)"    # EMI receiver on a finished run
-$ fastspice --help                         # overview; fastspice help run: every option
-$ fastspice completions zsh > ~/.zfunc/_fastspice   # zsh completion (bash too)
-```
+The measurements use whole-process wall time, best of three runs. The circuits took
+LTspice 6–50 seconds each. To compare on your system, time `fastspice -b deck.net` and
+`LTspice -b deck.net` several times on the same idle machine.
 
-From Python:
+| Public deck | Circuit | Speedup |
+| :--- | :--- | ---: |
+| [Filter bank](bench/tierl/decks/tl_filtbank_b3.net) | Two channels, eight bands, BSIM3 op-amps | 2.74× |
+| [Class-AB amplifier](bench/tierl/decks/tl_classab_bjt.net) | Six channels with rectifier supply | 2.40× |
+| [Bipolar PLL](bench/tierl/decks/tl_pll_bjt.net) | Pull-in and lock | 2.08× |
 
-```python
-import fastspice
+The other nine circuits come from collections outside this repository. Startup time
+dominates small decks. The LTspice comparison covers Apple M4 only and has not been
+repeated with v1.0.4 or profile-guided builds. See the [release notes](https://github.com/xuio/fastspice/releases)
+for optimization results on individual platforms.
 
-r = fastspice.run("deck.net", vectors=["time", "V(out)"])
-r.meas["t50"], r.vectors["V(out)"]
+</details>
 
-results = fastspice.run_many(paths, jobs=8, timeout=60)  # input order; failures are results
-```
+### Parallel throughput
 
-Exit codes: 0 ok, 1 simulation failed, 2 usage, 3 declined (unsupported feature, with a stable
-key such as `lt:elem:U`), 4 I/O error.
+FastSpice v1.0.4 simulated 10,000 independent RC transients through Python in
+**1.15 seconds** with 16 workers. Each voltage agreed with the analytic result
+within 100 µV. Times are medians of three trials on an Apple M4 Pro, excluding
+netlist generation and waveform export.
+
+| Workers | Time | Decks per second |
+| ---: | ---: | ---: |
+| 1 | 2.70 s | 3,698 |
+| 2 | 1.91 s | 5,246 |
+| 4 | 1.39 s | 7,210 |
+| 8 | 1.17 s | 8,542 |
+| 16 | **1.15 s** | **8,695** |
+
+[Reproduce the benchmark](examples/performance-benchmarks/) · [Inspect all 33 trials](examples/performance-benchmarks/m4-pro-v1.0.4.jsonl)
+
+For `.step` sweeps taking at least a second, eight workers gave about **3×** the speed
+of one worker across 109 decks on x86-64 Linux (geometric mean).
+
+## Explore the playground
+
+[![FastSpice playground showing a class-D amplifier netlist, output waveforms and voltage measurements](docs/img/playground.png)](https://xuio.github.io/fastspice/)
+
+[Open the playground](https://xuio.github.io/fastspice/) and choose a circuit from **Example**.
+Try a class-D amplifier to see the filtered sine wave, a guitar pedal to explore
+harmonics in the FFT, or a USB charger to compare EMI filter designs.
+
+## Circuit support
+
+FastSpice reads LTspice `.net` and `.cir` files, including many PSpice model libraries.
+Draw schematics in LTspice and export the netlist for simulation.
+
+| Area | Support |
+| :--- | :--- |
+| Analyses | Transient, AC, DC sweep, operating point, noise, transfer function, `.meas`, `.four`, `.fra`, `.step` and `.machine` |
+| Models | Passives and parasitics, coupled inductors, sources, diodes, BJTs, JFETs, MOSFETs (levels 1–3, BSIM3, BSIM4, VDMOS), switches, transmission lines, behavioral sources, A-devices and Verilog-A |
+| Signal analysis | Settling, jitter, stability, distortion, noise, power, FFT and short-time spectra |
+| EMC | CISPR 16 receiver, CISPR 32 conducted limits and immunity test pulses |
+| Execution | Native CLI, Python, WebAssembly, SSH and TLS-pinned workers |
+
+Unsupported features stop the run with **exit code 3** and a diagnostic key such as
+`lt:elem:U`. The [user guide](docs/USER-GUIDE.md) covers compatibility, exit codes,
+model libraries and output formats.
 
 ## GitHub Action
 
-On Linux x64, Linux arm64 and macOS arm64 runners, this [composite action](action.yml) installs the
-checksum-verified v1.0.4 CLI and adds it to PATH. After checking out your repository,
-pass a netlist or a directory containing `.net` or `.cir` files. Omit `path` for installation only.
+The [composite action](action.yml) installs the checksum-verified v1.0.4 CLI on
+Linux x64, Linux arm64 and macOS arm64. Pass a netlist or a directory of decks.
+Omit `path` for installation only.
 
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: xuio/fastspice@main
+  - uses: xuio/fastspice@5107788bd62b74be507c124575fdc144797e386c
     with:
       path: circuits
       jobs: auto
 ```
 
-Simulation errors fail the step. Check design tolerances separately, for example with
-the [regression script](examples/circuit-regression-testing/check.py) and the Python wheel.
-
-## Performance
-
-Measured on an Apple M4 Mac mini against native LTspice 17.2.4 for macOS, both single-threaded,
-on 12 long transient simulations that take LTspice 6 to 50 s each (whole process, best of 3,
-code of v1.0.0): fastspice was **3.18x faster** on the geometric mean, range 2.04x (crystal
-oscillator) to 11.9x (large linear RC network). A deck counted only if fastspice's waveforms
-agreed with LTspice's; all 12 did. Three of these decks are in [bench/tierl/decks/](bench/tierl/decks/), so
-you can check the numbers on your own machine:
-
-| Deck | Circuit | Speed-up vs LTspice |
-| --- | --- | --- |
-| `tl_filtbank_b3` | 2-channel 8-band filter bank, BSIM3 op-amps | 2.74x |
-| `tl_classab_bjt` | 6-channel class-AB amplifier with rectifier supply | 2.40x |
-| `tl_pll_bjt` | bipolar PLL, pull-in and lock | 2.08x |
-
-The other nine come from circuit collections that are not part of this repository; the chart
-above lists them by circuit type. To compare, time `fastspice -b deck.net` and
-`LTspice -b deck.net` as whole processes with an external timer (for example `hyperfine` or
-`/usr/bin/time`) on the same idle machine, over several runs. Small decks finish in
-milliseconds, where process start-up dominates; no ratio is claimed for them, nor for x86-64
-against LTspice. `--jobs 8` speeds up `.step` sweeps that take a second or more by about 3x
-over one thread (geometric mean of 109 decks on an x86-64 Linux server), with byte-identical
-output.
-
-The release binaries add profile-guided optimisation. In v1.0.3 it made them 1.08x (macOS) to
-1.17x (Windows x64) faster than a plain release build of the same code; the
-[release notes](https://github.com/xuio/fastspice/releases) give the figures of later versions.
-The comparison with LTspice above has not been re-measured with v1.0.4 or with profile-guided
-builds, so the two factors should not be multiplied.
-
-## Try it in your browser
-
-[xuio.github.io/fastspice](https://xuio.github.io/fastspice/): pick an example or paste a
-netlist, press Run, and explore the waveforms, `.meas` results, FFT and EMC views. Nothing to
-install: the simulator runs on your machine as WebAssembly.
-For speed and sweeps, use the native builds above.
-
-[![The fastspice playground after running a class-D amplifier example: netlist, waveforms and .meas results](docs/img/playground.png)](https://xuio.github.io/fastspice/)
-
-## Features
-
-- **LTspice and PSpice netlists.** LTspice syntax and defaults (modified trapezoidal
-  integration, its time-step control, gmin and source stepping, `.options`), the PSpice model
-  libraries LTspice decks include, and LTspice's `.log` text and binary `.raw` format.
-- **Analyses.** Transient, AC, DC sweep, operating point, noise and transfer function; `.meas`,
-  `.four`, `.step` sweeps, `.fra` frequency-response analysis and `.machine` state machines.
-- **Devices.** R, L, C with LTspice's parasitics, coupled inductors, all source types, diodes,
-  BJTs, JFETs, MOSFETs (levels 1-3, BSIM3, BSIM4, VDMOS), switches, transmission lines,
-  behavioural sources, LTspice A-devices and Verilog-A modules via `.hdl`.
-- **EMC.** An emulated CISPR 16 EMI receiver (peak, quasi-peak, average) checked against the
-  CISPR 32 conducted limits, standard immunity test pulses (IEC 61000-4-2/-4/-5, ISO 7637-2,
-  ISO 16750-2) as plain subcircuits, and post-processing for settling, jitter, stability,
-  distortion, noise, power and short-time spectra.
-- **Parallel and multi-machine.** `--jobs N` runs `.step` points or several decks in parallel
-  with byte-identical results; `fastspice batch --hosts ...` spreads decks over other machines
-  via ssh or a TLS-pinned `fastspice worker`.
-- **Python package.** `fastspice.run(...)`, `run_many(...)` and `analyze(...)` on the same
-  engine, with results equal to the command line.
-- **Browser.** The same engine compiled to WebAssembly, with a TypeScript API and the
-  [playground](https://xuio.github.io/fastspice/).
-
-**When fastspice is not the right tool.** It has no schematic editor: draw in LTspice, then run
-the netlists in fastspice. Small decks finish in milliseconds in either simulator, so there is
-little to gain on them. Its speed against LTspice is measured on Apple M4 only, not on x86-64.
+Simulation errors fail the step. Check design limits separately with the
+[Python regression example](examples/circuit-regression-testing/check.py).
 
 ## Documentation
 
-- [Executable examples](examples/) and [FastSpice agent skill](skills/fastspice/SKILL.md).
-- [WebAssembly package](web/packages/fastspice/) and [packaging guide](packaging/).
+[User guide](docs/USER-GUIDE.md) · [Python API](crates/fs-py/) · [Browser API](web/packages/fastspice/) ·
+[Examples](examples/) · [Packaging](packaging/) · [Releases](https://github.com/xuio/fastspice/releases)
 
-- [User guide](docs/USER-GUIDE.md): install, CLI reference, netlist support, output formats,
-  EMC and analysis tools, multi-machine batch, LTspice compatibility.
-- [Python package](crates/fs-py/README.md): API and build.
-- [Third-party notices](THIRD_PARTY.md).
+<details>
+<summary><strong>Validation and compatibility</strong></summary>
 
-## Status
+The reference is LTspice 17.2.4 in batch mode. Tests compare measurements and waveforms.
+Cross-platform bitwise equality was verified during 1.0 development on macOS arm64,
+Linux x86-64 and arm64, and Windows x64 and arm64. The v1.0.4 release binaries have
+not been rechecked for cross-platform bitwise equality.
 
-Version 1.0.4. The reference is LTspice 17.2.4 in batch mode; accuracy is checked against it
-on measurements and waveforms. Platforms: macOS arm64, Linux x86-64 and arm64, Windows x64
-and arm64. The full test suite is run before each release. Results are designed to be
-bit-identical across platforms; this was verified on the test decks during 1.0 development
-(macOS arm64, Linux x86-64 and arm64, Windows x64 and arm64) but has not been re-checked on the
-1.0.4 release builds.
-
-fastspice is not affiliated with Analog Devices or Cadence. LTspice is a trademark of Analog
-Devices, Inc.; PSpice is a trademark of Cadence Design Systems, Inc.
+</details>
 
 ## License
 
-[MIT-0](LICENSE) for fastspice's own code. Third-party code in the repository keeps its
-license; see [THIRD_PARTY.md](THIRD_PARTY.md). The BSIM3 and BSIM4 MOSFET models are based on
-BSIM3 and BSIM4 developed by the UC Berkeley BSIM Research Group.
+[MIT-0](LICENSE) covers FastSpice’s own code. See [third-party notices](THIRD_PARTY.md)
+for dependencies and models. The BSIM3 and BSIM4 MOSFET models are based on BSIM3 and
+BSIM4 developed by the UC Berkeley BSIM Research Group. Multi-machine runs copy decks
+and included models to workers. Check the model licenses before distributing them.
 
-A multi-machine batch copies each deck and the models it includes to the worker machines.
-Whether the licenses of those models allow that is your responsibility.
+FastSpice is independent of Analog Devices and Cadence. LTspice and PSpice are
+trademarks of their respective owners.
