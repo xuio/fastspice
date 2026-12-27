@@ -8,7 +8,7 @@ registers a package with an external distribution.
 | --- | --- | --- |
 | [WinGet](winget/manifests/x/xuio/FastSpice/1.0.4/) | Portable x64 and arm64 manifests | Validate the folder with WinGet. Compare each nested path and SHA-256 with the published ZIP. |
 | [Arch](aur/PKGBUILD) | Static x86-64-v3 and arm64 CLI | Run `makepkg --verifysource` and `makepkg` in a clean Arch build environment. Generate .SRCINFO with `makepkg --printsrcinfo`. |
-| [Conda](conda/recipe.yaml) | Native CLI built from source for ARM Linux and macOS | The recipe uses conda-forge compiler variants and bundles dependency notices. x86 builds are excluded until CPU constraints can be enforced. |
+| [Conda](conda/recipe.yaml) | Native CLI built from source for Linux and Apple silicon | The recipe uses conda-forge compiler variants and bundles dependency notices. Linux x86-64 uses the v3 microarchitecture dependency. |
 | [Nixpkgs](nixpkgs/package.nix) | Pinned source and Cargo vendor hashes | Build with `nix-build -E 'with import <nixpkgs> {}; callPackage ./nixpkgs/package.nix {}'`. The test environment disables ANSI color so the help width test counts visible characters. |
 
 For a local Apple silicon Conda build from this directory, supply a variant file.
