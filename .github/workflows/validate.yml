@@ -60,7 +60,8 @@ jobs:
           Expand-Archive $deps -DestinationPath dependencies
           $files = (Get-ChildItem "dependencies/$env:RUNNER_ARCH" -Recurse -Include *.appx,*.msix).FullName
           if (!$files) { throw 'WinGet dependencies missing' }
-          Add-AppxPackage -Path $bundle -DependencyPath $files
+          # Windows Widgets can hold a shared runtime open on the disposable ARM runner.
+          Add-AppxPackage -Path $bundle -DependencyPath $files -ForceApplicationShutdown
           (Get-AppxPackage Microsoft.DesktopAppInstaller).InstallLocation | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Validate, install and test the portable CLI on a hosted runner
         shell: pwsh
