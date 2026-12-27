@@ -79,7 +79,7 @@ jobs:
             if ($LASTEXITCODE) { throw 'FastSpice version check failed' }
             & $cli -b examples/batch-simulation/nominal.net
             if ($LASTEXITCODE) { throw 'FastSpice simulation failed' }
-            if ((Get-Content examples/batch-simulation/nominal.log -Raw) -notmatch '0\.6321') {
+            if ((Get-Content examples/batch-simulation/nominal.log -Raw -Encoding Unicode) -notmatch 'vout.*0\.6321') {
               throw 'Unexpected step response'
             }
           } finally {
