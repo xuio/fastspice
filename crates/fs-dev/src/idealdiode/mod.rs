@@ -154,7 +154,7 @@ impl IdealParams {
     /// load's `v_old`, inside the branch's saturation (tanh argument > 1, where the slope
     /// underflows towards 0) and at least twice the floor's argument, that leaves the tanh part
     /// stops at argument 1 ([`Branch::limit`]). Without it the flat saturated tangent overshoots past the knee
-    /// into the off branch, whose tangent jumps back into saturation: a 2-cycle (7464d2f6).
+    /// into the off branch, whose tangent jumps back into saturation: a 2-cycle.
     /// From the right a tangent step of the concave tanh lands left of the root, and from
     /// the left Newton converges monotonically. `None`: not limited.
     pub fn limit_step(&self, v: f64, v_old: f64) -> Option<f64> {

@@ -411,8 +411,8 @@ fn g17_shift_after_a_step_value_change_is_exact() {
 /// After: `[[S, -2e-6], [-1e-6, 2]]` (a: a `C/h`-like row, S = 1e10; b: a clamp turned on). The
 /// stale pivot -2e-6 solves `x_b = (rhs_a - S x_a) / -2e-6`, an error of ~`ulp(S x_a) / 2e-6`
 /// ~ 1 V, at a normwise backward error ~`1e-10` (below `G17_OMEGA`: row a dominates the norm);
-/// the componentwise backward error of row b is ~1. Private decks of the VARISTOR soft-start
-/// family (43086cb8 and 6 more) solved the clamp node as `k * ulp / 1e-6` and crawled into G6.
+/// the componentwise backward error of row b is ~1. Seven corpus decks of the VARISTOR soft-start
+/// family solved the clamp node as `k * ulp / 1e-6` and crawled into G6.
 struct Scaled;
 struct ScaledGroup {
     mat: Vec<(u32, usize, usize)>,
@@ -502,7 +502,7 @@ fn g17_componentwise_catches_a_row_scaled_stale_pivot() {
         "points {} g17 {} kept {} unresolved {} reorders {} grown {} max |x - xt| {err:e}",
         st.points, g.g17, g.g17_kept, g.g17_unresolved, g.g17_reorders, g.g17_grown
     );
-    // normwise (engine 9dca01bc): G17 silent, max error 0.19 V after TSW;
+    // normwise (the earlier engine): G17 silent, max error 0.19 V after TSW;
     // componentwise: every candidate refined (kept), max error 1.6e-9
     assert!(err < 1e-7, "error {err:e}");
     assert!(g.g17 > 0 && g.g17_unresolved == 0);

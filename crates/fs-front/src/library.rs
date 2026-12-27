@@ -500,7 +500,7 @@ impl<'a> Loader<'a> {
                     *control = None;
                     if cmds.is_empty() {
                         self.diags.push(
-                            Severity::Note,
+                            Severity::Notice,
                             "ng:control",
                             Some(start),
                             ".control block ignored (ngspice control language not supported yet; the deck's dot analyses run)",
@@ -1062,7 +1062,7 @@ impl<'a> Loader<'a> {
                 );
             }
             ".model" | ".subckt" | ".param" | ".params" | ".func" | ".ic" | ".nodeset"
-            | ".include" | ".inc" | ".lib" | ".global"
+            | ".include" | ".inc" | ".loadbias" | ".lib" | ".global"
                 if in_block =>
             {
                 self.diags.push(
@@ -1401,7 +1401,17 @@ impl<'a> Loader<'a> {
                         );
                     }
                 }
-                ".include" | ".inc" => {
+                // `.loadbias file` is `.include file` in LTspice 17.2.4 (33 probes, fixtures
+                // tests/decks/front/fe2/loadbias/): any card of the file acts (`.nodeset`, `.ic`,
+                // elements, `.param`), in card order with the deck's own `.nodeset`/`.ic`, in the
+                // scope of the card, with the same file lookup and the same fatal "Could not open
+                // include file"
+                ".include" | ".inc" | ".loadbias" => {
+                    let dot = if word == ".loadbias" {
+                        "loadbias"
+                    } else {
+                        "include"
+                    };
                     let toks = split_tokens(&rest);
                     match toks.first() {
                         Some(_) if toks.len() >= 2 => {
@@ -1411,7 +1421,7 @@ impl<'a> Loader<'a> {
                             let whole = rest.trim().trim_start_matches(['"', '\'']).to_string();
                             let from = self.lib.files[file as usize].path.clone();
                             if self.resolve_include(&whole, &from).is_some() {
-                                self.diags.feature(format!("{dprefix}:dot:include"));
+                                self.diags.feature(format!("{dprefix}:dot:{dot}"));
                                 self.include(&whole, None, loc, scopes, &word[1..], lib_mode);
                             } else {
                                 self.diags.push(
@@ -1419,21 +1429,21 @@ impl<'a> Loader<'a> {
                                     "lt:include:open",
                                     Some(loc),
                                     format!(
-                                        ".include {rest}: LTspice reads \"{whole}\" as the file name (\"Could not open include file\")"
+                                        "{word} {rest}: LTspice reads \"{whole}\" as the file name (\"Could not open include file\")"
                                     ),
                                 );
                             }
                         }
                         Some(t) => {
                             let t = t.trim_matches(|c| c == '"' || c == '\'').to_string();
-                            self.diags.feature(format!("{dprefix}:dot:include"));
+                            self.diags.feature(format!("{dprefix}:dot:{dot}"));
                             self.include(&t, None, loc, scopes, &word[1..], lib_mode);
                         }
                         None => self.diags.push(
                             Severity::Error,
                             "syntax:include",
                             Some(loc),
-                            ".include without a file",
+                            format!("{word} without a file"),
                         ),
                     }
                 }
@@ -1713,7 +1723,7 @@ impl<'a> Loader<'a> {
                     machine = Some((text.to_string(), sc, loc));
                 }
                 ".ic" if lib_top => self.diags.push(
-                    Severity::Note,
+                    Severity::Notice,
                     "lt:lib:dot:ic-ignored",
                     Some(loc),
                     ".ic outside a subcircuit of a .lib file is ignored (LTspice)",
@@ -1743,8 +1753,16 @@ impl<'a> Loader<'a> {
                     Some(loc),
                     ".net (network parameters) is not supported",
                 ),
-                ".backanno" | ".probe" | ".probe64" | ".wave" | ".loadbias" | ".savebias"
-                | ".net" | ".text" | ".width" | ".lib_end" | ".alias" | ".endalias" | ".plot" => {
+                ".savebias" | ".wave" => self.diags.push(
+                    // no effect on this run's results, but LTspice writes a file
+                    Severity::Notice,
+                    format!("{dprefix}:dot:{}", &word[1..]),
+                    Some(loc),
+                    format!(
+                        "{word} ignored: fastspice does not write the file (results of this run are unaffected)"
+                    ),
+                ),
+                ".backanno" | ".probe" | ".probe64" | ".net" | ".text" | ".width" | ".lib_end" | ".alias" | ".endalias" | ".plot" => {
                     // `.plot` (probe fe/pr_plot): the raw keeps every vector, results unchanged
                     self.diags.push(
                         Severity::Note,
@@ -1765,7 +1783,7 @@ impl<'a> Loader<'a> {
                             dialect,
                         }),
                         "tran" | "op" | "ac" | "step" => self.diags.push(
-                            Severity::Note,
+                            Severity::Notice,
                             format!("lt:lib:dot:{w}-ignored"),
                             Some(loc),
                             format!(
@@ -1783,7 +1801,7 @@ impl<'a> Loader<'a> {
                     }
                 }
                 _ if lib_top => self.diags.push(
-                    Severity::Note,
+                    Severity::Notice,
                     "lt:lib:element-ignored",
                     Some(loc),
                     "element card outside a subcircuit of a .lib file is ignored (LTspice)",

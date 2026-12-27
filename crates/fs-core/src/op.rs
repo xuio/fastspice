@@ -9,7 +9,7 @@
 //!    logs show. While no diagonal has converged, a failed Newton raises the diagonal by
 //!    `GMIN_LT_RAISE` (from x = 0 again) up to `GMIN_LT_RAISE_MAX`, where the method fails
 //!    (LTspice's "Increasing initial diagonal Gmin to 100 ... 1e+06",
-//!    "Initial Gmin=1e+06 failed"; corpus decks 6cde8b37/7fa981ec).
+//!    "Initial Gmin=1e+06 failed"; two corpus decks).
 //!
 //!    The schedule (FSSPEC-1's start, used by 5.): from x = 0, states 0;
 //!    `factor = 10`, `old = 1e-2`, `g = old / factor`, `target = max(gmin, gshunt)`. Repeat:
@@ -562,7 +562,7 @@ fn op_inner<E: Engine>(
     }
     // 7. Source stepping from x = 0 without the sources-off solve
     // the ramp of 3. from x = 0, states 0. The sources-off solve only seeds
-    // the ramp and can fail where the ramp converges (corpus deck dcfe26b9: the sources-off
+    // the ramp and can fail where the ramp converges (one corpus deck: the sources-off
     // solve hits its iteration limit, the ramp from x = 0 converges and all 120 OP values agree
     // with LTspice's). Run last, so only OPs that failed before are affected.
     if !cyc.ptran_only {
@@ -576,7 +576,7 @@ fn op_inner<E: Engine>(
             }
         }
         // 8. LTspice's source-step schedule: levels 1/33, then
-        // +10/33 (LTspice's logs: 3.03 %, ..., 93.9 %); completes corpus deck 7157f587
+        // +10/33 (LTspice's logs: 3.03 %, ..., 93.9 %); completes one more corpus deck
         // Run last, so only OPs that failed before are affected.
         match source_stepping(e, sc, phase, stats, cyc, gshunt, &o, Ramp::Lt)? {
             Ok(()) => return Ok(OpPath::Source),
@@ -1174,7 +1174,7 @@ fn pseudo_transient<E: Engine>(
 /// `ptran_reorder_retry`). The first attempt factors with the pivot order the steps before
 /// left (the pseudo transient's BE matrix, with C/h terms that the OP matrix lacks); on an
 /// ill-conditioned OP matrix that stale order can leave roundoff large enough to fail the
-/// Newton (private decks 4485c239, 57e15d52, 6ee3cbdc). The repeat starts from the saved
+/// Newton (three corpus decks). The repeat starts from the saved
 /// point (unknowns, states, every field an iteration writes: `Engine::point_save`, plus the
 /// run's counters and the Newton's guard state in `Cycle`), so it is the first attempt with
 /// a reorder at its first iteration. If it fails too, the first attempt's end state (engine,

@@ -25,29 +25,28 @@
 //!
 //! **Step control.** `max_step = Td/2` per line (LTspice: probes `tl_tdsmall`, `tl_tdfast` step at
 //! exactly `Td/2` when it is below `maxstep`), so `t - Td` always lies inside the stored history.
-//! No breakpoints in LT-compat runs (LTspice posts none at delayed corners: probes `tl_match`,
+//! No breakpoints in normal runs (LTspice posts none at delayed corners: probes `tl_match`,
 //! `tl_tdodd`).
 //!
-//! **Fast mode (D35, `.options fsmode=fast`).** The
+//! **Wave LTE (`RunCx::wave_lte`): only the converged-reference path of `xtask
+//! fsref` (`FASTSPICE_FASTMODE_DIAG` bit 8), never a normal run (byte-identical).** The
 //! outgoing waves `w1`, `w2` are what the far port interpolates `Td` later, but no charge LTE
-//! sees them (on a ringing line chain the cap LTE under-resolves them ~15x). In
-//! fast mode (`RunCx::fast`, cleared on a fallback) each wave is an LTE quantity with a charge's
+//! sees them (on a ringing line chain the cap LTE under-resolves them ~15x).
+//! With the flag each wave is an LTE quantity with a charge's
 //! form and weight 1 ([`wave_lte`]): divided differences over the committed history plus this
 //! attempt, the core's factor (trap / Gear by order), tolerance
 //! `reltol*max(|w0|, |w1|, wmax) + vntol` with `wmax` the wave's largest |w| at a committed
-//! point so far (the signal's scale, as the core's fast-mode node-voltage LTE `VLte`; volts:
+//! point so far (the signal's scale, as the core's node-voltage LTE `VLte`; volts:
 //! `vntol` is the absolute floor a charge gets from `chgtol`), `trtol`, and the core's root.
 //! **Floor (counted, `tline:fast-lte-floor`):** the estimate never goes below
-//! `FAST_TLINE_FLOOR * Td` (`fs_spec::guards`); the core's G6 bounds and the fast-mode fallback
-//! guards stay the backstop. LT-compat runs never call it (byte-identical).
+//! `TLINE_LTE_FLOOR * Td` (`fs_spec::guards`); the core's G6 bounds stay the backstop.
 //!
-//! **Delayed corners (fast mode).** A breakpoint landing
+//! **Delayed corners (with the wave LTE).** A breakpoint landing
 //! ([`Group::on_breakpoint`]) marks the stored point; at the next commit
 //! (`Line::corner_test`) a slope jump `J` of `w1` or `w2` there with `J*hs/4 >
 //! reltol*max(|w|, wmax) + vntol` (`hs = min(Td/2, larger adjacent step)`) flags it as a corner, which the stencil never
 //! straddles, and posts `t + Td` (chains through reflections). Guard (counted,
-//! `tline:fast-corner-gap`): none closer than `FAST_TLINE_BK_GAP * Td` after the previous one.
-//! LT-compat runs never mark points (byte-identical).
+//! `tline:fast-corner-gap`): none closer than `TLINE_BK_GAP * Td` after the previous one.
 //!
 //! **Guard (counted, `tline:stencil-linear`).** When the stencil's first gap is below `2^-20`
 //! of its second (`t2 - t1 < 2^-20 * (t3 - t2)`, e.g. rescue steps of 1e-18 s next to 1 ns
@@ -80,9 +79,9 @@ struct Sample {
     w1: f64,
     /// `V2 + Z0*I2` (travels to port 1).
     w2: f64,
-    /// Fast mode: the point landed on a breakpoint ([`Group::on_breakpoint`]).
+    /// Wave LTE: the point landed on a breakpoint ([`Group::on_breakpoint`]).
     bk: bool,
-    /// Fast mode: a significant slope change of `w1` or `w2` sits on this point (delayed
+    /// Wave LTE: a significant slope change of `w1` or `w2` sits on this point (delayed
     /// corners); the interpolation stencil never straddles it.
     kink: bool,
 }
@@ -104,15 +103,15 @@ struct Line {
     pending: Option<Sample>,
     /// Guard firings (linear fallback of the stencil).
     linear: u64,
-    /// Fast mode: wave-LTE estimates raised to the floor (`FAST_TLINE_FLOOR * Td`).
+    /// Wave LTE: wave-LTE estimates raised to the floor (`TLINE_LTE_FLOOR * Td`).
     floor_hits: std::cell::Cell<u64>,
-    /// Fast mode: delayed breakpoint to post (`t_kink + Td`), and the last one posted.
+    /// Wave LTE: delayed breakpoint to post (`t_kink + Td`), and the last one posted.
     post: Option<f64>,
     last_post: f64,
-    /// Fast mode: delayed corners posted, and skipped by the gap guard (`FAST_TLINE_BK_GAP`).
+    /// Wave LTE: delayed corners posted, and skipped by the gap guard (`TLINE_BK_GAP`).
     posted: u64,
     gap_hits: u64,
-    /// Fast mode: per wave (`w1`, `w2`), the largest |w| at a committed point so far (the wave
+    /// Wave LTE: per wave (`w1`, `w2`), the largest |w| at a committed point so far (the wave
     /// LTE's tolerance scale).
     wmax: [f64; 2],
 }
@@ -132,7 +131,7 @@ fn delayed(h: &VecDeque<Sample>, tau: f64, pick: fn(&Sample) -> f64) -> (f64, bo
     while i < n - 1 && h[i].t <= tau {
         i += 1;
     }
-    // fast mode: never straddle a corner (`kink`) at the middle point: the stencil one point
+    // wave LTE: never straddle a corner (`kink`) at the middle point: the stencil one point
     // later when it exists and has no corner inside, else the line through (i-1, i)
     let i = if h[i - 1].kink {
         if i + 1 < n && !h[i].kink {
@@ -179,7 +178,7 @@ impl Line {
         }
     }
 
-    /// Fast mode, after a new point was stored: if the point before it landed on a breakpoint,
+    /// Wave LTE, after a new point was stored: if the point before it landed on a breakpoint,
     /// decide whether `w1` or `w2` has a corner there (module docs) and queue `t + Td`.
     fn corner_test(&mut self, cx: &StepCx) {
         let n = self.hist.len();
@@ -216,7 +215,7 @@ impl Line {
         }
         self.hist[n - 2].kink = true;
         let t = m.t + self.td;
-        if t - self.last_post < fs_spec::guards::FAST_TLINE_BK_GAP * self.td {
+        if t - self.last_post < fs_spec::guards::TLINE_BK_GAP * self.td {
             self.gap_hits += 1;
         } else {
             self.post = Some(t);
@@ -228,7 +227,7 @@ impl Line {
 const TRAP_FACTOR: [f64; 2] = [0.5, 0.08333333333];
 const GEAR_FACTOR: [f64; 2] = [0.5, 0.2222222222];
 
-/// Fast-mode step estimate of one wave (module docs): `v`, `t` = values and times of this
+/// Step estimate of one wave (module docs): `v`, `t` = values and times of this
 /// attempt first, then the committed points (`ord + 2` of them); `scale` = the wave's largest
 /// |w| so far (module docs). The core's charge form:
 /// divided difference of order `ord + 1`, `r = trtol*tol/h / (factor*|d|)`, root `r` (order 1)
@@ -396,7 +395,7 @@ impl Group for TLineGroup {
                 }
             }
             l.hist.push_back(s);
-            if cx.run.fast {
+            if cx.run.wave_lte {
                 l.wmax = [
                     fs_spec::fmax(l.wmax[0], s.w1.abs()),
                     fs_spec::fmax(l.wmax[1], s.w2.abs()),
@@ -411,9 +410,9 @@ impl Group for TLineGroup {
         }
     }
 
-    /// Fast mode: mark the stored point as a breakpoint landing (module docs, delayed corners).
+    /// Wave LTE: mark the stored point as a breakpoint landing (module docs, delayed corners).
     fn on_breakpoint(&mut self, cx: &StepCx) {
-        if !cx.run.fast || self.phase != Phase::Tran && self.phase != Phase::TranOp {
+        if !cx.run.wave_lte || self.phase != Phase::Tran && self.phase != Phase::TranOp {
             return;
         }
         for l in &mut self.lines {
@@ -443,11 +442,11 @@ impl Group for TLineGroup {
         h
     }
 
-    /// Fast mode only (`cx.run.fast`): the wave LTE of the module docs, floored at
-    /// `FAST_TLINE_FLOOR * Td`.
+    /// Wave LTE only (`cx.run.wave_lte`): the wave LTE of the module docs, floored at
+    /// `TLINE_LTE_FLOOR * Td`.
     fn trunc(&self, cx: &StepCx, _x: &[f64], _st: &States) -> f64 {
         let mut h = f64::INFINITY;
-        if !cx.run.fast || self.phase != Phase::Tran {
+        if !cx.run.wave_lte || self.phase != Phase::Tran {
             return h;
         }
         let ord = if cx.order >= 2 { 2 } else { 1 };
@@ -465,7 +464,7 @@ impl Group for TLineGroup {
                 let s = l.hist[n - k];
                 (t[k], a[k], b[k]) = (s.t, s.w1, s.w2);
             }
-            let floor = fs_spec::guards::FAST_TLINE_FLOOR * l.td;
+            let floor = fs_spec::guards::TLINE_LTE_FLOOR * l.td;
             for (v, scale) in [(&a, l.wmax[0]), (&b, l.wmax[1])] {
                 let e = wave_lte(cx, ord, v, &t, scale);
                 if e.is_nan() {
@@ -791,7 +790,7 @@ mod tests {
     #[test]
     fn corner_test_posts_significant_corners_once_per_gap() {
         let mut cx = step_cx(Method::Trap);
-        cx.run.fast = true;
+        cx.run.wave_lte = true;
         let td = 1e-8;
         let mut l = line(td);
         // a ramp 1 V/ns ending at t = 1 ns (landed breakpoint), flat afterwards

@@ -7,7 +7,7 @@
 //! - one FRA raw per device with LTspice's columns and frequency axis; every gain point except
 //!   the first (highest frequency: LTspice's own first point is biased, a documented
 //!   deviation flagged per deck) within 0.1 dB / 1 deg of LTspice (the approved acceptance is
-//!   0.5 dB / 3 deg up to 3x crossover; measured <= 0.012 dB / 0.04 deg at 1db2fbdd), the
+//!   0.5 dB / 3 deg up to 3x crossover; measured <= 0.012 dB / 0.04 deg), the
 //!   stimulus column within 1e-6 relative;
 //! - `--mode check` (T0/T1 lockstep) passes.
 //!

@@ -1,0 +1,7 @@
+C IC= in .op
+Vreg in 0 DC 3.30
+Rreg in vis 2.5
+Rload vis 0 416.8
+Cviso vis 0 10u IC=1
+.op
+.end

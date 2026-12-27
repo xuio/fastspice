@@ -288,7 +288,7 @@ impl Program {
                 // small-signal canons (`Canon::for_ac`) are evaluated by T0 only
                 CNode::Pseudo { .. } => unreachable!("T1 program of a small-signal canon"),
                 CNode::Const(s) => val[i] = (nv + np + *s as usize) as Reg,
-                CNode::PowInt(a, b) => {
+                CNode::PowInt(a, b, guard) => {
                     let (va, vb) = (val[*a as usize], val[*b as usize]);
                     val[i] = k.emit(Key::PowInt(va, vb));
                     for &j in &c.deps[i] {
@@ -297,7 +297,16 @@ impl Program {
                         let e = k.h2(H2::Sub, vb, one);
                         let p = k.h2(H2::Pow, va, e);
                         let kk = k.mul(vb, p);
-                        tan[i * nv + j] = Some(k.mul(kk, d));
+                        let t = k.mul(kk, d);
+                        // Only programs with an exponent <= 0 carry the guard
+                        tan[i * nv + j] = Some(if *guard {
+                            let inf = k.imm(f64::INFINITY);
+                            let m = k.h1(H1::Abs, kk);
+                            let fin = k.h2(H2::Lt, m, inf);
+                            k.sel(fin, t, zero)
+                        } else {
+                            t
+                        });
                     }
                 }
                 CNode::Op(op, args) => {

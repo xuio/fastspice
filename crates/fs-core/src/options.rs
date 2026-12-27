@@ -54,8 +54,8 @@ pub struct Opts {
     pub maxstep: Option<f64>,
     /// G6 crawl bounds (`.options fs_crawl=0` turns both off).
     pub crawl_guard: bool,
-    /// G6 Newton-limited crawl rescue on the LT-compat path
-    /// (`.options fs_ncrawl=0` restores the fast-mode-only rescue).
+    /// G6 Newton-limited crawl rescue (`.options fs_ncrawl=0` turns
+    /// it off).
     pub ncrawl: bool,
     /// G6 crawl WARNING (`G6_DC_CRAWL_POINTS`; warn only; `.options fs_dccrawl=0`
     /// silences it, the stats counters stay).
@@ -80,14 +80,14 @@ pub struct Opts {
     pub g12_stop: bool,
     /// Step quantization for step-factor reuse: planned steps of
     /// a circuit whose matrix depends only on the step are rounded down to the grid
-    /// `maxstep*2^(-k/4)`. On in fast mode (`.options fsmode=fast`), off in
-    /// LT-compat because it gives up LTspice's step sequence; `.options fs_dtq=0|1` wins in
-    /// either mode.
+    /// `maxstep*2^(-k/4)`. `.options fs_dtq=1`; off by default because it gives up LTspice's
+    /// step sequence.
     pub dt_quant: bool,
     /// The step grid's size gate (`Plan::step_grid`): the grid applies only when the
-    /// static LU program has at least this many L+U entries. Fast mode's grid uses
-    /// [`DTQ_MIN_LU_ENTRIES`]; an explicit `fs_dtq=1` forces the grid (0); `.options
-    /// fs_dtqmin=<n>` sets it in either case.
+    /// static LU program has at least this many L+U entries (`.options fs_dtqmin=<n>`, default 0
+    /// = no gate). Below about 2000 entries the grid's extra steps cost more than the reuse
+    /// gains (measured on 35 decks: 465 entries or fewer 0.79x-1x, 2390 1.0x, 77673 2.18x,
+    /// 400525 8.49x).
     pub dt_quant_min: u64,
     /// FSSPEC-2 S1 test after every Newton iteration, not only the first (`.options
     /// fs_ldak=1`; default off, not a spec).
@@ -111,7 +111,7 @@ pub struct Opts {
     /// G5 Newton-loads event (`.options fs_g5itl`, default off, nonzero = on)
     /// a candidate in the 0.5-0.9 h acceptance band whose Newton took more
     /// than `itl4` loads is rejected (G5). Default off since
-    /// is covered by `fs_bandv`, and the rule's only decision on a private deck
+    /// is covered by `fs_bandv`, and the rule's only decision on a corpus deck
     /// moved it away from LTspice.
     pub g5itl: bool,
     /// Band-acceptance voltage guard:
@@ -228,8 +228,8 @@ pub struct Opts {
     /// legacy `G3_TOL_FACTOR * tol` (amperes, blind on small capacitors). See
     /// `Guards::g3_state`.
     pub g3units: bool,
-    /// The soft limit only while the storm detector is armed (`fs_itl=1`, the LT-compat
-    /// default; `tran.rs` Storm); `fs_itl=2` (the fast-mode default): always.
+    /// The soft limit only while the storm detector is armed (`fs_itl=1`, the default;
+    /// `tran.rs` Storm); `fs_itl=2`: always.
     pub itl_adapt: bool,
     /// Storm window outcome (`.options fs_itlrej`, default on, `fs_itlrej=0` = off)
     /// a full-limit attempt that ran past itl4 counts as failed also when it
@@ -240,20 +240,15 @@ pub struct Opts {
     /// `.machine` (`fs_dev::api::RunCx::s1_lanes`): `.options
     /// fs_s1lanes=0` none (default), 1 all but MOS2/3, 2 all.
     pub s1_lanes: u8,
-    /// D35 fast mode: transient step control answers to the LTE estimate alone
-    /// (`tran.rs`), `trtol` is fixed to 1. RETIRED: always `false`, also
-    /// with `.options fsmode=fast` (see `fsmode`); the code it selects is deleted later.
-    pub fast: bool,
-    /// Device bypass tolerance `kappa` (`fs_dev::api::RunCx::bypass`): fast
-    /// mode `fs_spec::guards::FAST_BYPASS_KAPPA`, LT-compat 0 (off); `.options fs_bypass=<k>`
-    /// (k >= 0, 0 = off) overrides it in either mode (not a spec in LT-compat).
+    /// Device bypass tolerance `kappa` (`fs_dev::api::RunCx::bypass`):
+    /// `.options fs_bypass=<k>` (k >= 0), default 0 (off).
     pub bypass: f64,
     /// BSIM3's bypass `kappa` (`fs_dev::api::RunCx::bypass_bsim3`): `bypass`
-    /// when `fs_bypass` is given or in fast mode, else `LTC_BSIM3_BYPASS_KAPPA` (LT-compat
-    /// default). `fs_bypass=0` turns it off (the behaviour before).
+    /// when `fs_bypass` is given, else `LTC_BSIM3_BYPASS_KAPPA` (the default).
+    /// `fs_bypass=0` turns it off.
     pub bypass_bsim3: f64,
     /// The BJT's bypass `kappa` (`fs_dev::api::RunCx::bypass_bjt`): `bypass`
-    /// when `fs_bypass` is given or in fast mode, else `LTC_BJT_BYPASS_KAPPA`.
+    /// when `fs_bypass` is given, else `LTC_BJT_BYPASS_KAPPA`.
     pub bypass_bjt: f64,
     /// The diode's bypass `kappa` (`fs_dev::api::RunCx::bypass_diode`), as
     /// `bypass_bjt` with `LTC_DIODE_BYPASS_KAPPA`.
@@ -331,8 +326,6 @@ pub struct Opts {
     /// BSIM3 latent lanes (LAT-1, `RunCx::latent_bsim3`): `.options fs_latent=<k>`
     /// (k >= 0, 0 = off), default `fs_spec::guards::LTC_BSIM3_LATENT_K`.
     pub latent_bsim3: f64,
-    /// Fast mode: the deck's own `trtol`, reported and ignored (`None`: not given).
-    pub trtol_ignored: Option<f64>,
     /// S1 ordering rule (`.options fs_luhybrid=<k>`: [`fs_lu::S1Order::Hybrid`] `k`, 0 = the
     /// default minimum degree; not a spec).
     pub lu_s1: fs_lu::S1Order,
@@ -340,46 +333,6 @@ pub struct Opts {
     /// not a spec): when G17 refinement does not converge, the LU is reordered with
     /// `pivrel = max(pivrel, this)` for the rest of the run and the iteration repeated (once).
     pub g17_repivot: f64,
-    /// Fast-mode step-rule tuning (`.options fs_ftrtol fs_fsafety fs_faccept fs_fgrow
-    /// fs_fnosrc`; read only with `fsmode=fast`, not a spec: the defaults
-    /// are the spec).
-    pub ftune: FastTune,
-}
-
-/// Fast-mode step-rule tuning knobs (`None`: the spec value). Measurement aids
-/// for the fast-mode step rules; LT-compat never reads them.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct FastTune {
-    /// `fs_fsafety`: the next step's fraction of the LTE estimate.
-    pub safety: Option<f64>,
-    /// `fs_faccept`: a point is accepted iff `est >= faccept * h`.
-    pub accept: Option<f64>,
-    /// `fs_fgrow`: the largest step growth factor per point.
-    pub grow: Option<f64>,
-    /// `fs_fvtol`: the node-voltage LTE's tolerance multiplier (`tran.rs` `VLte`).
-    pub vtol: Option<f64>,
-    /// `fs_fvinst=1`: the node-voltage LTE tolerance relative to the instantaneous |v| (not the
-    /// signal's running maximum).
-    pub vinst: bool,
-    /// `fs_fvmode`: the node-voltage LTE's part in acceptance: 0 steers the next step only,
-    /// 1 also rejects once per point, 2 rejects whenever it fails (`tran.rs` `VLte`).
-    pub vmode: Option<u8>,
-    /// `fs_fdtrtol`: the `trtol` of the devices' own step estimates in fast mode (T-line wave
-    /// LTE, A-devices; default: fast mode's `trtol`).
-    pub dtrtol: Option<f64>,
-    /// `fs_fnobe=1`: no forced backward-Euler steps (G3 damping, G4 decision restarts).
-    pub nobe: bool,
-    /// `fs_fbkr`: the step after a breakpoint as a fraction of `min(saveDelta, span)`.
-    pub bkr: Option<f64>,
-    /// `fs_fnosrc=1`: no source step rules (SIN/PWL caps, PULSE corner rule).
-    pub nosrc: bool,
-    /// `fs_fmaxdiv`: the step cap `tstop / fmaxdiv` when the deck gives neither `.tran` Tmax
-    /// nor `.options maxstep` (LT-compat: `tstop / 1024`). Only the step cap: `delmin`, the
-    /// breakpoint tolerance, the floor and EXP's defaults keep LTspice's maxstep.
-    pub maxdiv: Option<f64>,
-    /// `fs_fevent`: the acceptance threshold at an event point (G2 jump, G3, G4 decision
-    /// flip), `est >= fevent * h` (LT-compat: 0.9); unset: events change nothing.
-    pub event: Option<f64>,
 }
 
 /// `.tran` parameters.
@@ -482,19 +435,6 @@ pub const OPTIONS: &[&str] = &[
     "fs_luhybrid",
     "fs_g17repivot",
     "fs_bypass",
-    // read by fs-cli's output stage (fast mode: LTspice's output smoothing on/off)
-    "fs_fastsmooth",
-    "fs_ftrtol",
-    "fs_fsafety",
-    "fs_faccept",
-    "fs_fgrow",
-    "fs_fnosrc",
-    "fs_fvtol",
-    "fs_fvinst",
-    "fs_fvmode",
-    "fs_fdtrtol",
-    "fs_fnobe",
-    "fs_fbkr",
     "fs_bypass_it1",
     "fs_fastexp",
     "fs_limcut",
@@ -509,8 +449,6 @@ pub const OPTIONS: &[&str] = &[
     "fs_swlocj",
     "fs_openv",
     "fs_latent",
-    "fs_fmaxdiv",
-    "fs_fevent",
 ];
 
 /// `fs_g17repivot`: the last setting wins; 0 (off) or a pivot threshold in (0, 1].
@@ -534,11 +472,10 @@ fn g17_repivot(c: &Circuit) -> Result<f64, Decline> {
     }
 }
 
-/// `fs_bypass`: the last setting wins; a finite number >= 0 (0 = off).
-/// Default: `FAST_BYPASS_KAPPA` in fast mode, 0 (off) in LT-compat.
-fn bypass(c: &Circuit, fast: bool) -> Result<f64, Decline> {
+/// `fs_bypass`: the last setting wins; a finite number >= 0 (0 = off, the
+/// default).
+fn bypass(c: &Circuit) -> Result<f64, Decline> {
     match c.options.other.iter().rev().find(|p| p.key == "fs_bypass") {
-        None if fast => Ok(fs_spec::guards::FAST_BYPASS_KAPPA),
         None => Ok(0.0),
         Some(p) => match p.value {
             fs_ir::Value::Num(v) if v.is_finite() && v >= 0.0 => Ok(v),
@@ -583,47 +520,22 @@ fn s1_level(c: &Circuit) -> Result<u8, Decline> {
     }
 }
 
-/// BSIM3's bypass `kappa`: `fs_bypass` when given (any mode), the fast-mode default in fast
-/// mode, else the LT-compat BSIM3 default.
-fn bypass_bsim3(c: &Circuit, fast: bool) -> Result<f64, Decline> {
-    if fast || c.options.other.iter().any(|p| p.key == "fs_bypass") {
-        bypass(c, fast)
+/// A kind's bypass `kappa`: `fs_bypass` when given, else the kind's default `def`.
+fn bypass_kind(c: &Circuit, def: f64) -> Result<f64, Decline> {
+    if c.options.other.iter().any(|p| p.key == "fs_bypass") {
+        bypass(c)
     } else {
-        Ok(fs_spec::guards::LTC_BSIM3_BYPASS_KAPPA)
+        Ok(def)
     }
 }
 
-/// A kind's bypass `kappa`: `fs_bypass` when given (any mode), the fast-mode default in fast
-/// mode, else the kind's LT-compat default `ltc`.
-fn bypass_kind(c: &Circuit, fast: bool, ltc: f64) -> Result<f64, Decline> {
-    if fast || c.options.other.iter().any(|p| p.key == "fs_bypass") {
-        bypass(c, fast)
-    } else {
-        Ok(ltc)
-    }
-}
-
-/// `fs_lumaxfma`: the last setting wins; a positive integer up to `G14_LU_FMA_CAP`.
-/// Fast mode's step-grid size gate: the least static L+U entry count at which the grid's
-/// factorization reuse outweighs its extra steps. Calibrated by A/B timing on an Apple M4 on 32 test
-/// decks where the grid acts plus pg_rc70/pg_rc100/pdn_mesh (fast mode):
-/// every deck with 465 entries or fewer was in band or slower (down to 0.79x), the one
-/// with 2390 in band (0.998), pdn_mesh (77673) 2.18x, pg_rc70 (170617) 6.88x, pg_rc100
-/// (400525) 8.49x. 2048 is the power of two below the smallest deck that did not lose.
-pub(crate) const DTQ_MIN_LU_ENTRIES: u64 = 2048;
-
-/// `fs_dtq` / `fs_dtqmin`: (grid on, size gate). Without `fs_dtq` the grid
-/// follows fast mode with the size gate [`DTQ_MIN_LU_ENTRIES`]; an explicit `fs_dtq` wins and
-/// carries no gate; `fs_dtqmin` (an integer >= 0) sets the gate in either case.
-fn dt_quant(c: &Circuit, fast_v2: bool) -> Result<(bool, u64), Decline> {
+/// `fs_dtq` / `fs_dtqmin`: (grid on, size gate); off and 0 by default,
+/// `fs_dtqmin` an integer >= 0.
+fn dt_quant(c: &Circuit) -> Result<(bool, u64), Decline> {
     let find = |k: &str| c.options.other.iter().rev().find(|p| p.key == k);
-    let (on, min) = match find("fs_dtq") {
-        None if fast_v2 => (true, DTQ_MIN_LU_ENTRIES),
-        None => (false, 0),
-        Some(p) => (!matches!(p.value, fs_ir::Value::Num(v) if v == 0.0), 0),
-    };
+    let on = find("fs_dtq").is_some_and(|p| !matches!(p.value, fs_ir::Value::Num(v) if v == 0.0));
     match find("fs_dtqmin") {
-        None => Ok((on, min)),
+        None => Ok((on, 0)),
         Some(p) => match p.value {
             fs_ir::Value::Num(v) if v >= 0.0 && v <= u32::MAX as f64 && v.fract() == 0.0 => {
                 Ok((on, v as u64))
@@ -637,6 +549,7 @@ fn dt_quant(c: &Circuit, fast_v2: bool) -> Result<(bool, u64), Decline> {
     }
 }
 
+/// `fs_lumaxfma`: the last setting wins; a positive integer up to `G14_LU_FMA_CAP`.
 fn lu_max_fma(c: &Circuit) -> Result<u64, Decline> {
     use fs_spec::guards::{G14_LU_FMA_CAP, G14_LU_MAX_FMA};
     match c
@@ -777,12 +690,9 @@ const G6_HOLD_DEFAULT: u32 = 1;
 const G6_HOLD_MAX: u32 = 64;
 /// `fs_itlw` default: the soft limit's contraction window.
 const ITL_W_DEFAULT: u32 = 3;
-/// `fs_itl` default in LT-compat mode: 1 = storm-armed soft limit
+/// `fs_itl` default: 1 = storm-armed soft limit
 /// (no regression deck worse, tests/decks bit-identical).
 const ITL_MODE_DEFAULT: u32 = 1;
-/// `fs_itl` default in fast mode: off (held: `fs_itl=2` makes 2-3 regression decks fail
-/// in fast mode; candidate 2 = always).
-const ITL_MODE_DEFAULT_FAST: u32 = 0;
 /// `fs_limcut` default (limiting cut).
 const LIMCUT_DEFAULT: u32 = 1;
 
@@ -823,24 +733,24 @@ fn rpred(c: &Circuit) -> Result<u32, Decline> {
     }
 }
 
-/// `.options fsmode=...` as requested by the deck (the one parser, also used by
-/// fs-cli for its warning).
+/// `.options fsmode=...` as requested by the deck (the one parser, also used by fs-cli for its
+/// notice).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FsMode {
-    /// `ltcompat` / `0` or no `fsmode` option: the default engine (LT-compat FSSPEC-2).
+    /// `ltcompat` / `0` or no `fsmode` option.
     LtCompat,
-    /// `fast` / `1`: fast mode v2: the default engine with the step grid
-    /// on unless `fs_dtq` is given; fs-cli prints `FAST_MODE_NOTE` once. The
-    /// retired D35 v1 code stays off.
+    /// `fast` / `1`: the removed fast mode. The normal engine runs; fs-cli prints
+    /// [`FAST_MODE_REMOVED`] once.
     Fast,
 }
 
-/// The one-line note for a fast-mode run (stderr and log).
-pub const FAST_MODE_NOTE: &str = "fast mode: default engine with the step grid";
+/// The one-line notice of a deck or `--option` that asks for the removed fast mode (stderr and
+/// log).
+pub const FAST_MODE_REMOVED: &str = "NOTICE: fsmode=fast: fast mode was removed; the normal engine \
+     is used (for very large linear RC/RLC networks see .options fs_dtq=1)";
 
 /// `.options fsmode=...` (the last setting wins; key and value case-insensitive): `fast` / `1`
-/// = fast mode v2, `ltcompat` / `0` (default) = LT-compat. Any other value declines
-/// (never a silent default).
+/// and `ltcompat` / `0` (default) all run the one engine. Any other value declines.
 pub fn fsmode(c: &Circuit) -> Result<FsMode, Decline> {
     let Some(p) = c
         .options
@@ -898,10 +808,10 @@ fn lu_s1(c: &Circuit) -> Result<fs_lu::S1Order, Decline> {
 }
 
 /// Default tolerance multiplier of the band-acceptance voltage guard (`Opts::band_vtol`)
-/// Chosen by data at 2bf0d307 with `BAND_MOVE_DEFAULT`:
+/// Chosen by data with `BAND_MOVE_DEFAULT`:
 /// the grids (16 tstop variants x 24 .step points) latch 31/384 points without the guard,
-/// 0 at 2, 3 and 5, 2 at 7 (the 5 grid re-run at a904e7ac: 0/384). 5 (main
-/// 10-17) rejects least while closing the grid: on the deck it fires 1-5 times per .step
+/// 0 at 2, 3 and 5, 2 at 7 (the 5 grid re-run later: 0/384). 5
+/// rejects least while closing the grid: on the deck it fires 1-5 times per .step
 /// (3: 4-11) and matches LTspice (fs-wavecmp PASS; 3 stepped over a fast dip after its start-up
 /// firings shifted the time grid); 1 = the move-blind broad form cost Tier L -5.8 %.
 pub const BAND_VTOL_DEFAULT: f64 = 5.0;
@@ -927,8 +837,8 @@ fn fs_nonneg(c: &Circuit, key: &str, default: f64) -> Result<f64, Decline> {
     }
 }
 
-/// A fastspice-only positive number (fast-mode tuning): the last setting wins; `None` when
-/// not given; finite and > 0 else a decline.
+/// A fastspice-only positive number: the last setting wins; `None` when not given; finite and > 0
+/// else a decline.
 fn fs_pos(c: &Circuit, key: &str) -> Result<Option<f64>, Decline> {
     match c.options.other.iter().rev().find(|p| p.key == key) {
         None => Ok(None),
@@ -938,21 +848,6 @@ fn fs_pos(c: &Circuit, key: &str) -> Result<Option<f64>, Decline> {
                 format!("lt:option:{key}:invalid"),
                 None,
                 format!("option {key} must be finite and > 0"),
-            )),
-        },
-    }
-}
-
-/// `fs_fvmode`: the last setting wins; 0, 1 or 2.
-fn fs_vmode(c: &Circuit) -> Result<Option<u8>, Decline> {
-    match c.options.other.iter().rev().find(|p| p.key == "fs_fvmode") {
-        None => Ok(None),
-        Some(p) => match p.value {
-            fs_ir::Value::Num(v) if v == 0.0 || v == 1.0 || v == 2.0 => Ok(Some(v as u8)),
-            _ => Err(Decline::new(
-                "lt:option:fs_fvmode:invalid".to_string(),
-                None,
-                "option fs_fvmode must be 0, 1 or 2".to_string(),
             )),
         },
     }
@@ -1018,11 +913,9 @@ impl Opts {
                 "maxord must be 1 or 2",
             ));
         }
-        // fast mode v2 = the default engine + the step grid; the retired D35
-        // v1 code stays off (`fast`) until it is deleted
-        let fast_v2 = fsmode(c)? == FsMode::Fast;
-        let fast = false;
-        let (dt_quant, dt_quant_min) = dt_quant(c, fast_v2)?;
+        // the removed fast mode's option: accepted (or declined), selects nothing
+        fsmode(c)?;
+        let (dt_quant, dt_quant_min) = dt_quant(c)?;
         let itl4 = o.itl4.unwrap_or(d::ITL4.value as u32);
         // LTspice's `itl6`: a whole number of source steps >= 1 (else a loud decline)
         let itl6 = int_opt(c, "itl6", 1, ITL6_MAX, fs_spec::op::SRC_LT_N)?;
@@ -1034,21 +927,9 @@ impl Opts {
         // rules; an explicit setting of each still wins
         let ltstep = fs_flag(c, "fs_ltstep");
         // transient soft limit at itl4: `fs_itl` 0 = off, 1 =
-        // while a storm is detected (LT-compat default), 2 = always (fast-mode default); an
-        // itl4 of 100 or more (or below 2) keeps only the full limit
-        let itl_mode = int_opt(
-            c,
-            "fs_itl",
-            0,
-            2,
-            if ltstep {
-                2
-            } else if fast {
-                ITL_MODE_DEFAULT_FAST
-            } else {
-                ITL_MODE_DEFAULT
-            },
-        )?;
+        // while a storm is detected (default), 2 = always; an itl4 of 100 or more (or
+        // below 2) keeps only the full limit
+        let itl_mode = int_opt(c, "fs_itl", 0, 2, if ltstep { 2 } else { ITL_MODE_DEFAULT })?;
         let itl = if itl_mode > 0 && (2..100).contains(&itl4) {
             itl4
         } else {
@@ -1059,12 +940,7 @@ impl Opts {
             abstol: pos(o.abstol, "abstol", d::ABSTOL.value)?,
             vntol: pos(o.vntol, "vntol", d::VNTOL.value)?,
             chgtol: pos(o.chgtol, "chgtol", d::CHGTOL.value)?,
-            // fast mode: the LTE tolerance IS reltol (D35 section 6)
-            trtol: if fast {
-                fs_pos(c, "fs_ftrtol")?.unwrap_or(fs_spec::guards::FAST_TRTOL)
-            } else {
-                pos(o.trtol, "trtol", d::TRTOL.value)?
-            },
+            trtol: pos(o.trtol, "trtol", d::TRTOL.value)?,
             gmin: pos(o.gmin, "gmin", d::GMIN.value)?,
             gshunt: pos(o.gshunt, "gshunt", 0.0)?,
             cshunt: pos(o.cshunt, "cshunt", 0.0)?,
@@ -1174,11 +1050,11 @@ impl Opts {
             ghost_b: fs_flag_on(c, "fs_ghostb"),
             ghost_j: fs_flag_on(c, "fs_ghostj"),
             ncut: ncut_bits(c)?,
-            bypass: bypass(c, fast)?,
-            bypass_bsim3: bypass_bsim3(c, fast)?,
-            bypass_bjt: bypass_kind(c, fast, fs_spec::guards::LTC_BJT_BYPASS_KAPPA)?,
-            bypass_diode: bypass_kind(c, fast, fs_spec::guards::LTC_DIODE_BYPASS_KAPPA)?,
-            bypass_mos1: bypass_kind(c, fast, fs_spec::guards::LTC_MOS1_BYPASS_KAPPA)?,
+            bypass: bypass(c)?,
+            bypass_bsim3: bypass_kind(c, fs_spec::guards::LTC_BSIM3_BYPASS_KAPPA)?,
+            bypass_bjt: bypass_kind(c, fs_spec::guards::LTC_BJT_BYPASS_KAPPA)?,
+            bypass_diode: bypass_kind(c, fs_spec::guards::LTC_DIODE_BYPASS_KAPPA)?,
+            bypass_mos1: bypass_kind(c, fs_spec::guards::LTC_MOS1_BYPASS_KAPPA)?,
             bypass_iter1: fs_flag_on(c, "fs_bypass_it1"),
             fastexp: fs_flag_on(c, "fs_fastexp"),
             limcut: int_opt(c, "fs_limcut", 0, 3, LIMCUT_DEFAULT)?,
@@ -1270,24 +1146,8 @@ impl Opts {
             itl_adapt: itl_mode == 1,
             itl_rej: fs_flag_on(c, "fs_itlrej"),
             s1_lanes: s1_level(c)?,
-            fast,
-            trtol_ignored: if fast { o.trtol } else { None },
             lu_s1: lu_s1(c)?,
             g17_repivot: g17_repivot(c)?,
-            ftune: FastTune {
-                safety: fs_pos(c, "fs_fsafety")?,
-                accept: fs_pos(c, "fs_faccept")?,
-                grow: fs_pos(c, "fs_fgrow")?,
-                vtol: fs_pos(c, "fs_fvtol")?,
-                vinst: fs_flag(c, "fs_fvinst"),
-                vmode: fs_vmode(c)?,
-                dtrtol: fs_pos(c, "fs_fdtrtol")?,
-                nobe: fs_flag(c, "fs_fnobe"),
-                bkr: fs_pos(c, "fs_fbkr")?,
-                nosrc: fs_flag(c, "fs_fnosrc"),
-                maxdiv: fs_pos(c, "fs_fmaxdiv")?,
-                event: fs_pos(c, "fs_fevent")?,
-            },
         })
     }
 }
@@ -1439,7 +1299,7 @@ mod fs_option_tests {
 
     #[test]
     fn itl_soft_limit_modes() {
-        // LT-compat default: storm-armed; fast mode: off (held)
+        // default: storm-armed
         let o = Opts::resolve(&circuit(&[])).unwrap();
         assert_eq!(
             (o.itl, o.itl_adapt, o.itl_b, o.itl_rej),
@@ -1474,24 +1334,19 @@ mod fs_option_tests {
         let o = Opts::resolve(&circuit(&[("fs_itlb", 0.0)])).unwrap();
         assert_eq!(o.itl_b, 0);
         assert!(Opts::resolve(&circuit(&[("fs_itlb", 11.0)])).is_err());
-        // fast mode v2: every option equals the default's but the step grid (the D35 v1
-        // rules are retired, `itl` included); an explicit `fs_dtq` wins in either mode
-        let mut o = Opts::resolve(&circuit(&[("fsmode", 1.0)])).unwrap();
+        // the removed fast mode's option selects nothing: every option equals the default's
+        let o = Opts::resolve(&circuit(&[("fsmode", 1.0)])).unwrap();
         let d = Opts::resolve(&Circuit::default()).unwrap();
-        assert!(o.dt_quant && !d.dt_quant);
-        assert_eq!((o.dt_quant_min, d.dt_quant_min), (DTQ_MIN_LU_ENTRIES, 0));
-        o.dt_quant = false;
-        o.dt_quant_min = 0;
         assert_eq!(format!("{o:?}"), format!("{d:?}"));
+        // the step grid: off by default, `fs_dtq` turns it on, `fs_dtqmin` sets its size gate
+        // (integers >= 0 only)
+        assert_eq!((d.dt_quant, d.dt_quant_min), (false, 0));
         let o = Opts::resolve(&circuit(&[("fsmode", 1.0), ("fs_dtq", 0.0)])).unwrap();
         assert_eq!(format!("{o:?}"), format!("{d:?}"));
         let o = Opts::resolve(&circuit(&[("fs_dtq", 1.0)])).unwrap();
         assert!(o.dt_quant && o.dt_quant_min == 0);
-        // The size gate (fast mode only), `fs_dtqmin` sets it, integers >= 0 only
-        let o = Opts::resolve(&circuit(&[("fsmode", 1.0), ("fs_dtqmin", 7.0)])).unwrap();
+        let o = Opts::resolve(&circuit(&[("fs_dtq", 1.0), ("fs_dtqmin", 7.0)])).unwrap();
         assert!(o.dt_quant && o.dt_quant_min == 7);
-        let o = Opts::resolve(&circuit(&[("fs_dtq", 1.0), ("fs_dtqmin", 0.0)])).unwrap();
-        assert!(o.dt_quant && o.dt_quant_min == 0);
         assert!(Opts::resolve(&circuit(&[("fs_dtqmin", 1.5)])).is_err());
         assert!(Opts::resolve(&circuit(&[("fs_dtqmin", -1.0)])).is_err());
         // storm-armed soft limit at itl4 = 10, window 3
@@ -1638,17 +1493,14 @@ mod fs_option_tests {
             assert_eq!(key_of(&circuit(&[(k, 7.0)])), "ok", "{k}");
         }
         assert_eq!(key_of(&circuit(&[("bogusopt", 1.0)])), "lt:option:bogusopt");
-        for (v, want) in [
-            (1.0, Some(false)),
-            (0.0, Some(false)),
-            (2.0, None),
-            (-1.0, None),
-        ] {
-            let r = Opts::resolve(&circuit(&[("fsmode", v)]));
-            match want {
-                Some(f) => assert_eq!(r.unwrap().fast, f, "fsmode={v}"),
-                None => assert_eq!(r.err().map(|d| d.key).as_deref(), Some("fs:option:fsmode")),
-            }
+        // a removed fast-mode tuning knob is an unknown option too
+        assert_eq!(
+            key_of(&circuit(&[("fs_ftrtol", 7.0)])),
+            "lt:option:fs_ftrtol"
+        );
+        for (v, ok) in [(1.0, true), (0.0, true), (2.0, false), (-1.0, false)] {
+            let want = if ok { "ok" } else { "fs:option:fsmode" };
+            assert_eq!(key_of(&circuit(&[("fsmode", v)])), want, "fsmode={v}");
         }
         let s = |v: &str| {
             let mut c = Circuit::default();
@@ -1656,11 +1508,10 @@ mod fs_option_tests {
                 key: "fsmode".into(),
                 value: fs_ir::Value::Str(v.into()),
             });
-            Opts::resolve(&c).map(|o| o.fast).map_err(|d| d.key)
+            Opts::resolve(&c).map(|_| ()).map_err(|d| d.key)
         };
-        // retired fast mode: accepted, runs the default engine
-        assert_eq!(s("FAST"), Ok(false));
-        assert_eq!(s("ltcompat"), Ok(false));
+        assert_eq!(s("FAST"), Ok(()));
+        assert_eq!(s("ltcompat"), Ok(()));
         assert_eq!(s("quick"), Err("fs:option:fsmode".into()));
     }
 }

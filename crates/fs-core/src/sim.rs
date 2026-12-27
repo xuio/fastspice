@@ -13,6 +13,7 @@ use crate::jit::{JitCtl, LuJitReport, LuTier};
 use crate::newton::Cycle;
 use crate::op::op_checked;
 use crate::plan::Plan;
+use crate::spot::SpotSink;
 use crate::t0::T0;
 use crate::t1::T1;
 use crate::tran;
@@ -198,8 +199,8 @@ pub struct GuardStats {
     /// The start time of the first run of `G6_NOISE_WINDOWS` median-rule slow windows in
     /// a row (the log NOTICE of a persistent LTE-limited fine-step ring; no effect on the run).
     pub g6_med_t: Option<f64>,
-    /// G6 Newton-limited crawls rescued by a Def Con raise (`FAST_CRAWL_NEWTON_FAILS` Newton
-    /// failures below the floor within one crawl), any mode.
+    /// G6 Newton-limited crawls rescued by a Def Con raise (`G6_CRAWL_NEWTON_FAILS` Newton
+    /// failures below the floor within one crawl).
     pub g6_ncrawl_raises: u64,
     /// G6 Def Con crawl: the largest count of normally accepted points below the crawl
     /// floor not reset by the first normal point after a Def Con point, how many such points
@@ -244,6 +245,9 @@ pub struct GuardStats {
     /// that went to the Def Con raise instead.
     pub g24_crawl_max: u64,
     pub g24_crawl_stops: u64,
+    /// The time of the G24 retry from which on G24 was off in the replay of this run (the
+    /// first run stopped within one `maxstep` after it); the counters are the replay's.
+    pub g24_replay: Option<f64>,
     /// Accepted points solved with a heightened gmin boost above `G6_GMIN_HI_BOOST`
     /// (stats only).
     pub g6_gmin_hi_points: u64,
@@ -489,6 +493,12 @@ pub struct GuardStats {
     pub swloc_ltex: u64,
     /// `fs_swloc`: rejected jump attempts whose crossing was re-pended.
     pub swloc_rejumps: u64,
+    /// `fs_swloc`: locations after the first of a flip: a retry still held it, or the jump step
+    /// ended before it.
+    pub swloc_relocs: u64,
+    /// `fs_swloc`: located flips given back to the step that converged across them, after
+    /// Newton failed on the short steps.
+    pub swloc_yields: u64,
 }
 
 /// The first unresolved G17 firing of an analysis and the largest backward error of any.
@@ -719,38 +729,6 @@ pub struct RunStats {
     /// i.e. the G6 Def Con points (there is no step-floor clamp since G6 Def Con). The first point after
     /// the OP (no LTE estimate exists) is not counted.
     pub unchecked: Unchecked,
-    /// D35 fast mode report (`Some` only with `.options fsmode=fast`).
-    pub fast: Option<FastStats>,
-}
-
-/// D35 fast mode report of one transient analysis.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct FastStats {
-    /// Points accepted by the LTE rule while fast mode was in force, and the sum and max of
-    /// their estimated LTE relative to the tolerance (`(h / est)^(order + 1)`, <= 1 by the rule).
-    pub lte_points: u64,
-    pub lte_sum: f64,
-    pub lte_max: f64,
-    /// Points accepted outside the LTE rule (G6 Def Con rescues) over the analysis.
-    pub defcon_points: u64,
-    /// G6 Def Con raises started by a Newton-limited crawl (`FAST_CRAWL_NEWTON_FAILS`).
-    pub newton_crawl_raises: u64,
-    /// The fallback to the LT-compat acceptance rules, if a guard fired.
-    pub fallback: Option<FastFallback>,
-    /// The deck's own `trtol`, ignored (fast mode uses 1).
-    pub trtol_ignored: Option<f64>,
-}
-
-/// A fast-mode fallback: the guard (`a`, `b`, `d`; `fs_spec::guards` `FAST_*`), its cause and
-/// the time it fired.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FastFallback {
-    pub guard: char,
-    pub cause: &'static str,
-    pub t: f64,
-    /// The LTE `trtol` from the fallback on: fast mode's, never looser than LT-compat's (the
-    /// deck's `trtol`, else its default).
-    pub trtol: f64,
 }
 
 /// Unchecked-step counters of one transient analysis (see `RunStats::unchecked`).
@@ -963,12 +941,11 @@ pub(crate) struct Diag {
     pub stats_off: bool,
     /// G4 experiment (`Sim::set_g4_extra`; diagnostics only, NOT a spec).
     pub g4_extra: u8,
-    /// Fast-mode feasibility (`Sim::set_fast_diag`; diagnostics only, NOT a spec)
-    /// LTspice-mimicking step rules removed. 1 = LTE-only acceptance, 2 = no source
-    /// step rules (SIN/PWL caps, PULSE corner rule), 4 = Newton failure cuts h/2 (not h/8),
-    /// 8 = device error controls of fast mode on (the T-line wave LTE; the `xtask fsref`
-    /// reference path), 16 = fast mode's Newton-limited crawl rescue
-    /// (`FAST_CRAWL_NEWTON_FAILS`) outside fast mode (reference-path probe).
+    /// Diagnostic step control (`Sim::set_fast_diag`; NOT a spec):
+    /// LTspice-mimicking step rules removed. 1 = LTE-only acceptance, 2 = no source step rules
+    /// (SIN/PWL caps, PULSE corner rule), 4 = Newton failure cuts h/2 (not h/8), 8 = the T-line
+    /// wave LTE (the `xtask fsref` reference path), 16 = the Newton-limited crawl rescue
+    /// (`G6_CRAWL_NEWTON_FAILS`) also with `fs_ncrawl=0`.
     pub fast_diag: u8,
 }
 
@@ -1247,14 +1224,13 @@ impl<'p> Sim<'p> {
         self.diag.fs2_ablation = bits;
     }
 
-    /// Diagnostic, NOT a spec (measurement for the fast-mode proposal D35):
+    /// Diagnostic, NOT a spec (the `xtask fsref` reference path):
     /// transient step control without LTspice-mimicking rules. Bits: 1 = LTE-only acceptance
     /// (accept iff the LTE step estimate is at least `h`; next step `min(2h, 0.9 est)`; no
     /// 0.5h/0.9h windows, no G5 event block), 2 = no source step rules (SIN and PWL caps,
     /// PULSE corner rule; breakpoints are still landed on), 4 = a Newton failure cuts the step
-    /// by 2 instead of 8, 8 = the devices' fast-mode error controls on (`RunCx::fast`: the
-    /// T-line wave LTE) without fast mode's acceptance rules or guards (the `xtask fsref`
-    /// reference path). 0 (default) leaves every result unchanged.
+    /// by 2 instead of 8, 8 = the T-line wave LTE (`RunCx::wave_lte`), 16 = the Newton-limited
+    /// crawl rescue also with `fs_ncrawl=0`. 0 (default) leaves every result unchanged.
     #[doc(hidden)]
     pub fn set_fast_diag(&mut self, bits: u8) {
         self.diag.fast_diag = bits;
@@ -1360,6 +1336,27 @@ impl<'p> Sim<'p> {
         if p.tran.is_none() {
             return Err(SimError::NoAnalysis("tran"));
         }
+        // A G6 stop next to a G24 retry replays the run once with G24 off from there on
+        let mut sink = SpotSink::new(sink);
+        loop {
+            let r = self.run_tran_once(tier, &mut sink);
+            match &r {
+                Err(SimError::TimestepTooSmall { .. } | SimError::RescueBudget { .. })
+                    if sink.replay() => {}
+                _ => {
+                    sink.release();
+                    return r;
+                }
+            }
+        }
+    }
+
+    fn run_tran_once(
+        &mut self,
+        tier: ExecTier,
+        sink: &mut SpotSink<'_>,
+    ) -> Result<RunStats, SimError> {
+        let p = self.plan;
         let probe = self.diag;
         match tier {
             ExecTier::T0 => {
@@ -1696,7 +1693,14 @@ fn run_op<E: Engine>(
     e.output(&mut row);
     sink.begin("op", &p.columns);
     sink.meta(&p.meta);
-    sink.row_flags(0.0, &row, fs_ir::output::RowFlags { breakpoint: true });
+    sink.row_flags(
+        0.0,
+        &row,
+        fs_ir::output::RowFlags {
+            breakpoint: true,
+            ..Default::default()
+        },
+    );
     sink.end();
     stats.rows = 1;
     if let Some(out) = ws.out {

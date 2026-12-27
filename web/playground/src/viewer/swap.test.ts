@@ -25,7 +25,7 @@ test("emcUpdate: last value; a streaming run never clears the table", () => {
 test("emcUpdate: the old view's cleanup (run after the new render) never overrides its table", () => {
   const t = { id: 2 };
   // renderView: new render reports null (draw start) then the table, then the old cleanup null
-  assert.equal(emcUpdate([null], [null, t], false), t); // final run: table shown (regression of c752e7742)
+  assert.equal(emcUpdate([null], [null, t], false), t); // final run: table shown (was a regression)
   assert.equal(emcUpdate([null], [null, t], true), t);
   assert.equal(emcUpdate([null], [null], true), undefined);
 });

@@ -1,4 +1,4 @@
-// the default spectrogram has the time columns of 0c5b5ab4b
+// the default spectrogram has the time columns of the earlier planner
 // again, and the points per frame follow the shown f axis instead of the finest stored step.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -16,13 +16,13 @@ function edgy(fine: number): Float64Array {
 }
 const axis = { len: 0, overlap: 0.75, pad: 1, linF: false, fmin: 0, fmax: 0 };
 
-/** The 0c5b5ab4b planner: stftPlan over the stored points (mean step), maxFrames = pane width. */
+/** The earlier planner: stftPlan over the stored points (mean step), maxFrames = pane width. */
 function oldPlan(x: Float64Array, a: number, b: number, width: number): StftPlan {
   return stftPlan(a, b, Math.max(2, lowerBound(x, b) - lowerBound(x, a) + 1), { len: 0, overlap: 0.75, maxFrames: width })!;
 }
 const meanNy = (x: Float64Array) => (0.5 * (x.length - 1)) / (x[x.length - 1] - x[0]);
 
-test("default plan: window, hop and frames of 0c5b5ab4b (full range, zoom, narrow pane)", () => {
+test("default plan: window, hop and frames of the earlier planner (full range, zoom, narrow pane)", () => {
   // 0.5 ns refinement: the fine-step frames had 65536 points, whose bins cut the frames to the cell budget
   const x = edgy(5e-10);
   const fTop = meanNy(x);

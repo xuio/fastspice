@@ -1,0 +1,14 @@
+* 1/sqrt(2) rounded up in the sixth decimal: runs with a warning
+V1 a 0 SIN(0 1 100k)
+Ra a a1 10
+L1 a1 0 10u
+L2 b2 0 10u
+Rb2 b2 0 50
+L3 b3 0 10u
+Rb3 b3 0 50
+K1 L1 L2 0.707107
+K2 L2 L3 0.707107
+.tran 0 200u 0 50n
+.meas tran ma MAX V(a1)
+.meas tran mb MAX V(b2)
+.end

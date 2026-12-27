@@ -1254,7 +1254,7 @@ impl<'a> Elab<'a> {
         if let Some(v) = number_before_dot(text) {
             // `3..01k` is 3, `1.2.3` is 1.2, `2.5.k` is 2.5 (probes fe2/expr/nm_*)
             self.diags.push(
-                Severity::Note,
+                Severity::Notice,
                 "lt:value:trailing-dot",
                 self.cur_loc,
                 format!("value {text} read as {v} (LTspice ignores the text from the second '.')"),
@@ -5208,7 +5208,7 @@ impl<'a> Elab<'a> {
         if d == 0.0 || d.is_nan() {
             if vto.is_some() {
                 self.diags.push(
-                    Severity::Note,
+                    Severity::Notice,
                     "lt:elem:G:vto:ignored",
                     Some(loc),
                     format!("{name}: vto= without a nonzero dir= is ignored (as LTspice)"),
@@ -5944,6 +5944,11 @@ impl<'a> Elab<'a> {
 
     /// Positional values (area), `on`/`off` flags and key=value parameters of semiconductors
     /// and switches.
+    ///
+    /// LTspice 17.2.4 (85 probes): on D, Q, J and M a bare number is the area
+    /// only directly after the model name. After `IC=` it is one more value of that list (Q and J
+    /// take 2 values, M 3, VDMOS 2, separated by blanks or commas); any other bare number is an
+    /// error in LTspice's log and is ignored.
     fn flags_and_values(
         &mut self,
         inst: &mut Instance,
@@ -5952,19 +5957,54 @@ impl<'a> Elab<'a> {
         dp: &str,
         up: char,
     ) -> Result<(), LErr> {
-        let mut kvs = Vec::new();
-        for t in rest {
-            if kv(t).is_some() {
+        let device = matches!(up, 'D' | 'Q' | 'J' | 'M');
+        let ic_values: usize = match up {
+            'Q' | 'J' => 2,
+            'M' if inst.kind == InstKind::Vdmos => 2,
+            'M' => 3,
+            _ => 1,
+        };
+        // values the `IC=` just read still takes
+        let mut ic_open = 0usize;
+        let mut kvs: Vec<String> = Vec::new();
+        for (n, t) in rest.iter().enumerate() {
+            if let Some((k, v)) = kv(t) {
+                ic_open = if device && k.eq_ignore_ascii_case("ic") {
+                    let v = v
+                        .strip_prefix('(')
+                        .and_then(|v| v.strip_suffix(')'))
+                        .unwrap_or(v);
+                    ic_values.saturating_sub(split_top(v, ',').len())
+                } else {
+                    0
+                };
                 kvs.push(t.clone());
                 continue;
             }
             let low = t.to_ascii_lowercase();
             if low == "off" || low == "on" {
+                ic_open = 0;
                 self.diags.feature(format!("{dp}:elem:{up}:{low}"));
                 inst.params.push(Param {
                     key: low.into(),
                     value: Value::Num(1.0),
                 });
+                continue;
+            }
+            if device && n > 0 {
+                if !is_valueish(t) {
+                    // a word is never the area here; the device declines names it does not know
+                    kvs.push(t.clone());
+                    ic_open = 0;
+                } else if ic_open > 0 {
+                    let list = kvs.last_mut().expect("the IC= read before");
+                    list.push(',');
+                    list.push_str(t);
+                    ic_open -= 1;
+                } else {
+                    self.extra_values(inst, rest, n, dp, up)?;
+                    break;
+                }
                 continue;
             }
             if is_valueish(t) || inst.params.iter().all(|p| p.key != "area") {
@@ -5979,6 +6019,43 @@ impl<'a> Elab<'a> {
             kvs.push(t.clone());
         }
         self.kv_params(inst, &kvs, env, dp, up)
+    }
+
+    /// The bare number `rest[n]` that is neither the area nor a value of `IC=`: ignored with a
+    /// Notice when only bare numbers follow. Declined when more follows (LTspice drops the `m=2`
+    /// of `D1 a c mod ic=0.2 5 m=2`, not probed for the others) and directly after the area
+    /// (`mod 3 5`, not probed).
+    fn extra_values(
+        &mut self,
+        inst: &Instance,
+        rest: &[String],
+        n: usize,
+        dp: &str,
+        up: char,
+    ) -> Result<(), LErr> {
+        let key = format!("{dp}:elem:{up}:extra-value");
+        let text = rest[n..].join(" ");
+        if (n == 1 && is_valueish(&rest[0])) || !rest[n..].iter().all(|t| is_valueish(t)) {
+            return Err(decline(
+                key,
+                format!(
+                    "{}: {text}: a number that is neither the area (it follows the model name) nor \
+                     a value of IC=, with more after it or after the area, is not supported",
+                    inst.name
+                ),
+            ));
+        }
+        self.diags.push(
+            Severity::Notice,
+            key,
+            self.cur_loc,
+            format!(
+                "{}: {text} ignored, as LTspice does (it logs an error): only the number directly \
+                 after the model name is an area",
+                inst.name
+            ),
+        );
+        Ok(())
     }
 
     // ------------------------------------------------------------------ .ic / .nodeset / .save
@@ -6063,6 +6140,88 @@ impl<'a> Elab<'a> {
             });
         }
         Ok(())
+    }
+
+    /// Ngspice uses an element's `IC=` only in a transient with `uic`; every operating
+    /// point (of `.op`, `.ac`, `.dc` and a `.tran` without `uic`) is solved without it, also for
+    /// coupled inductors and inside subcircuits (ngspice-46). LTspice holds the `IC=` of C and L
+    /// in the operating point, which is what the planner does with the parameter, so in an
+    /// ngspice deck it is dropped here, with one notice.
+    ///
+    /// With `uic` ngspice starts Q, M and J at their `IC=` voltages; LTspice ignores these
+    /// and so does the engine, so an ngspice deck that needs them is declined.
+    fn ng_element_ic(&mut self, c: &Circuit) {
+        /// Elements named in the message.
+        const NAMES: usize = 4;
+        let ng = self
+            .lib
+            .scopes
+            .first()
+            .is_some_and(|s| s.dialect == Dialect::Ngspice);
+        if !ng {
+            return;
+        }
+        let uic = c
+            .analyses
+            .iter()
+            .any(|a| matches!(a, Analysis::Tran { uic: true, .. }));
+        let mut names: Vec<String> = Vec::new();
+        for inst in &mut self.insts {
+            let held = matches!(
+                inst.kind,
+                InstKind::Capacitor
+                    | InstKind::CapRser
+                    | InstKind::ChargeCap
+                    | InstKind::Inductor
+                    | InstKind::FluxInductor
+            );
+            // Q, M and J by the element letter: their models decide the kind later
+            let device = inst.model.is_some()
+                && inst
+                    .name
+                    .rsplit(':')
+                    .next()
+                    .is_some_and(|n| n.starts_with(['q', 'm', 'j']));
+            if !(if uic { device } else { held }) {
+                continue;
+            }
+            if let Some(at) = inst.params.iter().position(|p| p.key == "ic") {
+                if !uic {
+                    inst.params.remove(at);
+                }
+                names.push(inst.name.to_string());
+            }
+        }
+        if names.is_empty() {
+            return;
+        }
+        let more = match names.len().saturating_sub(NAMES) {
+            0 => String::new(),
+            n => format!(" (+{n} more)"),
+        };
+        names.truncate(NAMES);
+        let names = names.join(", ");
+        if uic {
+            self.diags.push(
+                Severity::Unsupported,
+                "ng:elem:ic-uic",
+                None,
+                format!(
+                    "IC= of {names}{more} with uic: ngspice starts these devices at the given \
+                     voltages, which is not supported"
+                ),
+            );
+        } else {
+            self.diags.push(
+                Severity::Notice,
+                "ng:elem:ic-without-uic",
+                None,
+                format!(
+                    "IC= of {names}{more} ignored: ngspice uses an element's IC= only with uic on \
+                     .tran"
+                ),
+            );
+        }
     }
 
     // ------------------------------------------------------------------ finalization
@@ -6321,6 +6480,7 @@ impl<'a> Elab<'a> {
             .collect();
         // `.ic I(L)` of a transient without uic becomes the inductor's `ic=`
         let tran_no_uic = matches!(c.analyses.as_slice(), [Analysis::Tran { uic: false, .. }]);
+        self.ng_element_ic(&c);
         let mut ic_set: HashSet<InstId> = HashSet::default();
         for p in std::mem::take(&mut self.pending) {
             match p {
@@ -6403,12 +6563,22 @@ impl<'a> Elab<'a> {
                                 c.ic.push((u, value))
                             }
                         }
-                        None => self.diags.push(
-                            Severity::Error,
-                            "lt:ic:unresolved",
-                            Some(loc),
-                            format!("initial condition target {target:?} not found"),
-                        ),
+                        // LTspice: `Unknown node in .nodeset card: "x" -- ignoring` (a bias file
+                        // of a since changed circuit)
+                        None => match &target {
+                            Target::Node(n) if nodeset => self.diags.push(
+                                Severity::Warning,
+                                "lt:nodeset:unknown-node",
+                                Some(loc),
+                                format!("unknown node {n} in .nodeset ignored (as LTspice)"),
+                            ),
+                            _ => self.diags.push(
+                                Severity::Error,
+                                "lt:ic:unresolved",
+                                Some(loc),
+                                format!("initial condition target {target:?} not found"),
+                            ),
+                        },
                     }
                 }
                 Pending::Save {
@@ -6758,7 +6928,7 @@ impl<'a> Elab<'a> {
             for (i, d) in cards {
                 if is_op(*i, d) {
                     self.diags.push(
-                        Severity::Note,
+                        Severity::Notice,
                         "lt:op:with-analysis",
                         Some(d.loc),
                         format!(
@@ -6807,7 +6977,7 @@ impl<'a> Elab<'a> {
                         "uic" => uic = true,
                         "startup" => startup = true,
                         "nodiscard" => self.diags.push(
-                            Severity::Note,
+                            Severity::Notice,
                             "lt:tran:nodiscard",
                             Some(d.loc),
                             ".tran nodiscard ignored (affects only output before tstart)",

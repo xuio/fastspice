@@ -6,7 +6,7 @@ declarations and three WebAssembly builds. The engine selects a compatible build
 [Playground](https://xuio.github.io/fastspice/) · [Source and CLI](https://github.com/xuio/fastspice)
 
 ```sh
-npm install https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4.tgz
+npm install https://github.com/xuio/fastspice/releases/download/v1.0.5/fastspice-1.0.5.tgz
 ```
 
 ```js

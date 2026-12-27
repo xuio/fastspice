@@ -1338,19 +1338,13 @@ fn plan_inner(
         tstep: tran.map_or(0.0, |t| t.tstep),
         tstop: tran.map_or(0.0, |t| t.tstop),
         uic: tran.is_some_and(|t| t.uic),
-        // fast mode: the devices' own estimates (T-line wave LTE, A-devices) may use their
-        // own trtol (`fs_fdtrtol`, a measurement aid)
-        trtol: if opts.fast {
-            opts.ftune.dtrtol.unwrap_or(opts.trtol)
-        } else {
-            opts.trtol
-        },
+        trtol: opts.trtol,
         op_ic: !c
             .analyses
             .iter()
             .any(|a| matches!(a, fs_ir::Analysis::Dc { .. } | fs_ir::Analysis::Tf { .. })),
         conv_volt: opts.dvconv,
-        fast: opts.fast,
+        wave_lte: false,
         bypass: opts.bypass,
         bypass_bsim3: opts.bypass_bsim3,
         bypass_bjt: opts.bypass_bjt,
@@ -2398,6 +2392,7 @@ fn finish(
             ))
             // LTspice's model-parameter limits: after the node warnings, as LTspice
             .chain(fs_dev::modelwarn::model_param_warnings(c))
+            .chain(fs_dev::linear::coupling_warnings(c))
             .collect(),
         held_notices: held_state_notices(c),
         n_cshunt,

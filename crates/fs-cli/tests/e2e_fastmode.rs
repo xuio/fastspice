@@ -1,7 +1,6 @@
-//! Fast mode (`.options fsmode=fast`; v2 = the default engine with the step grid
-//! the D35 v1 code is retired) and the diagnostic variables end to end
-//! (spelled out below): the `fsmode` decline, `fsmode=fast` as the
-//! default engine with the grid (one note line), and the WARNING / refusal of
+//! The removed fast mode (`.options fsmode=fast`) and the diagnostic variables end to
+//! end: the `fsmode` decline, `fsmode=fast` as the normal engine with
+//! one notice line, the removed `fs_f*` tuning knobs, and the WARNING / refusal of
 //! `FASTSPICE_FASTMODE_DIAG`.
 
 mod common;
@@ -82,10 +81,10 @@ fn counter(stats: &str, key: &str) -> u64 {
 
 /// A linear RC ladder driven by a PULSE (the grid acts on it: its matrix
 /// depends only on the step), so the grid-on and grid-off trajectories differ; two `.step` points
-/// check that the note is one line per run, not per point.
+/// check that the notice is one line per run, not per point.
 fn probe_deck(opts: &str) -> String {
     format!(
-        "* fast-mode probe\nV1 a 0 PULSE(0 1 1n 0.2n 0.2n 3n 8n)\nR1 a b {{r}}\nC1 b 0 1p\n\
+        "* step grid probe\nV1 a 0 PULSE(0 1 1n 0.2n 0.2n 3n 8n)\nR1 a b {{r}}\nC1 b 0 1p\n\
          R2 b c 2\nC2 c 0 2p\nR3 c 0 50\n.tran 0 20n\n.step param r 1 2 1\n{opts}.end\n"
     )
 }
@@ -120,66 +119,70 @@ fn fsmode_bad_value_declines() {
     assert!(o.stderr.contains("fs:option:fsmode"), "{}", o.stderr);
 }
 
-/// Fast mode v2: every spelling of fast mode (`fast` in any case, `1`, the
-/// `--option` flag) runs the default engine with the step grid: `.raw` (but its date) and step
-/// counts bit-identical to LT-compat with `fs_dtq=1`, exactly one note line on stderr and in the
-/// `.log`, no D35 v1 report or stats (finding the retired knobs have no effect). An explicit
-/// `fs_dtq=0` gives the default engine bit for bit; the grid must change this deck (control).
-/// The probe's LU is below fast mode's size gate: `fs_dtqmin=0` lifts the gate, and
-/// without it fast mode runs this deck like the default engine.
+/// Fast mode was removed: every spelling that asked for it (`fast` in any case, `1`,
+/// `--option fsmode=1`, which takes numbers only) runs the normal engine: `.raw` (but its
+/// date) and `stats.json` counts equal to the run without the option, and exactly one notice line on stderr and in the `.log`.
+/// `ltcompat` / `0` is silent. The step grid runs only on an explicit `fs_dtq=1`, with `fsmode=fast`
+/// or without; it must change this deck (control: the comparison sees a different step sequence).
 #[test]
-fn fsmode_fast_is_the_default_engine_with_the_grid() {
-    let w = "fastspice: fast mode: default engine with the step grid";
-    let lw = "fast mode: default engine with the step grid";
+fn fsmode_fast_runs_the_normal_engine_with_a_notice() {
+    let lw = "NOTICE: fsmode=fast: fast mode was removed; the normal engine is used";
+    let w = format!("fastspice: {lw}");
     let raw_of = |o: &Out| raw_no_date(o.raw.as_deref().expect(".raw"));
-    let base = run_opt("base", &probe_deck(""), &[], &[], true);
-    assert_eq!(base.code, Some(0), "{}", base.stderr);
-    assert!(!base.stderr.contains(lw), "{}", base.stderr);
-    assert!(!base.log.as_deref().unwrap().contains(lw));
-    let grid = run_opt("grid", &probe_deck(".options fs_dtq=1\n"), &[], &[], true);
-    assert_eq!(grid.code, Some(0), "{}", grid.stderr);
-    assert!(!grid.stderr.contains(lw), "{}", grid.stderr);
+    let run1 = |tag: &str, opts: &str, args: &[&str]| {
+        let o = run_opt(tag, &probe_deck(opts), args, &[], true);
+        assert_eq!(o.code, Some(0), "{tag}: {}", o.stderr);
+        o
+    };
+    let base = run1("base", "", &[]);
+    let grid = run1("grid", ".options fs_dtq=1\n", &[]);
     assert!(
         raw_of(&grid) != raw_of(&base),
         "the grid does not change the probe deck"
     );
-    for (tag, opts, args, want) in [
-        ("fast", ".options fsmode=fast fs_dtqmin=0\n", &[][..], &grid),
+    for (tag, opts, args, notes, want) in [
+        ("fast", ".options fsmode=fast\n", &[][..], 1, &base),
+        ("upper", ".options FSMODE=Fast\n", &[][..], 1, &base),
+        ("num", ".options fsmode=1\n", &[][..], 1, &base),
+        ("flag", "", &["--option", "fsmode=1"][..], 1, &base),
         (
-            "upper",
-            ".options FSMODE=Fast fs_dtqmin=0\n",
+            "gate",
+            ".options fsmode=fast fs_dtqmin=0\n",
             &[][..],
-            &grid,
+            1,
+            &base,
         ),
-        ("num", ".options fsmode=1 fs_dtqmin=0\n", &[][..], &grid),
-        (
-            "flag",
-            ".options fs_dtqmin=0\n",
-            &["--option", "fsmode=1"][..],
-            &grid,
-        ),
-        (
-            "knobs",
-            ".options fsmode=fast fs_dtqmin=0 fs_ftrtol=7 fs_fastsmooth=0\n",
-            &[][..],
-            &grid,
-        ),
-        // The probe's LU is far below fast mode's size gate, so the grid stays off
-        ("gated", ".options fsmode=fast\n", &[][..], &base),
-        ("nogrid", ".options fsmode=fast fs_dtq=0\n", &[][..], &base),
+        ("dtq", ".options fsmode=fast fs_dtq=1\n", &[][..], 1, &grid),
+        ("compat", ".options fsmode=ltcompat\n", &[][..], 0, &base),
+        ("zero", ".options fsmode=0\n", &[][..], 0, &base),
+        ("none", "", &[][..], 0, &base),
     ] {
-        let o = run_opt(tag, &probe_deck(opts), args, &[], true);
-        assert_eq!(o.code, Some(0), "{tag}: {}", o.stderr);
-        assert_eq!(o.stderr.matches(w).count(), 1, "{tag}: {}", o.stderr);
+        let o = run1(tag, opts, args);
+        assert_eq!(o.stderr.matches(&w).count(), notes, "{tag}: {}", o.stderr);
+        assert_eq!(
+            o.stderr.matches("fs_dtq").count(),
+            notes,
+            "{tag}: {}",
+            o.stderr
+        );
         let log = o.log.as_deref().unwrap();
-        assert_eq!(log.matches(lw).count(), 1, "{tag}: {log}");
-        assert!(!log.contains("fast mode: estimated"), "{tag}: {log}");
-        assert!(!log.contains("fsmode=fast)"), "{tag}: {log}");
+        assert_eq!(log.matches(lw).count(), notes, "{tag}: {log}");
         assert!(raw_of(&o) == raw_of(want), "{tag}: .raw differs");
         for k in ["points", "rejected"] {
             assert_eq!(counter(&o.stats, k), counter(&want.stats, k), "{tag}: {k}");
         }
         assert!(!o.stats.contains("\"fast_"), "{tag}: {}", o.stats);
+    }
+}
+
+/// The removed fast mode's tuning knobs are unknown options now: declined by name, as any other
+/// `fs_*` option the engine does not know, never silently ignored.
+#[test]
+fn removed_knobs_decline() {
+    for k in ["fs_ftrtol", "fs_fastsmooth"] {
+        let o = run("knob", &probe_deck(&format!(".options {k}=1\n")), &[], &[]);
+        assert_eq!(o.code, Some(3), "{k}: {}", o.stderr);
+        assert!(o.stderr.contains(&format!("lt:option:{k}")), "{}", o.stderr);
     }
 }
 
@@ -221,8 +224,8 @@ fn diag_variable_warns_and_refuses() {
 }
 
 /// Diagnostic bit 8 (the `xtask fsref` reference path `FASTSPICE_FASTMODE_DIAG=9`): the
-/// T-line wave LTE also runs outside fast mode, so a T-line deck takes another trajectory than
-/// under bit 1 alone; a deck without T-lines is unchanged by it.
+/// T-line wave LTE is on, so a T-line deck takes another trajectory than under bit 1 alone; a
+/// deck without T-lines is unchanged by it.
 #[test]
 fn diag_bit8_tline_wave_lte() {
     let root = fs_spec::manifest_dir!().join("../../tests/decks/devprobe");

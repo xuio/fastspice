@@ -7,6 +7,8 @@
 //! `.raw` stores them and optionally the `.log` text; [`plan_deck`] reports declines and IR
 //! hashes without simulating.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::io::Write;
 use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -19,10 +21,9 @@ use fs_ir::output::{RowFlags, RowMeta, RowSink};
 use fs_ir::{Analysis, Circuit, InstKind};
 use fs_out::AnalysisKind;
 use fs_out::meas::{MeasEnv, MeasResult, ParamDef, Stop};
-use fs_out::modtrap::Smoothing;
 use fs_out::post::{
     AnalysisData, JobSpec, MeasDiag, MeasPrecision, StepOutput, ctime_utc, finish_job_owned,
-    to_plot_as,
+    to_plot,
 };
 use fs_out::rows::RowStore;
 use fs_out::{Column, Plot};
@@ -104,7 +105,8 @@ fn out_path(deck: &Path, o: &Opts, ext: &str) -> PathBuf {
 /// `<deck>.fra_x.net`, stays). Called before the run starts, so a run that fails, is declined
 /// or is killed never leaves an older, complete-looking output that reads as its own; a
 /// successful run writes the same bytes as before. A path that is the deck itself (a deck named
-/// `x.log`) is never removed (the run then overwrites it at the end, as before).
+/// `x.log`, a hard link or symlink to it) never gets here: [`check_outputs`] refuses the run
+/// before any output is touched; the skip below is only a second line of defence.
 pub fn clear_outputs(deck: &Path, o: &Opts) -> Result<(), JobError> {
     let mut exts: Vec<String> = vec!["log".into()];
     if o.write_raw && o.raw_stream.is_none() {
@@ -176,7 +178,15 @@ pub fn clear_raw(deck: &Path, raw: &Path) -> Result<(), JobError> {
             _ => Path::new("."),
         };
         let fra = crate::bundle::fra_outputs_in(dir, &stem.to_string_lossy());
-        old.extend(fra.into_iter().map(|(_, p)| p).filter(|p| is_fra_raw(p)));
+        // Any FRA raw name may be written later, also one whose file is not an FRA raw
+        let fra: Vec<PathBuf> = fra.into_iter().map(|(_, p)| p).collect();
+        if let Some(p) = fra.iter().find(|p| is_deck(p, deck)) {
+            return Err(JobError::Usage(format!(
+                "{}: an FRA raw path is the deck itself",
+                p.display()
+            )));
+        }
+        old.extend(fra.into_iter().filter(|p| is_fra_raw(p)));
     }
     for p in old {
         if is_deck(&p, deck) {
@@ -211,13 +221,186 @@ fn is_fra_raw(p: &Path) -> bool {
     has(&u16) || has(line.as_bytes())
 }
 
-/// `p` is the deck itself (a deck named `x.log`): a failed run never writes over it.
-fn is_deck(p: &Path, deck: &Path) -> bool {
+/// `p` names the deck file itself: the same path, the same canonical path (`..`,
+/// symlinks; on Windows also the letter case), or, when both exist, the same file by identity
+/// (device and inode on Unix, volume serial and file index on Windows), which also catches a
+/// hard link and another letter case on a case-insensitive file system. A path that does not
+/// exist yet is never the deck: writing it creates a new file.
+pub fn is_deck(p: &Path, deck: &Path) -> bool {
     p == deck
         || matches!(
             (p.canonicalize(), deck.canonicalize()),
             (Ok(a), Ok(b)) if a == b
         )
+        || matches!((file_id(p), file_id(deck)), (Some(a), Some(b)) if a == b)
+}
+
+/// The identity of the existing file at `p` (symlinks followed); None when it does not exist
+/// or has none.
+#[cfg(unix)]
+fn file_id(p: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// The identity of the existing regular file at `p` (symlinks followed): volume serial number
+/// and file index. Device-namespace paths (`\\.\pipe\x`, ...) are never opened: opening a
+/// named pipe would take one of its instances.
+#[cfg(windows)]
+#[allow(unsafe_code)] // one kernel32 call (std's file index is unstable)
+fn file_id(p: &Path) -> Option<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    #[repr(C)]
+    #[derive(Default)]
+    struct ByHandleFileInformation {
+        attributes: u32,
+        creation: [u32; 2],
+        access: [u32; 2],
+        write: [u32; 2],
+        volume_serial: u32,
+        size_high: u32,
+        size_low: u32,
+        links: u32,
+        index_high: u32,
+        index_low: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandle(
+            file: *mut core::ffi::c_void,
+            info: *mut ByHandleFileInformation,
+        ) -> i32;
+    }
+    let s = p.as_os_str().to_string_lossy();
+    if s.starts_with(r"\\.\") || s.starts_with(r"\\?\pipe") || s.starts_with("//./") {
+        return None;
+    }
+    if !std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file() || m.is_symlink()) {
+        return None;
+    }
+    let f = std::fs::File::open(p).ok()?;
+    let mut info = ByHandleFileInformation::default();
+    // SAFETY: `f` is an open file handle for the call's duration and `info` is a properly
+    // sized, writable BY_HANDLE_FILE_INFORMATION.
+    let ok = unsafe { GetFileInformationByHandle(f.as_raw_handle().cast(), &mut info) };
+    (ok != 0).then(|| {
+        (
+            u64::from(info.volume_serial),
+            (u64::from(info.index_high) << 32) | u64::from(info.index_low),
+        )
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+fn file_id(_: &Path) -> Option<(u64, u64)> {
+    None
+}
+
+/// Every file a local run writes, truncates or removes, checked against the input deck
+/// before any of them is touched: the `.log`, the `.raw` (unless `--no-raw`/`--raw-stream`),
+/// the `.stats.json` (with `--stats`), the `--raw-stream` target (not `-`; a FIFO is never
+/// opened here) and every existing FRA raw name `<stem>.fra_<dev>.raw` (the deck is not
+/// loaded yet, so any file of that name). A collision is a usage error (exit 2) naming both
+/// paths; nothing has been written. A worker host's outputs go to its own directory: not
+/// checked.
+pub fn check_outputs(deck: &Path, o: &Opts) -> Result<(), JobError> {
+    check_paths(deck, &output_targets(deck, o))
+}
+
+/// The output targets [`check_outputs`] checks, as `(what, path)`; none on a worker host.
+pub fn output_targets(deck: &Path, o: &Opts) -> Vec<(String, PathBuf)> {
+    let mut outs = named_outputs(deck, o);
+    if o.remote.is_none() {
+        outs.extend(
+            fra_names(&out_path(deck, o, "log"))
+                .into_iter()
+                .map(|p| ("FRA raw".into(), p)),
+        );
+    }
+    outs
+}
+
+/// [`output_targets`] without the FRA raws (their names need a directory listing).
+fn named_outputs(deck: &Path, o: &Opts) -> Vec<(String, PathBuf)> {
+    if o.remote.is_some() {
+        return Vec::new();
+    }
+    let mut outs: Vec<(String, PathBuf)> = vec![("log".into(), out_path(deck, o, "log"))];
+    if o.write_raw && o.raw_stream.is_none() {
+        outs.push(("raw".into(), out_path(deck, o, "raw")));
+    }
+    if o.stats {
+        outs.push(("stats".into(), out_path(deck, o, "stats.json")));
+    }
+    if let Some(t) = o.raw_stream.as_ref().filter(|t| t.as_os_str() != "-") {
+        outs.push(("--raw-stream".into(), t.clone()));
+    }
+    outs
+}
+
+/// [`check_outputs`] for a batch: no output of any deck, and none of `extra` (e.g. the
+/// `--jobs-report` file), is any input deck of the batch (also another deck's file through a
+/// link). One identity lookup per output, so a batch of many decks stays linear; the FRA raw
+/// names (a directory listing each) are checked per deck by [`check_outputs`] when it runs.
+pub fn check_batch_outputs(
+    decks: &[PathBuf],
+    o: &Opts,
+    extra: &[(String, PathBuf)],
+) -> Result<(), JobError> {
+    #[derive(PartialEq, Eq, Hash)]
+    enum Key {
+        Id((u64, u64)),
+        Path(PathBuf),
+    }
+    let key = |p: &Path| {
+        file_id(p)
+            .map(Key::Id)
+            .or_else(|| p.canonicalize().ok().map(Key::Path))
+    };
+    let mut inputs = std::collections::HashMap::new();
+    for d in decks {
+        if let Some(k) = key(d) {
+            inputs.entry(k).or_insert(d);
+        }
+    }
+    for d in decks {
+        let mut outs = named_outputs(d, o);
+        outs.extend(extra.iter().cloned());
+        for (what, p) in outs {
+            if let Some(input) = key(&p).and_then(|k| inputs.get(&k)) {
+                return check_paths(input, &[(what, p)]);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The existing files named as FRA raws of the output stem of `out` (any content).
+fn fra_names(out: &Path) -> Vec<PathBuf> {
+    let Some(stem) = out.file_stem() else {
+        return Vec::new();
+    };
+    let dir = match out.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    crate::bundle::fra_outputs_in(dir, &stem.to_string_lossy())
+        .into_iter()
+        .map(|(_, p)| p)
+        .collect()
+}
+
+/// [`check_outputs`] for an explicit list of `(what, path)` output targets.
+pub fn check_paths(deck: &Path, outs: &[(String, PathBuf)]) -> Result<(), JobError> {
+    match outs.iter().find(|(_, p)| is_deck(p, deck)) {
+        Some((what, p)) => Err(JobError::Usage(format!(
+            "output {what} {} is the input deck {}: it would be overwritten (rename the deck \
+             or choose another output)",
+            p.display(),
+            deck.display()
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// The `.log` of a run that failed after it started ("Outputs of a failed
@@ -593,22 +776,95 @@ pub fn render_diags(d: &Deck, min: Severity) -> String {
 /// <file>:<line>: <message>`. The location names the file without its directory, so a deck's
 /// log is the same wherever it runs (a `--hosts` worker, another checkout).
 pub fn warning_lines(f: &[Finding]) -> Vec<String> {
-    f.iter()
-        .map(|g| {
-            let at = g.loc.as_deref().map_or(String::new(), |l| {
-                let (file, line) = l.rsplit_once(':').unwrap_or((l, ""));
-                let name = Path::new(file)
-                    .file_name()
-                    .map_or_else(|| file.to_string(), |n| n.to_string_lossy().into_owned());
-                if line.is_empty() {
-                    format!(" at {name}")
-                } else {
-                    format!(" at {name}:{line}")
-                }
+    f.iter().map(|g| finding_line("WARNING", g)).collect()
+}
+
+/// `<word>: <key> at <file>:<line>: <message>`, the file without its directory.
+fn finding_line(word: &str, g: &Finding) -> String {
+    let at = g.loc.as_deref().map_or(String::new(), |l| {
+        let (file, line) = l.rsplit_once(':').unwrap_or((l, ""));
+        let name = Path::new(file)
+            .file_name()
+            .map_or_else(|| file.to_string(), |n| n.to_string_lossy().into_owned());
+        if line.is_empty() {
+            format!(" at {name}")
+        } else {
+            format!(" at {name}:{line}")
+        }
+    });
+    format!("{word}: {}{at}: {}", g.key, g.message)
+}
+
+/// The front end's Notes and Notices of a run, repeats collapsed ([`note_lines`]).
+#[derive(Default)]
+struct NoteLines {
+    /// `.log` lines, `NOTE: ` / `NOTICE: ` and the form of [`warning_lines`].
+    log: Vec<String>,
+    /// stderr lines: one per Notice key.
+    notices: Vec<String>,
+}
+
+/// Every Note and Notice of the deck as `.log` lines, the Notices also as stderr lines. Equal
+/// texts are one line with their number; the `.log` lists the first [`NOTES_PER_KEY`] different
+/// texts of a key and counts the rest, stderr shows the first one of a key and the number.
+fn note_lines(d: &Deck) -> NoteLines {
+    /// Different texts of one key listed in the `.log`.
+    const NOTES_PER_KEY: usize = 10;
+    // (finding, how often) per key, in deck order
+    type Group = Vec<(Finding, usize)>;
+    let mut groups: Vec<Group> = Vec::new();
+    let mut by_key: HashMap<(Severity, String), usize> = HashMap::new();
+    let mut by_text: HashMap<(usize, String), usize> = HashMap::new();
+    for f in findings(d, Severity::Note) {
+        if f.severity > Severity::Notice {
+            continue;
+        }
+        let g = *by_key
+            .entry((f.severity, f.key.clone()))
+            .or_insert_with(|| {
+                groups.push(Group::new());
+                groups.len() - 1
             });
-            format!("WARNING: {}{at}: {}", g.key, g.message)
-        })
-        .collect()
+        match by_text.entry((g, f.message.clone())) {
+            Entry::Occupied(e) => groups[g][*e.get()].1 += 1,
+            Entry::Vacant(e) => {
+                e.insert(groups[g].len());
+                groups[g].push((f, 1));
+            }
+        }
+    }
+    let mut out = NoteLines::default();
+    for g in &groups {
+        let (first, _) = &g[0];
+        let word = if first.severity == Severity::Notice {
+            "NOTICE"
+        } else {
+            "NOTE"
+        };
+        for (f, n) in g.iter().take(NOTES_PER_KEY) {
+            let times = if *n > 1 {
+                format!(" ({n} times)")
+            } else {
+                String::new()
+            };
+            out.log.push(finding_line(word, f) + &times);
+        }
+        if g.len() > NOTES_PER_KEY {
+            let rest: usize = g[NOTES_PER_KEY..].iter().map(|(_, n)| n).sum();
+            out.log
+                .push(format!("{word}: {}: {rest} more not listed", first.key));
+        }
+        if first.severity == Severity::Notice {
+            let n: usize = g.iter().map(|(_, n)| n).sum();
+            let times = if n > 1 {
+                format!(" ({n} times; see the .log)")
+            } else {
+                String::new()
+            };
+            out.notices.push(finding_line(word, first) + &times);
+        }
+    }
+    out
 }
 
 /// A decline found by the job layer (no source location).
@@ -676,16 +932,11 @@ pub(crate) struct OutputPlan {
 impl OutputPlan {
     pub(crate) fn new(c0: &Circuit, o: &Opts) -> Self {
         let (raw_double, meas) = precisions(c0, o);
-        let smoothing = output_smoothing(c0);
-        let smooths = fs_out::post::smooths(AnalysisKind::Tran, c0.options.method);
+        let smooth = fs_out::post::smooths(AnalysisKind::Tran, c0.options.method);
         OutputPlan {
-            smooth: smooths && smoothing == Smoothing::Lt,
-            // fast mode's smoothing is a batch pass over doubles (the outputs round afterwards)
+            smooth,
             // `.fra` analyses the doubles (fs-out fra)
-            f32: !raw_double
-                && c0.fras.is_empty()
-                && meas == MeasPrecision::Float32
-                && !(smooths && smoothing == Smoothing::Ringing),
+            f32: !raw_double && c0.fras.is_empty() && meas == MeasPrecision::Float32,
         }
     }
 }
@@ -728,8 +979,12 @@ impl RowSink for FromTstart<'_> {
                 // smooths in double as before
                 let _ = self.inner.stream_output(smooth, self.out.f32);
             }
+            let k = self.inner.len();
+            if flags.flip && k > 0 && self.breakpoint_rows.last() != Some(&(k - 1)) {
+                self.breakpoint_rows.push(k - 1);
+            }
             if flags.breakpoint {
-                self.breakpoint_rows.push(self.inner.len());
+                self.breakpoint_rows.push(k);
             }
             self.inner.row_flags(scale, values, flags);
             if self.inner.spill_error().is_some()
@@ -993,8 +1248,7 @@ pub(crate) struct StreamFeed {
 pub(crate) fn rows_live(c0: &Circuit, plan: &OutputPlan) -> bool {
     check_analyses(c0).is_ok_and(|a| {
         let (k, _) = analysis_kind(a);
-        let want =
-            output_smoothing(c0) != Smoothing::Off && fs_out::post::smooths(k, c0.options.method);
+        let want = fs_out::post::smooths(k, c0.options.method);
         !want || (k == AnalysisKind::Tran && plan.smooth)
     })
 }
@@ -1402,10 +1656,6 @@ pub(crate) fn simulate_point_warm(
     if let Some(w) = run.ring {
         out.messages.push(w);
     }
-    // D35 fast mode: the per-run error report (fast mode only)
-    if let Some(w) = run.fast {
-        out.messages.push(w);
-    }
     // G14: a slower AC/noise solve for lack of budget is never silent
     if let Some(w) = run.tape_over {
         crate::notices::eprint(&w);
@@ -1498,7 +1748,7 @@ fn adev_hiz_hits(c: &Circuit) -> Vec<String> {
             .map_or(String::new(), |(p, _)| p.to_string())
     };
     let adevs = || (c.instances.iter()).filter(|i| i.kind == InstKind::LtADevice);
-    let mut per_scope = std::collections::HashMap::<String, usize>::new();
+    let mut per_scope = HashMap::<String, usize>::new();
     for i in adevs() {
         *per_scope.entry(scope(i.name.as_str())).or_default() += 1;
     }
@@ -1514,7 +1764,7 @@ fn adev_hiz_hits(c: &Circuit) -> Vec<String> {
         .collect()
 }
 
-/// The run-level notes (log option lines and stderr, once per run): fast mode. (The
+/// The run-level notes (log option lines and stderr, once per run): the removed fast mode. (The
 /// notice on missing A-device pin-current columns is gone: they are written)
 fn run_notes(c: &Circuit) -> Vec<String> {
     fast_mode_note(c).into_iter().collect()
@@ -1802,13 +2052,13 @@ fn failed_summary(p: &engine::Partial) -> String {
 /// point. Hand-written JSON: the values are integers and plain strings. A failed job
 /// lists the finished points, then the failing point's counters up to the failure, and
 /// `"failed": {"step", "label", "message", "t"}` (`t`: the last accepted time, 0 for an OP
-/// failure); the `nsteps` field counts the points listed. A deck with front-end warnings
-/// gets `"warnings": [...]`, its `.log`'s `WARNING:` lines ([`warning_lines`]); a
-/// deck without has no such field.
+/// failure); the `nsteps` field counts the points listed. The job's walls ([`Walls`]) follow
+/// `wall_s`. A deck with front-end warnings gets `"warnings": [...]`, its `.log`'s
+/// `WARNING:` lines ([`warning_lines`]); a deck without has no such field.
 fn stats_json(
     o: &Opts,
     per_step: &[Counters],
-    wall_s: f64,
+    w: &Walls,
     failed: Option<&FailedStep>,
     warnings: &[String],
 ) -> String {
@@ -1840,18 +2090,53 @@ fn stats_json(
         format!(", \"warnings\": [{}]", w.join(", "))
     };
     format!(
-        "{{\"spec\": \"{}\", \"mode\": \"{mode}\", \"wall_s\": {wall_s:.6}, \"nsteps\": {}{sep}{total}, \"steps\": [{}]{fail}{warn}}}\n",
+        "{{\"spec\": \"{}\", \"mode\": \"{mode}\", \"wall_s\": {:.6}, \"load_wall_s\": {:.6}, \
+         \"sim_wall_s\": {:.6}, \"meas_wall_s\": {:.6}, \"output_wall_s\": {:.6}, \
+         \"nsteps\": {}{sep}{total}, \"steps\": [{}]{fail}{warn}}}\n",
         o.spec.name(),
+        w.wall,
+        w.load,
+        w.sim,
+        w.meas,
+        w.output,
         per_step.len(),
         steps.join(", ")
     )
 }
 
-/// `.options fsmode=fast`: fast mode v2 (the default engine with the step
-/// grid) gets one note line (stderr and log). `fs_core::fsmode` is the one `fsmode` parser
-/// a bad value declines there, so it is not a note here.
+/// A job's walls in seconds for `<deck>.stats.json` (timing, never compared): `wall`
+/// the whole job up to the stats write, `load` reading and elaborating the deck, `sim` the
+/// `.step` points' simulation, `meas` smoothing and `.meas`/`.four`/`.fra`, `output` the rest
+/// (the `.raw` and `.log` writes). A failed job's are `load` and `sim` (the rest 0).
+#[derive(Clone, Copy, Debug, Default)]
+struct Walls {
+    wall: f64,
+    load: f64,
+    sim: f64,
+    meas: f64,
+    output: f64,
+}
+
+impl Walls {
+    /// A job that ended at `wall` after loading for `load` and measuring for `meas`, its
+    /// points done at `points` (all seconds from the job start).
+    fn new(wall: f64, load: f64, points: f64, meas: f64) -> Walls {
+        Walls {
+            wall,
+            load,
+            sim: fs_spec::fmax(points - load, 0.0),
+            meas,
+            output: fs_spec::fmax(wall - points - meas, 0.0),
+        }
+    }
+}
+
+/// `.options fsmode=fast`: fast mode was removed; the normal engine runs and one
+/// notice says so (stderr and log). `fs_core::fsmode` is the one `fsmode` parser; a bad
+/// value declines there, so it is not a note here.
 fn fast_mode_note(c: &Circuit) -> Option<String> {
-    (fs_core::fsmode(c) == Ok(fs_core::FsMode::Fast)).then(|| fs_core::FAST_MODE_NOTE.to_string())
+    (fs_core::fsmode(c) == Ok(fs_core::FsMode::Fast))
+        .then(|| fs_core::FAST_MODE_REMOVED.to_string())
 }
 
 fn option_lines(c: &Circuit) -> Vec<String> {
@@ -1912,15 +2197,8 @@ pub(crate) fn job_spec(c0: &Circuit, o: &Opts) -> JobSpec {
                 _ => None,
             })
             .unwrap_or_default(),
-        smoothing: output_smoothing(c0),
         raw_stream: None,
     }
-}
-
-/// The transient rows' smoothing: LTspice's. The retired fast mode's
-/// `fs_fastsmooth` is no longer read.
-fn output_smoothing(_c: &Circuit) -> Smoothing {
-    Smoothing::Lt
 }
 
 /// Counts for the final status line.
@@ -2062,6 +2340,8 @@ pub fn run_batch_with(
     jobs: &StepJobs<'_>,
     err: &mut dyn Write,
 ) -> Result<Summary, JobError> {
+    // No output may be the deck; checked before anything is opened or removed
+    check_outputs(deck, o)?;
     // `--raw-stream`: the target opens before the deck loads,
     // so every failure from here on ends the stream with `ERRO`. The default `.raw` is written
     // the same way during the run: created now, removed when the
@@ -2197,6 +2477,11 @@ fn run_batch_run(
     }
     // The front end's warnings also go into the `.log` (and `--stats`), not only stderr
     let fe_lines = warning_lines(&fe_warnings);
+    // Its Notes go into the `.log`, its Notices also to stderr
+    let fe_notes = note_lines(&d);
+    for w in &fe_notes.notices {
+        crate::notices::emit(err, "", w);
+    }
     let c0 = &d.circuits[0];
     let n = d.circuits.len();
     // the points of a `.dc temp` sweep run in order, each from the previous one's solution
@@ -2409,16 +2694,11 @@ fn run_batch_run(
                     counters.push(f.partial.counters.clone());
                     let p = out_path(deck, o, "stats.json");
                     let fail = FailedStep { step: i, f };
-                    if let Err(w) = std::fs::write(
-                        &p,
-                        stats_json(
-                            o,
-                            &counters,
-                            t0.elapsed().as_secs_f64(),
-                            Some(&fail),
-                            &fe_lines,
-                        ),
-                    ) {
+                    let wall = t0.elapsed().as_secs_f64();
+                    let w = Walls::new(wall, t_load, wall, 0.0);
+                    if let Err(w) =
+                        std::fs::write(&p, stats_json(o, &counters, &w, Some(&fail), &fe_lines))
+                    {
                         e = JobError::Io(format!("{}: {w}", p.display()));
                     }
                 }
@@ -2437,6 +2717,7 @@ fn run_batch_run(
         if let JobError::Failed(f) = &e {
             let mut job = job_spec(c0, o);
             job.option_lines.extend(fe_lines);
+            job.option_lines.extend(fe_notes.log);
             job.option_lines.extend(env_warnings);
             job.option_lines.extend(fast_note);
             let p = out_path(deck, o, "log");
@@ -2457,6 +2738,7 @@ fn run_batch_run(
         });
     }
     job.option_lines.extend(fe_lines.iter().cloned());
+    job.option_lines.extend(fe_notes.log);
     job.option_lines.extend(env_warnings);
     job.option_lines.extend(fast_note);
     job.option_lines.extend(net_warnings);
@@ -2469,6 +2751,7 @@ fn run_batch_run(
         .clone()
         .unwrap_or_else(|| out_path(deck, o, "raw"));
     let log = out_path(deck, o, "log");
+    // the job so far; fs-out adds its output stage up to the .log write
     let elapsed = t0.elapsed().as_secs_f64();
     let nsteps = steps.len();
     // the points' threads write the stepped .raw in parallel (the same bytes)
@@ -2505,7 +2788,13 @@ fn run_batch_run(
         let p = out_path(deck, o, "stats.json");
         std::fs::write(
             &p,
-            stats_json(o, &counters, t0.elapsed().as_secs_f64(), None, &fe_lines),
+            stats_json(
+                o,
+                &counters,
+                &Walls::new(t0.elapsed().as_secs_f64(), t_load, t_points, res.meas_s),
+                None,
+                &fe_lines,
+            ),
         )
         .map_err(|e| JobError::Io(format!("{}: {e}", p.display())))?;
     }
@@ -2716,6 +3005,12 @@ pub fn run_job(
         eprintln!("fastspice: {w}");
     }
     let warnings = findings(&d, Severity::Warning);
+    let fe_notes = note_lines(&d);
+    for w in &fe_notes.notices {
+        crate::notices::eprint(w);
+    }
+    // the deck-wide lines before the points' own (`Result.notices`)
+    let head = [&fast_note[..], &fe_notes.notices[..]].concat();
     let mut points = Vec::with_capacity(d.circuits.len());
     let c0 = &d.circuits[0];
     let plan = OutputPlan::new(c0, o);
@@ -2741,7 +3036,7 @@ pub fn run_job(
         let mut p = simulate_point_warm(c, &counted, ctl, plan, &caches, None, start).map_err(
             |e| match e {
                 JobError::Failed(mut f) => {
-                    let lines = deck_lines(&env_warnings, &fast_note, &points);
+                    let lines = deck_lines(&env_warnings, &head, &points);
                     f.notices = failed_notices(lines, &points, &f.partial, dct);
                     JobError::Failed(f)
                 }
@@ -2756,10 +3051,11 @@ pub fn run_job(
         }
         points.push(p);
     }
-    let mut deck_notices = deck_lines(&env_warnings, &fast_note, &points);
+    let mut deck_notices = deck_lines(&env_warnings, &head, &points);
     let mut job = job_spec(c0, o);
     // front-end warnings in the `.log` too (they are also in `JobOutput::warnings`)
     job.option_lines.extend(warning_lines(&warnings));
+    job.option_lines.extend(fe_notes.log);
     job.option_lines.extend(env_warnings);
     job.option_lines.extend(fast_note);
     if let Some(p) = points.first_mut() {
@@ -2802,10 +3098,8 @@ pub fn run_job(
             ..StepResult::default()
         };
         if let (false, Some(a)) = (req.vectors == VectorSel::None, s.data.first()) {
-            let plot = guarded("the output stage (fs-out)", || {
-                to_plot_as(a, job.method, job.smoothing)
-            })?
-            .map_err(io)?;
+            let plot =
+                guarded("the output stage (fs-out)", || to_plot(a, job.method))?.map_err(io)?;
             // the `.raw` stores `time - tstart`; vectors keep the core's absolute time
             let abs: Option<Vec<f64>> = (a.tstart != 0.0)
                 .then(|| a.rows.as_ref().map(|r| r.scale().to_vec()))
@@ -3157,7 +3451,7 @@ mod tests {
                 vec![("points", 3), ("iterations", 7)],
                 vec![("points", 4), ("iterations", 1)],
             ],
-            0.5,
+            &Walls::new(0.5, 0.1, 0.3, 0.05),
             None,
             &[],
         );
@@ -3171,12 +3465,20 @@ mod tests {
         );
         assert!(s.contains("\"mode\": \"run\""), "{s}");
         assert!(!s.contains("failed"), "{s}");
+        // The walls split the job (load, points, measurements, outputs)
+        assert!(
+            s.contains(
+                "\"wall_s\": 0.500000, \"load_wall_s\": 0.100000, \"sim_wall_s\": 0.200000, \
+                 \"meas_wall_s\": 0.050000, \"output_wall_s\": 0.150000, \"nsteps\": 2"
+            ),
+            "{s}"
+        );
         assert!(!s.contains("warnings"), "{s}");
         // front-end warnings are listed (as the log's lines)
         let w = stats_json(
             &opts(),
             &[vec![("points", 3)]],
-            0.5,
+            &Walls::new(0.5, 0.1, 0.3, 0.05),
             None,
             &["WARNING: k at d.net:4: x \"y\"".into()],
         );
@@ -3221,7 +3523,7 @@ mod tests {
         let s = stats_json(
             &opts(),
             &[vec![("points", 3)], f.partial.counters.clone()],
-            0.5,
+            &Walls::new(0.5, 0.1, 0.5, 0.0),
             Some(&fail),
             &[],
         );
@@ -3237,7 +3539,7 @@ mod tests {
             "{s}"
         );
         // no counters at all (failed before the run): still valid JSON
-        let empty = stats_json(&opts(), &[vec![]], 0.5, Some(&fail), &[]);
+        let empty = stats_json(&opts(), &[vec![]], &Walls::default(), Some(&fail), &[]);
         assert!(
             empty.contains("\"nsteps\": 1, \"steps\": [{}], \"failed\""),
             "{empty}"

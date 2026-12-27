@@ -76,7 +76,9 @@ def test_equals_cli(cli, deck, tmp_path):
     # stats.json: totals and per step
     assert c.stats["nsteps"] == r.stats["nsteps"] == len(r.steps)
     assert c.stats["spec"] == r.spec_version and c.stats["mode"] == r.mode
-    cli_totals = {k: v for k, v in c.stats.items() if k not in ("spec", "mode", "wall_s", "steps")}
+    # the walls (`wall_s`, `*_wall_s`) are the CLI job's timing, not counters
+    cli_totals = {k: v for k, v in c.stats.items()
+                  if k not in ("spec", "mode", "steps") and not k.endswith("wall_s")}
     assert same_stats(cli_totals, r.stats)
     for cs, s in zip(c.stats["steps"], r.steps):
         assert same_stats(cs, s.stats)
@@ -509,3 +511,22 @@ def test_plan_declined(declined_deck):
     assert not p.ok and p.decline_keys == DECLINED_KEYS
     # .ac is planned now (it was declined before AC support)
     assert fastspice.plan(DECKS / "meas" / "ac1.net").ok
+
+
+def test_raw_dir_never_overwrites_the_deck(tmp_path):
+    """A `raw_dir` `.raw` that is the deck (same name, or a hard link to it) is refused
+    before anything runs and the deck keeps its bytes."""
+    text = "* clash\nV1 a 0 1\nR1 a 0 1k\n.tran 1u\n.end\n"
+    deck = tmp_path / "clash.raw"
+    deck.write_text(text)
+    with pytest.raises(ValueError, match="is a deck of this batch"):
+        fastspice.run(deck, raw_dir=tmp_path)
+    assert deck.read_text() == text
+    other = tmp_path / "out"
+    other.mkdir()
+    net = tmp_path / "h.net"
+    net.write_text(text)
+    (other / "h.raw").hardlink_to(net)
+    with pytest.raises(ValueError, match="is a deck of this batch"):
+        fastspice.run(net, raw_dir=other)
+    assert net.read_text() == text

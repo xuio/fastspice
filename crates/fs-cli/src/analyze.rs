@@ -437,6 +437,18 @@ fn usage(m: impl Into<String>) -> (i32, String) {
     (2, m.into())
 }
 
+/// The `--bin` output of `analyze` and `fft` is not the file they read.
+pub(crate) fn bin_is_not_input(bin: Option<&Path>, input: &Path) -> Result<(), String> {
+    match bin.filter(|b| crate::job::is_deck(b, input)) {
+        Some(b) => Err(format!(
+            "output --bin {} is the input {}: it would be overwritten (choose another output)",
+            b.display(),
+            input.display()
+        )),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn num(s: &str, what: &str) -> Result<f64, (i32, String)> {
     let v = s
         .strip_prefix('+')
@@ -600,6 +612,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
         }
     }
     a.source = source.ok_or_else(|| usage("no .raw file or deck given"))?;
+    bin_is_not_input(a.bin.as_deref(), &a.source).map_err(usage)?;
     let other = match a.kind {
         Kind::Settle => jitter_only,
         Kind::Jitter if settle_tuning && a.jitter.settle.is_none() => {

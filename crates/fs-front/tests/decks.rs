@@ -718,7 +718,7 @@ fn ps_paren_model_continuation() {
         .filter(|x| x.key == "ps:model:paren-continuation")
         .collect();
     assert_eq!(notes.len(), 1, "{notes:?}");
-    assert_eq!(notes[0].severity, Severity::Note);
+    assert_eq!(notes[0].severity, Severity::Notice);
     assert!(
         notes[0].message.contains("continues that card")
             && notes[0].message.contains("2 such line(s)"),
@@ -729,7 +729,7 @@ fn ps_paren_model_continuation() {
         let d = deck(n);
         assert!(!errors(&d).is_empty(), "{n}: expected a decline");
         assert!(
-            !has_diag(&d, "ps:model:paren-continuation", Severity::Note),
+            !has_diag(&d, "ps:model:paren-continuation", Severity::Notice),
             "{n}"
         );
     }

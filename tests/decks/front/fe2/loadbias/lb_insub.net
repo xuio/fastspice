@@ -1,0 +1,16 @@
+* .loadbias in a subcircuit acts on the nodes of each instance: V(x) = V(p) = 5
+.subckt bi d x y
+Ra d x 10k
+Rb d y 10k
+M1 x y 0 0 n
+M2 y x 0 0 n
+.model n NMOS(vto=1 kp=1m)
+.loadbias x5.nds
+.ends
+Vd d 0 5
+X1 d x y bi
+X2 d p q bi
+.tran 1m
+.meas tran vx FIND V(x) AT 1m
+.meas tran vp FIND V(p) AT 1m
+.end

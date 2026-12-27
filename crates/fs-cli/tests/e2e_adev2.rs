@@ -527,10 +527,10 @@ fn run_text(name: &str, text: &str) -> RawFile {
 /// the Vh = 0 SCHMITT behind it flips at every point and the slewing AND it drives freezes
 /// above the switch threshold, so the current limit never acts. With the damping the step after
 /// three flips is at most 2/a of the ringing stage and the limit acts. The deck had Tfall 10 n
-/// (2.68 A undamped, LTspice 2.66 A); since the SCHMITT band-skip bracket (8aae7215, W3)
+/// (2.68 A undamped, LTspice 2.66 A); since the SCHMITT band-skip bracket
 /// the trip is bracketed and that deck no longer rings with or without the damping
 /// (bisect), so it now uses Tfall 1 n: without the damping 2.708 A, with it 1.230 A,
-/// converged reference (maxstep 1 ns) 1.229 A (chain tip 29b1c544; LTspice 17.2.4
+/// converged reference (maxstep 1 ns) 1.229 A (LTspice 17.2.4
 /// 4.82 A, the damping is the fastspice-native deviation of 5.4.5). Red with the
 /// damping disabled.
 #[test]

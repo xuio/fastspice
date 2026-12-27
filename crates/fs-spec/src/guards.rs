@@ -41,8 +41,8 @@ pub const G18_WINDOW: u32 = 64;
 /// the other's base, non-ground) is self-linked (a ghost on it is a base current the junction carries at its bias,
 /// which can flip a regenerative latch, with no knee crossing to show it). A self-only firing has
 /// no knee-crossing or lock-step evidence behind it, so its ghost must exceed this multiple of
-/// the knee-linked threshold (`G3_TOL_FACTOR * tol`). Measured margin (private key
-/// an external deck and guards/g18_bjt_latch): X = 3, 10 and 30 all keep the latch; X = 1 moves
+/// the knee-linked threshold (`G3_TOL_FACTOR * tol`). Measured margin (an
+/// external deck and guards/g18_bjt_latch): X = 3, 10 and 30 all keep the latch; X = 1 moves
 /// a public DIAC probe 1.1 % off LTspice, X = 10 fires 38 % less than X = 1.
 pub const G18_SELF_TOL_X: f64 = 10.0;
 /// G18 chatter filter (iteration 2): a linked knee crossing counts only if that decision's
@@ -71,11 +71,11 @@ pub const G4_RATE_K: u32 = 4;
 pub const G4_RATE_K_MAX: u32 = 16;
 /// G6 (LTspice "Heightened Def Con"): LTspice's minimum step. Measured: accepted
 /// steps of exactly 1e-18 s before Def Con on two external decks; no smaller step
-/// in any LTspice trace (a private Def Con deck: 9.76e-19 = 1e-18 at t ~ 5e-4 in its time format).
+/// in any LTspice trace (a Def Con corpus deck: 9.76e-19 = 1e-18 at t ~ 5e-4 in its time format).
 pub const G6_HMIN: f64 = 1e-18;
 /// G6 guard (not measured): the minimum step is at least this times `t`, so that a step
 /// always advances time (~4.5 ulps of t; LTspice's smallest measured step relative to t is
-/// 2e-15, the same private deck at 0.5 ms).
+/// 2e-15, the same deck at 0.5 ms).
 pub const G6_HMIN_REL: f64 = 1e-15;
 /// G6: the step of a Def Con raise ("Changing Tseed to 1e-09" in LTspice's log; every jump in
 /// the measured Def Con intervals is 1e-9 s or the distance to the next breakpoint).
@@ -135,7 +135,7 @@ pub const G6_STALL_FLOOR_REL: f64 = 1e-5;
 /// accepted points)` end the run ("Newton work per analysis"). The point bounds cap points, not
 /// work: a deck failing Newton at every step could run for hours before them (18.7M loads
 /// for 1025 points, ~19000 per point). Healthy corpus runs spend at most 10 iterations per point
-/// over the whole run (461 external + failing decks, e2e at 9dca01bc/a2ca9187), but a switch
+/// over the whole run (461 external + failing decks), but a switch
 /// chattering in Def Con legitimately spends far more (LTspice finishes the same decks):
 /// `tests/decks/g6` up to 1224 per point (dcsw_gear; ring1n5_sw 1099, ring6n_sw 808;
 /// 200 stopped them). 5000 = `G6_MAX_RAISES` x the default Newton limit (100), the
@@ -322,7 +322,7 @@ pub const G24_MAX_RUN: u32 = 3;
 /// A floor that lifts the step out of the round-off range costs a few points per retry; one whose
 /// points the step-error tests cut straight back to a round-off-scale step only cycles
 /// (seen on one deck: 17-point cycles of 3.6e-13 s until the G6 crawl budget stopped the run after 2935
-/// retries). A quarter of the budget, as fast mode's crawl fallback (`FastGuard` (e)), leaves the
+/// retries). A quarter of the budget leaves the
 /// Def Con path three quarters of it.
 pub const G24_CRAWL_POINTS: u32 = G6_CRAWL_POINTS / 4;
 /// G14 LU size budget: the default largest number of factor multiply-adds
@@ -372,7 +372,7 @@ pub const G14B_MAX_FMA: u64 = 50_000_000_000;
 /// previous accepted point. Measured 2026-10-10 (loads of such points):
 /// known basin hops 15-17 (tests/decks/guards/newton_jump_counter_nofault with step-stage
 /// outputs before the bracketing fixes: 24 counts instead of 8; now
-/// the public control is its behavioural-source chain, e2e_njump) and 21 (private b6b3,
+/// the public control is its behavioural-source chain, e2e_njump) and 21 (a corpus deck,
 /// without the bracketing); correct runs of the same decks
 /// <= 14. Firing at 15: tests/decks 1 of 2243 decks (1 point), gates corpus 5 of 268 decks
 /// (22 points); at 12: 3 / 8 decks; at 20: 0 / 3 decks but the public control is missed.
@@ -392,7 +392,7 @@ pub const G16CUT_QUIET: f64 = 4.0;
 /// whose G21 firings exceed this count gets a NOTICE (counter `g21` in stats.json always). A
 /// firing is one order-1 retry (at most one per accepted point). Measured:
 /// public decks fire 1-191 times per run (6 of 2206 transient decks; gen_30 191 in 215k
-/// points), the crawl decks > 1e5 times (85859a7e (bfsweep path key)); 1000 separates them.
+/// points), the crawl decks > 1e5 times; 1000 separates them.
 pub const G21_NOTICE_MIN: u64 = 1000;
 
 /// G22 kink bracketing (C1, G22): a transient
@@ -404,10 +404,10 @@ pub const G21_NOTICE_MIN: u64 = 1000;
 /// Per-run no-progress bound: after `G22_MAX_MISSES` searches in a row that found no
 /// load point inside a kink, G22 is off for the rest of the transient run (a chattering switch
 /// deck, tests/decks/g6/ring6n_sw.net, otherwise searched on every attempt without one find
-/// and its stepping collapsed: 280x the points of the run without G22). 256 from data
-/// (at b1abcd64b): the longest no-find runs of the firing Tier-L decks are 121, 4
+/// and its stepping collapsed: 280x the points of the run without G22). 256 from data:
+/// the longest no-find runs of the firing Tier-L decks are 121, 4
 /// and 1 (they stay as without the bound); ring6n_sw takes 2981 points (2613 without G22,
-/// 2776 at 64, 4070 at 1024); C1 k7e077ca0 (no-find run 435) switches off at its 458th search
+/// 2776 at 64, 4070 at 1024); a corpus deck (no-find run 435) switches off at its 458th search
 /// and still converges (1783719 points, 1783970 without the bound).
 pub const G22_MIN_BACK: u32 = 2;
 pub const G22_MAX_SEARCHES: u32 = 2;
@@ -503,72 +503,30 @@ pub const G17_WATCH: f64 = 1.0 / (1u64 << 40) as f64;
 /// 0.1 % of off-schedule candidates move a pivot by > 16.
 pub const G17_PIVMOVE: f64 = 16.0;
 
-/// D35 fast mode fallback guards: each evaluates a sliding window of
-/// `FAST_WINDOW` events; a firing switches the analysis to the LT-compat acceptance rules (the
-/// 0.5h/0.9h windows and G5) for the rest of the run, at fast mode's `trtol` 1 (never looser),
-/// and is counted and logged. Not measured yet (F2 skeleton; the bounds are set from the F3/F4
-/// reference-gate data).
-pub const FAST_WINDOW: u32 = 64;
-/// D35 fast mode step rule: the next step is `min(2h, FAST_SAFETY * est)`
-/// (also after the order-2 re-estimate).
-pub const FAST_SAFETY: f64 = 0.9;
-/// D35 fast mode: the LTE `trtol` (a deck's `trtol` is reported and ignored).
-pub const FAST_TRTOL: f64 = 1.0;
-/// D35 fast mode: a point is accepted iff `est >= FAST_ACCEPT * h`.
-pub const FAST_ACCEPT: f64 = 1.0;
-/// D35 fast mode: the largest step growth factor per accepted point.
-pub const FAST_GROW: f64 = 2.0;
-/// D35 fast mode: the node-voltage LTE's tolerance multiplier (0 = off).
-pub const FAST_VTOL: f64 = 0.0;
-/// D35 fast mode: the node-voltage LTE's part in acceptance (0 = it steers the
-/// next step only, 1 = it also rejects once per point, 2 = it rejects whenever it fails).
-pub const FAST_VMODE: u8 = 2;
-/// D35 fast mode: the step after a breakpoint, as a fraction of
-/// `min(saveDelta, span)` (LT-compat 0.1).
-pub const FAST_BK_RESTART: f64 = 0.1;
-/// (e, in `tran.rs`): a G6 crawl past a quarter of `G6_CRAWL_POINTS` / `G6_NOISE_WINDOWS`.
-/// (a) Rescue fraction: more than this fraction of the accepted points were G6 Def Con points
-/// (accepted without the LTE test), after at least `FAST_WINDOW` points.
-pub const FAST_RESCUE_FRACTION: f64 = 0.05;
-/// (b) LTE oscillation: fewer than this fraction of the last `FAST_WINDOW` LTE decisions were
-/// acceptances (the estimate does not predict the next step's error).
-pub const FAST_MIN_ACCEPT_RATIO: f64 = 0.5;
-/// D35 fast mode, Newton-limited crawl: this many Newton failures
-/// at steps below the G6 floor within one crawl (no accepted point at or above the floor in
-/// between) start a G6 Def Con raise, as a Newton failure at the minimum step does. Tier 1
-/// A benchmark deck under fast mode: Newton converged at `hmin` and `2 hmin` and failed at `4 hmin`
-/// (a diode's current test, 100 iterations) on every cycle, so the raise (which needs a failure
-/// AT `hmin`) never came and 50,000 points crawled at 1e-18 s into the crawl bound; fallback
-/// guard (e) switches only the acceptance rule and so cannot leave it. One window's worth of
-/// failures: an event approach below the floor takes a few. Since the
-/// LT-compat path applies it too (`.options fs_ncrawl=0` restores fast mode only): two private
-/// vendor-regulator decks crawled into the bound at 97 us where LTspice 17.2.4 finishes. Since
-/// a failure above the floor counts too while a crawl is in progress:
-/// private key 856f709d accepted h/8..h/2 below the floor, failed at h just above it, counted 0
+/// G6 Newton-limited crawl: this many Newton
+/// failures at steps below the G6 floor within one crawl (no accepted point at or above the
+/// floor in between) start a G6 Def Con raise, as a Newton failure at the minimum step does.
+/// Seen on a benchmark deck: Newton converged at `hmin` and `2 hmin` and failed at `4 hmin` (a
+/// diode's current test, 100 iterations) on every cycle, so the raise (which needs a failure AT
+/// `hmin`) never came and 50,000 points crawled at 1e-18 s into the crawl bound. An event
+/// approach below the floor takes a few failures. On by default (`.options
+/// fs_ncrawl=0` turns it off): without it two regulator decks crawled into the bound at 97 us
+/// where LTspice 17.2.4 finishes. A failure above the floor counts too while a crawl is in
+/// progress: one deck accepted h/8..h/2 below the floor, failed at h just above it, counted 0
 /// and ran 50,001 points into the bound.
-pub const FAST_CRAWL_NEWTON_FAILS: u32 = FAST_WINDOW;
-/// (d) Newton trouble: more than this fraction of the last `FAST_WINDOW` attempts failed to
-/// converge (the steps the LTE allows are too large for Newton).
-pub const FAST_MAX_NEWTON_FAIL_RATIO: f64 = 0.5;
-/// D35 fast mode, T-line wave LTE: floor of the wave estimate as a fraction of the
-/// line's delay `Td` (counted per line as `tline:fast-lte-floor`). At `Td/1024` the delayed
-/// history is resolved far below the `Td/2` step limit; below it the wave estimate stops
-/// shrinking the step and the core's own guards (G6, fast-mode fallback) take over.
-pub const FAST_TLINE_FLOOR: f64 = 1.0 / 1024.0;
-/// D35 fast mode, T-line delayed corners: a line posts no delayed-corner
+pub const G6_CRAWL_NEWTON_FAILS: u32 = 64;
+/// T-line wave LTE (`RunCx::wave_lte`, the `xtask fsref` reference path): floor of
+/// the wave estimate as a fraction of the line's delay `Td` (counted per line as
+/// `tline:fast-lte-floor`). At `Td/1024` the delayed history is resolved far below the `Td/2`
+/// step limit; below it the wave estimate stops shrinking the step and the core's own guards
+/// (G6) take over.
+pub const TLINE_LTE_FLOOR: f64 = 1.0 / 1024.0;
+/// T-line delayed corners (`RunCx::wave_lte`): a line posts no delayed-corner
 /// breakpoint closer than this fraction of `Td` after its previous one (counted per line as
 /// `tline:fast-corner-gap`). Bounds the posted breakpoints per line to `16*tstop/Td` (8x the
 /// `Td/2` step bound) when corners pile up (chains of lines, dense source corners); a skipped
-/// corner is interpolated as in LT-compat mode.
-pub const FAST_TLINE_BK_GAP: f64 = 1.0 / 16.0;
-
-/// D35 fast mode device bypass (`fs_dev::api::RunCx::bypass`): a FLOAT load
-/// may reuse a device's last model evaluation when each input moved by at most
-/// `FAST_BYPASS_KAPPA * (reltol * max(|v|, |v_last|) + vntol)` (a hundredth of the node
-/// convergence tolerance) and the bound on its DC current change passes the device tolerance.
-/// The probe found 81-86 % of BSIM3 evaluations on the large-transistor test
-/// decks within 1e-3 of the node tolerance, 84-88 % within 1e-2.
-pub const FAST_BYPASS_KAPPA: f64 = 0.01;
+/// corner is interpolated as in a normal run.
+pub const TLINE_BK_GAP: f64 = 1.0 / 16.0;
 
 /// LT-compat BSIM3 device bypass
 /// (`fs_dev::api::RunCx::bypass_bsim3`): BSIM3 groups bypass with this `kappa` in LT-compat
@@ -613,9 +571,8 @@ pub const LTC_DIODE_BYPASS_KAPPA: f64 = 0.01;
 /// `.options fs_latent=<k>`): the default wake factor `k_lat` (0 = off). A latent lane wakes
 /// when an input moves by more than `k_lat*(reltol*max(|v|,|v_rec|)+vntol)` from its record or
 /// the record's DC current-change bound `2*max|dv|*sum|g| <= reltol*sum|i|+abstol` fails.
-/// (LAT-1): on by default with `k_lat = 1` (fast mode and LT-compat;
-/// only where BSIM3 bypasses). Measured on sram_bsim3, ro_bsim3_x10, iscas_c6288_b3:
-/// instructions -11..-16 %, M4 wall x1.16-1.23, waveform change vs off <= 2.3e-7 V, points
+/// (LAT-1): on by default with `k_lat = 1` (only where BSIM3 bypasses).
+/// Measured on sram_bsim3, ro_bsim3_x10, iscas_c6288_b3: instructions -11..-16 %, M4 wall x1.16-1.23, waveform change vs off <= 2.3e-7 V, points
 /// unchanged.
 pub const LTC_BSIM3_LATENT_K: f64 = 1.0;
 
@@ -649,11 +606,11 @@ pub const BLEND_ALT_RUN: u32 = 200;
 /// stop's bound) and on which a voltage unknown moved by more than `G12_JUMP_FACTOR` times its
 /// initial G2 envelope within that one step. At such a step every capacitor is a `C/h >= 1e15 C`
 /// conductance, so a jump beyond the deck's source scale is not circuit behaviour; G2's retry
-/// confirms such a value when backward Euler repeats it (private f556: 2.5e5 V at h = 1e-18 s on
+/// confirms such a value when backward Euler repeats it (a corpus deck: 2.5e5 V at h = 1e-18 s on
 /// a 24 V deck, below the G12 limit). Firing sweep: public decks at most 0.11
-/// (or already G12/G2-notice/failed runs), private sample at most 0.23, the f556 family 17-1300;
+/// (or already G12/G2-notice/failed runs), corpus sample at most 0.23, the family of that deck 17-1300;
 /// with the return clause it fires on 2/2278 public runs (the spike test deck and a
-/// failing run) and on 9/265 private runs, all of the f556 family.
+/// failing run) and on 9/265 corpus runs, all of that family.
 pub const G12_JUMP_FACTOR: f64 = 1.0;
 /// Round-off jump notice: accepted points after the jump within which the node must return
 /// within its limit of the value before the jump for the jump to count as a spike (`g12_jump`).

@@ -565,7 +565,14 @@ pub(crate) fn run_noise<E: Engine>(
             row[n - 2] = onoise;
             // LTspice: inf when the gain is 0 (probe nz_adev)
             row[n - 1] = onoise / gain;
-            sink.row_flags(f, &row, RowFlags { breakpoint: false });
+            sink.row_flags(
+                f,
+                &row,
+                RowFlags {
+                    breakpoint: false,
+                    ..Default::default()
+                },
+            );
             stats.rows += 1;
         }
         if let Err((l, err)) = r {

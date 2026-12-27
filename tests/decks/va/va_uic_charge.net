@@ -1,0 +1,37 @@
+* Verilog-A charges with .tran uic and .ic, each next to the built-in capacitor
+.hdl "charge.va"
+.model q qnl
+.model qk qpk
+.model q3 qtri
+* linear: exp(-1) at 1 ms; m=3 of a third
+N1 a1 0 q
+R1 a1 0 1k
+C1 b1 0 1u
+R2 b1 0 1k
+N2 a2 0 q c={1u/3} m=3
+R3 a2 0 1k
+* nonlinear, C(v) = 1u (1 + v): ln v + v = 1 - t/1ms, v = 0.567143 at 1 ms
+N3 a3 0 q k=1
+R4 a3 0 1k
+C2 b3 0 Q=1u*x+0.5u*x*x
+R5 b3 0 1k
+* the same with a kept variable: V(p4) holds the start value 1 V
+N4 a4 0 p4 qk k=1
+R6 a4 0 1k
+R7 p4 0 1k
+* three charges
+N5 a5 c5 0 q3
+R8 a5 0 1k
+R9 c5 0 2k
+C3 b5 0 1u
+C4 d5 0 2u
+C5 b5 d5 0.5u
+R10 b5 0 1k
+R11 d5 0 2k
+* no .ic: a charge offset has no effect
+N6 a6 0 q q0=1u
+R12 a6 0 1k
+.ic V(a1)=1 V(b1)=1 V(a2)=1 V(a3)=1 V(b3)=1 V(a4)=1
+.ic V(a5)=1 V(c5)=-0.5 V(b5)=1 V(d5)=-0.5
+.tran 0 1m 0 1u uic
+.end

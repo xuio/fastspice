@@ -22,9 +22,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RowFlags {
     /// The point lies on a breakpoint of the step controller (source corners, device events,
-    /// `tstart`, `tstop`, and the t = 0 operating point): the step controller's breakpoint test holds
-    /// at the accepted time. LTspice leaves such rows unsmoothed.
+    /// `tstart`, `tstop`, and the t = 0 operating point): the step controller's
+    /// breakpoint test holds at the accepted time. LTspice leaves such rows unsmoothed. Also set for the
+    /// row after a located switch flip (`fs_swloc`), for the same effect.
     pub breakpoint: bool,
+    /// The row before this one stays unsmoothed as well: a located switch flip lies between the
+    /// two. A sink that smooths a row when its successor arrives needs no more delay.
+    #[serde(default)]
+    pub flip: bool,
 }
 
 /// Per-analysis metadata, sent once after `begin`.

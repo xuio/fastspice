@@ -1,6 +1,6 @@
 {
   "name": "fastspice",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "High-performance LTspice-compatible circuit simulation in WebAssembly and Web Workers",
   "license": "MIT-0",
   "type": "module",

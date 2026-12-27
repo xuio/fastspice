@@ -27,7 +27,7 @@ fn floating_pin_carries_no_current() {
         );
         eprintln!("X{k}: max|Ix(p)| {fl:e}, max|Ix(a)| {sc:e}");
         // roundoff of the 2.2u companion conductance (the R + C instance: 2e-13 A at
-        // 5e-3 A); the residual was 1.6e-5..1.5e-4 of the scale (base 5a0daa50)
+        // 5e-3 A); the residual was 1.6e-5..1.5e-4 of the scale before the fix
         assert!(fl <= 1e-9 * sc, "X{k}: |Ix({k}:P)| {fl:e} vs scale {sc:e}");
     }
 }

@@ -180,7 +180,7 @@ mod model {
     /// median 1.43; step 0.8-1.9, median 1.4; below ~100 ops T2 is slower than T1, but such
     /// programs never reach the compile cost). The kernel-only ratios of the fs-jit README
     /// (4.1 and 2.3 on the largest benchmark deck) are not reached: the T2 code runs cold from L2 at every call.
-    /// Iteration ratio re-measured after the denser T2 code (a79a4fb; same 17 decks, M4 Pro,
+    /// Iteration ratio re-measured after the denser T2 code (same 17 decks, M4 Pro,
     /// quiet): 1.31-1.91 on the 15 programs above ~2k ops (median 1.58), median 1.56 over
     /// all 17; the step ratio (median 1.47) was not retuned.
     pub const T1_OVER_T2_ITER: f64 = 1.57;
@@ -278,7 +278,7 @@ fn too_large(i: &lu::ProgramInfo) -> bool {
 /// gains more than the compile costs ([`decide`]). The second is the ski-rental rule: a compile
 /// started once T1 has spent what T2 would have saved costs at most 2x the best choice in
 /// hindsight, however long the run goes on; the extrapolation alone misjudges runs whose
-/// iterations come late in the progress (M4, Tier-1 deck k5945eb5c846f8bad: the rate since the
+/// iterations come late in the progress (M4, one corpus deck: the rate since the
 /// 2 % mark predicted too little for 42 decisions, 26 % of its 983k iterations ran on T1 before
 /// a 3 ms compile; break-even is ~34k). Both use only counts (determinism rule).
 /// Returns (decision, T1 iteration cycles, T1 step cycles, compile ms).

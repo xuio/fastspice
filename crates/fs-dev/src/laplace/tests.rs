@@ -113,3 +113,65 @@ fn stamps() {
     // state row: 2 vars + rhs; feedthrough on n (p is ground): 2 vars + rhs
     assert_eq!(iter.len(), 6);
 }
+
+/// A pole in the right half plane is found from the denominator alone; poles on the
+/// imaginary axis and high-Q or high-order stable filters are not reported.
+#[test]
+fn right_half_plane_poles() {
+    // ascending product of (c0 + c1 s + ..) factors
+    let mul = |f: &[&[f64]]| {
+        f.iter().fold(vec![1.0], |a, b| {
+            let mut r = vec![0.0; a.len() + b.len() - 1];
+            for (i, x) in a.iter().enumerate() {
+                for (j, y) in b.iter().enumerate() {
+                    r[i + j] += x * y;
+                }
+            }
+            r
+        })
+    };
+    let rhp = |f: &[&[f64]]| super::unstable(&realize(&[1.0], &mul(f)).unwrap());
+    // stable: real poles over ten decades, a high-Q pair, both signs of the whole polynomial
+    assert!(!rhp(&[&[1.0]]));
+    assert!(!rhp(&[&[1.0, 1e-6]]));
+    assert!(!rhp(&[&[-1.0, -1e-6]]));
+    assert!(!rhp(&[
+        &[1.0, 1.0],
+        &[1.0, 1e-3],
+        &[1.0, 1e-6],
+        &[1.0, 1e-10]
+    ]));
+    assert!(!rhp(&[&[1.0, 1e-9, 1e-6]]));
+    let sec: Vec<[f64; 3]> = (1..=8)
+        .map(|k| [1.0, 1e-4 * k as f64, 1e-6 / k as f64])
+        .collect();
+    let sec: Vec<&[f64]> = sec.iter().map(|s| &s[..]).collect();
+    assert!(!rhp(&sec), "order 16");
+    // on the imaginary axis: not reported
+    assert!(!rhp(&[&[1.0, 0.0, 1e-6]]));
+    assert!(!rhp(&[&[1.0, 0.0, 1e-6], &[1.0, 0.0, 4e-6]]));
+    assert!(!rhp(&[&[1.0, 0.0, 1e-6], &[1.0, 1e-3]]));
+    // right half plane: a real pole (alone, slow beside fast ones), a pair, and a pair that
+    // leaves every coefficient positive (s^3 + s^2 + 2 s + 8 = (s + 2)(s^2 - s + 4))
+    assert!(rhp(&[&[1.0, -1e-6]]));
+    assert!(rhp(&[
+        &[1.0, -1.0],
+        &[1.0, 1e-9],
+        &[1.0, 1e-9],
+        &[1.0, 1e-9]
+    ]));
+    assert!(rhp(&[&[1.0, -1e-9, 1e-6]]));
+    assert!(super::unstable(
+        &realize(&[1.0], &[8.0, 2.0, 1.0, 1.0]).unwrap()
+    ));
+    // no first-column entry to divide by: s^4 + s^3 + 2 s^2 + 2 s + 3, s^3 + 1, s^4 + 1
+    assert!(super::unstable(
+        &realize(&[1.0], &[3.0, 2.0, 2.0, 1.0, 1.0]).unwrap()
+    ));
+    assert!(super::unstable(
+        &realize(&[1.0], &[1.0, 0.0, 0.0, 1.0]).unwrap()
+    ));
+    assert!(super::unstable(
+        &realize(&[1.0], &[1.0, 0.0, 0.0, 0.0, 1.0]).unwrap()
+    ));
+}

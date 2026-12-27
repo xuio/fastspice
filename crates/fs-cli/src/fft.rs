@@ -240,6 +240,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
         }
     }
     a.raw = raw.ok_or_else(|| usage("no .raw file given"))?;
+    crate::analyze::bin_is_not_input(a.bin.as_deref(), &a.raw).map_err(|m| usage(&m))?;
     if let Some((l, n)) = &a.lisn {
         for t in [l, n] {
             if !a.traces.iter().any(|x| x.eq_ignore_ascii_case(t)) {

@@ -176,11 +176,12 @@ const KINDS: [AnalysisKind; 6] = [
     AnalysisKind::Noise,
     AnalysisKind::Tf,
 ];
-const SEVERITIES: [Severity; 4] = [
+const SEVERITIES: [Severity; 5] = [
     Severity::Note,
     Severity::Warning,
     Severity::Unsupported,
     Severity::Error,
+    Severity::Notice,
 ];
 
 fn enc_partial(e: &mut Enc<'_>, p: &Partial) {

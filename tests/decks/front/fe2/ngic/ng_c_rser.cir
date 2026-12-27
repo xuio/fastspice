@@ -1,0 +1,16 @@
+C IC= with Rser/Lser without uic: 3.3*416.8/419.3 V
+Vreg in 0 DC 3.30
+Ra in a 2.5
+Rla a 0 416.8
+Ca a 0 10u IC=1 rser=10
+Rb in b 2.5
+Rlb b 0 416.8
+Cb b 0 10u IC=1 rser=10 lser=1n
+Rc in c 2.5
+Rlc c 0 416.8
+Cc c 0 10u IC=1 rser=10 rpar=1k cpar=1n
+.tran 1u 100u
+.meas tran ma FIND V(a) AT=10n
+.meas tran mb FIND V(b) AT=10n
+.meas tran mc FIND V(c) AT=10n
+.end

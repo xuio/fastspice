@@ -620,7 +620,7 @@ fn ilimit_root(va: f64) -> f64 {
     lo
 }
 
-/// (7464d2f6, ADP5076 D12; public probe tests/decks/devprobe/idiode_ilim_op.net): an
+/// (probe tests/decks/devprobe/idiode_ilim_op.net): an
 /// ideal diode with `Ilimit` whose load current is the limit sits on the saturated tanh, where
 /// the slope underflows to 0: the flat tangent overshot into the off branch and back (a Newton
 /// 2-cycle), so direct Newton failed and only gmin stepping found the point. With the

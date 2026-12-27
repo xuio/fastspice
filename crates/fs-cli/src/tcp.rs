@@ -1,6 +1,8 @@
 //! Listening TCP worker for the multi-machine batch:
 //! `fastspice worker --listen ADDR:PORT` accepts one coordinator session at a time and serves
-//! it with [`crate::remote::serve`]; a second coordinator gets `R_FAIL busy` and is closed.
+//! it with [`crate::remote::serve`]; a second coordinator gets `R_FAIL busy` and is closed. Only
+//! a finished TLS handshake takes the session: a peer that connects and stays silent, or
+//! that is not allowed, never keeps the worker from its coordinator.
 //! The coordinator side is [`crate::transport::Tcp`].
 //!
 //! Bind rules: a bare port means `127.0.0.1:PORT`; an all-interfaces bind (`0.0.0.0`, `[::]`)
@@ -191,7 +193,25 @@ pub fn allowed(auth: &ListenAuth) -> Option<Vec<String>> {
     Some(v)
 }
 
-/// Accept coordinators on `l`, one session at a time.
+/// The worker's one session slot; free again when dropped (also when a session panics).
+struct Slot(Arc<AtomicBool>);
+
+impl Slot {
+    /// Take the slot; `None` while another session holds it.
+    fn take(busy: &Arc<AtomicBool>) -> Option<Slot> {
+        (!busy.swap(true, Ordering::SeqCst)).then(|| Slot(Arc::clone(busy)))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Accept coordinators on `l`, one session at a time. Every connection does its handshake on
+/// its own thread (at most [`crate::tls::HANDSHAKE_TIMEOUT`]); there is no cap on handshakes
+/// under way, since silent peers could fill it and lock the coordinator out again.
 pub fn serve_listener(
     l: TcpListener,
     cfg: &ListenCfg,
@@ -207,37 +227,50 @@ pub fn serve_listener(
                 continue;
             }
         };
-        if busy.swap(true, Ordering::SeqCst) {
-            let (allow, me) = (allowed(&cfg.auth), Arc::clone(&me));
-            std::thread::spawn(move || refuse_busy(s, allow, &me));
-            continue;
-        }
         let wc = cfg.worker.clone();
-        let b = Arc::clone(&busy);
-        let (allow, me) = (allowed(&cfg.auth), Arc::clone(&me));
-        std::thread::spawn(move || {
-            let peer = s.peer_addr().map(|a| a.to_string()).unwrap_or_default();
-            if let Err(e) = session(s, wc, allow, &me) {
-                match crate::tls::refusal(&e) {
-                    Some(m) => eprintln!("fastspice worker: {peer}: {m}"),
-                    None => eprintln!("fastspice worker: session {peer} ended: {e}"),
-                }
-            }
-            b.store(false, Ordering::SeqCst);
-        });
+        let (allow, me, busy) = (allowed(&cfg.auth), Arc::clone(&me), Arc::clone(&busy));
+        // no thread (process limit): this connection is dropped, the worker keeps listening
+        let t = std::thread::Builder::new().spawn(move || connection(s, wc, allow, &me, &busy));
+        if let Err(e) = t {
+            eprintln!("fastspice worker: connection dropped: {e}");
+        }
     }
     Ok(())
 }
 
-/// One coordinator session; ends on `BYE`, a socket error or [`wire::DEAD_AFTER`] of silence.
-fn session(
+/// One connection: handshake, then the session if the slot is free, else "busy". The slot is
+/// taken before the accept byte, so a coordinator that was accepted first is served first.
+fn connection(
     s: TcpStream,
     wc: WorkerConfig,
     allow: Option<Vec<String>>,
     me: &crate::tls::Identity,
-) -> io::Result<()> {
-    s.set_nodelay(true)?;
-    let sp = crate::tls::accept(s, allow, me, wire::DEAD_AFTER)?;
+    busy: &Arc<AtomicBool>,
+) {
+    let peer = s.peer_addr().map(|a| a.to_string()).unwrap_or_default();
+    let _ = s.set_nodelay(true);
+    let hs = match crate::tls::handshake(s, allow, me) {
+        Ok(hs) => hs,
+        Err(e) => {
+            match crate::tls::refusal(&e) {
+                Some(m) => eprintln!("fastspice worker: {peer}: {m}"),
+                None => eprintln!("fastspice worker: {peer}: no session: {e}"),
+            }
+            return;
+        }
+    };
+    let Some(_slot) = Slot::take(busy) else {
+        refuse_busy(hs);
+        return;
+    };
+    if let Err(e) = session(hs, wc) {
+        eprintln!("fastspice worker: session {peer} ended: {e}");
+    }
+}
+
+/// One coordinator session; ends on `BYE`, a socket error or [`wire::DEAD_AFTER`] of silence.
+fn session(hs: crate::tls::Handshaken, wc: WorkerConfig) -> io::Result<()> {
+    let sp = hs.accept(wire::DEAD_AFTER)?;
     let mut kill = sp.kill;
     let r = crate::remote::serve(sp.from, sp.to, wc);
     kill();
@@ -246,16 +279,9 @@ fn session(
 
 /// Tell a second coordinator (after its TLS handshake: unknown ones are refused as usual) that
 /// this worker is serving another one, then close.
-fn refuse_busy(s: TcpStream, allow: Option<Vec<String>>, me: &crate::tls::Identity) {
-    let _ = s.set_nodelay(true);
-    let sp = match crate::tls::accept(s, allow, me, Duration::from_secs(5)) {
-        Ok(sp) => sp,
-        Err(e) => {
-            if let Some(m) = crate::tls::refusal(&e) {
-                eprintln!("fastspice worker: {m}");
-            }
-            return;
-        }
+fn refuse_busy(hs: crate::tls::Handshaken) {
+    let Ok(sp) = hs.accept(Duration::from_secs(5)) else {
+        return;
     };
     let (mut to, from, mut kill) = (sp.to, sp.from, sp.kill);
     let mut e = Enc::default();
@@ -344,7 +370,7 @@ mod tests {
         let busy = std::thread::spawn(move || {
             let (_first, _) = l.accept().unwrap();
             let (second, _) = l.accept().unwrap();
-            refuse_busy(second, None, &me);
+            refuse_busy(crate::tls::handshake(second, None, &me).unwrap());
         });
         let _c1 = TcpStream::connect(addr).unwrap();
         let c2 = TcpStream::connect(addr).unwrap();

@@ -363,7 +363,7 @@ impl<'a> Mock<'a> {
                 bypass_iter1: false,
                 fastexp: true,
                 latent_bsim3: 0.0,
-                fast: false,
+                wave_lte: false,
                 s1_lanes: 0,
             },
             n: ir.unknowns.len(),

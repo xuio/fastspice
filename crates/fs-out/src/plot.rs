@@ -272,6 +272,9 @@ pub struct Plot {
     pub names: Vec<String>,
     pub cols: Vec<Column>,
     x: Vec<f64>,
+    /// `x` is non-decreasing and NaN-free (`<[f64]>::is_sorted`), decided once here so the
+    /// measurement lookups need not re-scan the axis; `x` is private and never changed later.
+    x_sorted: bool,
     index: HashMap<String, usize>,
 }
 
@@ -300,6 +303,8 @@ impl Plot {
                 Column::Complex(v) => v.iter().map(|z| z.re).collect(),
             },
         };
+        // (`is_sorted` alone calls a one-point NaN axis sorted)
+        let x_sorted = x.is_sorted() && !x.iter().any(|v| v.is_nan());
         let mut index = HashMap::new();
         for (i, nm) in names.iter().enumerate() {
             index.entry(nm.to_lowercase()).or_insert(i);
@@ -310,6 +315,7 @@ impl Plot {
             names,
             cols,
             x,
+            x_sorted,
             index,
         })
     }
@@ -347,6 +353,11 @@ impl Plot {
     pub fn x(&self) -> &[f64] {
         &self.x
     }
+    /// The axis is non-decreasing with no NaN, so `x().partition_point(|&v| v <= t)` is the
+    /// number of points `<= t` and a forward cursor finds the same segment as a binary search.
+    pub fn x_sorted(&self) -> bool {
+        self.x_sorted
+    }
     /// The axis runs downwards (`.dc V1 5 1 -1`): its first point lies above its last.
     pub fn descending(&self) -> bool {
         self.x.len() > 1 && self.x[0] > self.x[self.x.len() - 1]
@@ -379,6 +390,23 @@ impl Plot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn x_sorted_rule() {
+        let mk = |kind, t: Vec<f64>| {
+            Plot::new(kind, Some(0), vec!["time".into()], vec![Column::Real(t)])
+                .unwrap()
+                .x_sorted()
+        };
+        // .tran: |time| (LTspice's negated marks) is the axis; duplicates are fine
+        assert!(mk(AnalysisKind::Tran, vec![0.0, -1e-9, 1e-9, 2e-9]));
+        assert!(!mk(AnalysisKind::Tran, vec![0.0, 2e-9, 1e-9]));
+        assert!(!mk(AnalysisKind::Tran, vec![f64::NAN]));
+        assert!(!mk(AnalysisKind::Tran, vec![0.0, f64::NAN, 1.0]));
+        assert!(mk(AnalysisKind::Tran, vec![]));
+        // a descending .dc sweep is not sorted (its lookups keep the per-point search)
+        assert!(!mk(AnalysisKind::Dc, vec![5.0, 4.0, 3.0]));
+    }
 
     #[test]
     fn complex_ops() {

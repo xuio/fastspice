@@ -96,3 +96,22 @@ pub fn accept(
 ) -> io::Result<Split> {
     Err(unsupported())
 }
+
+/// A coordinator whose handshake is done (never constructed on wasm32).
+pub struct Handshaken(std::convert::Infallible);
+
+impl Handshaken {
+    /// Unreachable on wasm32: there is no value of this type.
+    pub fn accept(self, _read_timeout: Duration) -> io::Result<Split> {
+        match self.0 {}
+    }
+}
+
+/// Unsupported on wasm32.
+pub fn handshake(
+    _sock: TcpStream,
+    _allow: Option<Vec<String>>,
+    _me: &Identity,
+) -> io::Result<Handshaken> {
+    Err(unsupported())
+}

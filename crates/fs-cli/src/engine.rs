@@ -32,16 +32,16 @@
 //!
 //! `FASTSPICE_FASTMODE_DIAG=<bits>` (environment; diagnostic, NOT a spec):
 //! transient step control without LTspice-mimicking rules (`Sim::set_fast_diag`: 1 = LTE-only
-//! acceptance, 2 = no source step rules, 4 = Newton failure cut h/2, 8 = the devices' fast-mode
-//! error controls (T-line wave LTE)), for the fast-mode feasibility measurement and the
-//! `xtask fsref` references (bits 1 + 8). Unset: results unchanged.
+//! acceptance, 2 = no source step rules, 4 = Newton failure cut h/2, 8 = the T-line wave
+//! LTE, 16 = the Newton-crawl rescue also with `fs_ncrawl=0`), for the `xtask fsref` references
+//! (bits 1 + 8 + 16). Unset: results unchanged.
 //!
 //! `FASTSPICE_LU_HYBRID=<k>` (environment; measurement switch) runs every deck
 //! as if it ended with `.options fs_luhybrid=<k>` (hybrid S1 ordering, not a spec default; 0 =
 //! the default order).
 //!
 //! All three variables stay in the release binary (`xtask fsref` computes its references with
-//! `FASTSPICE_FASTMODE_DIAG=1` from the engine it measures; a separate diag build could drift
+//! `FASTSPICE_FASTMODE_DIAG=25` from the engine it measures; a separate diag build could drift
 //! from it). Set to a non-zero value, each prints a WARNING on stderr and in the `.log`; an
 //! empty value is unset; a value that is not a number in range (0..=255, `FASTSPICE_LU_HYBRID`
 //! 0..=`S1Order::HYBRID_MAX_K`) is a usage error (exit 2), never silently 0 ([`diag_env`]).
@@ -76,9 +76,8 @@ pub fn inst_loc(c: &Circuit, i: fs_ir::InstId) -> Option<String> {
 
 /// The result-changing diagnostic variables (module docs) and what they change. Kept in the
 /// release binary on purpose: `xtask fsref` computes its references with
-/// `FASTSPICE_FASTMODE_DIAG=1` from the shipped engine, and the feasibility measurements run the
-/// binary that is measured. A user who sets one gets a WARNING on stderr and in the `.log`
-/// ([`diag_env`]).
+/// `FASTSPICE_FASTMODE_DIAG=25` from the shipped engine. A user who sets one gets a WARNING on
+/// stderr and in the `.log` ([`diag_env`]).
 pub const DIAG_ENV: [(&str, &str); 2] = [
     (
         "FASTSPICE_FS2_ABLATION",
@@ -299,9 +298,6 @@ pub struct CoreRun {
     /// G13: the log line when OP/DC convergences were not accepted during a
     /// step-halving run, a WARNING when one was accepted after the budget was spent.
     pub creep: Option<String>,
-    /// D35 fast mode (`.options fsmode=fast`): the per-run error report line
-    /// (`None` in LT-compat).
-    pub fast: Option<String>,
     /// G14: the notice when the compiled complex LU did not fit the budget.
     pub tape_over: Option<String>,
     /// G15: the NOTICE line when OP/DC iterates were accepted at a device-test
@@ -604,42 +600,6 @@ mod tests {
             super::work_estimate(12_000_000, 9_000_000, 10, 100)
         );
         assert_eq!(super::WorkEst::default().grown((1 << 20, 1 << 20)), 0);
-    }
-
-    /// The fast-mode line names its tolerance (not reltol) and reports
-    /// the T-line floor hits, which its bound does not cover.
-    #[cfg(feature = "fs-core-api")]
-    #[test]
-    fn fast_line_reports_tline_floor_hits() {
-        let f = fs_core::FastStats {
-            lte_points: 10,
-            lte_max: 0.5,
-            ..Default::default()
-        };
-        let d = |key, count| fs_dev::api::Diagnostic {
-            inst: 0,
-            key,
-            count,
-            message: "",
-        };
-        let l = super::imp::fast_line(&f, &[]);
-        assert!(
-            l.contains("<= 0.500 x its tolerance") && !l.contains("reltol"),
-            "{l}"
-        );
-        assert!(!l.contains("floor"), "{l}");
-        let l = super::imp::fast_line(
-            &f,
-            &[
-                d("tline:fast-lte-floor", 3),
-                d("other", 9),
-                d("tline:fast-lte-floor", 4),
-            ],
-        );
-        assert!(
-            l.contains("7 T-line wave-LTE estimates raised to the floor"),
-            "{l}"
-        );
     }
 
     #[test]
@@ -1063,6 +1023,8 @@ mod imp {
             ("swloc_held", g.swloc_held),
             ("swloc_ltex", g.swloc_ltex),
             ("swloc_rejumps", g.swloc_rejumps),
+            ("swloc_relocs", g.swloc_relocs),
+            ("swloc_yields", g.swloc_yields),
             ("vgrows", g.vgrows),
             ("g6_entries", g.g6_entries),
             ("g6_points", g.g6_points),
@@ -1266,6 +1228,11 @@ mod imp {
         if s.guards.g24_crawl_stops > 0 {
             counters.push(("g24_crawl_stops", s.guards.g24_crawl_stops));
         }
+        // The run is a replay with G24 off from this time on (in ps)
+        if let Some(t) = s.guards.g24_replay {
+            counters.push(("g24_replays", 1));
+            counters.push(("g24_replay_ps", (t * 1e12).round() as u64));
+        }
         // only where a below-floor count carried across a Def Con raise or the crawl WARNING
         // fired
         if s.guards.g6_crawl_dc_bridged > 0 || s.guards.g6_crawl_dc_t.is_some() {
@@ -1287,22 +1254,6 @@ mod imp {
         // only where op.rs 10. (pseudo transient with node pseudo-capacitance) found an OP
         if s.ptran_pcap_ops > 0 {
             counters.push(("ptran_pcap_ops", s.ptran_pcap_ops));
-        }
-        // fast mode only: LT-compat's stats.json is unchanged
-        if let Some(f) = &s.fast {
-            counters.extend([
-                ("fast_mode", 1),
-                ("fast_lte_points", f.lte_points),
-                // estimated LTE / tolerance of the accepted points, in ppm (counters are integers)
-                ("fast_lte_max_ppm", (f.lte_max * 1e6).round() as u64),
-                (
-                    "fast_lte_mean_ppm",
-                    (f.lte_sum / (f.lte_points.max(1) as f64) * 1e6).round() as u64,
-                ),
-                ("fast_defcon_points", f.defcon_points),
-                ("fast_newton_crawl_raises", f.newton_crawl_raises),
-                ("fast_fallback", u64::from(f.fallback.is_some())),
-            ]);
         }
         // statistics-only device diagnostics (G-A), only where they fired
         for (key, name) in fs_dev::api::STAT_ONLY {
@@ -1430,7 +1381,6 @@ mod imp {
                 }
                 w
             }),
-            fast: s.fast.as_ref().map(|f| fast_line(f, &s.diagnostics)),
             op_pcap: (s.ptran_pcap_ops > 0).then(|| {
                 format!(
                     "NOTICE: core:op:ptran-pcap: {} operating point(s) found by the pseudo \
@@ -1518,49 +1468,6 @@ mod imp {
             _ => format!(" t2 {}/{}", lu.t2_iterations, lu.iterations),
         }
     }
-    /// D35 fast mode report line of the log. The bound is the largest
-    /// `(h/est)^(order+1)`, the estimated LTE over its tolerance `trtol·max(vtol, ctol)` (not
-    /// reltol); the T-line wave LTE's floor raises an estimate above the error it measured, so
-    /// the points it limited are outside the bound and their estimates are reported.
-    pub(super) fn fast_line(f: &fs_core::FastStats, diags: &[fs_dev::api::Diagnostic]) -> String {
-        let mut l = format!(
-            "fast mode: estimated max LTE <= {:.3} x its tolerance over {} LTE-accepted points; \
-             {} points accepted outside the LTE rule (Def Con); ",
-            f.lte_max, f.lte_points, f.defcon_points
-        );
-        let floored: u64 = diags
-            .iter()
-            .filter(|d| d.key == "tline:fast-lte-floor")
-            .map(|d| d.count)
-            .sum();
-        if f.newton_crawl_raises > 0 {
-            l.push_str(&format!(
-                "{} Newton-limited crawls below the step floor rescued by a Def Con raise; ",
-                f.newton_crawl_raises
-            ));
-        }
-        if floored > 0 {
-            l.push_str(&format!(
-                "{floored} T-line wave-LTE estimates raised to the floor Td/1024 (the points \
-                 they limited are not covered by the LTE bound); "
-            ));
-        }
-        match &f.fallback {
-            None => l.push_str("no fallback"),
-            Some(b) => l.push_str(&format!(
-                "fallback to the LT-compat acceptance rules at t = {:.6e} s (guard {}: {}; \
-                 trtol {} from there)",
-                b.t, b.guard, b.cause, b.trtol
-            )),
-        }
-        if let Some(t) = f.trtol_ignored {
-            l.push_str(&format!(
-                "; the deck's trtol = {t} was ignored (fast mode uses 1)"
-            ));
-        }
-        l
-    }
-
     /// G12's warning names the unknown (`#k` -> `V(node)`).
     fn name_g12(run: &mut CoreRun, sim: &Sim, p: &fs_core::Plan) {
         let hit = sim.last_stats().and_then(|s| s.guards.g12_first);
@@ -1735,6 +1642,14 @@ mod imp {
                  floor points did not lift the step out of the round-off range)",
                 g.g24_crawl_stops,
                 fs_spec::guards::G24_CRAWL_POINTS
+            ));
+        }
+        // At most one replay
+        if let Some(t) = g.g24_replay {
+            v.push(format!(
+                "NOTICE: G24: the time step collapsed right after the round-off floor step at t = \
+                 {t:.6e} s; the run was repeated with the floor off from there on (as with \
+                 `.options fs_g24=0`)"
             ));
         }
         v

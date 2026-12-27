@@ -1,0 +1,9 @@
+Q IC= with uic: ngspice starts at V(b) = 0.2 V, LTspice ignores it
+V1 c0 0 DC 5
+Rc c0 c 1k
+Rb c0 b 100k
+Q1 c b 0 QX IC=0.2,3
+.model QX NPN(IS=1e-15 BF=100 CJE=1u CJC=1u)
+.tran 1u 100u uic
+.meas tran m0 FIND V(b) AT=20u
+.end

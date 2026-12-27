@@ -55,14 +55,7 @@ fn norm_log(b: &[u8], dir: &Path) -> String {
 }
 
 fn norm_stats(s: &str) -> String {
-    match s.find("\"wall_s\": ") {
-        Some(i) => {
-            let rest = &s[i..];
-            let end = rest.find([',', '}']).unwrap_or(rest.len());
-            format!("{}{}", &s[..i], &rest[end..])
-        }
-        None => s.to_string(),
-    }
+    common::norm_walls(s)
 }
 
 /// Run `fastspice -b <decks> --stats <args>` on fresh copies of `decks` (name, text) in a

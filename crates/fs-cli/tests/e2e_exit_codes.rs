@@ -1,7 +1,7 @@
 //! The process exit codes of the `fastspice` binary, end to end (the code `main` hands
 //! to the OS, not `real_main`'s return value): usage, I/O, declined, simulation failure and
 //! success, in-process and through the batch's worker processes (`-j 2`) and a stepped deck's
-//! point workers. Pinned at v1.0.2 (5f7b56645, `std::process::exit`) and kept when `main`
+//! point workers. Pinned at v1.0.2 (`std::process::exit`) and kept when `main`
 //! returns `ExitCode`.
 
 mod common;

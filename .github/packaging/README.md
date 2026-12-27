@@ -11,7 +11,7 @@ Download the matching release wheels into a clean directory and verify their SHA
 digests against the release. For example, from the public repo with the GitHub CLI,
 
 ```sh
-gh release download v1.0.4 -p '*.whl' -p SHA256SUMS -D out/release
+gh release download v1.0.5 -p '*.whl' -p SHA256SUMS -D out/release
 (cd out/release && grep '\.whl$' SHA256SUMS | sed 's|wheels/||' | shasum -a 256 -c -)
 python .github/packaging/wheels.py out/release/*.whl
 python -m twine check --strict out/pypi/*.whl
@@ -41,7 +41,7 @@ npm pack --pack-destination ../../../out
 
 Install the resulting tarball into a separate app and check a known measurement.
 From the repository root, an npm publisher can run
-`npm publish ./out/fastspice-1.0.4.tgz --access public` for this version.
+`npm publish ./out/fastspice-1.0.5.tgz --access public` for this version.
 The same tarball can be installed from GitHub Releases.
 
 ## Rust CLI

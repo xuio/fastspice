@@ -10,6 +10,16 @@
 //!   charge integrated by [`integrate`] in the transient (open in DC), `JQ` scaled by `ag0`;
 //! - Norton form: matrix = J, rhs = J x - F (sums in model output order, fixed);
 //! - `$mfactor` / instance `m=` multiplies every output; no gmin is added.
+//!
+//! Variables that keep a value between evaluations (fs-va `keep`): every trial
+//! evaluation starts from their values at the last accepted point, never from what another
+//! Newton iterate or a rejected step left. The accepted values live in the engine's state
+//! vectors in a transient (so every rollback of the core covers them) and in `Lane::base` for
+//! operating points; they are computed by one evaluation at the accepted solution. Instances
+//! without such a variable do none of this.
+//!
+//! A transient without operating point (`uic`, or a skipped one) starts with one evaluation at
+//! the initial solution, which sets the charge states and the bound of the first step
 
 use fs_ir::{Circuit, InstId, InstKind, UnknownId, UnknownKind, Value};
 use fs_va::interp::{self, Ctx, Instance};
@@ -43,15 +53,34 @@ struct Lane {
     f: Vec<f64>,
     q: Vec<f64>,
     bound: f64,
+    /// first state of the kept variables (`va.keep.vals`, one state each)
+    keep0: StateId,
+    /// their values where the present operating point starts: the initial ones, or those of the
+    /// previous `.dc` point
+    base: Vec<f64>,
+    /// the evaluation that starts the kept values and the charges failed: the run must not go on
+    /// without it
+    start_err: bool,
 }
 
 struct VaGroup {
     module: Module,
     lanes: Vec<Lane>,
     phase: Phase,
-    /// The explicit `time` is held at the OP time 0 (pseudo-transient OP;
-    /// `Group::hold_sources`).
-    time_held: bool,
+    /// The phase of the operating point a pseudo transient computes: `$abstime` is held at 0
+    /// (`Group::hold_sources`), and it is an operating point for the module.
+    held: Option<Phase>,
+    /// The operating point is the first / the last point of its analysis (`Group::dc_point`).
+    dc_first: bool,
+    dc_last: bool,
+}
+
+/// The analysis point of one evaluation as the module sees it.
+struct Point {
+    names: &'static [&'static str],
+    abstime: f64,
+    first: bool,
+    last: bool,
 }
 
 fn decline(key: &str, inst: InstId, msg: String) -> Decline {
@@ -307,6 +336,12 @@ impl DeviceKind for VaKind {
                 }
             }
             let (nm, nr) = (mat.len(), rows.len());
+            let base: Vec<f64> = va.kept().collect();
+            let keep0 = if base.is_empty() {
+                0
+            } else {
+                cx.states(i, base.len() as u32)
+            };
             lanes.push(Lane {
                 inst: i,
                 va,
@@ -322,13 +357,18 @@ impl DeviceKind for VaKind {
                 f: vec![0.0; nr],
                 q: vec![0.0; nr],
                 bound: f64::INFINITY,
+                keep0,
+                base,
+                start_err: false,
             });
         }
         Ok(Some(Box::new(VaGroup {
             module,
             lanes,
             phase: Phase::Tran,
-            time_held: false,
+            held: None,
+            dc_first: true,
+            dc_last: true,
         })))
     }
 }
@@ -343,12 +383,149 @@ fn analysis(p: Phase) -> &'static [&'static str] {
     }
 }
 
+impl Lane {
+    fn load_x(&mut self, x: &[f64]) {
+        for (v, &u) in self.xm.iter_mut().zip(&self.node_u) {
+            *v = x[u as usize];
+        }
+    }
+
+    fn kept<'s>(&self, st: &'s [f64]) -> &'s [f64] {
+        &st[self.keep0 as usize..][..self.base.len()]
+    }
+
+    fn eval(&mut self, m: &Module, p: &Point) -> Result<interp::EvalOut, interp::EvalError> {
+        let ctx = Ctx {
+            x: &self.xm,
+            temperature: self.temp_k,
+            abstime: p.abstime,
+            initial_step: p.first,
+            final_step: p.last,
+            analysis: p.names,
+            simparam: &|_| None,
+        };
+        interp::eval(m, &mut self.va, &ctx)
+    }
+
+    /// Evaluate at the accepted solution `x` for the kept variables' new values (then in
+    /// `va.vars`), starting from `from` (None: `base`). The limiting history stays that of the
+    /// Newton iterations; `exact` evaluates without it, at `x` itself.
+    fn accept(
+        &mut self,
+        m: &Module,
+        p: &Point,
+        x: &[f64],
+        from: Option<&[f64]>,
+        exact: bool,
+    ) -> Option<interp::EvalOut> {
+        self.load_x(x);
+        self.va.start_from(from.unwrap_or(&self.base));
+        let lim = self.va.lim_state.clone();
+        if exact {
+            self.va.lim_state.fill(None);
+        }
+        let eo = self.eval(m, p).ok();
+        self.va.lim_state = lim;
+        eo
+    }
+
+    /// The charges of `eo` as the start of a transient without operating point, current 0
+    /// (as `chargecap`). False: a charge is not finite.
+    fn start_charges(&mut self, eo: &interp::EvalOut, st: &mut States) -> bool {
+        self.q.fill(0.0);
+        for (&(s, kind), &v) in self.map.iter().zip(&eo.outs) {
+            if kind == 1 {
+                self.q[s as usize] += self.m * v;
+            }
+        }
+        let mut finite = true;
+        for (r, &q) in self.rows.iter().zip(&self.q) {
+            if let Some(qs) = r.2 {
+                st.s0[qs as usize] = q;
+                st.s0[(qs + 1) as usize] = 0.0;
+                finite &= q.is_finite();
+            }
+        }
+        finite
+    }
+}
+
+impl VaGroup {
+    /// The point of an evaluation. A pseudo transient computes an operating point.
+    fn point(&self, cx: &StepCx) -> Point {
+        let op = self
+            .held
+            .or((self.phase != Phase::Tran).then_some(self.phase));
+        match op {
+            Some(p) => Point {
+                names: analysis(p),
+                abstime: 0.0,
+                first: self.dc_first,
+                last: p == Phase::DcOp && self.dc_last,
+            },
+            None => Point {
+                names: analysis(Phase::Tran),
+                abstime: cx.t,
+                // the t = 0 point of a transient without operating point (`uic`)
+                first: cx.h == 0.0,
+                last: cx.t >= cx.run.tstop || fs_spec::almost_equal_ulps(cx.t, cx.run.tstop, 100),
+            },
+        }
+    }
+}
+
 impl Group for VaGroup {
     fn hold_sources(&mut self, phase: Option<Phase>) {
-        self.time_held = phase.is_some();
+        self.held = phase;
     }
     fn begin_phase(&mut self, cx: &PhaseCx) {
         self.phase = cx.phase;
+    }
+    /// The kept variables' values at a converged transient point (final when the core
+    /// keeps the point: they are states). `h = 0`: the transient's start, from the operating
+    /// point's start values.
+    fn accept(&mut self, cx: &StepCx, x: &[f64], st: &mut States) {
+        // a pseudo transient's points are trials of one operating point
+        if self.held.is_some() {
+            return;
+        }
+        let p = self.point(cx);
+        let start = cx.h == 0.0;
+        // `uic` or a skipped operating point: no load has set the charges yet
+        let no_op = start && cx.run.uic;
+        for l in &mut self.lanes {
+            if l.base.is_empty() && !no_op {
+                continue;
+            }
+            let from = (!start).then(|| l.kept(st.hist[0]));
+            let eo = l.accept(&self.module, &p, x, from, no_op);
+            if start {
+                l.start_err = eo.is_none();
+            }
+            // a failure at a later point leaves the values of its last load
+            let Some(eo) = eo else { continue };
+            if !l.base.is_empty() {
+                for (s, v) in st.s0[l.keep0 as usize..].iter_mut().zip(l.va.kept()) {
+                    *s = v;
+                }
+            }
+            if no_op {
+                l.start_err = !l.start_charges(&eo, st);
+                // No load has set the bound of the first step either
+                l.bound = eo.bound_step.unwrap_or(f64::INFINITY);
+            }
+        }
+    }
+    fn dc_point(&mut self, cx: &StepCx, prev: Option<&[f64]>, last: bool) {
+        if let Some(x) = prev {
+            let p = self.point(cx);
+            for l in self.lanes.iter_mut().filter(|l| !l.base.is_empty()) {
+                l.start_err = l.accept(&self.module, &p, x, None, false).is_none();
+                l.base = l.va.kept().collect();
+            }
+        }
+        self.dc_first = prev.is_none();
+        self.dc_last = last;
     }
     fn eval_iter(
         &mut self,
@@ -361,29 +538,34 @@ impl Group for VaGroup {
     ) -> Result<IterStatus, EvalError> {
         let mut status = IterStatus::default();
         let tran = self.phase == Phase::Tran;
-        let names = analysis(self.phase);
-        let none = |_: &str| None;
+        let p = self.point(cx.step);
+        // the kept variables start from the last accepted transient point
+        let stepping = tran && self.held.is_none();
         let ag0 = cx.step.ag[0];
         for l in &mut self.lanes {
-            for (k, &u) in l.node_u.iter().enumerate() {
-                l.xm[k] = x[u as usize];
-            }
-            let ctx = Ctx {
-                x: &l.xm,
-                temperature: l.temp_k,
-                abstime: if tran {
-                    crate::api::held_time(self.time_held, cx.step.t)
-                } else {
-                    0.0
-                },
-                initial_step: !tran,
-                analysis: names,
-                simparam: &none,
-            };
-            let eo = interp::eval(&self.module, &mut l.va, &ctx).map_err(|_| EvalError {
+            l.load_x(x);
+            let fail = EvalError {
                 inst: l.inst,
                 what: "Verilog-A evaluation failed ($finish, range or evaluation error)",
-            })?;
+            };
+            let keeps = !l.base.is_empty();
+            if l.start_err {
+                return Err(fail);
+            }
+            if keeps {
+                let from = if stepping {
+                    l.kept(st.hist[0])
+                } else {
+                    &l.base
+                };
+                l.va.start_from(from);
+            }
+            let eo = l.eval(&self.module, &p).map_err(|_| fail)?;
+            if keeps && stepping {
+                for (s, v) in st.s0[l.keep0 as usize..].iter_mut().zip(l.va.kept()) {
+                    *s = v;
+                }
+            }
             if l.va.limited {
                 status.noncon += 1;
             }

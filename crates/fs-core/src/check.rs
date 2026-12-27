@@ -724,9 +724,9 @@ impl<'p> Engine for Lockstep<'p> {
         a
     }
 
-    fn xhard_cross(&mut self, xn: &[f64]) -> Option<f64> {
-        let a = self.r0.xhard_cross(xn);
-        let b = self.r1.xhard_cross(xn);
+    fn xhard_cross(&mut self, xn: &[f64], prev: Option<(&[f64], f64)>) -> Option<f64> {
+        let a = self.r0.xhard_cross(xn, prev);
+        let b = self.r1.xhard_cross(xn, prev);
         if a.map(f64::to_bits) != b.map(f64::to_bits) {
             self.report(
                 "xhard_cross",
@@ -941,6 +941,11 @@ impl<'p> Engine for Lockstep<'p> {
     fn dc_mode(&mut self, on: bool) {
         self.r0.dc_mode(on);
         self.r1.dc_mode(on);
+    }
+
+    fn dc_point(&mut self, sc: &StepCx, first: bool, last: bool) {
+        self.r0.dc_point(sc, first, last);
+        self.r1.dc_point(sc, first, last);
     }
 
     fn ac_bufs(&self) -> &crate::engine::AcBufs {

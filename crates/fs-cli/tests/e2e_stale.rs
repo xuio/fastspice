@@ -2,8 +2,9 @@
 //! declined leaves none of an earlier run's `.log`/`.raw`/`.stats.json` behind (a reader would
 //! take the old complete-looking file for this run's): serial, parallel points, a declined
 //! deck, `--stats` (the failed run's own `.stats.json` is written) and a multi-machine batch
-//! (`--hosts`, a fake ssh host). A deck whose name is one of its outputs (`d.log`) is never
-//! removed before it is read. Decks are written here (self-contained).
+//! (`--hosts`, a fake ssh host). A deck whose name is one of its outputs (`d.log`) is refused
+//! before any file is touched (more cases in e2e_outclash.rs). Decks are written here
+//! (self-contained).
 mod common;
 use fs_spec::OutputTimeout as _;
 use fs_spec::tempdir::TempDir;
@@ -117,18 +118,17 @@ fn a_failed_deck_of_a_hosts_batch_leaves_no_old_output() {
     );
 }
 
-/// A deck named like its own `.log` is read, not removed first (the run writes its log over
-/// it at the end, as before).
+/// A deck named like its own `.log` is a usage error: neither removed first nor written
+/// over at the end; its bytes are unchanged and no other output is written.
 #[test]
-fn a_deck_named_like_its_log_is_not_removed() {
+fn a_deck_named_like_its_log_is_refused_and_unchanged() {
     let t = TempDir::new("fs-e2e-stale-decklog");
     let dir = t.path();
-    std::fs::write(
-        dir.join("d.log"),
-        "* deck named d.log\nV1 a 0 1\nR1 a 0 1k\n.op\n.end\n",
-    )
-    .unwrap();
+    let text = "* deck named d.log\nV1 a 0 1\nR1 a 0 1k\n.op\n.end\n";
+    std::fs::write(dir.join("d.log"), text).unwrap();
     let (c, err) = run(dir, "d.log", &[]);
-    assert_eq!(c, Some(0), "{err}");
-    assert!(dir.join("d.log").exists(), "{err}");
+    assert_eq!(c, Some(2), "{err}");
+    assert!(err.contains("is the input deck"), "{err}");
+    assert_eq!(std::fs::read_to_string(dir.join("d.log")).unwrap(), text);
+    assert!(!dir.join("d.raw").exists(), "{err}");
 }

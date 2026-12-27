@@ -422,8 +422,8 @@ fn smooth_switch_crossing_cut_resolves_clamp_peak() {
     smooth_switch_clamp_peak(&[]);
 }
 
-/// The same bound with the crossing-cut prediction off (`fs_xpred=0`: the cut alone, the form
-/// of 038d1f08f), so both forms stay within XCUT_TOL of LTspice.
+/// The same bound with the crossing-cut prediction off (`fs_xpred=0`: the cut alone, the
+/// earlier form), so both forms stay within XCUT_TOL of LTspice.
 #[test]
 fn smooth_switch_crossing_cut_alone_resolves_clamp_peak() {
     smooth_switch_clamp_peak(&["--option", "fs_xpred=0"]);

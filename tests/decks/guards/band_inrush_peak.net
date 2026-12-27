@@ -4,7 +4,7 @@
 * B-source: no breakpoints), where it reaches the limiter. The step is maxstep-limited at 2 us before the peak and the
 * charge LTE of the 100 p choke capacitor C3 asks for about 0.5 h on the step across it.
 * LTspice 17.2.4: ipk 7.57138 at 42.835 us; maxstep 0.2 us (the _ms10 deck)
-* 7.58913, so LTspice's default is within 0.25 % of the converged peak. fastspice f8b6d93b:
+* 7.58913, so LTspice's default is within 0.25 % of the converged peak. An earlier fastspice:
 * default 7.36137 at 47.43 us (-2.8 %: the 2 us step across the peak is accepted at an LTE
 * estimate of 0.52 h by the 0.5 h band rule and misses it); fs_accept09=1 7.53633 (-0.46 %).
 B1 brick 0 V=24*(1-limit((time-20u)/100u,0,1))

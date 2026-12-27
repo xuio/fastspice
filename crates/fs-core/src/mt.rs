@@ -370,7 +370,7 @@ impl MtLoad {
     /// Every group's [`Group::accept`] on the team (same partition as [`MtLoad::eval`]; a
     /// group's accept, like its evaluation, reads and writes only its own state range, `x`
     /// and the history). `s0` ends exactly as after the serial loop over the same groups.
-    /// On the critical path at 8 threads before (222d9476, M4 c7552:
+    /// On the critical path at 8 threads before (M4, c7552:
     /// `Bsim3Group::accept` -> `Lane::byp_charges` 11.6 % of the main thread, sram 19.1 %).
     pub fn accept(
         &mut self,

@@ -1,0 +1,55 @@
+a number after IC= is a value of IC=, the area follows the model name
+Vb b 0 0.6
+Vg g 0 -0.5
+Vm m 0 3
+Vq1 nq1 0 2
+Q1 nq1 b 0 QX 
+Vq2 nq2 0 2
+Q2 nq2 b 0 QX IC=0.2 5
+Vq3 nq3 0 2
+Q3 nq3 b 0 QX IC= 0.2 5
+Vq4 nq4 0 2
+Q4 nq4 b 0 QX 3 IC=0.2 5
+Vq5 nq5 0 2
+Q5 nq5 b 0 QX IC=0.2 5 m=2
+Vq6 nq6 0 2
+Q6 nq6 b 0 QX IC=0.2 5 off
+Vq7 nq7 0 2
+Q7 nq7 b 0 QX IC=0.2, 5
+Vj8 nj8 0 2
+J8 nj8 g 0 JX 
+Vj9 nj9 0 2
+J9 nj9 g 0 JX IC=0.2 5
+Vj10 nj10 0 2
+J10 nj10 g 0 JX 3 IC=0.2 5
+Vj11 nj11 0 2
+J11 nj11 g 0 JX IC=0.2 5 m=2
+Vm12 nm12 0 5
+M12 nm12 m 0 0 MX IC=0.2 5
+Vm13 nm13 0 5
+M13 nm13 m 0 0 MX IC=0.2 5 3
+Vm14 nm14 0 5
+M14 nm14 m 0 0 MX IC=0.2 5 m=2
+Vq15 nq15 0 2
+Q15 nq15 b 0 QX 3
+.model QX NPN(IS=1e-15 BF=100)
+.model JX NJF(VTO=-2 BETA=1e-3)
+.model MX NMOS(VTO=1 KP=1e-4)
+.model DX D(IS=1e-14)
+.tran 1u
+.meas tran iq1 FIND I(Vq1) AT 0.5u
+.meas tran iq2 FIND I(Vq2) AT 0.5u
+.meas tran iq3 FIND I(Vq3) AT 0.5u
+.meas tran iq4 FIND I(Vq4) AT 0.5u
+.meas tran iq5 FIND I(Vq5) AT 0.5u
+.meas tran iq6 FIND I(Vq6) AT 0.5u
+.meas tran iq7 FIND I(Vq7) AT 0.5u
+.meas tran ij8 FIND I(Vj8) AT 0.5u
+.meas tran ij9 FIND I(Vj9) AT 0.5u
+.meas tran ij10 FIND I(Vj10) AT 0.5u
+.meas tran ij11 FIND I(Vj11) AT 0.5u
+.meas tran im12 FIND I(Vm12) AT 0.5u
+.meas tran im13 FIND I(Vm13) AT 0.5u
+.meas tran im14 FIND I(Vm14) AT 0.5u
+.meas tran iq15 FIND I(Vq15) AT 0.5u
+.end

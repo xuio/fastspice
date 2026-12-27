@@ -56,7 +56,7 @@ fn op_last_resort_fallback_restores_counters() {
 }
 
 /// `devprobe/schmitt_opfreeze` (a Schmitt in a feedback loop) failed every OP method of the
-/// chain at 4cbbd8769 (gmin stepping stalls) and was then solved by the last resort. Since
+/// chain (gmin stepping stalls) and was then solved by the last resort. Since
 /// OP method 10 (pseudo transient with node pseudo-capacitance) finds the consistent OP first:
 /// its NOTICE is logged, the last resort does not run, and the node voltages agree with LTspice
 /// 17.2.4.

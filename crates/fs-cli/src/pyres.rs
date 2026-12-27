@@ -179,6 +179,7 @@ fn sev(s: Severity) -> u8 {
         Severity::Warning => 1,
         Severity::Unsupported => 2,
         Severity::Error => 3,
+        Severity::Notice => 4,
     }
 }
 fn get_sev(d: &mut Dec<'_>) -> io::Result<Severity> {
@@ -187,6 +188,7 @@ fn get_sev(d: &mut Dec<'_>) -> io::Result<Severity> {
         1 => Severity::Warning,
         2 => Severity::Unsupported,
         3 => Severity::Error,
+        4 => Severity::Notice,
         _ => return Err(inval()),
     })
 }

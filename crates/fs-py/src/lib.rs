@@ -207,6 +207,7 @@ fn parse_precision(s: Option<&str>) -> PyResult<Option<MeasPrecision>> {
 fn severity_name(s: Severity) -> &'static str {
     match s {
         Severity::Note => "note",
+        Severity::Notice => "notice",
         Severity::Warning => "warning",
         Severity::Unsupported => "unsupported",
         Severity::Error => "error",
@@ -569,10 +570,12 @@ fn raw_targets(paths: &[PathBuf], dir: &Path) -> PyResult<Vec<PathBuf>> {
             )));
         }
         let t = dir.join(stem).with_extension("raw");
-        let same = |d: &PathBuf| {
-            d == &t || matches!((d.canonicalize(), t.canonicalize()), (Ok(a), Ok(b)) if a == b)
-        };
-        if paths.iter().any(same) {
+        // the same file also through a link; a file that is not there is no deck
+        let there = t.exists();
+        if paths
+            .iter()
+            .any(|d| d == &t || (there && fs_cli::job::is_deck(&t, d)))
+        {
             return Err(PyValueError::new_err(format!(
                 "raw_dir: {} is a deck of this batch",
                 t.display()

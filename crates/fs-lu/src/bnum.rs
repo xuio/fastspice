@@ -447,8 +447,7 @@ impl BlockNum {
     /// over k < j0, then the triangle inside the panel. Returns false at the first failure of any
     /// Tb0 check (the caller then reruns Tb0); true = the factor is Tb0's bit for bit.
     fn tb1(&mut self, a: &[f64], prm: PivotParams) -> bool {
-        use crate::bkern::gemm;
-        let fma = fs_libm::fma;
+        use crate::bkern::{axpy, gemm, rsub, scale};
         self.stats.swaps = 0;
         self.stats.weak = 0;
         self.valid = false;
@@ -568,9 +567,8 @@ impl BlockNum {
                             let x = ad[k + j * w] - d[k + j * w];
                             ok &= x.is_finite();
                             d[k + j * w] = x;
-                            for i in k + 1..k1 {
-                                d[i + j * w] = fma(d[i + k * w], x, d[i + j * w]);
-                            }
+                            let (dk, dj) = d.split_at_mut(j * w);
+                            axpy(&mut dj[k + 1..k1], &dk[k * w + k + 1..k * w + k1], x);
                         }
                     }
                     bp.clear();
@@ -599,26 +597,15 @@ impl BlockNum {
                         let x = ad[k + j * w] - d[k + j * w];
                         ok &= x.is_finite();
                         d[k + j * w] = x;
-                        for i in k + 1..w {
-                            d[i + j * w] = fma(d[i + k * w], x, d[i + j * w]);
-                        }
-                        for t in 0..r {
-                            lp[t + j * r] = fma(lp[t + k * r], x, lp[t + j * r]);
-                        }
+                        let (dk, dj) = d.split_at_mut(j * w);
+                        axpy(&mut dj[k + 1..w], &dk[k * w + k + 1..k * w + w], x);
+                        let (lk, lj) = lp.split_at_mut(j * r);
+                        axpy(&mut lj[..r], &lk[k * r..k * r + r], x);
                     }
-                    let mut cmax = 0.0f64;
-                    for i in j..w {
-                        let x = ad[i + j * w] - d[i + j * w];
-                        ok &= x.is_finite();
-                        cmax = fs_spec::fmax(cmax, x.abs());
-                        d[i + j * w] = x;
-                    }
-                    for t in 0..r {
-                        let x = al[t + j * r] - lp[t + j * r];
-                        ok &= x.is_finite();
-                        cmax = fs_spec::fmax(cmax, x.abs());
-                        lp[t + j * r] = x;
-                    }
+                    let (o1, cmax) =
+                        rsub(&mut d[j * w + j..j * w + w], &ad[j * w + j..j * w + w], 0.0);
+                    let (o2, cmax) = rsub(&mut lp[j * r..j * r + r], &al[j * r..j * r + r], cmax);
+                    ok &= o1 & o2;
                     if !ok {
                         return false;
                     }
@@ -656,16 +643,8 @@ impl BlockNum {
                         return false;
                     }
                     d[j + j * w] = rp;
-                    for i in j + 1..w {
-                        let x = d[i + j * w] * rp;
-                        ok &= x.is_finite();
-                        d[i + j * w] = x;
-                    }
-                    for t in 0..r {
-                        let x = lp[t + j * r] * rp;
-                        ok &= x.is_finite();
-                        lp[t + j * r] = x;
-                    }
+                    ok &= scale(&mut d[j * w + j + 1..j * w + w], rp);
+                    ok &= scale(&mut lp[j * r..j * r + r], rp);
                 }
                 // (c) U-panel rows of the panel
                 if r > 0 {
@@ -685,17 +664,9 @@ impl BlockNum {
                         let (prev, cur) = up.split_at_mut(j * r);
                         let cur = &mut cur[..r];
                         for k in j0..j {
-                            let l = d[j + k * w];
-                            let pk = &prev[k * r..k * r + r];
-                            for t in 0..r {
-                                cur[t] = fma(l, pk[t], cur[t]);
-                            }
+                            axpy(cur, &prev[k * r..k * r + r], d[j + k * w]);
                         }
-                        for t in 0..r {
-                            let x = au[j * r + t] - cur[t];
-                            ok &= x.is_finite();
-                            cur[t] = x;
-                        }
+                        ok &= rsub(cur, &au[j * r..j * r + r], 0.0).0;
                     }
                 }
                 if !ok {

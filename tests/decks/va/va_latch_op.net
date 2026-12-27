@@ -1,0 +1,15 @@
+* V(d) settles at 0.752 V; only Newton iterates are higher. The latch must stay 0 and
+* the peak detector must hold the true maximum.
+.hdl "latch.va"
+.model la latch
+.model pk peak
+V1 a 0 5
+R1 a d 100
+D1 d 0 dd
+.model dd D(Is=1e-14)
+N1 d q 0 la
+R2 q 0 1k
+N2 d p 0 pk
+R3 p 0 1k
+.tran 5u
+.end

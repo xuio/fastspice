@@ -769,7 +769,14 @@ pub(crate) fn run_ac<E: Engine>(
                 row[2 * k] = v.re;
                 row[2 * k + 1] = v.im;
             }
-            sink.row_flags(f, &row, RowFlags { breakpoint: false });
+            sink.row_flags(
+                f,
+                &row,
+                RowFlags {
+                    breakpoint: false,
+                    ..Default::default()
+                },
+            );
             stats.rows += 1;
         }
         if let Err((l, err)) = r {

@@ -72,8 +72,10 @@ methods `exception()`, `raise_for_error()`, `to_dict()`, `bool(r) == r.ok`.
   `vectors[name] -> array`; stepped: `vectors[name] -> [array per step]`; `steps[k].vectors`.
 - **Notices:** `notices` lists what the engine reported while it ran (the `NOTICE` and `WARNING`
   lines of stderr and the `.log`), whatever `notices=` prints. `warnings` holds the findings on
-  the netlist; they are not repeated in `notices`. Each entry is a dict:
-  - `kind`: `"G16"`, `"G16-cut"`, `"G6"`, `"core:op:..."`, `"MEAS-DEG"`, a device key or `"other"`;
+  the netlist; they are not repeated in `notices`. A value or card that was read differently than
+  written (`1.5.3k` is 1.5) is a notice. Each entry is a dict:
+  - `kind`: `"G16"`, `"G16-cut"`, `"G6"`, `"core:op:..."`, `"MEAS-DEG"`, a device key, the key of a
+    netlist message (`"lt:value:trailing-dot"`) or `"other"`;
   - `severity`: `"warning"` (a possibly wrong or less accurate result) or `"notice"`;
   - `step`: index into `steps`, `None` for the whole deck;
   - `t`: time of the first event in s, or `None`;

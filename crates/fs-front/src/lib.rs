@@ -31,7 +31,11 @@ use fs_ir::{Circuit, SrcLoc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Severity {
+    /// Says how a card was read; nothing written was dropped or changed (`.log` only).
     Note,
+    /// A value or a statement was read differently than written, or dropped, as the dialect's
+    /// own simulator does (`.log` and a `NOTICE` line on stderr).
+    Notice,
     Warning,
     /// Understood but not implemented (`.machine`, wavefile, encrypted, SIMPLIS, ...).
     Unsupported,

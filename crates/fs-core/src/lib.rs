@@ -31,6 +31,7 @@ mod oppin;
 mod options;
 mod plan;
 mod sim;
+mod spot;
 mod stepcache;
 mod steprules;
 mod sweep;
@@ -58,10 +59,10 @@ pub use mt::{requested_threads, set_max_threads};
 #[doc(hidden)]
 pub use ndiag::NewtonDiag;
 pub use oppin::G_OPPIN_I;
-pub use options::{FAST_MODE_NOTE, FsMode, fsmode};
+pub use options::{FAST_MODE_REMOVED, FsMode, fsmode};
 pub use plan::{Plan, PlanOptions, PlanStats, plan, plan_shared, plan_shared_cached, plan_with};
 pub use sim::{
-    ExecTier, FastFallback, FastStats, G1Cuts, G12Hit, G16Hit, G17Hit, GuardStats, OpPath,
-    RunStats, Sim, SimError, Unchecked, fp_env_check,
+    ExecTier, G1Cuts, G12Hit, G16Hit, G17Hit, GuardStats, OpPath, RunStats, Sim, SimError,
+    Unchecked, fp_env_check,
 };
 pub use stepcache::{StepCache, StepCacheStats};

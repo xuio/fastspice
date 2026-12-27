@@ -10,6 +10,7 @@
 pub mod ast;
 pub mod interp;
 pub mod ir;
+pub mod keep;
 pub mod lex;
 pub mod lower;
 pub mod parse;

@@ -137,7 +137,7 @@ pub(crate) fn branch_order(csr: &Csr, c: u32, mag: Option<&dyn Fn(u32) -> f64>) 
         .copied()
         .fold(f64::INFINITY, |a, x| if x < a { x } else { a });
     // wmin == 0 (a row whose other entries are all exactly 0 at this iterate): the ratio carries
-    // no magnitude information, so the rule does not act (6ad9ef31 failed the
+    // no magnitude information, so the rule does not act (one deck failed the
     // transient with sequences moved on 0-weight rows; every ratio up to 1e300 fired there).
     if wmin <= 0.0
         || !rows

@@ -20,9 +20,6 @@ def run(engine, executable, source):
     with tempfile.TemporaryDirectory() as work:
         deck = Path(work) / source.name
         data = source.read_bytes()
-        if source.name == "tl_classab_bjt.net":
-            # The original deck requests ita_rms but omits its current from .save.
-            data = data.replace(b".save V(vp)", b".save I(VTA) V(vp)")
         deck.write_bytes(data)
         start = time.perf_counter()
         subprocess.run(

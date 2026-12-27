@@ -93,6 +93,68 @@ pub fn realize(num: &[f64], den: &[f64]) -> Result<Realization, &'static str> {
     })
 }
 
+/// Whether the realization has a pole in the right half plane (Re(p) > 0): Routh's table
+/// of the monic denominator. The rows of a polynomial with every root in Re(p) <= 0 are
+/// non-negative, and a row vanishes only as a whole (roots on the imaginary axis: the table then
+/// goes on with the derivative of the row above). Each entry carries a bound of its rounding
+/// error; `true` only where the sign is certain, so a marginal filter (an ideal resonator, an
+/// oscillator) is never reported.
+pub fn unstable(r: &Realization) -> bool {
+    let n = r.alpha.len();
+    // rounding of the expansion of H(s) and of the normalization above
+    let u = 4.0 * (n + 2) as f64 * f64::EPSILON;
+    let row = |k: usize| -> Vec<(f64, f64)> {
+        // the coefficients of p^(n-k), p^(n-k-2), ... with their error bounds
+        let c = |j: usize| r.alpha.get(j).copied().unwrap_or(1.0);
+        let v = (0..=n - k).rev().step_by(2).map(c);
+        v.map(|a| (a, u * a.abs())).collect()
+    };
+    if n == 0 {
+        return false;
+    }
+    let (mut above, mut cur) = (row(0), row(1));
+    if above.iter().any(|&(a, e)| a < -e) {
+        return true;
+    }
+    // `deg`: the degree of the row above
+    for deg in (1..=n).rev() {
+        if cur.iter().all(|&(a, e)| a.abs() <= e) {
+            for (j, (c, &(a, e))) in cur.iter_mut().zip(&above).enumerate() {
+                let k = (deg - 2 * j) as f64;
+                *c = (k * a, k * e);
+            }
+        }
+        if cur.iter().any(|&(a, e)| a < -e) {
+            return true;
+        }
+        let ((p0, e0), (p1, e1)) = (above[0], cur[0]);
+        if p1 <= e1 {
+            // a vanishing first entry beside others: the next row gets a negative entry for
+            // every first entry within its error bound
+            return cur
+                .iter()
+                .zip(&above)
+                .skip(1)
+                .any(|(&(b, eb), &(a, ea))| (a + ea) * e1 < (p0 - e0) * (b - eb));
+        }
+        let t = p0 / p1;
+        let et = (e0 + t * e1) / (p1 - e1);
+        let next = (1..above.len())
+            .map(|j| {
+                let (a, ea) = above[j];
+                let (b, eb) = cur.get(j).copied().unwrap_or((0.0, 0.0));
+                let err = ea + t * eb + et * b.abs() + 4.0 * f64::EPSILON * (a.abs() + t * b.abs());
+                (a - t * b, err)
+            })
+            .collect();
+        above = std::mem::replace(&mut cur, next);
+        if cur.is_empty() {
+            break;
+        }
+    }
+    false
+}
+
 /// `expr` as `sum c_j * x[u_j]` if it is linear in node voltages/branch currents (no
 /// constant term), merged per unknown in first-appearance order.
 pub fn linear_form(pool: &ExprPool, id: u32) -> Option<Vec<(UnknownId, f64)>> {
@@ -186,6 +248,8 @@ struct Lane {
     /// A non-rational H whose H(0) is not finite: DC/OP contribution set to 0 as
     /// LTspice 17.2.4 does, reported as a WARNING (`lt:laplace:dc-trouble`), never silent.
     dc_trouble: bool,
+    /// H(s) has a pole in the right half plane: reported as a NOTICE.
+    unstable: bool,
 }
 
 /// The frequency-domain form of a lane (see [`Lane::direct`]).
@@ -329,6 +393,16 @@ impl Group for LapGroup {
                 message: "WARNING: Laplace H(0) is not finite; its DC/operating-point \
                           contribution is set to 0, as LTspice 17.2.4 does (\"Trouble evaluating \
                           Laplacian at DC.\")",
+            });
+        }
+        for l in self.lanes.iter().filter(|l| l.unstable) {
+            sink(&Diagnostic {
+                inst: l.inst,
+                key: "lt:laplace:unstable",
+                count: 1,
+                message: "NOTICE: Laplace H(s) has a pole in the right half plane: its transient \
+                          response grows without bound (a wrong sign in the denominator?); \
+                          simulated as written",
             });
         }
     }
@@ -603,6 +677,7 @@ impl DeviceKind for Laplace {
                 Some(Value::Str(s)) if s == "i" => Output::I(p, n),
                 _ => return Err(decline(i, "lt:elem:laplace:output", "unknown output kind")),
             };
+            let unstable = unstable(&r);
             let ns = r.alpha.len();
             let w: Vec<UnknownId> = (0..ns)
                 .map(|k| cx.internal(i, &format!("w{k}"), UnknownKind::Internal))
@@ -772,6 +847,7 @@ impl DeviceKind for Laplace {
                 cvals,
                 direct,
                 dc_trouble,
+                unstable,
             });
         }
         Ok(Some(Box::new(LapGroup {

@@ -720,7 +720,7 @@ pub(crate) fn g7_meaningful(p: &Plan, b: &Bufs) -> bool {
 /// currents with `abstol`), as G7 scales per kind. The Newton node test scales by the unknown
 /// itself, so a near-zero unknown (a constraint row's branch current, solved as -2.4e-7 A of
 /// roundoff where the largest branch current is 4e-4 A) fired the probe on roundoff
-/// (sha256:d61ed83f, 9.1M firings on f1e9f72a). A stale pivot that matters moves a solution of
+/// (a corpus deck: 9.1M firings). A stale pivot that matters moves a solution of
 /// its kind's scale. Both slices finite.
 pub(crate) fn g17_cw_moved(p: &Plan, old: &[f64], new: &[f64]) -> bool {
     let o = &p.opts;
@@ -1074,8 +1074,8 @@ pub(crate) trait Engine {
     /// Switch-crossing location (`.options fs_swloc`): the
     /// smallest step fraction at which a marked hard switch that flipped at the candidate
     /// crossed its threshold, the control linear between `xn` (the last accepted solution) and
-    /// the candidate (`Group::xhard_cross`); `None` when none flipped.
-    fn xhard_cross(&mut self, xn: &[f64]) -> Option<f64>;
+    /// the candidate (`Group::xhard_cross`, `prev` as there); `None` when none flipped.
+    fn xhard_cross(&mut self, xn: &[f64], prev: Option<(&[f64], f64)>) -> Option<f64>;
     /// FSSPEC-2 S3 hook: the LTE estimate from the states at the current iterate, at any
     /// Newton iteration (linear C/L states are recomputed from x; S0 is rewritten at accept).
     fn lte_now(&mut self, sc: &StepCx, l: &LteStep) -> Option<f64>;
@@ -1259,6 +1259,9 @@ pub(crate) trait Engine {
     fn dc_set(&mut self, inst: u32, value: f64) -> bool;
     /// `.dc`: a sweep starts (`on`) or ends (`!on`); `Group::dc_sweep_mode` on every group.
     fn dc_mode(&mut self, on: bool);
+    /// `.dc`: a point is about to be solved; `Group::dc_point` on every group, with the present
+    /// unknowns as the previous point's solution unless `first`.
+    fn dc_point(&mut self, sc: &StepCx, first: bool, last: bool);
     /// The caller's cancellation hook, called once per Newton iteration (`newton.rs`).
     fn interrupt(&self) -> Option<&dyn Fn()> {
         None
@@ -2644,10 +2647,10 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
             // order from an earlier attempt and a reorder is still allowed; otherwise it is
             // skipped and counted. Under a fresh order a
             // componentwise-only failure is the conditioning of the matrix, which refinement in
-            // working precision does not fix: sha256:d61ed83f fired at h = 1.2e-15 again right
+            // working precision does not fix: one corpus deck fired at h = 1.2e-15 again right
             // after the reorder, then exact-Newton mode chased the refinement moves to
-            // `Timestep too small`; f1e9f72a spent 10M refinement solves on such probes
-            // (s3adevA6) with every outcome unchanged
+            // `Timestep too small`; another spent 10M refinement solves on such probes
+            // with every outcome unchanged
             g17_cw_skipped = cw_fail && (!g17c.reorder || self.b.g17_ordered);
             // an exact-Newton attempt entered through the error-bound gate refines every
             // componentwise failure: the gate excluded the conditioning the skip stands for
@@ -3282,13 +3285,13 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         any
     }
 
-    fn xhard_cross(&mut self, xn: &[f64]) -> Option<f64> {
+    fn xhard_cross(&mut self, xn: &[f64], prev: Option<(&[f64], f64)>) -> Option<f64> {
         let b = &mut self.b;
         let st = states_mut(&mut b.st);
         let x = &b.x;
         let mut best: Option<f64> = None;
         for (_, g) in &b.groups {
-            if let Some(f) = g.xhard_cross(&st, xn, x) {
+            if let Some(f) = g.xhard_cross(&st, xn, x, prev) {
                 best = Some(best.map_or(f, |m| fs_spec::fmin(m, f)));
             }
         }
@@ -3845,6 +3848,13 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         }
     }
 
+    fn dc_point(&mut self, sc: &StepCx, first: bool, last: bool) {
+        let b = &mut self.b;
+        for (_, g) in b.groups.iter_mut() {
+            g.dc_point(sc, (!first).then_some(&b.x[..]), last);
+        }
+    }
+
     fn output_uic_row(&mut self, out: &mut [f64]) {
         let keep = self.b.x.clone();
         self.b.x.fill(0.0);
@@ -4028,7 +4038,7 @@ mod g17_cw_tests {
 
     #[test]
     fn roundoff_of_a_near_zero_branch_current_is_no_move() {
-        // sha256:d61ed83f: a constraint branch current solved as -2.4e-7 A, refined ~0,
+        // a corpus deck: a constraint branch current solved as -2.4e-7 A, refined ~0,
         // largest branch current 4e-4 A: within reltol * 4e-4 + abstol of its kind; the
         // per-unknown node test (reltol * 2.4e-7 + 1e-12) called it a move
         let k = [Ground, Node, Branch, Branch];

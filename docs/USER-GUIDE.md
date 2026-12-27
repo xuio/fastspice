@@ -28,7 +28,7 @@ Contents: 1 Install · 2 Quick start · 3 CLI reference · 4 Netlist support · 
   [crates/fs-py/README.md](../crates/fs-py/README.md).
 - Cross-platform bit identity was verified on the test decks during 1.0 development on macOS
   arm64 (the reference), Linux x86-64 and arm64, and Windows x64 and arm64 (MSVC); it has not
-  been re-checked on the 1.0.4 release builds. x86-64 builds need an x86-64-v3 CPU (AVX2 and FMA).
+  been re-checked on the 1.0.5 release builds. x86-64 builds need an x86-64-v3 CPU (AVX2 and FMA).
 - Browser: the same CLI builds for `wasm32-wasip1` and runs in a web page, single-threaded and
   without the JIT. Try it at [xuio.github.io/fastspice](https://xuio.github.io/fastspice/);
   the package and playground sources are in `web/` (build: `web/scripts/build-wasm.sh`, then
@@ -164,14 +164,17 @@ schematic) including the PSpice model files LTspice decks include.
 | `.fra` with `@` devices | LTspice frequency-response analysis; also writes `deck.fra_<n>.raw` files |
 | `.param` (`.params`) `.func` | expressions, user functions |
 | `.include` (`.inc`) `.lib` `.hdl` | `.lib` file sections; `--lib` adds search directories |
+| `.loadbias` | reads the file as `.include` does, which is what LTspice does: its `.nodeset`/`.ic` lines (and any other card) act |
 | `.model` `.subckt`/`.ends` `.global` | |
 | `.options` (`.option`, `.opt`) | LTspice option keys; an invalid value declines `lt:option:<key>:invalid` |
-| `.ic` `.nodeset` `.temp` `.save` `.print` | `.print` items follow LTspice's rules (some patterns declined `lt:print:item`) |
+| `.ic` `.nodeset` `.temp` `.save` `.print` | without `uic`, `.ic` holds its nodes in the operating point and the first transient step releases them. A fast release is resolved. `.print` items follow LTspice's rules (some patterns declined `lt:print:item`) |
 | `.machine` `.state` `.rule` `.output` | LTspice state machines |
 | `.end` `.title` | |
 
-Ignored with a note (no effect on results, as in a batch LTspice run): `.backanno`, `.probe`,
-`.wave`, `.loadbias`, `.savebias`, `.text`, `.width`, `.plot`, `.alias`/`.endalias`.
+Ignored with a `NOTE` in the `.log` (no effect on results, as in a batch LTspice run): `.backanno`,
+`.probe`, `.text`, `.width`, `.plot`, `.alias`/`.endalias`. `.savebias` and `.wave` are ignored with
+a `NOTICE`: LTspice writes a file there, fastspice does not (a `.loadbias` of that file needs one
+written by LTspice).
 An unknown dot card is an error.
 
 ### 4.2 Elements and models
@@ -179,7 +182,7 @@ An unknown dot card is an error.
 | Letter | Element |
 |---|---|
 | R C L K | resistor, capacitor, inductor (LTspice `Rser`/`Rpar`/`Cpar` forms), coupling |
-| V I | independent sources: DC, AC, PULSE, SINE, EXP, SFFM, PWL |
+| V I | independent sources: DC, AC, PULSE, SINE, EXP, SFFM, PWL (two points at one time are a vertical edge: the value before it at that time, the one after it from there on) |
 | E F G H | controlled sources (`POLY`, `VALUE`, `TABLE`, `LAPLACE` forms as LTspice) |
 | B | behavioural source `V=`/`I=` (functions below) |
 | D | diode, LTspice ideal diode |
@@ -195,6 +198,13 @@ An unknown dot card is an error.
 Other letters (e.g. `U`, `O`, `Z`) are declined: `lt:elem:U ... element type U is not
 supported`. An unsupported MOSFET level declines `lt:model:<type>:level<n>`.
 
+- **Verilog-A.** Variables that keep a value between time points (latches, peak detectors,
+  counters) change only at accepted points.
+  - `@(initial_step)` also runs at t = 0 of a `.tran ... uic`. With an analysis list
+    (`@(initial_step("tran"))`) it runs only in those analyses.
+  - Integer parameters round a real value to the nearest integer (`k=2.7` is 3).
+- **Laplace sources** with a pole in the right half plane (`1/(1-1u*s)`, usually a sign error) run
+  as written, with a `NOTICE: device lt:laplace:unstable`.
 - **Model name of a resistor or capacitor.** It stands before the value (`R1 a b RMOD 100`). The
   model's `R` (`C`) multiplies the value, and its `TC1`/`TC2` apply. After the value
   (`R1 a b 100 RMOD`), LTspice ignores the model name and the rest of the line. fastspice does the
@@ -213,6 +223,19 @@ supported`. An unsupported MOSFET level declines `lt:model:<type>:level<n>`.
   - `T_REL_GLOBAL`/`T_REL_LOCAL` are declined.
 - **`FREQ` tables** on E and G sources are declined in every analysis (`ps:abm:freq`,
   `lt:abm:freq`).
+- **Coupled inductors that cannot exist** are declined:
+  - a pair coupled by two K lines (`lt:elem:K:multiply-defined`; also an error in LTspice);
+  - three or more inductors whose k are too large for each other, for example 0.8 and 0.8 without
+    the third K (`lt:elem:K:not-positive`). LTspice runs them to infinity. k = 1 is fine.
+- **`IC=` on elements.** On C and L it acts without `uic`, as in LTspice. An ngspice deck uses it
+  only with `uic`, as ngspice does, and says so (`ng:elem:ic-without-uic`). `IC=` on Q, M and J is
+  ignored, as in LTspice; in an ngspice deck with `uic` it is declined (`ng:elem:ic-uic`).
+- **A bare number on D, Q, J and M cards** is read as in LTspice.
+  - Directly after the model name it is the area (`Q1 c b e mod 3 IC=0.2 5`). An M has no area.
+  - After `IC=` it is one more value of `IC=`: two on Q and J, three on M.
+  - Any other bare number (`Q1 c b e mod IC=0.2 5 3`, `temp=27 3`) is ignored with the notice
+    `lt:elem:<D|Q|J|M>:extra-value`. It is declined with the same key when parameters follow it or
+    when it follows the area.
 - **PSpice assertions**: a parameter whose value is `ERROR(condition, "message")` or
   `STOP(condition, "message")` (in `.subckt ... PARAMS:` and `.param`) is checked for every
   instance, also when nothing reads it. A true condition stops the run with `ps:assert:error`, the
@@ -253,11 +276,18 @@ that deck in LTspice.
 
 ## 5. Outputs
 
+An output never overwrites its input: when an output path (`.log`, `.raw`, `.stats.json`,
+`--raw-stream`, `--jobs-report`, or `--bin` of `fft` and `analyze stft`) is an input deck or the
+file that is read, also through a link, the command stops with a usage error (exit 2) before any
+file is touched.
+
 ### 5.1 `.log`
 
 LTspice 17 format, UTF-16LE: program line, `Circuit:`, `Start Time:`, solver and option lines,
 operating-point status, per-step lines (`.step rl=1000`), `.meas` results, `.four` tables,
-warnings and notices LTspice also writes, `Total elapsed time: <s> seconds.` A failed run (exit
+warnings and notices LTspice also writes, `Total elapsed time: <s> seconds.` The elapsed time
+covers the whole job from reading the deck through the simulation, the `.meas` evaluation and the
+output files up to writing the log; process start-up is not in it. A failed run (exit
 1) writes the lines so far and LTspice's `Fatal Error:` line (`Fatal Error: Analysis:  Time step
 too small; time = <t>, timestep = <h>`); it never has a `Total elapsed time` line. Read it with
 `iconv -f UTF-16LE -t UTF-8 deck.log`.
@@ -354,14 +384,41 @@ failed measurement is reported as LTspice reports it, and stepped runs tabulate 
 measurement over the steps. Evaluation follows LTspice 17.2.4, including its float32 values;
 `--meas-f64` evaluates on double values instead.
 
+**Small averages of fast-switching signals.** Before `.meas` (and before writing the `.raw`), fastspice
+blends each saved point with its neighbours, as LTspice does ("modified trap"). On a signal with fast
+edges and few points per edge, a small `AVG` or `INTEG` can come out wrong although the simulation
+is right. Example (`tl_pll_bjt`, the average of `V(pdp)-V(pdn)` from 40 to 50 ms, fastspice 1.0.4):
+
+| Measurement | Average |
+|---|---|
+| `.meas AVG`, default time steps | 22 mV |
+| integrator inside the circuit, default time steps | -7.0 mV |
+| `.meas AVG`, maximum time step 20 ns (converged) | -7.4 mV |
+| `.meas AVG`, default time steps, 0 V sources (below) | -7.2 mV |
+| `.meas AVG`, maximum time step 100 ns | -7.1 mV |
+
+Two ways around it:
+
+- Connect a 0 V source from the measured node to an otherwise unused node: `VRAW out out_raw 0`. The
+  nodes of independent voltage sources are not blended, and the simulation itself does not change.
+  This was measured with fastspice only, not with LTspice.
+- Set a smaller maximum time step (`.tran 0 50m 0 100n`).
+
+`.options method=trap` and `.options plotwinsize=0` do not change the blending.
+
 ### 5.5 `--stats` and `deck.stats.json`
 
 `--stats` prints one line per step on stderr (`fastspice: step 0: spec FSSPEC-2 tier T1 points
 251 rejected 1 iterations 504 (op 0) g6 0 lu auto`) and writes `deck.stats.json` (also for a
-failed run). Top-level keys: `spec`, `mode`, `wall_s`, `nsteps`, the summed counters (points,
+failed run). Top-level keys: `spec`, `mode`, `wall_s` (the job's wall time up to writing the
+stats file) and its parts `load_wall_s` (reading and loading the deck), `sim_wall_s` (simulating
+every point), `meas_wall_s` (`.meas` evaluation) and `output_wall_s` (the rest of the output
+writing), `nsteps`, the summed counters (points,
 rejected points, Newton iterations, loads, solves, guard counters `g2_*`, `g6_*`, `g12_*` ...),
 `steps` (one object per `.step` point) and, on failure, `failed` (`step`, `label`, `message`,
 `t`). Counters are diagnostics; the guard counters count the safety checks of section 6.
+The `*_wall_s` times and timing-dependent counters vary from run to run; every other value is
+reproducible.
 
 ### 5.6 EMI receiver (`fastspice emi`)
 
@@ -716,10 +773,14 @@ fastspice writes LTspice's own warnings where LTspice does, and its own lines on
 | `WARNING: voltage jump ...`, `inaccurate linear solve ...`, `implausible node voltage ...` | a guard saw a possibly wrong point | compare with a smaller `maxstep` / LTspice |
 | `NOTICE: G6 heightened gmin: ...` | points were solved with a large Def Con gmin shunt; the device laws there are off by about the named current | compare with a smaller `maxstep` or a smoother switch model |
 | `NOTICE: core:meas:switch-spike: ...` | a transient `.meas` MAX/MIN/PP extreme sits in a switch-closure spike right after an ideal S/W switch flip; its value depends on the time step. Printed with `--notices summary` too | section 9.1 |
+| `NOTICE: fsmode=fast: fast mode was removed; ...` | the deck sets `fsmode=fast` (or `1`, also `--option fsmode=1`), removed in 1.0.5; the normal engine ran | drop the option; for very large linear networks see `fs_dtq` (section 8) |
 | `NOTICE: core:tran:swloc-off: ...` | once per run with `.options fs_swloc=0` when an ideal switch that closes onto a capacitance flipped: the spikes are smeared, peaks after the flips may be underestimated. Printed with `--notices summary` too | section 9.1 |
 | `NOTICE: G<n> ...`, `NOTICE: G-OPPIN ...` | a guard fired and handled the case; result-neutral information | none needed; it says what was done |
 | `NOTICE: core:op:...`, `NOTICE: operating point found only by the OP last resort` | the operating point needed a fallback method | check the OP if it matters (`.op`) |
 | `WARNING: G16 step cut: ...` | with `.options fs_g16cut`: a logic change stayed unresolved at the shortest step the cut takes | compare with a smaller `maxstep` (below, "Logic pulses shorter than the time step") |
+| `NOTICE: <key> at <file>:<line>: ...` | the front end read a value or a card differently than written, or dropped it, as LTspice does without a word (`1.5.3k` is 1.5; `.op` next to `.tran`) | check the line. Equal messages are counted (`(12 times; see the .log)`); the `.log` lists up to 10 different ones per key |
+| `NOTE: ...` (`.log` only) | how the front end read a card where nothing changed (an ignored `.backanno`, `plotwinsize`) | none needed |
+| `WARNING: lt:elem:K:rounded-indefinite: ...` | the k values of three or more coupled inductors are too large for each other by about their rounding (0.707107 for 1/sqrt(2)) | lower one k in the last digit |
 | `NOTICE: device ...`, `NOTICE: adev:...` | a device-level note (e.g. an A-device behaviour that is measured only partly) | the note names the device and the parameter |
 | `NOTICE summary: <kind>: N line(s) not shown` | `--notices summary`: N notice lines of that kind were counted, not printed | read them in the `.log` |
 | `Fatal Error:` in the `.log` | the run failed (exit 1) or was declined (exit 3) | the message names the cause |
@@ -793,7 +854,10 @@ leaves them in the worker's cache, `drop` discards them.
 Listening worker: `fastspice worker --listen ADDR:PORT [--allow FP]... [--authorized FILE]
 [--no-auth] [--cache DIR] [--cache-max GIB] [--jobs N|auto|max] [--jobs-mem MIB] [--qos CLASS]`.
 `--listen` takes an IP address and port (a bare port means `127.0.0.1:PORT`). It serves one
-coordinator at a time; a second gets "busy". The connection is always TLS 1.3:
+coordinator at a time; a second gets "busy". Only a coordinator that finished the handshake
+counts: a peer that connects and stays silent, or whose key is not accepted, does not occupy the
+worker, and a handshake that takes more than 15 s in total is dropped. The connection is always
+TLS 1.3:
 
 - **Pinned (default):** both sides check each other's fingerprint. The worker accepts a
   coordinator listed by `--allow sha256:...` (repeatable) or in its `--authorized` file (one
@@ -836,16 +900,23 @@ worker machines; whether their licences allow that is your responsibility.
 
 ## 8. Parallelism, determinism, environment
 
-- **Determinism.** A deck gives the same bytes on every run, and for every `--jobs N`
-  (dates and elapsed times aside); across platforms see section 1. `--jobs N` parallelises `.step` points or
+- **Determinism.** For a given deck and build, the waveform samples and measurement results are the
+  same on every run and for every `--jobs N`. Dates, elapsed times and timing-dependent `--stats`
+  values can vary. Across platforms see section 1. `--jobs N` parallelises `.step` points or
   decks; it never changes a result.
 - **Single-thread speed** is the design goal: a single transient runs on one thread.
   `FASTSPICE_MT_THREADS=N|auto` (default 1) evaluates devices of one large deck on N threads
   (`auto`: up to 8); results stay bit-identical to 1 thread.
+- **Very large linear RC/RLC networks** (power grids, extracted interconnect):
+  `.options fs_dtq=1` (off by default) rounds the time steps down to a fixed grid so that matrix
+  factorizations are reused; it changes the step sequence slightly. Below a few thousand
+  unknowns it does not pay.
 - **Memory:** `--jobs-mem` bounds parallel work, `--rows-mem` spills long transients to a
   temporary file.
 - **Speed figures** are LTspice's own logged `Total elapsed time` against fastspice's, with
-  process wall time as a secondary figure.
+  process wall time as a secondary figure. To compare on your own machine, time both programs
+  as whole processes with an external timer (for example `hyperfine` or `/usr/bin/time`) on the
+  same idle machine, over several runs.
 
 User-facing environment variables:
 
@@ -887,6 +958,14 @@ the peak of a spike far shorter than any time step, so its value depends on the 
   it with a jump step of `maxstep * 10^-fs_swlocj` (`fs_swlocj` 1..9, default 1). This resolves
   the spike much better than LTspice's stepping, but the peak still depends on `maxstep`
   (measured 30-100 % of the converged value): check convergence with a smaller `maxstep`.
+  Since 1.0.5 this also holds for curved controls (a sine, an exponential), for hysteresis and
+  for switches that move their own control, and the output samples next to the flip are not
+  smoothed, so averages over the switch current are no longer inflated by the spike. Such decks
+  give other values than 1.0.4 and take more points.
+  A switch that cuts the current `I0` of an inductor with no capacitance at the node gives a
+  voltage spike of up to `I0 * L * 1e12` for about 1 ps (the default damping resistance of an
+  inductor, as in LTspice): that is the exact answer of such a circuit. Add the real stray
+  capacitance or a snubber for a realistic peak.
 - `.options fs_swloc=0` gives the LTspice 17.2.4 / fastspice 1.0.2 stepping and values; it
   smears the spike over a full step.
 - fastspice prints `NOTICE: core:meas:switch-spike` (stderr, also with `--notices summary`, and

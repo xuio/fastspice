@@ -1,0 +1,9 @@
+* 1.5.3k is 1.5, 2.2.2k is 2.2 (LTspice, silently)
+V1 a 0 1
+R1 a b 1.5.3k
+R2 b 0 1.5.3k
+R3 b 0 2.2.2k
+.backanno
+.tran 1u
+.meas tran vb FIND V(b) AT 1u
+.end

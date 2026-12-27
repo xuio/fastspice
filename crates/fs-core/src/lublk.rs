@@ -145,7 +145,7 @@ pub(crate) mod select {
     /// orders of the quotient graph) would only cost plan time.
     pub const MIN_PAIRS: u64 = 1 << 18;
     /// Cycles per block multiply-add (padding included) in the dense kernels. Calibrated on the
-    /// two decks of M4 A/B 7242 (039e88e7, full decks, `FASTSPICE_LU_BLOCK` force vs auto, LU
+    /// two decks of an M4 A/B run (full decks, `FASTSPICE_LU_BLOCK` force vs auto, LU
     /// shares of the profile): pg_rc70 ~0.88 (5.98M fma, 1.26x faster than T1), pdn_mesh
     /// ~0.76 (13.9M fma, 7.1x slower); both with >= 95 % of the multiply-adds in supernodes at
     /// least `fs_lu` WIDE (8) columns wide.

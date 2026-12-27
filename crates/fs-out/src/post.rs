@@ -155,16 +155,7 @@ pub fn numdgt_double(numdgt: Option<f64>) -> bool {
 /// LTspice's axis. A float32 store (LTspice's default output, [`RowStore::stream_output`])
 /// gives the stored float32 values.
 pub fn to_plot(d: &AnalysisData, method: Option<Method>) -> Result<Plot, String> {
-    to_plot_as(d, method, crate::modtrap::Smoothing::Lt)
-}
-
-/// [`to_plot`] with the given smoothing ([`JobSpec::smoothing`]).
-pub fn to_plot_as(
-    d: &AnalysisData,
-    method: Option<Method>,
-    smoothing: crate::modtrap::Smoothing,
-) -> Result<Plot, String> {
-    let s = prepare(d, d.rows.clone(), method, smoothing)?;
+    let s = prepare(d, d.rows.clone(), method)?;
     store_plot(d, &s, false, None)
 }
 
@@ -177,27 +168,20 @@ pub fn smooths(kind: AnalysisKind, method: Option<Method>) -> bool {
 /// rectangular, and smoothed in place when the method says so (LTspice's column/row rule)
 /// unless the store already smoothed them while streaming ([`RowStore::stream_output`], the
 /// same values). A store smoothed under another method is an error, never a second pass.
-/// `smoothing` ([`JobSpec::smoothing`]) picks the rule; `Off` never smooths, and only `Lt`
-/// may arrive already smoothed (streaming).
 fn prepare(
     d: &AnalysisData,
     rows: Option<RowStore>,
     method: Option<Method>,
-    smoothing: crate::modtrap::Smoothing,
 ) -> Result<RowStore, String> {
-    use crate::modtrap::Smoothing;
     let mut s = match rows {
         Some(s) => s,
         None => RowStore::from_waveforms(&d.waves, d.kind != AnalysisKind::Op)?,
     };
     s.finish();
     s.check()?;
-    let want = smoothing != Smoothing::Off && smooths(d.kind, method);
-    if s.smoothed() && !(want && smoothing == Smoothing::Lt) {
-        return Err(
-            "output: rows were smoothed, but the method is not modified trap (or smoothing is off)"
-                .into(),
-        );
+    let want = smooths(d.kind, method);
+    if s.smoothed() && !want {
+        return Err("output: rows were smoothed, but the method is not modified trap".into());
     }
     if want && !s.smoothed() {
         let cols = crate::modtrap::plain_columns(s.columns(), &d.vsource_nodes);
@@ -207,11 +191,7 @@ fn prepare(
                 *r = true;
             }
         }
-        if smoothing == Smoothing::Ringing {
-            crate::modtrap::apply_ringing_rows(&mut s, &cols, &rows)?;
-        } else {
-            crate::modtrap::apply_lt_rows(&mut s, &cols, &rows)?;
-        }
+        crate::modtrap::apply_lt_rows(&mut s, &cols, &rows)?;
     }
     Ok(s)
 }
@@ -742,10 +722,6 @@ pub struct JobSpec {
     pub cplx_fmt: crate::log::CplxFmt,
     /// `.options measdgt`.
     pub meas_digits: crate::log::MeasDigits,
-    /// Which smoothing the transient rows get when the method smooths ([`smooths`]): LTspice's
-    /// rule, or fast mode's (LTspice's blend is an O(h²) error the step control
-    /// cannot see, applied there only where the points ring).
-    pub smoothing: crate::modtrap::Smoothing,
     /// Send the `.raw` as a raw stream (FSRS-1, [`crate::fsrs`], `fastspice --raw-stream`)
     /// instead of writing the raw path given to [`finish_job`]. `None`: the file (default).
     pub raw_stream: Option<RawStream>,
@@ -808,10 +784,19 @@ pub struct JobResult {
     /// switch-spike notice ([`crate::log::swspike_notice`]), also in the `.log`, for the
     /// caller's stderr.
     pub notices: Vec<Vec<String>>,
+    /// Seconds spent smoothing the stored rows and evaluating `.meas`, `.four` and `.fra`
+    /// (timing only, never part of an output's bytes except the elapsed line).
+    pub meas_s: f64,
+    /// The `.log`'s `Total elapsed time` in seconds: the caller's `elapsed_s` plus this call's
+    /// time up to the `.log` write (`elapsed_s` when no `.log` is written).
+    pub log_elapsed_s: f64,
 }
 
 /// Smooth, measure and write one job's outputs. The `.raw` holds the first analysis of every
 /// step (stepped flag when there are several); the `.log` the run messages and `.meas` results.
+/// `elapsed_s` is the job's time before this call; the `.log`'s `Total elapsed time` adds the
+/// time spent here up to the `.log` write (smoothing, `.meas`, `.four`, `.fra`, the `.raw`)
+/// so it covers the whole job.
 pub fn finish_job(
     job: &JobSpec,
     steps: &[StepOutput],
@@ -923,6 +908,8 @@ fn finish_impl(
     elapsed_s: f64,
     threads: usize,
 ) -> std::io::Result<JobResult> {
+    // The `.log`'s elapsed time covers this call up to the `.log` write
+    let t_in = std::time::Instant::now();
     // `FASTSPICE_PHASES=1` (diagnostic, stderr only): the walls of the output steps
     let mut ph = Phases::new();
     let last_env = steps.last().map(|s| s.env.clone()).unwrap_or_default();
@@ -935,15 +922,14 @@ fn finish_impl(
             // rows streamed during the run are final: the output stage must not change them
             // (the CLI streams live only where the smoothing is streamed or none applies)
             if job.raw_stream.as_ref().is_some_and(|s| s.live) {
-                let want =
-                    job.smoothing != crate::modtrap::Smoothing::Off && smooths(d.kind, job.method);
+                let want = smooths(d.kind, job.method);
                 if want && !r.as_ref().is_some_and(RowStore::smoothed) {
                     return Err(invalid(
                         "raw stream: rows went out before the output smoothing".into(),
                     ));
                 }
             }
-            let p = prepare(d, r, job.method, job.smoothing).map_err(invalid)?;
+            let p = prepare(d, r, job.method).map_err(invalid)?;
             // float32 rows only where every consumer stores or measures float32
             if p.is_f32() && (job.raw_double || job.meas_precision == MeasPrecision::Double) {
                 return Err(invalid(
@@ -1030,6 +1016,7 @@ fn finish_impl(
             crate::fra::write_raws(&stem, &outs, &job.title, &job.date)?;
         }
     }
+    let meas_s = t_in.elapsed().as_secs_f64();
     if let (Some(rs), Some(_)) = (&job.raw_stream, raw_path) {
         ph.mark("four");
         if !rs.live {
@@ -1081,7 +1068,9 @@ fn finish_impl(
         write_raw_rows_file(p, job, &first, offset, threads)?;
     }
     ph.mark("raw");
+    let mut log_elapsed_s = elapsed_s;
     if let Some(p) = log_path {
+        log_elapsed_s = elapsed_s + t_in.elapsed().as_secs_f64();
         let stepped = steps.len() > 1;
         let mut info = LogInfo {
             program: job.program.clone(),
@@ -1092,7 +1081,7 @@ fn finish_impl(
             method: method_name(job.method).to_string(),
             option_lines: job.option_lines.clone(),
             preamble: brace_warnings,
-            elapsed_s,
+            elapsed_s: log_elapsed_s,
             cplx_fmt: job.cplx_fmt,
             meas_digits: job.meas_digits,
             ..LogInfo::default()
@@ -1217,6 +1206,8 @@ fn finish_impl(
         results,
         diags,
         notices,
+        meas_s,
+        log_elapsed_s,
     })
 }
 
@@ -1379,7 +1370,6 @@ mod tests {
             meas_precision: MeasPrecision::Double,
             cplx_fmt: Default::default(),
             meas_digits: Default::default(),
-            smoothing: Default::default(),
             raw_stream: None,
         };
         let steps = vec![StepOutput {
@@ -1447,7 +1437,6 @@ mod tests {
             meas_precision: MeasPrecision::Double,
             cplx_fmt: Default::default(),
             meas_digits: Default::default(),
-            smoothing: Default::default(),
             raw_stream: None,
         };
         for (stepped, rs) in [(false, vec![1e3]), (true, vec![1e3, 2e3])] {
@@ -1610,7 +1599,6 @@ mod tests {
                     meas_precision: prec,
                     cplx_fmt: Default::default(),
                     meas_digits: Default::default(),
-                    smoothing: Default::default(),
                     raw_stream: None,
                 };
                 let step = StepOutput {

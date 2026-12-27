@@ -408,8 +408,8 @@ impl RunSpec {
 /// `b` (an output `deck.<ext>`) with the parts that differ between two runs of the same deck
 /// blanked, for comparing two hosts' results: the raw's `Date:` line, the log's `Start Time`
 /// and `elapsed time` lines (both UTF-16LE text, the raw's binary part kept byte-exact), the
-/// OS word of the log's program line ([`os_free_line`]), and in stats.json `wall_s`
-/// and the T2-attach timing counters ([`STATS_MASKED`]).
+/// OS word of the log's program line ([`os_free_line`]), and in stats.json the walls
+/// (`wall_s`, `*_wall_s`) and the T2-attach timing counters ([`STATS_MASKED`]).
 /// Everything else is compared as bytes.
 pub fn masked(ext: &str, b: &[u8]) -> Vec<u8> {
     let ext = ext_kind(ext);
@@ -426,13 +426,17 @@ pub fn masked(ext: &str, b: &[u8]) -> Vec<u8> {
     }
 }
 
-/// The stats.json keys whose values [`masked`] blanks: `wall_s`, the counters that depend on
-/// when LU=auto's background T2 compile attaches ([`crate::engine::TIMING_COUNTERS`])
+/// The stats.json keys whose values [`masked`] blanks: `wall_s` and the other walls, the counters that
+/// depend on when LU=auto's background T2 compile attaches ([`crate::engine::TIMING_COUNTERS`])
 /// and `lu_jit_errors` (a compile only fails if it is started, which
 /// is timing-dependent the same way; fs-py's `NONDETERMINISTIC_STATS`). Two hosts'
 /// identical runs differ there.
-const STATS_MASKED: [&str; 6] = [
+const STATS_MASKED: [&str; 10] = [
     "wall_s",
+    "load_wall_s",
+    "sim_wall_s",
+    "meas_wall_s",
+    "output_wall_s",
     crate::engine::TIMING_COUNTERS[0],
     crate::engine::TIMING_COUNTERS[1],
     crate::engine::TIMING_COUNTERS[2],

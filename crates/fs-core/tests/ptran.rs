@@ -9,7 +9,11 @@ use fs_ir::output::Waveforms;
 use std::sync::Arc;
 
 fn deck(name: &str) -> Plan {
-    let p = fs_spec::manifest_dir!().join(format!("../../tests/decks/core/{name}.net"));
+    deck_in("core", name)
+}
+
+fn deck_in(dir: &str, name: &str) -> Plan {
+    let p = fs_spec::manifest_dir!().join(format!("../../tests/decks/{dir}/{name}.net"));
     let d = fs_front::load(&p, &fs_front::FrontOptions::default()).expect("deck loads");
     assert!(!d.has_errors(), "{name}: {}", d.render_diagnostics());
     let c = d
@@ -359,6 +363,29 @@ fn tran_skips_a_failed_op() {
             (end(sv) - s_end).abs() < 2e-3,
             "{tier:?}: V(s) {} vs {s_end}",
             end(sv)
+        );
+    }
+}
+
+/// The pseudo transient's points are trials of one operating point: they leave nothing in
+/// Verilog-A variables (the latch stays 0, the peak detector holds the OP value).
+#[test]
+fn ptran_leaves_verilog_a_variables_alone() {
+    let p = deck_in("va", "va_latch_op");
+    for ptran in [false, true] {
+        let (r, w, st) = run(&p, ExecTier::Check, LuTier::T1, ptran, None);
+        r.unwrap_or_else(|e| panic!("ptran {ptran}: {e}"));
+        assert_eq!(st.op_path == OpPath::PseudoTran, ptran);
+        let col = |n: &str| {
+            let k = w.columns.iter().position(|c| c.eq_ignore_ascii_case(n));
+            &w.data[k.unwrap_or_else(|| panic!("no column {n}"))]
+        };
+        let (d, q, pk) = (col("V(d)"), col("V(q)"), col("V(p)"));
+        assert!(q.iter().all(|&v| v == 0.0), "ptran {ptran}: latch set");
+        let top = d.iter().fold(0.0, |a: f64, &v| fs_spec::fmax(a, v));
+        assert!(
+            (pk[pk.len() - 1] - top).abs() < 1e-9,
+            "ptran {ptran}: {pk:?} {top}"
         );
     }
 }

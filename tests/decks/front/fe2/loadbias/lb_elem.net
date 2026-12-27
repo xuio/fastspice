@@ -1,0 +1,16 @@
+* any card of the file acts: V(n) = 5*(1k||100)/(1k + 1k||100)
+Vd d 0 5
+Ra d x 10k
+Rb d y 10k
+M1 x y 0 0 n
+M2 y x 0 0 n
+.model n NMOS(vto=1 kp=1m)
+Rc d n 1k
+Rn n 0 1k
+Cn n 0 1u
+.loadbias "elem.nds"
+.tran 1m
+.meas tran vx FIND V(x) AT 1m
+.meas tran vy FIND V(y) AT 1m
+.meas tran vn FIND V(n) AT 1n
+.end

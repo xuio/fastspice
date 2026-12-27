@@ -615,13 +615,221 @@ impl DeviceKind for Mutual {
             }
             for x in 0..ls.len() {
                 for y in x + 1..ls.len() {
+                    if ls[x].0 == ls[y].0 {
+                        return Err(Decline::new(
+                            "lt:elem:K:duplicate-inductor",
+                            Some(i),
+                            "the same inductor twice on one K (LTspice: \"Duplicate inductor\")",
+                        ));
+                    }
                     let m = k * (ls[x].1 * ls[y].1).sqrt();
                     cx.mutual(i, ls[x].0, ls[y].0, m);
                 }
             }
         }
+        // once per plan, over all K of the circuit (a group may be split into chunks)
+        let c = cx.circuit();
+        let first = c.instances.iter().position(|x| x.kind == InstKind::Mutual);
+        if first.is_some() && first == insts.first().map(|&i| i as usize) {
+            check_coupled_sets(c)?;
+        }
         Ok(None)
     }
+}
+
+/// How far below zero the smallest eigenvalue of `n` coupled inductors' matrix of k may be and
+/// still be read as rounding of the given k: six typed decimals (`0.707107` for 1/sqrt(2)) are
+/// off by up to 5e-7 each, which moves an eigenvalue by up to `n - 1` times that. Measured
+/// (three windings, k = 1, 1, 1 - eps): LTspice runs off to 1e308 from -3e-6 on with 10 and
+/// 50 ohm loads, and still gives the right waveforms at -3e-7.
+fn k_rounding(n: usize) -> f64 {
+    (n - 1) as f64 * 5e-7
+}
+
+/// Below this the sign of an eigenvalue has no effect: at -3e-10 both programs give the k = 1
+/// result even with 1 mohm in every winding, at -3e-9 both run off.
+const K_HARMLESS: f64 = 1e-10;
+
+/// Declines K statements that describe no physical set of windings.
+/// - A pair of inductors coupled by two statements (`lt:elem:K:multiply-defined`): LTspice
+///   stops with "Mutual inductance between Inductors .. is multiply defined", also for k = 0
+///   and for a pair inside a longer list.
+/// - A set whose inductance matrix has a negative eigenvalue (`lt:elem:K:not-positive`): it
+///   can give off energy without end, and the transient runs to infinity (as in LTspice, which
+///   says nothing). `L = D K D` with `D = diag(sqrt(L))`, so the test is on the matrix `K` of
+///   the coupling coefficients (unit diagonal) and does not depend on the inductances.
+///
+/// `K` may be singular (k = 1 is an ideal transformer) and negative within the rounding of the
+/// given k ([`k_rounding`]; [`coupling_warnings`] names such a set).
+fn check_coupled_sets(c: &fs_ir::Circuit) -> Result<(), Decline> {
+    let pairs = coupled_pairs(c)?;
+    let name = |i: InstId| c.instances[i as usize].name.as_str();
+    if let Some(w) = pairs
+        .windows(2)
+        .filter(|w| (w[0].0, w[0].1) == (w[1].0, w[1].1))
+        .min_by_key(|w| w[1].2)
+    {
+        return Err(Decline::new(
+            "lt:elem:K:multiply-defined",
+            Some(w[1].2),
+            format!(
+                "the coupling of {} and {} is already given by {} (LTspice: \"Mutual inductance \
+                 between Inductors is multiply defined\")",
+                name(w[1].0),
+                name(w[1].1),
+                name(w[0].2)
+            ),
+        ));
+    }
+    match indefinite_set(c, &pairs, k_rounding) {
+        Some((k, set)) => Err(Decline::new(
+            "lt:elem:K:not-positive",
+            Some(k),
+            format!(
+                "{set} cannot exist together: the inductance matrix is not positive definite and \
+                 the run would grow without bound (a missing K, a wrong sign or a too large k)"
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Warning line of a coupled set that passes [`check_coupled_sets`] only as rounding of its k.
+pub fn coupling_warnings(c: &fs_ir::Circuit) -> Vec<String> {
+    let Ok(pairs) = coupled_pairs(c) else {
+        return Vec::new();
+    };
+    indefinite_set(c, &pairs, |_| K_HARMLESS)
+        .map(|(_, set)| {
+            format!(
+                "WARNING: lt:elem:K:rounded-indefinite: {set} are slightly too large to exist \
+                 together (rounded k?): with small winding resistances the run can grow without \
+                 bound; lower one k a little"
+            )
+        })
+        .into_iter()
+        .collect()
+}
+
+/// A coupled pair: lower inductor, higher inductor, K instance, k.
+type Pair = (InstId, InstId, InstId, f64);
+
+/// The pairs of every K of the circuit, sorted by pair, then card.
+fn coupled_pairs(c: &fs_ir::Circuit) -> Result<Vec<Pair>, Decline> {
+    let mut pairs: Vec<Pair> = Vec::new();
+    for (i, inst) in c.instances.iter().enumerate() {
+        if inst.kind != InstKind::Mutual {
+            continue;
+        }
+        let k = value_or_decline(inst, i as InstId, &["k", "value"], "lt:elem:K")?;
+        for (x, &a) in inst.controls.iter().enumerate() {
+            for &b in &inst.controls[x + 1..] {
+                pairs.push((a.min(b), a.max(b), i as InstId, k));
+            }
+        }
+    }
+    pairs.sort_unstable_by_key(|p| (p.0, p.1, p.2));
+    Ok(pairs)
+}
+
+/// The first coupled set whose matrix of k has an eigenvalue below `-tol(n)`: its first K and
+/// the text "the couplings <K names> of <inductors>".
+fn indefinite_set(
+    c: &fs_ir::Circuit,
+    pairs: &[Pair],
+    tol: impl Fn(usize) -> f64,
+) -> Option<(InstId, String)> {
+    let name = |i: InstId| c.instances[i as usize].name.as_str();
+    // the coupled sets: union of the inductors, the lowest one is the root
+    let mut ind: Vec<InstId> = pairs.iter().flat_map(|p| [p.0, p.1]).collect();
+    ind.sort_unstable();
+    ind.dedup();
+    let at = |i: InstId| ind.binary_search(&i).expect("listed");
+    let mut root: Vec<usize> = (0..ind.len()).collect();
+    fn find(root: &mut [usize], mut i: usize) -> usize {
+        while root[i] != i {
+            root[i] = root[root[i]];
+            i = root[i];
+        }
+        i
+    }
+    // row sums of |k|
+    let mut sum = vec![0.0f64; ind.len()];
+    for p in pairs {
+        let (a, b) = (at(p.0), at(p.1));
+        sum[a] += p.3.abs();
+        sum[b] += p.3.abs();
+        let (ra, rb) = (find(&mut root, a), find(&mut root, b));
+        root[ra.max(rb)] = ra.min(rb);
+    }
+    // per root: its inductors (ascending) and its pairs
+    let mut sets: Vec<(Vec<usize>, Vec<&Pair>)> = vec![Default::default(); ind.len()];
+    for i in 0..ind.len() {
+        let r = find(&mut root, i);
+        sets[r].0.push(i);
+    }
+    for p in pairs {
+        let r = find(&mut root, at(p.0));
+        sets[r].1.push(p);
+    }
+    for (set, own) in &sets {
+        // no row above 1: never negative (Gershgorin); two inductors: |k| <= 1 is enough
+        if set.len() < 3 || set.iter().all(|&i| sum[i] <= 1.0) {
+            continue;
+        }
+        let n = set.len();
+        let col = |i: InstId| set.binary_search(&at(i)).expect("in the set");
+        let mut m = vec![0.0f64; n * n];
+        for p in own {
+            m[col(p.1) * n + col(p.0)] = p.3;
+        }
+        for x in 0..n {
+            m[x * n + x] = 1.0 + tol(n);
+        }
+        if cholesky_exists(&mut m, n) {
+            continue;
+        }
+        let mut ks: Vec<InstId> = own.iter().map(|p| p.2).collect();
+        ks.sort_unstable();
+        ks.dedup();
+        let list = |v: &mut dyn Iterator<Item = InstId>| {
+            let v: Vec<&str> = v.map(name).collect();
+            match v.len() {
+                0..=6 => v.join(", "),
+                len => format!("{} (+{} more)", v[..6].join(", "), len - 6),
+            }
+        };
+        return Some((
+            ks[0],
+            format!(
+                "the couplings {} of {}",
+                list(&mut ks.iter().copied()),
+                list(&mut set.iter().map(|&i| ind[i]))
+            ),
+        ));
+    }
+    None
+}
+
+/// Whether the symmetric `n` x `n` matrix (lower triangle of `m`, row by row; overwritten) has
+/// a Cholesky factor, i.e. is positive definite up to rounding of order `n` * 1e-16.
+fn cholesky_exists(m: &mut [f64], n: usize) -> bool {
+    for y in 0..n {
+        for x in 0..=y {
+            let mut s = m[y * n + x];
+            for z in 0..x {
+                s -= m[y * n + z] * m[x * n + z];
+            }
+            if x < y {
+                m[y * n + x] = s / m[x * n + x];
+            } else if s > 0.0 {
+                m[y * n + y] = s.sqrt();
+            } else {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 // ---------------------------------------------------------------- controlled sources

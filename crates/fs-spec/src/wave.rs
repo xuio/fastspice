@@ -27,7 +27,10 @@
 //!   [`EXP_DECAYED`] time constants after both edges) contribute nothing and are skipped; more
 //!   than [`EXP_MAX_TERMS`] live repetitions are declined (`lt:wave:exp:period`). Breakpoints:
 //!   Td1 + kT and g + kT.
-//! - PWL: before the first point its value, after the last point the last value.
+//! - PWL: before the first point its value, after the last point the last value. Points repeated
+//!   at one time are a vertical edge: the value AT that time is the one before the edge
+//!   (the first point's), the last point's holds from there on. The transient lands on the edge,
+//!   so an integral over the landing step does not see the jump.
 
 use std::f64::consts::PI;
 
@@ -129,6 +132,10 @@ pub fn lt_maxstep(tstop: Option<f64>, tmax: Option<f64>, opt_maxstep: Option<f64
         },
     }
 }
+
+/// How far (in units of the time's epsilon) past a vertical PWL edge a time still counts as the
+/// edge's own ([`Pwl::value`]): the rounding of a landing step.
+pub const PWL_EDGE_ULPS: f64 = 4.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pwl {
@@ -756,7 +763,7 @@ impl Pwl {
             return p[0].1;
         }
         if t >= p[n - 1].0 {
-            return p[n - 1].1;
+            return self.before_edge(n - 1, t).unwrap_or(p[n - 1].1);
         }
         // last i with p[i].0 <= t (i < n-1)
         let (mut lo, mut hi) = (0usize, n - 1);
@@ -768,9 +775,41 @@ impl Pwl {
                 hi = mid;
             }
         }
+        if let Some(v) = self.before_edge(lo, t) {
+            return v;
+        }
         let (t0, v0) = p[lo];
         let (t1, v1) = p[lo + 1];
         v0 + (t - t0) * ((v1 - v0) / (t1 - t0))
+    }
+
+    /// `i` is the last point at or before `t`. If it ends a vertical edge (points repeated
+    /// at its time with another value) and `t` is that time (within [`PWL_EDGE_ULPS`]: a landing
+    /// `t + (T - t)` may round past it), the value before the edge.
+    #[inline]
+    fn before_edge(&self, i: usize, t: f64) -> Option<f64> {
+        let p = &self.pts;
+        let (te, after) = p[i];
+        if i == 0 || p[i - 1].0 != te || t - te > PWL_EDGE_ULPS * f64::EPSILON * te {
+            return None;
+        }
+        let j = p.partition_point(|q| q.0 < te);
+        (p[j].1 != after).then_some(p[j].1)
+    }
+
+    /// The vertical edges: each time with repeated points of different first and last
+    /// value, and the distance to the next point (infinite after the last one).
+    pub fn vertical_edges(&self) -> Vec<(f64, f64)> {
+        let mut out = Vec::new();
+        let mut rest = &self.pts[..];
+        while let Some(&(te, before)) = rest.first() {
+            let n = rest.partition_point(|q| q.0 <= te);
+            if rest[n - 1].1 != before {
+                out.push((te, rest.get(n).map_or(f64::INFINITY, |q| q.0 - te)));
+            }
+            rest = &rest[n..];
+        }
+        out
     }
 }
 
@@ -853,6 +892,43 @@ mod tests {
             Some((1e-9 + 0.0 + 1e-9, f64::INFINITY))
         );
         assert_eq!(p.corner_after(2e-9, 0.0), None);
+    }
+
+    /// The value before a vertical edge at its time, the one after it from there on.
+    #[test]
+    fn pwl_vertical_edges() {
+        let w = |p: &[(f64, f64)]| match Waveform::pwl(p).unwrap() {
+            Waveform::Pwl(w) => w,
+            _ => unreachable!(),
+        };
+        let up = |t: f64| f64::from_bits(t.to_bits() + 1);
+        let a = w(&[
+            (0.0, 0.0),
+            (1e-3, 0.0),
+            (1e-3, 5.0),
+            (2e-3, 5.0),
+            (2e-3, 1.0),
+        ]);
+        assert_eq!(a.value(1e-3), 0.0);
+        assert_eq!(a.value(up(1e-3)), 0.0, "a landing rounded past the edge");
+        assert_eq!(a.value(1e-3 + 1e-15), 5.0);
+        assert_eq!(a.value(2e-3), 5.0);
+        assert_eq!(a.value(2.1e-3), 1.0);
+        let e = a.vertical_edges();
+        assert_eq!(e.len(), 2);
+        assert_eq!((e[0], e[1].0), ((1e-3, 1e-3), 2e-3));
+        assert_eq!(e[1].1, f64::INFINITY);
+        // three points at one time; an edge at the first point
+        let b = w(&[(0.0, 0.0), (1.0, 1.0), (1.0, 9.0), (1.0, 3.0), (2.0, 3.0)]);
+        assert_eq!((b.value(1.0), b.value(1.0 + 1e-12)), (1.0, 3.0));
+        assert_eq!(b.vertical_edges(), [(1.0, 1.0)]);
+        let c = w(&[(0.0, 0.0), (0.0, 5.0)]);
+        assert_eq!((c.value(0.0), c.value(1e-18)), (0.0, 5.0));
+        // no edge: distinct times, or a repeated point that returns to its value
+        let d = w(&[(0.0, 0.0), (1.0, 2.0), (1.0, 2.0), (2.0, 4.0)]);
+        assert!(d.vertical_edges().is_empty());
+        assert_eq!(d.value(1.0), 2.0);
+        assert_eq!(d.value(up(1.0)), 2.0 + 2.0 * f64::EPSILON);
     }
 
     #[test]

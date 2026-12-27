@@ -321,8 +321,8 @@ impl T0 {
                 self.val[iu] = v;
                 self.flag[iu] = !v.is_finite();
             }
-            CNode::PowInt(a, b) => {
-                let (a, b) = (*a, *b);
+            CNode::PowInt(a, b, guard) => {
+                let (a, b, guard) = (*a, *b, *guard);
                 self.node(c, vars, pars, a);
                 self.node(c, vars, pars, b);
                 let (va, vb) = (self.val[a as usize], self.val[b as usize]);
@@ -332,7 +332,13 @@ impl T0 {
                 for &j in &c.deps[iu] {
                     let j = j as usize;
                     let d = self.tan[a as usize * self.nv + j];
-                    self.tan[iu * self.nv + j] = (vb * fs_libm::pow(va, vb - 1.0)) * d;
+                    let k = vb * fs_libm::pow(va, vb - 1.0);
+                    // Exponent <= 0 at a base of 0 (inf, or 0*inf): slope 0
+                    self.tan[iu * self.nv + j] = if guard && !(k.abs() < f64::INFINITY) {
+                        0.0
+                    } else {
+                        k * d
+                    };
                 }
             }
             CNode::Op(Op::If, args) => {

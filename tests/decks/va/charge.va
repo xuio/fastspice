@@ -1,0 +1,38 @@
+`include "disciplines.vams"
+// q = c (v + k v^2 / 2) + q0 (charges at the start of a transient without OP)
+module qnl(a, b);
+  inout a, b; electrical a, b;
+  parameter real c = 1u;
+  parameter real k = 0;
+  parameter real q0 = 0;
+  analog I(a,b) <+ ddt(c * (V(a,b) + 0.5 * k * V(a,b) * V(a,b)) + q0);
+endmodule
+// the same charge beside a variable that keeps its value: p holds the maximum of V(a,b)
+module qpk(a, b, p);
+  inout a, b, p; electrical a, b, p;
+  parameter real c = 1u;
+  parameter real k = 0;
+  real m;
+  analog begin
+    if (V(a,b) > m) m = V(a,b);
+    V(p,b) <+ m;
+    I(a,b) <+ ddt(c * (V(a,b) + 0.5 * k * V(a,b) * V(a,b)));
+  end
+endmodule
+// three charges in one module
+module qtri(a, b, g);
+  inout a, b, g; electrical a, b, g;
+  parameter real ca = 1u;
+  parameter real cb = 2u;
+  parameter real cab = 0.5u;
+  analog begin
+    I(a,g) <+ ddt(ca * V(a,g));
+    I(b,g) <+ ddt(cb * V(b,g));
+    I(a,b) <+ ddt(cab * V(a,b));
+  end
+endmodule
+// 1 kOhm in a transient, without any solution in an operating point
+module noop(a, b);
+  inout a, b; electrical a, b;
+  analog if (analysis("static")) I(a,b) <+ 1 + V(a,b) * V(a,b); else I(a,b) <+ V(a,b) / 1k;
+endmodule

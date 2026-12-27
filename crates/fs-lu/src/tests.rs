@@ -167,7 +167,7 @@ fn branch_pivot_rule() {
         let (_, _, moved) = branch_probe(1e-7, 1e-12, false, tier);
         assert_eq!(moved, 0);
         // smallest weight exactly 0 (n10c's only other entry is 0 at this iterate): no magnitude
-        // to compare against, the rule does not act at any g (6ad9ef31)
+        // to compare against, the rule does not act at any g
         for g in [1e3, 1e7, 1e15] {
             let (_, _, moved) = branch_probe(g, 0.0, false, tier);
             assert_eq!(moved, 0, "gd 0 g {g} {tier:?}");

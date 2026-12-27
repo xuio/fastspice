@@ -223,7 +223,7 @@ fn none(_: &str) -> bool {
     false
 }
 
-/// theta runs since e7bf47f9 (e2e_decl4), compared there.
+/// theta runs (e2e_decl4), compared there.
 fn theta(card: &str) -> bool {
     card.contains("theta=")
 }
@@ -372,7 +372,7 @@ fn vdmos_bulk_is_source_with_current_probes_vs_ltspice() {
 /// variant's worst error equals the plain device's (MA). DC at LTspice's default reltol 1e-3
 /// (measured 5.5e-4 of the largest |Id|, MA included); transient outside the gate edges
 /// (10 us before to 100 us after; step placement: fs and LTspice points differ before the gate
-/// fall), measured 6.2e-8 of the span at 7a7f4d552.
+/// fall), measured 6.2e-8 of the span.
 #[test]
 fn vdmos_thermal_params_without_thermal_nodes_vs_ltspice() {
     const EDGES: &[(f64, f64)] = &[
@@ -401,7 +401,7 @@ fn vdmos_thermal_params_without_thermal_nodes_vs_ltspice() {
 
 #[test]
 fn vdmos_declines_kept() {
-    // (theta runs since e7bf47f9: e2e_decl4 vdmos_theta_matches_ltspice)
+    // (theta runs: e2e_decl4 vdmos_theta_matches_ltspice)
     expect_decline("devprobe/vd_nbv0_dc", "lt:model:VDMOS:value");
 }
 

@@ -587,7 +587,7 @@ fn step_cx(t: f64, h: f64) -> StepCx {
             bypass_iter1: false,
             fastexp: true,
             latent_bsim3: 0.0,
-            fast: false,
+            wave_lte: false,
             s1_lanes: 0,
         },
         t,

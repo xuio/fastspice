@@ -114,7 +114,7 @@ fn reorder_peak_holds_one_tape() {
     );
 }
 
-/// The stated bound. Measured (laptop, release, mixed(1500) seed 7): 2.087 before the change
-/// (f8b6d93b), 1.321 with the early frees and the exact pair reservation, 0.991 with the old
+/// The stated bound. Measured (laptop, release, mixed(1500) seed 7): 2.087 before the change,
+/// 1.321 with the early frees and the exact pair reservation, 0.991 with the old
 /// tape and program freed before the new ones are built.
 const BOUND: f64 = 1.15;

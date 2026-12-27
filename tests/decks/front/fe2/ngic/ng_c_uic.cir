@@ -1,0 +1,9 @@
+C IC= with uic: starts at 1 V
+Vreg in 0 DC 3.30
+Rreg in vis 2.5
+Rload vis 0 416.8
+Cviso vis 0 10u IC=1
+.tran 1u 100u uic
+.meas tran m0 FIND V(vis) AT=10n
+.meas tran m1 FIND V(vis) AT=20u
+.end

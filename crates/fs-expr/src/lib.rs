@@ -28,7 +28,7 @@
 //! | `a*b` | `(da*B) ⊕ (A*db)` |
 //! | `a/b` | `B == 0 ? 0 : num/B`, `num = da - R*db`; only da: `da`; only db: `-(R*db)` |
 //! | `a**b` (pow) | `A > 0 ? ((B*pow(A, B-1))*da ⊕ (log(A)*R)*db) : 0` |
-//! | `a**n` (const int n) | `(B*pow(A, B-1))*da` |
+//! | `a**n` (const int n) | `K*da`, `K = B*pow(A, B-1)`; n <= 0: 0 where `K` is not finite (n = 0, or A = 0) |
 //! | `pwr` / `pwrs` | `A == 0 ? Z : (((B*pow(\|A\|, B-1))*sgn(A))*da ⊕ (log(\|A\|)*R)*db)` (pwrs without `*sgn(A)`); `Z = (pwrs and B == 1) ? da : 0` (the exact slope at 0 where it is finite and nonzero; B < 1 stays 0 like LTspice 17.2.4; .ac/.noise/.tf resolve compositions through it as a limit, `T0::singular_slopes`) |
 //! | `sqrt` | `A > 0 ? (0.5/R)*da : 0` |
 //! | `exp` | `R < 1e200 ? R*da : 0` |
@@ -45,7 +45,7 @@
 //! | `min` / `max` | `A < B ? da : db`; `A > B ? da : db` |
 //! | `limit(x,a,b)` | lo/hi/m as the value: `dlo = A < B ? da : db`, `dhi = A > B ? da : db`, `dm = X > lo ? dx : dlo`, result `m < hi ? dm : dhi` |
 //! | `if(c,a,b)` | `C > 0.5 ? da : db` |
-//! | `table(x,...)` | `slope*dx` (slope of the current segment, 0 outside) |
+//! | `table(x,...)` | `slope*dx` (slope of the current segment, 0 outside; 0 at a repeated x at the table's start) |
 //! | `uramp` | `A > 0 ? da : 0` |
 //! | comparisons, booleans, `u stp int round floor ceil sgn buf inv` | structurally 0 |
 //! | stateful `ddt`/`sdt`/`delay` | rewritten into the ops above over state parameters ([`canon`] module docs): `ddt` `r*dx` (`r = 1/h`), `idt` `hh*dx` (`hh = h/2`, plus `w*dic`), `delay` `w*dx` (`w = 0` in the transient) |

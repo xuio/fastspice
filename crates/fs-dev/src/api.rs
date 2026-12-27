@@ -143,29 +143,27 @@ pub struct RunCx {
     /// is within the voltage tolerance `reltol*|v| + vntol` (LTspice-like volt form, measured
     /// black-box on a behavioral source).
     pub conv_volt: bool,
-    /// D35 fast mode in force (`.options fsmode=fast`): devices may add
-    /// fast-mode-only error controls (the T-line wave LTE, `tline`). The core clears it in the
-    /// step context when a fast-mode fallback guard fires; always false in LT-compat runs.
-    pub fast: bool,
-    /// Device bypass tolerance `kappa` (0 = off, always 0 in LT-compat runs
+    /// The T-line wave LTE and delayed-corner breakpoints are on (`tline`):
+    /// set only by the `xtask fsref` reference path (`FASTSPICE_FASTMODE_DIAG` bit 8),
+    /// false in every normal run.
+    pub wave_lte: bool,
+    /// Device bypass tolerance `kappa` (0 = off, the default
     /// unless `.options fs_bypass` sets it): a kind that supports bypass may reuse its last
     /// model evaluation in a FLOAT load when every input moved by at most
     /// `kappa * (reltol * max(|v|, |v_last|) + vntol)` and the DC current change bound passes
-    /// the device tolerance (`reltol * |i| + abstol`). Cleared with `fast` on a fallback.
+    /// the device tolerance (`reltol * |i| + abstol`).
     pub bypass: f64,
     /// The bypass `kappa` of BSIM3 groups: `bypass` when `.options fs_bypass`
-    /// is given or in fast mode, else `fs_spec::guards::LTC_BSIM3_BYPASS_KAPPA` (LT-compat)
-    /// A fast-mode fallback lowers it to at most that LT-compat value.
+    /// is given, else `fs_spec::guards::LTC_BSIM3_BYPASS_KAPPA`.
     pub bypass_bsim3: f64,
     /// The bypass `kappa` of BJT groups: `bypass` when `.options
-    /// fs_bypass` is given or in fast mode, else `fs_spec::guards::LTC_BJT_BYPASS_KAPPA`
-    /// (LT-compat). A fast-mode fallback lowers it to at most that LT-compat value.
+    /// fs_bypass` is given, else `fs_spec::guards::LTC_BJT_BYPASS_KAPPA`.
     pub bypass_bjt: f64,
     /// The diode's bypass `kappa` (as `bypass_bjt`): `.options
-    /// fs_bypass` when given or in fast mode, else `fs_spec::guards::LTC_DIODE_BYPASS_KAPPA`; 0 = off.
+    /// fs_bypass` when given, else `fs_spec::guards::LTC_DIODE_BYPASS_KAPPA`; 0 = off.
     pub bypass_diode: f64,
     /// The bypass `kappa` of MOS1 groups (as
-    /// `bypass_bjt`): `.options fs_bypass` when given or in fast mode, else
+    /// `bypass_bjt`): `.options fs_bypass` when given, else
     /// `fs_spec::guards::LTC_MOS1_BYPASS_KAPPA`; only groups of at least
     /// `fs_spec::guards::BYPASS_MIN_LANES` lanes; 0 = off.
     pub bypass_mos1: f64,
@@ -831,8 +829,18 @@ pub trait Group: Send {
     /// (`st.s0` vs `st.hist[0]`): the smallest fraction `f` in [0, 1] of the step at which the
     /// control voltage, linear between the last accepted solution `xn` and the candidate `x`,
     /// reaches the threshold of the flip (`Vt + Vh` turning on, `Vt - Vh` turning off).
-    /// Default: none.
-    fn xhard_cross(&self, _st: &States, _xn: &[f64], _x: &[f64]) -> Option<f64> {
+    /// A candidate control that is not past the threshold (the flip moved the control
+    /// itself, or a Newton iterate overshot and the hysteresis latched it) does not show the
+    /// crossing: the control is then continued from the accepted points, `prev` = the solution
+    /// before `xn` and the step's length over the one between them; 1 when that does not reach
+    /// the threshold within the step either (nothing to estimate from). Default: none.
+    fn xhard_cross(
+        &self,
+        _st: &States,
+        _xn: &[f64],
+        _x: &[f64],
+        _prev: Option<(&[f64], f64)>,
+    ) -> Option<f64> {
         None
     }
     /// Upper bound on the next step after a finally accepted point (called after
@@ -1020,6 +1028,11 @@ pub trait Group: Send {
     /// rule differs inside a source sweep keys on this (OTA `ic=0`: LTspice applies it at
     /// `.op` and ignores it at every `.dc` point). Default: nothing.
     fn dc_sweep_mode(&mut self, _on: bool) {}
+    /// A `.dc` point is about to be solved. `prev` is the
+    /// accepted solution of the previous point (`None` at the first one), `last` marks the
+    /// sweep's last point. For groups with a memory that only accepted points may change
+    /// (Verilog-A variables); [`Group::accept`] is not called in a sweep. Default: nothing.
+    fn dc_point(&mut self, _cx: &StepCx, _prev: Option<&[f64]>, _last: bool) {}
 
     // ------------------------------------------------------------ noise
     // (M2;. See the module section "Noise contract".)

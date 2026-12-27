@@ -430,7 +430,9 @@ fn table_prepared_mode(x: f64, s: &[(f64, f64)], mono: bool, rt: bool) -> (f64, 
     let (x1, y1) = s[i + 1];
     let slope = (y1 - y0) / (x1 - x0);
     if x == x0 {
-        return (y0, slope);
+        // A repeated x at the table's start is a vertical edge (dy/0, or 0/0): slope 0,
+        // that of the constant part to its left. (Only here: every later segment has x_i < x.)
+        return (y0, if slope.is_finite() { slope } else { 0.0 });
     }
     // one rounding (LTspice's build contracts the product and the sum; probe ts_fma: the
     // unfused form is one ulp off on 20-38 % of the points)

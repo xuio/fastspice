@@ -555,7 +555,7 @@ fn saturation_2026_10_09(op: Op, a: &[f64], old: f64) -> f64 {
 }
 
 /// The core/post split of `prim` (fs-libm core over arrays in T1) changes no result: every value
-/// op against the pre-split implementation (`prim_ref`, verbatim from 124d3dc), run-time and
+/// op against the pre-split implementation (`prim_ref`, verbatim), run-time and
 /// fold modes, on random and edge operands (incl. ±0, ±inf, NaN payloads).
 #[test]
 fn prim_split_is_result_preserving() {
@@ -988,7 +988,7 @@ fn stateful_liveness() {
                 walk(c, bits, if bits[k] { a[1] } else { a[2] }, seen);
             }
             CNode::Op(_, a) => a.iter().for_each(|&x| walk(c, bits, x, seen)),
-            CNode::PowInt(a, b) => {
+            CNode::PowInt(a, b, _) => {
                 walk(c, bits, *a, seen);
                 walk(c, bits, *b, seen);
             }
@@ -1435,6 +1435,79 @@ fn pwr_pwrs_slope_at_zero() {
     vm.read(&p, 0, &mut r);
     assert!(a.bit_eq(&r), "T0 != T1 composite: {a:?} {r:?}");
     assert_eq!(a.tans[0], 1.0);
+}
+
+/// The tangent of `x**n` (constant integer n) and of a table with a repeated first x is
+/// finite at the singular point, bitwise the same in T0 and T1; `n >= 1` programs are as before.
+#[test]
+fn int_power_and_vertical_table_slopes_are_finite() {
+    let check = |pool: &ExprPool, e: ExprId, vars: &[f64], want: &[f64]| {
+        let c = Canon::new(pool, &[e]).unwrap();
+        let p = Program::compile(&c);
+        let mut vm = Vm::new(&p, 1);
+        let mut a = EvalOut::default();
+        T0::new(&c).eval(&c, vars, &[], &mut a);
+        for (s, &k) in c.consts.iter().enumerate() {
+            vm.set_const(&p, s, 0, k);
+        }
+        for (j, &x) in vars.iter().enumerate() {
+            vm.set_var(0, j, x);
+        }
+        vm.run(&p, 1);
+        let mut r = EvalOut::default();
+        vm.read(&p, 0, &mut r);
+        assert!(a.bit_eq(&r), "T0 != T1 at {vars:?}: {a:?} {r:?}");
+        assert_eq!(a.tans, want, "tangents at {vars:?}");
+        p.code().len()
+    };
+    let pow = |n: f64| {
+        let mut pool = ExprPool::default();
+        let x = pool.push(ExprNode::Leaf(Leaf::V(1)));
+        let k = pool.push(ExprNode::Const(n));
+        let e = pool.push(ExprNode::Op(Op::Pow, vec![x, k]));
+        (pool, e)
+    };
+    let mut len = [0; 2];
+    for (n, x, want) in [
+        (0.0, 0.0, 0.0),
+        (0.0, 3.0, 0.0),
+        (0.0, 5e-324, 0.0), // pow(x, -1) overflows
+        (-1.0, 0.0, 0.0),
+        (-1.0, -0.0, 0.0),
+        (-1.0, 2.0, -0.25),
+        (-2.0, 0.0, 0.0),
+        (-3.0, -1.0, -3.0),
+        (1.0, 0.0, 1.0),
+        (2.0, 0.0, 0.0),
+        (3.0, 2.0, 12.0),
+    ] {
+        let (pool, e) = pow(n);
+        len[(n < 1.0) as usize] = check(&pool, e, &[x], &[want]);
+    }
+    assert!(len[0] < len[1], "the guard is in n <= 0 programs only");
+    // V(b) * V(a)**-1 at 0, 0
+    let (mut pool, e) = pow(-1.0);
+    let b = pool.push(ExprNode::Leaf(Leaf::V(2)));
+    let e = pool.push(ExprNode::Op(Op::Mul, vec![e, b]));
+    let c = Canon::new(&pool, &[e]).unwrap();
+    let mut a = EvalOut::default();
+    T0::new(&c).eval(&c, &[0.0, 0.0], &[], &mut a);
+    assert!(a.tans.iter().all(|t| t.is_finite()), "{a:?}");
+    // tables: (x, points, slope)
+    for (x, pts, want) in [
+        (0.0, vec![0.0, 1.0, 0.0, 1.0, 1.0, 2.0], 0.0), // 0/0
+        (0.0, vec![0.0, 0.0, 0.0, 1.0], 0.0),           // 1/0
+        (0.0, vec![0.0, 0.0, 0.0, 1.0, 1.0, 3.0], 0.0),
+        (0.5, vec![0.0, 0.0, 0.0, 1.0, 1.0, 3.0], 2.0),
+        (1.0, vec![0.0, 0.0, 1.0, 2.0, 1.0, 4.0, 2.0, 5.0], 2.0), // interior: left segment
+        (0.0, vec![0.0, 0.0, 1.0, 2.0], 2.0),
+    ] {
+        let mut pool = ExprPool::default();
+        let mut args = vec![pool.push(ExprNode::Leaf(Leaf::V(1)))];
+        args.extend(pts.iter().map(|&k| pool.push(ExprNode::Const(k))));
+        let e = pool.push(ExprNode::Op(Op::Table, args));
+        check(&pool, e, &[x], &[want]);
+    }
 }
 
 /// notice detector: fires only for a base of exactly 0, 0 < exponent < 1 (sqrt) and a

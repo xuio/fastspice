@@ -3,7 +3,7 @@
 //! At a transient OP with `.ic` constraints, a one-sided behavioural current clamp
 //! (`I = limit(x, 0, Imax)`, also behind `if` branches) that conducts a tiny current, at most
 //! [`G_OPPIN_I`], holds its node against a nA-level push (an error-amplifier integrator at its
-//! clamp, key 3e66: gm +50 nA into ~1 GOhm, the clamp sinks 59 nA). That OP is a true DC
+//! clamp in a corpus deck: gm +50 nA into ~1 GOhm, the clamp sinks 59 nA). That OP is a true DC
 //! equilibrium, but LTspice 17.2.4 started such a deck from a non-equilibrium state with the
 //! integrator at its other clamp (accepted as an LTspice-side deviation), so the two
 //! trajectories can differ from t = 0. The detector names the clamps; it never changes a value.
@@ -23,7 +23,7 @@ pub type OppinHit = (u32, f64);
 
 /// The engaged one-sided current clamps at the OP solution `x` (empty without `.ic`). A clamp
 /// current at or below `abstol` (A) is not counted: Newton's current test cannot tell it from 0
-/// (private key 3e66: a second clamp at its 0 bound conducted < 0.5 pA, roundoff).
+/// (a corpus deck: a second clamp at its 0 bound conducted < 0.5 pA, roundoff).
 pub fn detect(c: &Circuit, x: &[f64], abstol: f64) -> Vec<OppinHit> {
     let mut hits = Vec::new();
     if c.ic.is_empty() {

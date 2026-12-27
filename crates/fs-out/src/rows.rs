@@ -660,7 +660,8 @@ impl RowStore {
         self.push_row_flags(scale, values, RowFlags::default());
     }
 
-    /// [`RowStore::push_row`] with the row's flags (a breakpoint row stays unsmoothed).
+    /// [`RowStore::push_row`] with the row's flags (a breakpoint row stays unsmoothed, and so do
+    /// both rows around a located switch flip).
     pub fn push_row_flags(&mut self, scale: f64, values: &[f64], flags: RowFlags) {
         let n = self.ncols;
         let full: std::borrow::Cow<'_, [f64]> = if values.len() >= n {
@@ -688,7 +689,7 @@ impl RowStore {
             // emit row k-1 now that its successor is known (spec: crate::modtrap)
             let j = k - 1;
             let st = &mut *st;
-            if j == 0 || st.cur_plain || st.runs.is_empty() {
+            if j == 0 || st.cur_plain || flags.flip || st.runs.is_empty() {
                 self.store(&st.cur);
             } else {
                 let sc = &self.scale;

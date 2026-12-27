@@ -1,0 +1,20 @@
+`include "disciplines.vams"
+// latch: output 1 V from the first accepted point with V(i,n) > vth on
+module latch(i, p, n);
+  inout i, p, n; electrical i, p, n;
+  parameter real vth = 0.755;
+  integer s;
+  analog begin
+    if (V(i,n) > vth) s = 1;
+    V(p,n) <+ s;
+  end
+endmodule
+// peak detector
+module peak(i, p, n);
+  inout i, p, n; electrical i, p, n;
+  real m;
+  analog begin
+    if (V(i,n) > m) m = V(i,n);
+    V(p,n) <+ m;
+  end
+endmodule

@@ -1168,8 +1168,14 @@ impl Group for SwGroup {
     /// the control as the load sees it (`Lane::eval`: plain lanes the raw `V(c+) -
     /// V(c-)`, the others times `sign`), linear over the step; the threshold the flip
     /// crossed (`next_state`). A control already past it at `xn` (a hysteresis band left from
-    /// the far side, a flip the control does not explain) gives 0.
-    fn xhard_cross(&self, st: &States, xn: &[f64], x: &[f64]) -> Option<f64> {
+    /// the far side) gives 0; a candidate control that is not past it: see the trait.
+    fn xhard_cross(
+        &self,
+        st: &States,
+        xn: &[f64],
+        x: &[f64],
+        prev: Option<(&[f64], f64)>,
+    ) -> Option<f64> {
         let mut best: Option<f64> = None;
         for l in self.lanes.iter().filter(|l| l.xfree) {
             let s = l.st as usize;
@@ -1185,10 +1191,16 @@ impl Group for SwGroup {
             let w = if l.vh > 0.0 { l.vh } else { 0.0 };
             let thr = if on { l.vt + w } else { l.vt - w };
             // fraction of the step from the accepted control to the threshold
-            let f = if (on && c0 >= thr) || (!on && c0 <= thr) || c1 == c0 {
+            let past = |c: f64| if on { c >= thr } else { c <= thr };
+            let f = if past(c0) {
                 0.0
-            } else {
+            } else if past(c1) {
                 ((thr - c0) / (c1 - c0)).clamp(0.0, 1.0)
+            } else {
+                match prev.map(|(xm, r)| c0 + (c0 - vc(xm)) * r) {
+                    Some(ce) if past(ce) => ((thr - c0) / (ce - c0)).clamp(0.0, 1.0),
+                    _ => 1.0,
+                }
             };
             let f = if f.is_finite() { f } else { 0.0 };
             best = Some(best.map_or(f, |b| fs_spec::fmin(b, f)));

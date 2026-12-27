@@ -678,6 +678,14 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
             )));
         }
     }
+    // No output (`.log`, `.raw`, `.stats.json`, `--raw-stream`, FRA raws,
+    // `--jobs-report`) may be an input deck: refused before any file is touched
+    let report: Vec<(String, PathBuf)> = jobs
+        .report
+        .iter()
+        .map(|p| ("--jobs-report".to_string(), p.clone()))
+        .collect();
+    job::check_batch_outputs(&decks, &o, &report)?;
     Ok(Cmd::Batch(decks, o, jobs, pass))
 }
 

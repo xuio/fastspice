@@ -314,7 +314,7 @@ fn counter_u64(stats: &str, key: &str) -> u64 {
 /// rejections whose limiting charge state has a frozen history (q1 == q2 bitwise, nonzero
 /// companion current) are retried at order 1; the run takes fewer rejected attempts and fewer
 /// points than with `fs_g21=0` (on gen_39: 577 vs 614 points, 32 vs 40
-/// rejected). The crawl G21 was made for is private (85859a7e (bfsweep path key)).
+/// rejected). The crawl G21 was made for is a corpus deck.
 #[test]
 fn g21_fires_and_saves_attempts() {
     let Some((on, s_on, _)) = run("guards/g21_frozen_hist.net", &[]) else {
@@ -363,8 +363,8 @@ fn g21_check_mode_t0_equals_t1() {
 }
 
 /// G6 Newton-limited crawl rescue on the LT-compat path
-/// `FAST_CRAWL_NEWTON_FAILS` Newton failures within one crawl start a Def Con
-/// raise (`g6_ncrawl_raises`); before only fast mode did that and the LT-compat path crawled
+/// `G6_CRAWL_NEWTON_FAILS` Newton failures within one crawl start a Def Con
+/// raise (`g6_ncrawl_raises`); before the run crawled
 /// straight into the 50k-point bound (0 raises). Until only failures BELOW the
 /// floor counted, so under `fs_nfcap=6` this deck still ended at the crawl bound (131 raises)
 /// Since failures above the floor during a crawl count too, and the run now
@@ -398,7 +398,7 @@ fn newton_crawl_is_rescued_on_the_lt_path() {
     );
 }
 
-/// `.options fs_ncrawl=0` restores the fast-mode-only rescue: no Newton-crawl raises on the
+/// `.options fs_ncrawl=0` turns the rescue off: no Newton-crawl raises on the
 /// LT-compat path (and no counter key).
 #[test]
 fn fs_ncrawl_off_restores_the_old_crawl() {
@@ -710,7 +710,7 @@ fn g18_junction_link_keeps_the_bjt_latch() {
 }
 
 /// The G18 junction link covers only BJTs of complementary latch pairs (NPN and PNP with each
-/// collector on the other's base). Every BJT self-linked (2bf0d307,
+/// collector on the other's base). Every BJT self-linked (the earlier rule,
 /// `G18_SELF_TOL_X` = 10) fired 355 times on the first 0.5 ms of the bipolar PLL (Tier-L
 /// tl_pll_bjt: 38144 firings, rejections 92103 -> 171066, M4 wall -8.4 % over 50 ms, no accuracy
 /// gain vs LTspice); the PLL has no such pair, so with the pair rule it is

@@ -1837,7 +1837,15 @@ impl ADevGroup {
                 tc.minoff
             };
             let (st, tset) = super::logic::timer_next_blank(
-                c.s, c.tset, w, cx.t, tc.maxon, wait, tc.minon, tc.blank,
+                c.s,
+                c.tset,
+                w,
+                cx.t - cx.h,
+                cx.t,
+                tc.maxon,
+                wait,
+                tc.minon,
+                tc.blank,
             );
             let q = st & super::logic::tmr::Q != 0;
             // spec 17.3: with Td the output follows the timer's Q through the inertial

@@ -59,7 +59,7 @@ pub const SRC0_MAX_STEPS: u32 = 5000;
 /// LTspice's source-step schedule (8.): the first level and the
 /// step after a converged level (LTspice's logs: 3.03 %, then +30.3 % per level, e.g. 3.03 %,
 /// 33.3 %, 63.6 %, 93.9 %). Firing bound `SRC0_MAX_STEPS` as 7.
-/// Documented deviation: where LTspice finds no OP at all (corpus deck 7157f587, LT)
+/// Documented deviation: where LTspice finds no OP at all (one corpus deck, LT)
 /// 8. may still return one.
 pub const SRC_LT_FIRST: f64 = 1.0 / 33.0;
 pub const SRC_LT_STEP: f64 = 10.0 / 33.0;

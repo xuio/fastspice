@@ -91,6 +91,7 @@ pub enum BinF {
     PowI,
     MaxI,
     MinI,
+    /// `<<`, `>>` on the 32-bit pattern, filled with zeros; the count is unsigned.
     ShlI,
     ShrI,
     AndI,
@@ -133,9 +134,13 @@ pub enum Env {
     Abstime,
     /// `$mfactor` (always 1 in fs-va: instance multipliers are applied by the glue)
     Mfactor,
-    /// `@(initial_step)` guard (Int): 1 during the OP phases (every Newton iteration of a
-    /// DC OP / transient OP), 0 in transient steps (fs-va spec choice)
+    /// `@(initial_step)` guard (Int): 1 at the first point of the analysis (LRM 5.10.2): every
+    /// evaluation of an operating point (of a `.dc` sweep: its first point only) and the t = 0
+    /// point of a transient without operating point (`uic`); 0 elsewhere
     InitialStep,
+    /// `@(final_step)` guard (Int): 1 at the last point of the analysis: an `.op`, the last
+    /// point of a `.dc` sweep, the transient point at tstop
+    FinalStep,
 }
 
 /// Output accumulators of the evaluation (zeroed at the start of every eval).

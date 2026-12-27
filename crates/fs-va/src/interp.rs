@@ -4,7 +4,10 @@
 
 use std::collections::HashMap;
 
-use crate::ir::{BinF, Env, Func, LIMEXP_X, LimitFn, MAX_LOOP_ITERS, Module, Node, Op, Out, UnF};
+use crate::ir::{
+    BinF, Env, Func, LIMEXP_X, LimitFn, MAX_LOOP_ITERS, Module, Node, Op, Out, Ty, UnF,
+};
+use crate::keep::{self, Keep};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum EvalError {
@@ -29,6 +32,10 @@ pub struct Instance {
     /// per collapse site: reached by the collapse function
     pub collapsed: Vec<bool>,
     pub strings: Vec<String>,
+    /// variables that carry a value from one evaluation into the next ([`crate::keep`]); empty
+    /// for most models. [`eval`] leaves their new values in `vars`; [`Instance::start_from`]
+    /// sets the values the next evaluation starts from.
+    pub keep: Keep,
 }
 
 /// Simulator side of one evaluation.
@@ -38,6 +45,7 @@ pub struct Ctx<'e> {
     pub temperature: f64,
     pub abstime: f64,
     pub initial_step: bool,
+    pub final_step: bool,
     /// active analysis names (`"dc"`, `"static"`, `"tran"`, ...)
     pub analysis: &'e [&'e str],
     pub simparam: &'e dyn Fn(&str) -> Option<f64>,
@@ -73,9 +81,14 @@ impl Instance {
             port_connected: vec![true; m.ports.len()],
             collapsed: vec![false; m.collapses.len()],
             strings: m.strings.clone(),
+            keep: Keep::default(),
         };
         for &(i, v) in given {
-            inst.params[i as usize] = v;
+            // LRM 4.2.1.1: a real value converts to an integer parameter by rounding
+            inst.params[i as usize] = match m.params[i as usize].ty {
+                Ty::Int => un(UnF::RToI, v),
+                _ => v,
+            };
             inst.given[i as usize] = true;
         }
         let zeros = vec![0.0; m.n_nodes()];
@@ -85,6 +98,7 @@ impl Instance {
             temperature: ctx_temp,
             abstime: 0.0,
             initial_step: true,
+            final_step: false,
             analysis: &["static", "dc"],
             simparam: &none,
         };
@@ -93,7 +107,25 @@ impl Instance {
         let saved = inst.vars.clone();
         run(m, &m.collapse, &mut inst, &ctx, &mut EvalOut::default())?;
         inst.vars = saved;
+        inst.keep = keep::analyze(m, &inst, ctx_temp);
         Ok(inst)
+    }
+
+    /// The kept values as `vars` holds them (after [`Instance::new`]: the initial values; after
+    /// [`eval`]: this evaluation's).
+    pub fn kept(&self) -> impl Iterator<Item = f64> + '_ {
+        self.keep.vals.iter().map(|k| self.vars[k.0 as usize])
+    }
+
+    /// Start the next evaluation from these kept values (in [`Instance::kept`] order), whatever
+    /// earlier trial evaluations left in the variables.
+    pub fn start_from(&mut self, vals: &[f64]) {
+        for (k, &v) in self.keep.vals.iter().zip(vals) {
+            self.vars[k.0 as usize] = v;
+        }
+        for k in &self.keep.derivs {
+            self.vars[k.0 as usize] = 0.0;
+        }
     }
 }
 
@@ -222,6 +254,7 @@ impl Run<'_, '_, '_, '_> {
                 Env::Abstime => self.ctx.abstime,
                 Env::Mfactor => 1.0,
                 Env::InitialStep => b(self.ctx.initial_step),
+                Env::FinalStep => b(self.ctx.final_step),
             },
             Op::SimParam(id, def) => {
                 let name = &self.inst.strings[*id as usize];
@@ -333,7 +366,7 @@ impl Run<'_, '_, '_, '_> {
     }
 }
 
-fn un(f: UnF, x: f64) -> f64 {
+pub(crate) fn un(f: UnF, x: f64) -> f64 {
     use fs_libm as l;
     match f {
         UnF::NegR => -x,
@@ -373,7 +406,7 @@ fn un(f: UnF, x: f64) -> f64 {
     }
 }
 
-fn bin(f: BinF, x: f64, y: f64) -> Result<f64, EvalError> {
+pub(crate) fn bin(f: BinF, x: f64, y: f64) -> Result<f64, EvalError> {
     use fs_libm as l;
     let (a, c) = (i(x), i(y));
     Ok(match f {
@@ -417,8 +450,10 @@ fn bin(f: BinF, x: f64, y: f64) -> Result<f64, EvalError> {
         BinF::PowI => powi(a, c) as f64,
         BinF::MaxI => a.max(c) as f64,
         BinF::MinI => a.min(c) as f64,
-        BinF::ShlI => a.wrapping_shl(c as u32) as f64,
-        BinF::ShrI => a.wrapping_shr(c as u32) as f64,
+        // LRM 4.2.11: both shifts fill with zeros; the count is unsigned, so a count of 32 or
+        // more (or a negative one) shifts every bit out
+        BinF::ShlI => (a as u32).checked_shl(c as u32).unwrap_or(0) as i32 as f64,
+        BinF::ShrI => (a as u32).checked_shr(c as u32).unwrap_or(0) as i32 as f64,
         BinF::AndI => (a & c) as f64,
         BinF::OrI => (a | c) as f64,
         BinF::XorI => (a ^ c) as f64,
@@ -478,6 +513,7 @@ endmodule
             temperature: 300.15,
             abstime: 0.0,
             initial_step: false,
+            final_step: false,
             analysis: &["tran"],
             simparam: none,
         }
@@ -943,5 +979,60 @@ endmodule
         assert_eq!(o.get(&m, Out::F(f)), 0.125);
         assert_eq!(o.get(&m, Out::JF(f, 0)), 0.0);
         assert_eq!(o.get(&m, Out::JF(f, f)), 1.0);
+    }
+
+    /// A real value converts to an integer by rounding to the nearest, ties away from
+    /// zero (LRM 4.2.1.1), for variables, parameter defaults and given parameter values alike;
+    /// the shifts work on the 32-bit pattern (LRM 4.2.11).
+    #[test]
+    fn integers_round_and_shift_logically() {
+        let m = compile(&format!(
+            "{HDR}module d(a, c); inout a, c; electrical a, c;
+  parameter integer k = 1.5; parameter integer g = 0 from [0:3];
+  integer n1, n2, n3, n4, s1, s2, s3, s4, s5;
+  analog begin n1 = 2.5; n2 = -2.5; n3 = 2.4999; n4 = V(a, c);
+    s1 = -8 >> 1; s2 = 8 >> 1; s3 = -8 >> 32; s4 = 1 << 31; s5 = -8 >> 0;
+    I(a, c) <+ k * n1 + g; end
+endmodule
+"
+        ));
+        let none = |_: &str| None;
+        let mut inst = Instance::new(&m, &[(1, 2.7)], 300.0).unwrap();
+        assert_eq!(inst.params, [2.0, 3.0]);
+        eval(&m, &mut inst, &ctx(&[-0.5, 0.0], &none)).unwrap();
+        for (n, want) in [
+            ("n1", 3.0),
+            ("n2", -3.0),
+            ("n3", 2.0),
+            ("n4", -1.0),
+            ("s1", 2147483644.0),
+            ("s2", 4.0),
+            ("s3", 0.0),
+            ("s4", -2147483648.0),
+            ("s5", -8.0),
+        ] {
+            assert_eq!(var(&m, &inst, n), want, "{n}");
+        }
+        // the range check sees the rounded value
+        assert!(Instance::new(&m, &[(1, 3.4)], 300.0).is_ok());
+        assert!(matches!(
+            Instance::new(&m, &[(1, 3.6)], 300.0),
+            Err(EvalError::Fail(_))
+        ));
+    }
+
+    #[test]
+    fn event_analysis_lists_are_names() {
+        let e = |ev: &str| {
+            compile_err(&format!(
+                "{HDR}module d(a, c); inout a, c; electrical a, c; real g;
+  analog begin @({ev}) g = 1; I(a, c) <+ g * V(a, c); end
+endmodule
+"
+            ))
+        };
+        assert_eq!(e("initial_step(\"tran\", \"dc\")"), "ok");
+        assert_eq!(e("final_step(\"tran\")"), "ok");
+        assert_eq!(e("initial_step(1)"), "va:event:args");
     }
 }

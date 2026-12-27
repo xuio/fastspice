@@ -286,3 +286,22 @@ pub fn mask_date(b: Vec<u8>) -> Vec<u8> {
         None => b,
     }
 }
+
+/// A `.stats.json` text without its walls: `wall_s` and the `*_wall_s` keys (timing,
+/// different on every run), each with its value and separator.
+#[allow(dead_code)]
+pub fn norm_walls(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find("wall_s\": ") {
+        let key = rest[..i].rfind('"').unwrap_or(i);
+        out.push_str(&rest[..key]);
+        let after = &rest[i + "wall_s\": ".len()..];
+        let end = after.find([',', '}']).unwrap_or(after.len());
+        rest = &after[end..];
+        // the separator after a removed key goes with it
+        rest = rest.strip_prefix(", ").unwrap_or(rest);
+    }
+    out.push_str(rest);
+    out
+}

@@ -69,7 +69,7 @@ fn expressions_follow_ngspice() {
         "{:?}",
         keys(&d, Severity::Note)
     );
-    assert!(keys(&d, Severity::Note).contains(&"ng:control".to_string()));
+    assert!(keys(&d, Severity::Notice).contains(&"ng:control".to_string()));
     let c = &d.circuits[0];
     let mut checked = 0;
     let mut bad = vec![];

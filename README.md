@@ -228,14 +228,14 @@ model libraries and output formats.
 
 ## GitHub Action
 
-The [composite action](action.yml) installs the checksum-verified v1.0.4 CLI on
+The [composite action](action.yml) installs the checksum-verified v1.0.5 CLI on
 Linux x64, Linux arm64 and macOS arm64. Pass a netlist or a directory of decks.
 Omit `path` for installation only.
 
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: xuio/fastspice@c06c92e152f7ac976a50c7e5593782bead192271
+  - uses: xuio/fastspice@v1.0.5
     with:
       path: circuits
       jobs: auto
@@ -254,7 +254,7 @@ Simulation errors fail the step. Check design limits separately with the
 
 The reference is LTspice 17.2.4 in batch mode. Tests compare measurements and waveforms.
 Cross-platform bitwise equality was verified during 1.0 development on macOS arm64,
-Linux x86-64 and arm64, and Windows x64 and arm64. The v1.0.4 release binaries have
+Linux x86-64 and arm64, and Windows x64 and arm64. The v1.0.5 release binaries have
 not been rechecked for cross-platform bitwise equality.
 
 </details>

@@ -201,6 +201,7 @@ fn run_dc_points<E: Engine>(
     sink.meta(&meta);
     let gshunt = p.opts.gshunt;
     for (k, &v) in lv.values.iter().enumerate() {
+        e.dc_point(&sc, k == 0, k + 1 == lv.values.len());
         if !e.dc_set(inst, v) {
             return Err(SimError::Internal(format!(
                 ".dc: no device group accepts the sweep of instance {inst}"
@@ -265,7 +266,14 @@ fn run_dc_points<E: Engine>(
         }
         e.output(&mut row);
         dc_cap_currents(p, e.x(), e.state(0), &mut row);
-        sink.row_flags(v, &row, RowFlags { breakpoint: false });
+        sink.row_flags(
+            v,
+            &row,
+            RowFlags {
+                breakpoint: false,
+                ..Default::default()
+            },
+        );
         stats.rows += 1;
     }
     sink.end();
@@ -430,7 +438,14 @@ pub(crate) fn run_tf<E: Engine>(
     let names = tf_names(tf);
     sink.begin("tf", &names);
     sink.meta(&fs_ir::output::RowMeta::default());
-    sink.row_flags(0.0, &[transfer, zin, zout], RowFlags { breakpoint: false });
+    sink.row_flags(
+        0.0,
+        &[transfer, zin, zout],
+        RowFlags {
+            breakpoint: false,
+            ..Default::default()
+        },
+    );
     sink.end();
     stats.rows = 1;
     (stats.loads, stats.solves, stats.lu_fallbacks) = e.work();

@@ -1717,6 +1717,12 @@ impl Guards {
         self.swh_dec = dec;
     }
 
+    /// The run has hard S/W switches. Without them [`Guards::swh_flipped`] and
+    /// [`Guards::swc_flipped`] (whose decisions are a subset) are not called.
+    pub fn has_swh(&self) -> bool {
+        !self.swh_dec.is_empty()
+    }
+
     /// The decisions whose flips [`Guards::swc_flipped`] reports.
     pub fn set_swc_decisions(&mut self, dec: Vec<u32>) {
         self.swc_dec = dec;

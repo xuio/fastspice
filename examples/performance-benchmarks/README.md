@@ -72,9 +72,7 @@ Pass `--fastspice` or `--ltspice` to select an executable outside PATH.
 The script starts a fresh process for every run. It measures wall time around
 `-b`, including startup, reading the deck, simulation and writing the waveform
 and log. It alternates which simulator goes first on each trial. Both get the
-same input bytes in separate temporary directories. The amplifier deck asks
-for RMS supply current but omits `I(VTA)` from `.save`. The script adds that
-probe to both copies so that both programs can return all seven measurements.
+same input bytes in separate temporary directories.
 
 The script requires a nonempty raw file and every named measurement. Compare
 the values in the JSONL separately. For each deck, divide LTspice’s median
@@ -86,7 +84,9 @@ batch above.
 
 [All 18 timed runs](transients-m4-pro-v1.0.4.jsonl) used FastSpice 1.0.4 and
 LTspice 17.2.4 on a 12-core Apple M4 Pro running macOS 27.2.1. The native CLI
-came from the macOS arm64 release archive. The programs ran sequentially,
+came from the macOS arm64 release archive. The amplifier results used the v1.0.4
+deck with `I(VTA)` added at the start of its `.save` line; since v1.0.5 the deck
+itself saves that current, at the end of the line. The programs ran sequentially,
 each on one thread. Other applications were active on this laptop. Timings
 varied, so the results include all three trials for each engine and circuit.
 
@@ -118,6 +118,9 @@ within each simulator. The table shows selected results from the logs.
 
 The PLL's `pdd_avg` is the mean of `V(pdp)-V(pdn)` from 40 to 50 ms.
 The difference of **19.859 mV** is large relative to this near-zero signal.
+Most of it is not a simulation error: both programs smooth the output before `.meas`,
+which changes such a small average ([user guide, section 5.4](../../docs/USER-GUIDE.md#54-meas)).
+With a very fine time step fastspice converges to **-7.4 mV**.
 Inspect the raw traces if your design depends on detector offset. This
 comparison records runtime and the requested scalar measurements. It does
 not establish full waveform equivalence.

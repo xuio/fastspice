@@ -444,7 +444,7 @@ fn xhard_cross_locates_the_threshold() {
     sim.groups[0].xhard_states(&mut |s| ids.push(s as usize));
     assert_eq!(ids.len(), 1);
     let s = ids[0];
-    let mut cross = |was: f64, now: f64, c0: f64, c1: f64| {
+    let mut cross = |was: f64, now: f64, c0: f64, c1: f64, cm: Option<f64>| {
         sim.s[0][s] = now;
         sim.s[1][s] = was;
         let (mut xn, mut x) = (vec![0.0; n], vec![0.0; n]);
@@ -454,16 +454,25 @@ fn xhard_cross_locates_the_threshold() {
             s0,
             hist: [&rest[0], &rest[1], &rest[2]],
         };
-        sim.groups[0].xhard_cross(&st, &xn, &x)
+        let mut xm = vec![0.0; n];
+        xm[3] = cm.unwrap_or(0.0);
+        sim.groups[0].xhard_cross(&st, &xn, &x, cm.map(|_| (&xm[..], 2.0)))
     };
     // turning on at Vt + Vh = 0.7: 0.3 -> 0.9
-    let f = cross(0.0, 1.0, 0.3, 0.9).unwrap();
+    let f = cross(0.0, 1.0, 0.3, 0.9, None).unwrap();
     assert!((f - 2.0 / 3.0).abs() < 1e-12, "{f}");
     // turning off at Vt - Vh = 0.3: 0.9 -> 0.1
-    let f = cross(1.0, 0.0, 0.9, 0.1).unwrap();
+    let f = cross(1.0, 0.0, 0.9, 0.1, None).unwrap();
     assert!((f - 0.75).abs() < 1e-12, "{f}");
     // a control already past the threshold at the accepted point: the step start
-    assert_eq!(cross(0.0, 1.0, 0.8, 0.9), Some(0.0));
+    assert_eq!(cross(0.0, 1.0, 0.8, 0.9, None), Some(0.0));
+    // The flip pulled the control back (0.6 -> 0.2, never past 0.7): continued from the
+    // points before, 0.5 -> 0.6 over half this step, it crosses at the half; without them, or
+    // when it does not get there, there is no estimate
+    let f = cross(0.0, 1.0, 0.6, 0.2, Some(0.5)).unwrap();
+    assert!((f - 0.5).abs() < 1e-12, "{f}");
+    assert_eq!(cross(0.0, 1.0, 0.6, 0.2, None), Some(1.0));
+    assert_eq!(cross(0.0, 1.0, 0.6, 0.65, Some(0.58)), Some(1.0));
     // no flip: nothing to locate
-    assert_eq!(cross(1.0, 1.0, 0.3, 0.9), None);
+    assert_eq!(cross(1.0, 1.0, 0.3, 0.9, None), None);
 }

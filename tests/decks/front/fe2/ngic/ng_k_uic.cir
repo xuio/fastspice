@@ -1,0 +1,11 @@
+coupled L IC= with uic: starts at 50 mA
+V1 in 0 DC 1
+R1 in a 10
+L1 a 0 1m IC=0.05
+L2 b 0 1m IC=0.02
+R2 b 0 5
+K1 L1 L2 0.5
+.tran 1u 100u uic
+.meas tran m0 FIND I(L1) AT=10n
+.meas tran m1 FIND I(L1) AT=20u
+.end

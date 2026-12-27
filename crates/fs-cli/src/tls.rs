@@ -19,7 +19,7 @@ use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
@@ -30,7 +30,8 @@ use rustls::{AlertDescription, CertificateError, DigitallySignedStruct, Distingu
 /// ALPN protocol of mode A (pinned) and mode B (no authentication).
 pub const ALPN_PINNED: &[u8] = b"fsbatch-2/pinned";
 pub const ALPN_NONE: &[u8] = b"fsbatch-2/none";
-/// Handshake (including the accept byte) must finish within this time.
+/// The whole handshake (including the accept byte) must finish within this time, however the
+/// peer spreads its bytes.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Environment override of the TLS directory (tests, several identities on one machine).
 pub const DIR_ENV: &str = "FASTSPICE_TLS_DIR";
@@ -365,6 +366,80 @@ pub enum ClientAuth {
     NoAuth,
 }
 
+/// A socket for the handshake: every read and write waits at most until `until`, so a peer that
+/// sends a byte now and then cannot stretch the handshake (a plain socket timeout counts per
+/// read).
+struct Deadline<'a> {
+    sock: &'a TcpStream,
+    until: Instant,
+}
+
+impl<'a> Deadline<'a> {
+    fn new(sock: &'a TcpStream, limit: Duration) -> Deadline<'a> {
+        Deadline {
+            sock,
+            until: Instant::now() + limit,
+        }
+    }
+
+    /// The time left (never zero: a zero socket timeout is an error).
+    fn left(&self) -> io::Result<Duration> {
+        match self.until.saturating_duration_since(Instant::now()) {
+            Duration::ZERO => Err(too_late()),
+            d => Ok(d),
+        }
+    }
+}
+
+impl Read for Deadline<'_> {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        dead_is_ok(self.sock.set_read_timeout(Some(self.left()?)))?;
+        self.sock.read(b).map_err(late)
+    }
+}
+
+impl Write for Deadline<'_> {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        dead_is_ok(self.sock.set_write_timeout(Some(self.left()?)))?;
+        self.sock.write(b).map_err(late)
+    }
+
+    /// Passed on: after a failed handshake rustls writes what is queued (its own flight and the
+    /// alert behind it) in one call; the default would send the first piece only.
+    fn write_vectored(&mut self, b: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        dead_is_ok(self.sock.set_write_timeout(Some(self.left()?)))?;
+        self.sock.write_vectored(b).map_err(late)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.sock.flush()
+    }
+}
+
+/// macOS refuses a socket option (EINVAL) once both directions are closed, e.g. after a reset:
+/// not an error here, the read or write that follows returns at once with the real one.
+fn dead_is_ok(r: io::Result<()>) -> io::Result<()> {
+    match r {
+        Err(e) if e.kind() == io::ErrorKind::InvalidInput => Ok(()),
+        r => r,
+    }
+}
+
+fn too_late() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        "the TLS handshake did not finish in time",
+    )
+}
+
+/// A socket timeout (`WouldBlock` on Unix) during the handshake is its deadline.
+fn late(e: io::Error) -> io::Error {
+    match e.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => too_late(),
+        _ => e,
+    }
+}
+
 fn mode_name(pinned: bool) -> &'static str {
     if pinned {
         "pinned (mode A)"
@@ -383,11 +458,7 @@ pub struct Split {
 }
 
 /// Coordinator side: handshake on `sock` and wait for the worker's accept byte.
-pub fn connect(
-    mut sock: TcpStream,
-    auth: &ClientAuth,
-    read_timeout: Duration,
-) -> io::Result<Split> {
+pub fn connect(sock: TcpStream, auth: &ClientAuth, read_timeout: Duration) -> io::Result<Split> {
     let p = provider();
     let pinned = matches!(auth, ClientAuth::Pinned { .. });
     let pin = Arc::new(Pin::new(
@@ -412,14 +483,13 @@ pub fn connect(
     cfg.resumption = rustls::client::Resumption::disabled();
     let name = ServerName::try_from("fastspice").map_err(|e| io::Error::other(e.to_string()))?;
     let mut conn = rustls::ClientConnection::new(Arc::new(cfg), name).map_err(tls_err)?;
-    sock.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
-    sock.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
     let hs = (|| -> io::Result<()> {
+        let mut io = Deadline::new(&sock, HANDSHAKE_TIMEOUT);
         while conn.is_handshaking() {
-            conn.complete_io(&mut sock)?;
+            conn.complete_io(&mut io)?;
         }
         let mut b = [0u8; 1];
-        rustls::Stream::new(&mut conn, &mut sock).read_exact(&mut b)?;
+        rustls::Stream::new(&mut conn, &mut io).read_exact(&mut b)?;
         if b[0] == ACCEPT {
             Ok(())
         } else {
@@ -467,14 +537,56 @@ pub fn connect(
     )
 }
 
-/// Worker side: handshake on `sock`; `allow` = the accepted coordinator fingerprints (mode A)
-/// or `None` (mode B). On success the accept byte has been sent.
+/// Worker side: [`handshake`], then the accept byte.
 pub fn accept(
-    mut sock: TcpStream,
+    sock: TcpStream,
     allow: Option<Vec<String>>,
     me: &Identity,
     read_timeout: Duration,
 ) -> io::Result<Split> {
+    handshake(sock, allow, me)?.accept(read_timeout)
+}
+
+/// A coordinator whose handshake is done (mode A: its fingerprint is allowed) and that waits
+/// for the accept byte.
+pub struct Handshaken {
+    conn: rustls::ServerConnection,
+    sock: TcpStream,
+    peer: String,
+}
+
+impl Handshaken {
+    /// Send the accept byte and split the connection; reads then time out after `read_timeout`.
+    pub fn accept(mut self, read_timeout: Duration) -> io::Result<Split> {
+        let mut io = Deadline::new(&self.sock, HANDSHAKE_TIMEOUT);
+        let mut s = rustls::Stream::new(&mut self.conn, &mut io);
+        s.write_all(&[ACCEPT])?;
+        s.flush()?;
+        finish(
+            rustls::Connection::from(self.conn),
+            self.sock,
+            read_timeout,
+            self.peer,
+        )
+    }
+}
+
+/// Worker side: the handshake on `sock`, within [`HANDSHAKE_TIMEOUT`] in total; `allow` = the
+/// accepted coordinator fingerprints (mode A) or `None` (mode B).
+pub fn handshake(
+    sock: TcpStream,
+    allow: Option<Vec<String>>,
+    me: &Identity,
+) -> io::Result<Handshaken> {
+    handshake_within(sock, allow, me, HANDSHAKE_TIMEOUT)
+}
+
+fn handshake_within(
+    sock: TcpStream,
+    allow: Option<Vec<String>>,
+    me: &Identity,
+    limit: Duration,
+) -> io::Result<Handshaken> {
     let p = provider();
     let pinned = allow.is_some();
     let pin = Arc::new(Pin::new(allow, &p));
@@ -493,15 +605,12 @@ pub fn accept(
     cfg.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
     cfg.send_tls13_tickets = 0;
     let mut conn = rustls::ServerConnection::new(Arc::new(cfg)).map_err(tls_err)?;
-    sock.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
-    sock.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
     let hs = (|| -> io::Result<()> {
+        let mut io = Deadline::new(&sock, limit);
         while conn.is_handshaking() {
-            conn.complete_io(&mut sock)?;
+            conn.complete_io(&mut io)?;
         }
-        let mut s = rustls::Stream::new(&mut conn, &mut sock);
-        s.write_all(&[ACCEPT])?;
-        s.flush()
+        Ok(())
     })();
     if let Err(e) = hs {
         let Some(re) = rustls_error(&e) else {
@@ -522,16 +631,15 @@ pub fn accept(
         };
         // let the alert reach the peer before the socket closes (no reset)
         let _ = sock.shutdown(Shutdown::Write);
-        let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
-        let _ = io::copy(&mut (&sock).take(1 << 16), &mut io::sink());
+        let rest = Deadline::new(&sock, Duration::from_secs(2));
+        let _ = io::copy(&mut rest.take(1 << 16), &mut io::sink());
         return Err(refused(m));
     }
-    finish(
-        rustls::Connection::from(conn),
+    Ok(Handshaken {
+        conn,
         sock,
-        read_timeout,
-        pin.seen(),
-    )
+        peer: pin.seen(),
+    })
 }
 
 struct Tls {
@@ -869,6 +977,47 @@ mod tests {
         for d in [dw, dc, dx] {
             let _ = std::fs::remove_dir_all(d);
         }
+    }
+
+    /// The handshake limit is a total, not per read: a peer that starts a TLS record and
+    /// then sends a byte now and then, and one that sends nothing, are dropped in time.
+    #[test]
+    fn slow_peer_cannot_stretch_the_handshake() {
+        let d = tmp("slow");
+        let me = load_or_create(&d).unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        for trickle in [true, false] {
+            let mut c = TcpStream::connect(addr).unwrap();
+            let (s, _) = l.accept().unwrap();
+            let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop = Arc::clone(&done);
+            let peer = std::thread::spawn(move || {
+                // a handshake record of 512 bytes, then its bytes one by one
+                let _ = c.write_all(if trickle { &[0x16, 3, 1, 2, 0] } else { &[] });
+                let t0 = Instant::now();
+                while !stop.load(Ordering::SeqCst) && t0.elapsed() < Duration::from_secs(30) {
+                    std::thread::sleep(Duration::from_millis(100));
+                    if trickle && c.write_all(&[1]).is_err() {
+                        break;
+                    }
+                }
+            });
+            let t0 = Instant::now();
+            let e = handshake_within(s, Some(vec![]), &me, Duration::from_secs(1))
+                .err()
+                .unwrap();
+            let t = t0.elapsed();
+            done.store(true, Ordering::SeqCst);
+            assert_eq!(e.kind(), io::ErrorKind::TimedOut, "{e}");
+            assert!(refusal(&e).is_none(), "{e}");
+            assert!(
+                t >= Duration::from_millis(900) && t < Duration::from_secs(20),
+                "{t:?}"
+            );
+            peer.join().unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

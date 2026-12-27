@@ -22,6 +22,12 @@
 //! **PWL step cap** (probes `step/pwl_*`): while `t` is before the last
 //! time point `T_last` of a PWL V/I source, `h <= PWL_CAP_FRACTION * T_last` (LTspice 0.03).
 //!
+//! **PWL vertical edge**: two or more points of a PWL V/I source at one time are a
+//! jump; the source has the value before it at that time (`fs_spec::wave`). The step that starts
+//! at the edge carries the jump, so an integral over it is off by at most half the jump times the
+//! step: it is at most `min(floor, EDGE_GAP_REL * distance to the next point)`, and long enough
+//! to leave the edge. Only decks with such an edge have the rule.
+//!
 //! **PULSE corner rule** (probes `step/pulse_*`):
 //! for every PULSE V/I source, with `c` its first corner after `t + tol` and `E` the distance
 //! from `c` to the following corner of the same source: a step that would reach `c`
@@ -51,6 +57,10 @@ struct SinCap {
     phi: f64,
 }
 
+/// The step from a vertical PWL edge relative to the distance to the source's next point
+/// (module docs): half a jump over it is 5e-4 of the area up to that point.
+const EDGE_GAP_REL: f64 = 1e-3;
+
 /// One PWL source: the cap holds while `t < until`.
 #[derive(Clone, Copy, Debug)]
 struct PwlCap {
@@ -66,6 +76,8 @@ pub(crate) struct StepRules {
     sffms: Vec<Sffm>,
     pwls: Vec<PwlCap>,
     pulses: Vec<Pulse>,
+    /// Vertical PWL edges, by time: (time, largest step from it).
+    edges: Vec<(f64, f64)>,
     /// `@` FRA stimuli: inside a segment the step is at most `T_hi / 100`.
     fras: Vec<fs_spec::fra::Schedule>,
 }
@@ -93,7 +105,8 @@ fn sffm_cap(s: &Sffm, t: f64) -> f64 {
 }
 
 impl StepRules {
-    pub(crate) fn new(p: &Plan) -> Self {
+    /// `floor`: the controller's step floor.
+    pub(crate) fn new(p: &Plan, floor: f64) -> Self {
         let mut r = StepRules::default();
         for inst in &p.circuit.instances {
             if !matches!(inst.kind, InstKind::Vsource | InstKind::Isource) {
@@ -125,6 +138,13 @@ impl StepRules {
                     });
                 }
                 WaveKind::Pwl => {
+                    if let Ok(Waveform::Pwl(q)) = Waveform::pwl(&w.pwl) {
+                        r.edges.extend(
+                            q.vertical_edges()
+                                .into_iter()
+                                .map(|(t, gap)| (t, fmin(floor, EDGE_GAP_REL * gap))),
+                        );
+                    }
                     // a repeating PWL has no cap (probe pwl_repeat; repeat is declined today)
                     if w.pwl_repeat.is_some() {
                         continue;
@@ -174,7 +194,25 @@ impl StepRules {
                 _ => {}
             }
         }
+        r.edges.sort_by(|a, b| a.0.total_cmp(&b.0));
         r
+    }
+
+    /// The largest step from `t` if `t` is at a vertical PWL edge, within the breakpoint
+    /// tolerance `tol` short of it or the rounding of a landing past it (module docs); else
+    /// +inf. At least `2 tol`: the step ends past the edge.
+    pub(crate) fn edge_cap(&self, t: f64, tol: f64) -> f64 {
+        if self.edges.is_empty() {
+            return f64::INFINITY;
+        }
+        let i = self.edges.partition_point(|e| e.0 < t - tol);
+        let mut h = f64::INFINITY;
+        for &(te, cap) in self.edges[i..].iter().take_while(|e| e.0 <= t + tol) {
+            if t - te <= fs_spec::wave::PWL_EDGE_ULPS * f64::EPSILON * te {
+                h = fmin(h, fs_spec::fmax(cap, 2.0 * tol));
+            }
+        }
+        h
     }
 
     /// The largest step allowed from `t` by the source caps (+inf when none applies).
@@ -305,6 +343,25 @@ mod tests {
         assert_eq!(r.cap(0.0), 0.03 * 2e-6);
         assert_eq!(r.cap(2e-6), 0.03 * 20e-6);
         assert_eq!(r.cap(20e-6), f64::INFINITY);
+    }
+
+    #[test]
+    fn edge_cap_only_at_the_edge() {
+        let r = StepRules {
+            edges: vec![(1e-3, 1e-10), (2e-3, 1e-20)],
+            ..StepRules::default()
+        };
+        let tol = 1e-15;
+        assert_eq!(r.edge_cap(1e-3, tol), 1e-10);
+        assert_eq!(r.edge_cap(1e-3 - 0.5e-15, tol), 1e-10);
+        assert_eq!(r.edge_cap(1e-3 - 2e-15, tol), f64::INFINITY);
+        assert_eq!(r.edge_cap(1e-3 + 1e-10, tol), f64::INFINITY);
+        assert_eq!(
+            r.edge_cap(2e-3, tol),
+            2.0 * tol,
+            "never too short to leave the edge"
+        );
+        assert_eq!(StepRules::default().edge_cap(1e-3, tol), f64::INFINITY);
     }
 
     fn pulse(td: f64, tr: f64, tf: f64, ton: f64, per: Option<f64>) -> StepRules {

@@ -323,7 +323,7 @@ fn split_with(text: &str, has_title: bool, ps: bool) -> SplitFile {
                     paren_note = Some(out.ps_rules.len());
                     out.ps_rules.push((
                         lineno,
-                        crate::Severity::Note,
+                        crate::Severity::Notice,
                         "ps:model:paren-continuation",
                         String::new(),
                     ));

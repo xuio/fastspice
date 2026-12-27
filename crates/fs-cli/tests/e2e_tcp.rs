@@ -3,8 +3,8 @@
 //! the local `--jobs 1` batch in mode A (pinned fingerprints both ways) and mode B (`--no-auth`);
 //! a wrong worker fingerprint, an unknown coordinator and a mode mismatch stop the batch with a
 //! usage error (exit 2) naming the fingerprints, without a retry; a busy worker answers
-//! `R_FAIL busy`; a connection cut while a deck runs requeues it. Every TLS key is generated in
-//! a temp dir by the test. The workers run in this process (`tcp::serve_listener`); the
+//! `R_FAIL busy`; a peer without an accepted key never takes the session; a connection cut
+//! while a deck runs requeues it. Every TLS key is generated in a temp dir by the test. The workers run in this process (`tcp::serve_listener`); the
 //! coordinator is the `fastspice` binary. Normalised as tests/e2e_hosts.rs.
 #![cfg(not(target_family = "wasm"))] // no sockets / TLS on wasm32
 
@@ -57,14 +57,7 @@ fn norm_log(b: &[u8], dir: &Path) -> String {
 }
 
 fn norm_stats(s: &str) -> String {
-    match s.find("\"wall_s\": ") {
-        Some(i) => {
-            let rest = &s[i..];
-            let end = rest.find([',', '}']).unwrap_or(rest.len());
-            format!("{}{}", &s[..i], &rest[end..])
-        }
-        None => s.to_string(),
-    }
+    common::norm_walls(s)
 }
 
 /// A host or TLS line of the coordinator (kept apart from the deck stderr).
@@ -327,6 +320,63 @@ fn busy_worker_says_busy() {
     same(&one, &par, "busy worker + local");
     assert!(w.contains("busy"), "{w}");
     assert!(!w.contains("TLS refused"), "{w}");
+}
+
+/// Only a finished handshake takes the worker's session. Peers that connect and stay
+/// silent, or start a TLS record and stop, and a coordinator that is not allowed do not keep an
+/// allowed one out; while that one holds the session, the next allowed one is still told "busy",
+/// and the session is free again when it ends.
+#[test]
+fn unauthenticated_peers_do_not_block_the_worker() {
+    use std::io::Write as _;
+    let ids = Ids::new("silent");
+    let p = worker(&ids, ids.pinned(&ids.c), "a");
+    let mut silent = Vec::new();
+    for i in 0..4 {
+        let mut s = TcpStream::connect(("127.0.0.1", p)).unwrap();
+        if i % 2 == 1 {
+            s.write_all(&[0x16, 3, 1, 2, 0]).unwrap();
+        }
+        silent.push(s);
+    }
+    let auth = |me: &Arc<Identity>| ClientAuth::Pinned {
+        fp: ids.w.fp.clone(),
+        me: Arc::clone(me),
+    };
+    let dial = |me: &Arc<Identity>| {
+        tls::connect(
+            TcpStream::connect(("127.0.0.1", p)).unwrap(),
+            &auth(me),
+            Duration::from_secs(10),
+        )
+    };
+    // the worker has accepted the silent peers (it takes connections in order): the refusal of
+    // a later one has come back
+    let e = dial(&ids.x).err().expect("not allowed");
+    assert!(tls::refusal(&e).is_some(), "{e}");
+    let (one, _) = run("silent-one", &DECKS, &[], &ids.cdir());
+    let h = hosts(&[format!("tcp://127.0.0.1:{p}?fp={}&jobs=2", ids.w.fp)]);
+    let (par, w) = run("silent", &DECKS, &h, &ids.cdir());
+    assert!(!w.contains("busy"), "{w}");
+    same(&one, &par, "worker with silent peers");
+    // a held session: the next allowed coordinator is refused, a not allowed one changes nothing
+    let busy = |sp: &mut tls::Split| {
+        let (kind, len) = wire::read_head(&mut sp.from).unwrap().unwrap();
+        assert_eq!(kind, wire::R_FAIL);
+        let msg = wire::read_payload(&mut sp.from, len).unwrap();
+        assert!(wire::Dec(&msg).str().unwrap().starts_with("busy"));
+    };
+    let held = dial(&ids.c).unwrap();
+    busy(&mut dial(&ids.c).unwrap());
+    let e = dial(&ids.x).err().expect("not allowed");
+    assert!(tls::refusal(&e).is_some(), "{e}");
+    busy(&mut dial(&ids.c).unwrap());
+    // the slot is free again once the held session has ended (the batch retries a "busy" that
+    // it may still get in that moment)
+    drop(held);
+    let (par, _) = run("silent-after", &DECKS, &h, &ids.cdir());
+    same(&one, &par, "after the held session ended");
+    drop(silent);
 }
 
 /// A worker that cuts its first connection when the first `RUN` arrives (a deck is in flight).

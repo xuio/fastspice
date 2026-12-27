@@ -5,7 +5,7 @@ separately. All examples use local files and workers by default. Both input deck
 a 100 nF capacitor with a 1 V step. At 100 µs after the rising edge, a 1 kΩ resistor gives
 about 0.6321 V and a 2 kΩ resistor gives 0.3935 V.
 
-| Goal | Command | Expected result with v1.0.4 |
+| Goal | Command | Expected result with v1.0.5 |
 |---|---|---|
 | [Batch simulation](batch-simulation/) | `bash examples/batch-simulation/run.sh` | Two vout lines, both jobs successful |
 | [Distributed simulation](distributed-simulation/) | `bash examples/distributed-simulation/run.sh` | Two host records with code 0 |

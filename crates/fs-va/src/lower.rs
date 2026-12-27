@@ -1153,7 +1153,7 @@ impl<'a> Sema<'a> {
                 self.walk(f, body, ctrl || c.dynm)?;
             }
             StmtKind::Event { name, body, .. } => {
-                let dynm = name == "initial_step";
+                let dynm = matches!(name.as_str(), "initial_step" | "final_step");
                 self.walk(f, body, ctrl || dynm)?;
             }
             StmtKind::SysTask { args, .. } => {
@@ -1278,6 +1278,8 @@ struct Lw<'s, 'a> {
     /// collapse mode: inside control flow that is not param-only
     ctrl_dyn: bool,
     in_loop: u32,
+    /// inside a `@(final_step)` body
+    in_final: bool,
     inline: Vec<String>,
     /// param-init mode: index of the parameter being resolved
     cur_param: Option<u32>,
@@ -1301,6 +1303,7 @@ impl<'s, 'a> Lw<'s, 'a> {
             stack: vec![Vec::new()],
             ctrl_dyn: false,
             in_loop: 0,
+            in_final: false,
             inline: Vec::new(),
             cur_param: None,
         }
@@ -2745,20 +2748,42 @@ impl<'s, 'a> Lw<'s, 'a> {
                     body: bn,
                 });
             }
-            StmtKind::Event { name, body, .. } => match name.as_str() {
-                "initial_step" => {
-                    let c = self.emit(Op::Env(Env::InitialStep), Ty::Int);
-                    let saved = self.ctrl_dyn;
+            StmtKind::Event { name, args, body } => match name.as_str() {
+                "initial_step" | "final_step" => {
+                    let last = name == "final_step";
+                    let env = if last {
+                        Env::FinalStep
+                    } else {
+                        Env::InitialStep
+                    };
+                    let mut c = self.emit(Op::Env(env), Ty::Int);
+                    // the analysis list (LRM 5.10.2): only in the named analyses
+                    if !args.is_empty() {
+                        let mut ids = Vec::new();
+                        for a in args {
+                            let ExprKind::Str(n) = &a.kind else {
+                                return Err(dec(
+                                    "va:event:args",
+                                    a.loc,
+                                    format!("@({name}) takes analysis names (strings)"),
+                                ));
+                            };
+                            ids.push(self.s.intern(n));
+                        }
+                        let on = self.emit(Op::Analysis(ids), Ty::Int);
+                        c = self.bin(BinF::AndI, c, on);
+                    }
+                    let saved = (self.ctrl_dyn, self.in_final);
                     self.ctrl_dyn |= self.mode == Mode::Collapse;
+                    self.in_final |= last;
                     let (tn, _) = self.region(|x| x.stmt(f, body))?;
-                    self.ctrl_dyn = saved;
+                    (self.ctrl_dyn, self.in_final) = saved;
                     self.push_node(Node::If {
                         cond: c,
                         then: tn,
                         els: Vec::new(),
                     });
                 }
-                "final_step" => {}
                 "initial_model" | "initial_instance" => self.stmt(f, body)?,
                 _ => {
                     return Err(dec(
@@ -2768,6 +2793,8 @@ impl<'s, 'a> Lw<'s, 'a> {
                     ));
                 }
             },
+            // output, file and stop tasks at the last point cannot change a result
+            StmtKind::SysTask { .. } if self.in_final => {}
             StmtKind::SysTask { name, args } => match name.as_str() {
                 "$strobe" | "$display" | "$write" | "$monitor" | "$debug" | "$warning"
                 | "$info" => {}

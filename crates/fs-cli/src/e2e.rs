@@ -109,7 +109,6 @@ fn rc_step_response() {
         plotwinsize0: false,
         cplx_fmt: Default::default(),
         meas_digits: Default::default(),
-        smoothing: Default::default(),
         raw_stream: None,
     };
     let step = StepOutput {

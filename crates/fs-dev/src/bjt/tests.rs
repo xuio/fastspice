@@ -216,6 +216,71 @@ fn bjt_t0_equals_t1() {
     eprintln!("bjt T0 = T1 over {total} evaluations");
 }
 
+/// The rare charge terms (quasi-saturation, a grading coefficient with |1 - M| < 1e-3)
+/// are decided once per device (`BjtP::qrare`), so the kernel of an ordinary model tests one
+/// flag per evaluation and nothing per junction.
+#[test]
+fn rare_charge_terms_are_decided_per_device() {
+    let q = |xme: f64, xmc: f64, xms: f64, hqs: f64| {
+        let p = BjtP::<f64> {
+            xme,
+            xmc,
+            xms,
+            hqs,
+            ..BjtP::default()
+        };
+        p.derive().qrare
+    };
+    assert_eq!(q(0.33, 0.33, 0.0, 0.0), 0.0);
+    // M = 0.999 and M clearly above 1 keep the direct form
+    assert_eq!(q(0.999, 1.5, 0.5, 0.0), 0.0);
+    for m in [0.9995, 1.0, 1.0005] {
+        assert_eq!(q(m, 0.33, 0.0, 0.0), 1.0, "MJE={m}");
+        assert_eq!(q(0.33, m, 0.0, 0.0), 1.0, "MJC={m}");
+        assert_eq!(q(0.33, 0.33, m, 0.0), 1.0, "MJS={m}");
+    }
+    assert_eq!(q(0.33, 0.33, 0.0, 1.0), 1.0);
+}
+
+/// T0 ≡ T1 with near-one grading coefficients in some lanes and ordinary models (and
+/// quasi-saturation, q_quasi) in the others: the flag of one lane must not change its neighbour.
+#[test]
+fn bjt_t0_equals_t1_near_one_grading() {
+    for (k, name) in ["q_ac", "q_temp", "q_quasi"].iter().enumerate() {
+        let Some(c) = deck(name) else {
+            continue;
+        };
+        let mut only = c.clone();
+        only.instances.retain(|i| i.kind == InstKind::Bjt);
+        let mut near = only.clone();
+        for m in &mut near.models {
+            m.params
+                .retain(|p| !["mjc", "mc", "mje", "me", "mjs", "ms"].contains(&&*p.key));
+            for (key, v) in [("mje", 1.0), ("mjc", 0.9995), ("mjs", 1.0)] {
+                m.params.push(fs_ir::Param {
+                    key: key.into(),
+                    value: fs_ir::Value::Num(v),
+                });
+            }
+        }
+        // every deck device next to its near-one twin
+        let nm = only.models.len() as fs_ir::ModelId;
+        only.models.extend(near.models);
+        let twins = std::mem::take(&mut only.instances);
+        only.instances = twins
+            .into_iter()
+            .flat_map(|i| {
+                let mut j = i.clone();
+                j.name = format!("{}_near", i.name).into();
+                j.model = j.model.map(|m| m + nm);
+                [i, j]
+            })
+            .collect();
+        let n = t0_equals_t1(&only, run_of(&c), 0x1732 + k as u64, 40, 0.9);
+        assert!(n > 0, "{name}");
+    }
+}
+
 /// Device bypass: T0 and T1 bypass the same lanes with the same
 /// bits (record cells, first-order charges, terminal currents), and the bypass path runs.
 #[test]

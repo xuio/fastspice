@@ -123,7 +123,7 @@ const LINE_STEMS: &[(&str, &str)] = &[
         "core:resistor:tempco-sign",
     ),
     (" is set: ", "fs:env"),
-    ("fast mode: ", "fs:fast-mode"),
+    ("fast mode was removed", "fs:fast-mode"),
     (" MiB memory bound", "fs:rows-spill"),
     // fs-dev `modelwarn.rs`
     ("Diode model ", "core:model:param-limit"),
@@ -159,6 +159,7 @@ const COUNT_STEMS: &[&str] = &[
     " point(s) at the round-off floor step",
     " G23 reject(s) went to a Def Con raise",
     " flips of ideal switches",
+    " times; see the .log)",
 ];
 
 /// One runtime notice or warning of a run ([`collect`]).
@@ -180,7 +181,7 @@ pub struct Notice {
 }
 
 /// Kind, severity (true: warning) and text body of a run message that is a notice or a
-/// warning; `None` for the others (OP status, Def Con intervals, the fast-mode report).
+/// warning; `None` for the others (OP status, Def Con intervals).
 fn classify(msg: &str) -> Option<(String, bool, &str)> {
     let warning = msg.starts_with("WARNING: ") || msg.starts_with("ERROR: ");
     let notice = ["NOTICE", "G13: ", "device "]
@@ -837,6 +838,14 @@ mod tests {
                 None,
                 1,
             ),
+            (
+                "NOTICE: lt:value:trailing-dot at d.net:3: value 1.5.3k read as 1.5 (LTspice \
+                 ignores the text from the second '.') (12 times; see the .log)",
+                "lt:value:trailing-dot",
+                false,
+                None,
+                12,
+            ),
             // the last row: checked against the text of fs-out below
             (
                 "NOTICE: core:tran:swloc-off: fs_swloc=0: switch-closure spikes are not resolved \
@@ -862,7 +871,7 @@ mod tests {
         assert_eq!(fs_out::log::swloc_off_notice(4), cases[cases.len() - 1].0);
         // deck-wide lines are taken whatever they say
         let deck = [
-            "fast mode: default engine with the step grid".to_string(),
+            fs_core::FAST_MODE_REMOVED.to_string(),
             "900 rows: those past the 1 MiB memory bound (--rows-mem) were kept".to_string(),
             "a new note".to_string(),
         ];

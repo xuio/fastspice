@@ -27,7 +27,7 @@ fn fs_vmin(run: &Run) -> f64 {
 
 /// vgrow_dip: a 50 ms dip (0.1 V) on a node no charge state follows, 23 s into a quiet stretch
 /// of maxstep (0.098 s) steps. Before the cut fastspice stepped over most of it (min 0.618 V
-/// at ab13ecdc); LTspice resolves it (min 0.116 V). `fs_vgrow=0` keeps the old acceptance.
+/// then); LTspice resolves it (min 0.116 V). `fs_vgrow=0` keeps the old acceptance.
 #[test]
 fn vgrow_resolves_dip_after_quiet_stretch() {
     let Some(run) = run_deck("vgrow_dip", &["--raw-double"]) else {
@@ -52,8 +52,8 @@ fn vgrow_resolves_dip_after_quiet_stretch() {
 
 /// seen_if_100m: `x` steps 1 -> 0.1 when V(c) crosses 0.9 V after a quiet stretch, and
 /// R3/C3 (tau 100 ms) put a charge state on it. The jump fires G3/G4 (an event on the step), so
-/// the next step is order 1 anyway and the cut must not fire; at
-/// 00b2d28dc it cut 6 times. The .meas results stay near LTspice 17.2.4's (fixture).
+/// the next step is order 1 anyway and the cut must not fire; an
+/// earlier rule cut 6 times. The .meas results stay near LTspice 17.2.4's (fixture).
 #[test]
 fn vgrow_no_cut_on_event_step() {
     let Some(run) = run_deck("seen_if_100m", &["--stats"]) else {
@@ -93,7 +93,7 @@ fn vgrow_no_cut_on_event_step() {
     assert_eq!(vgrows, 0, "no large-step cut on a G3/G4 event step");
     // x jumps within one step, so WHEN V(x)=0.55 resolves the jump to the step across it:
     // within LTspice's own step there (0.098 s, fixture rows). V(out) 0.45 s later within 5 mV
-    // (slope ~0.1 V/s: 5 mV is 50 ms of effective switch time). Measured: 00b2d28dc
+    // (slope ~0.1 V/s: 5 mV is 50 ms of effective switch time). Measured: earlier rule
     // tx -34 ms vat -3.1 mV, this rule tx -64 ms vat -4.7 mV vs LTspice.
     assert!((tx - lt_tx).abs() < 0.098, "tx {tx} vs LTspice {lt_tx}");
     assert!((vat - lt_vat).abs() < 5e-3, "vat {vat} vs LTspice {lt_vat}");

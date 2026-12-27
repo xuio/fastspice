@@ -1,8 +1,7 @@
 //! RC behind a ramp corner: `tests/decks/core/rc_corner.net`
 //! has a closed-form `v(b)`. LTspice's output smoothing (modified trap) is an O(h²) error the
 //! step control cannot see: ~1e-3 V right after the corner at 1 ns, in LTspice and in our
-//! LT-compat mode alike, at any reltol. Fast mode blends only rows where the points ring (none
-//! here): the error drops to the trap error at maxstep (~2e-4).
+//! LT-compat mode alike, at any reltol.
 
 mod common;
 use fs_spec::OutputTimeout as _;

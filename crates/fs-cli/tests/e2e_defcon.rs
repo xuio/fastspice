@@ -233,7 +233,7 @@ fn gmin_duty(r: Run) -> (usize, f64) {
 /// (LTE-checked) points. LTspice 17.2.4 (gear) holds its Def Con point plus 3 steps of 0.234 ns
 /// per chatter cycle: 329 cycles in 240 ns, mean i(vn) 19.888 mA. The default G6 rule (gmin
 /// returns after the first normal point) chatters 492 times at 17.90 mA (-10 %); with K = 3
-/// (e9cbeda6 + the option) 368 cycles at 19.31 mA (-2.9 %): the rest is LTspice's held, unchecked
+/// 368 cycles at 19.31 mA (-2.9 %): the rest is LTspice's held, unchecked
 /// third step, which the G6 rule does not take (no unchecked growth).
 #[test]
 fn defcon_gmin_hold_reaches_ltspice_duty() {

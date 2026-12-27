@@ -104,6 +104,9 @@ lane_struct! {
         dc_pbcz, dc_czf2, dc_czf1, dc_omj, dc_mj2pb, dc_fcp2,
         dx_pbcz, dx_czf2, dx_czf1,
         ds_pscz, ds_omj, ds_2ps,
+        // rare charge terms of this device: quasi-saturation (`hqs`) or a grading coefficient
+        // with |1 - M| < NEAR_ONE; decided here so that the kernel has one test for all of them
+        qrare,
     }
 }
 
@@ -129,6 +132,8 @@ impl BjtP<f64> {
         self.ds_pscz = self.ps * self.czsub;
         self.ds_omj = 1.0 - self.xms;
         self.ds_2ps = 2.0 * self.ps;
+        let near = near_one(self.de_omj) || near_one(self.dc_omj) || near_one(self.ds_omj);
+        self.qrare = f64::from(u8::from(self.hqs != 0.0 || near));
         self
     }
 }
@@ -686,6 +691,23 @@ pub(crate) fn grading_q(omj: f64, l: f64) -> f64 {
     } else {
         -fs_libm::expm1(omj * l) / omj
     }
+}
+
+/// `q` with the lanes on the power-law side (`below`) of a junction with |1 - M| < `NEAR_ONE`
+/// replaced by the well-conditioned charge `pbcz * grading_q(omj, ln(1 - v/pb))` (also the lanes
+/// without junction capacitance, whose direct form is 0/0 at M = 1). Out of line: only devices
+/// with `BjtP::qrare` get here.
+#[cold]
+#[inline(never)]
+fn near_charge<R: Real>(q: R, v: R, below: R::M, pb: R, pbcz: R, omj: R) -> R {
+    let near = below.and(omj.abs().lt(R::splat(NEAR_ONE)));
+    if !near.any() {
+        return q;
+    }
+    let qn = R::from_fn(|i| {
+        pbcz.get(i) * grading_q(omj.get(i), fs_libm::log1p(-(v.get(i) / pb.get(i))))
+    });
+    R::sel(near, qn, q)
 }
 
 /// The BJT kernel (spec function, generic over the lane width).
@@ -1329,20 +1351,8 @@ impl Kernel for Bjt {
                     } else {
                         one
                     };
-                    let q = k[0] * (one - arg * sarg) / k[1];
-                    // |1 - M| < 1e-3: the well-conditioned form (rare: lanes per scalar; also
-                    // the cz = 0 lanes, whose direct form would be 0/0 at M = 1)
-                    let near = below.and(k[1].abs().lt(f(NEAR_ONE)));
-                    let q = if near.any() {
-                        let qn = R::from_fn(|i| {
-                            k[0].get(i)
-                                * grading_q(k[1].get(i), fs_libm::log1p(-(v.get(i) / pb.get(i))))
-                        });
-                        R::sel(near, qn, q)
-                    } else {
-                        q
-                    };
-                    (q, cz * sarg)
+                    // |1 - M| < 1e-3 (0/0 at M = 1): replaced by `near_charge` below
+                    (k[0] * (one - arg * sarg) / k[1], cz * sarg)
                 };
                 let hi_side = || {
                     let czf2 = k[2];
@@ -1363,23 +1373,18 @@ impl Kernel for Bjt {
             let kbe = [
                 p.de_pbcz, p.de_omj, p.de_czf2, p.de_czf1, p.de_mj2pb, p.de_fcp2,
             ];
-            let (qd, capd) = dep(vbe, p.czbe, p.pe, p.xme, p.fcpe, p.f3, kbe);
-            qbe = tf * cbe_q + qd;
+            let (mut qde, capd) = dep(vbe, p.czbe, p.pe, p.xme, p.fcpe, p.f3, kbe);
             let capbe = tf * gbe_q + capd;
             let kbc = [
                 p.dc_pbcz, p.dc_omj, p.dc_czf2, p.dc_czf1, p.dc_mj2pb, p.dc_fcp2,
             ];
-            let (qd, capd) = dep(vbc, p.czbc, p.pc, p.xmc, p.fcpc, p.f7, kbc);
-            qbc = p.tr * cbc + qd;
+            let (mut qdc, capd) = dep(vbc, p.czbc, p.pc, p.xmc, p.fcpc, p.f7, kbc);
             let mut capbc = p.tr * gbc + capd;
-            // quasi-saturation: the epi charge of the b'-c' side adds to the b'-c' charge
-            qbc = R::sel(hqs, qbc + qbci, qbc);
-            capbc = R::sel(hqs, capbc + qbci_ci, capbc);
             let kbx = [
                 p.dx_pbcz, p.dc_omj, p.dx_czf2, p.dx_czf1, p.dc_mj2pb, p.dc_fcp2,
             ];
-            let (qd, capbx) = dep(vbx, p.czbx, p.pc, p.xmc, p.fcpc, p.f7, kbx);
-            qbx = qd;
+            let capbx;
+            (qbx, capbx) = dep(vbx, p.czbx, p.pc, p.xmc, p.fcpc, p.f7, kbx);
             let neg = vsub.lt(zero);
             let sub_lo = || {
                 let arg = one - vsub / p.ps;
@@ -1389,21 +1394,7 @@ impl Kernel for Bjt {
                 } else {
                     one
                 };
-                let q = p.ds_pscz * (one - arg * sarg) / p.ds_omj;
-                let near = neg.and(p.ds_omj.abs().lt(f(NEAR_ONE)));
-                let q = if near.any() {
-                    let qn = R::from_fn(|i| {
-                        p.ds_pscz.get(i)
-                            * grading_q(
-                                p.ds_omj.get(i),
-                                fs_libm::log1p(-(vsub.get(i) / p.ps.get(i))),
-                            )
-                    });
-                    R::sel(near, qn, q)
-                } else {
-                    q
-                };
-                (q, p.czsub * sarg)
+                (p.ds_pscz * (one - arg * sarg) / p.ds_omj, p.czsub * sarg)
             };
             let sub_hi = || {
                 (
@@ -1420,6 +1411,22 @@ impl Kernel for Bjt {
                 let ((q_lo, c_lo), (q_hi, c_hi)) = (sub_lo(), sub_hi());
                 (R::sel(neg, q_lo, q_hi), R::sel(neg, c_lo, c_hi))
             };
+            // rare charge terms, behind one test of the flag from `resolve`
+            let qrare = p.qrare.gt(zero);
+            if qrare.any() {
+                // |1 - M| < 1e-3: the well-conditioned depletion charge below FC*VJ
+                qde = near_charge(qde, vbe, vbe.lt(p.fcpe), p.pe, p.de_pbcz, p.de_omj);
+                qdc = near_charge(qdc, vbc, vbc.lt(p.fcpc), p.pc, p.dc_pbcz, p.dc_omj);
+                qbx = near_charge(qbx, vbx, vbx.lt(p.fcpc), p.pc, p.dx_pbcz, p.dc_omj);
+                qsub = near_charge(qsub, vsub, neg, p.ps, p.ds_pscz, p.ds_omj);
+            }
+            qbe = tf * cbe_q + qde;
+            qbc = p.tr * cbc + qdc;
+            if qrare.any() {
+                // quasi-saturation: the epi charge of the b'-c' side adds to the b'-c' charge
+                qbc = R::sel(hqs, qbc + qbci, qbc);
+                capbc = R::sel(hqs, capbc + qbci_ci, capbc);
+            }
             if cx.phase == Phase::Tran {
                 // device bypass extras: the charge Jacobian (`geqcb` before its
                 // ag0 factor is dqbe/dvbc)

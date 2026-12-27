@@ -1,7 +1,7 @@
 {
   "lorenz": {
     "horizontal": "V(x)",
-    "domain": "−17.6 V to 19.6 V",
+    "domain": "−17.3 V to 19.6 V",
     "range": "962 mV to 47.8 V",
     "runs": 1
   },
@@ -50,7 +50,7 @@
   "adapter": {
     "horizontal": "time",
     "domain": "1 ms to 1.05 ms",
-    "range": "−1.66 V to 1.06 V",
+    "range": "−610 mV to 406 mV",
     "runs": 3
   },
   "rc": {
@@ -104,7 +104,7 @@
   "snubber": {
     "horizontal": "time",
     "domain": "1 ms to 1.03 ms",
-    "range": "−3.17 V to 438 V",
+    "range": "−3.01 V to 439 V",
     "runs": 3
   },
   "ac": {
@@ -146,7 +146,7 @@
   "ledboost": {
     "horizontal": "time",
     "domain": "1.21 ms to 1.6 ms",
-    "range": "−173 mA to 141 mA",
+    "range": "−223 mA to 174 mA",
     "runs": 1
   },
   "lissajous": {

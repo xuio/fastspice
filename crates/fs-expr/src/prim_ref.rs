@@ -1,4 +1,4 @@
-//! The `prim` value semantics as of commit 124d3dc (before the core/post split), verbatim
+//! The `prim` value semantics before the core/post split, verbatim
 //! except for names: the reference of `tests::prim_split_is_result_preserving`.
 #![allow(dead_code)]
 

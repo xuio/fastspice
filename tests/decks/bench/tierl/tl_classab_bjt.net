@@ -126,7 +126,7 @@ CMS v2 0 400u
 .model qpwr_p PNP(Is=5e-12 Bf=70 Vaf=90 Ikf=7 Rb=3 Re=0.02 Rc=0.05 Cje=1.2n Cjc=400p Tf=30n Tr=1u)
 .model drect D(Is=5n Rs=8m N=1.6 Cjo=150p M=0.4 Vj=0.7 Tt=3u Bv=200)
 .model dsig D(Is=4n Rs=0.6 N=1.9 Cjo=4p M=0.33 Vj=0.75 Tt=6n Bv=100)
-.save V(vp) V(vn) V(in1) V(out1) V(out2) V(out3) V(out4) V(out5) V(out6) V(spk1) V(spk4)
+.save V(vp) V(vn) V(in1) V(out1) V(out2) V(out3) V(out4) V(out5) V(out6) V(spk1) V(spk4) I(VTA)
 .tran 0 1 0
 .meas tran out1_pp PP V(out1) FROM 0.5 TO 1
 .meas tran out4_pp PP V(out4) FROM 0.5 TO 1

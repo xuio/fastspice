@@ -4,7 +4,7 @@
 //! step across the peak gets a charge-LTE estimate of about 0.52 h: LTspice's acceptance
 //! (`newh > 0.9 h`) rejects it and resolves the peak; fastspice's band rule (`newh > 0.5 h`)
 //! accepted it and missed the peak by 2.8 % and 4.6 us (silent-wrong on a
-//! private deck, margin 0.295 vs LTspice 0.033). Fixture: LTspice 17.2.4 logs
+//! corpus deck, margin 0.295 vs LTspice 0.033). Fixture: LTspice 17.2.4 logs
 //! `tests/fixtures/ltspice/guards/band_inrush_peak{,_ms10}.log`. Skips when the
 //! deck is not present.
 
@@ -96,9 +96,9 @@ fn band_inrush_peak_with_ltspice_acceptance() {
     );
 }
 
-/// Red at f8b6d93b (7.36137 at 47.43 us, the band rule missed the peak); green at daa42f5c
-/// under the default band rule (7.5224 at 43.12 us): a change between those
-/// commits (not bisected) resolves it without `fs_accept09=1`.
+/// Red at first (7.36137 at 47.43 us, the band rule missed the peak); now green
+/// under the default band rule (7.5224 at 43.12 us): a later change
+/// (not bisected) resolves it without `fs_accept09=1`.
 #[test]
 fn band_inrush_peak_default() {
     let Some(log) = run("band_inrush_peak", &[]) else {

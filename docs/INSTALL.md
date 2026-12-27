@@ -31,12 +31,12 @@ fastspice --version
 
 Use this on Linux or Apple silicon when you have no administrator access.
 The [installer](../.github/packaging/install.sh) detects your architecture,
-downloads the v1.0.4 release and verifies its SHA-256 digest before extraction.
+downloads the v1.0.5 release and verifies its SHA-256 digest before extraction.
 It runs the executable's version check before replacing an existing binary.
 It leaves shell startup files unchanged.
 
 ```sh
-curl -fsSLo install-fastspice.sh https://raw.githubusercontent.com/xuio/fastspice/c06c92e152f7ac976a50c7e5593782bead192271/.github/packaging/install.sh
+curl -fsSLo install-fastspice.sh https://raw.githubusercontent.com/xuio/fastspice/v1.0.5/.github/packaging/install.sh
 sh install-fastspice.sh
 export PATH="$HOME/.local/bin:$PATH"
 fastspice --version
@@ -47,15 +47,15 @@ For a project-specific binary, run `FASTSPICE_BIN_DIR="$PWD/bin" sh install-fast
 Use the absolute binary path in jobs that start with a clean environment. Remove
 the installed binary to uninstall it.
 
-For an offline host, download the matching archive and [SHA256SUMS](https://github.com/xuio/fastspice/releases/download/v1.0.4/SHA256SUMS)
+For an offline host, download the matching archive and [SHA256SUMS](https://github.com/xuio/fastspice/releases/download/v1.0.5/SHA256SUMS)
 on a connected machine. Compare the archive digest before extracting it. Linux builds
 are statically linked. Copy the executable and bundled notices to the host.
 
-| System | v1.0.4 archive |
+| System | v1.0.5 archive |
 | :--- | :--- |
-| Linux x86-64-v3 | [x86_64 Linux tar.gz](https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-x86_64-unknown-linux-musl.tar.gz) |
-| Linux arm64 | [aarch64 Linux tar.gz](https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-aarch64-unknown-linux-musl.tar.gz) |
-| macOS Apple silicon | [aarch64 macOS tar.gz](https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-aarch64-apple-darwin.tar.gz) |
+| Linux x86-64-v3 | [x86_64 Linux tar.gz](https://github.com/xuio/fastspice/releases/download/v1.0.5/fastspice-1.0.5-x86_64-unknown-linux-musl.tar.gz) |
+| Linux arm64 | [aarch64 Linux tar.gz](https://github.com/xuio/fastspice/releases/download/v1.0.5/fastspice-1.0.5-aarch64-unknown-linux-musl.tar.gz) |
+| macOS Apple silicon | [aarch64 macOS tar.gz](https://github.com/xuio/fastspice/releases/download/v1.0.5/fastspice-1.0.5-aarch64-apple-darwin.tar.gz) |
 
 ## Windows
 
@@ -67,19 +67,19 @@ scoop install fastspice
 fastspice --version
 ```
 
-Without Scoop, download the [x64 ZIP](https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-x86_64-pc-windows-msvc.zip)
-or [arm64 ZIP](https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-aarch64-pc-windows-msvc.zip).
+Without Scoop, download the [x64 ZIP](https://github.com/xuio/fastspice/releases/download/v1.0.5/fastspice-1.0.5-x86_64-pc-windows-msvc.zip)
+or [arm64 ZIP](https://github.com/xuio/fastspice/releases/download/v1.0.5/fastspice-1.0.5-aarch64-pc-windows-msvc.zip).
 Check the archive with `Get-FileHash` against the release checksums, extract it
 and run `.\fastspice.exe --version` from the directory containing the executable.
 
 ## Python
 
 Use a virtual environment with CPython 3.9+ on macOS arm64 or glibc-based Linux
-x86-64-v3 or arm64. The [wheels](https://pypi.org/project/fastspice/1.0.4/#files)
+x86-64-v3 or arm64. The [wheels](https://pypi.org/project/fastspice/1.0.5/#files)
 contain the native simulator. Run this from an activated environment.
 
 ```sh
-python -m pip install fastspice==1.0.4
+python -m pip install fastspice==1.0.5
 python -c "import fastspice; print(fastspice.__file__)"
 ```
 
@@ -118,15 +118,13 @@ On x86-64, enable the CPU features the solver requires. In a POSIX shell, run
 RUSTFLAGS="-C target-cpu=x86-64-v3" cargo install --locked fastspice
 ```
 
-To pin the registry version, add `--version '=1.0.4'`. Cargo may warn about
-yanked Serde 1.0.229 packages in the v1.0.4 lockfile. The locked install still
-resolves those versions. Keep all distributed workers on the same build.
+To pin the registry version, add `--version '=1.0.5'`. Keep all distributed workers on the same build.
 
 To build directly from the release tag, use the workspace package name
 `fs-cli`. Keep the same CPU flag for x86-64 builds outside the checkout.
 
 ```sh
-cargo install --locked --git https://github.com/xuio/fastspice --tag v1.0.4 fs-cli
+cargo install --locked --git https://github.com/xuio/fastspice --tag v1.0.5 fs-cli
 ```
 
 With Nix flakes, try `nix run github:xuio/fastspice -- --version`. For the Python
@@ -137,7 +135,7 @@ binding, run `python -m pip install ./crates/fs-py` from a checkout.
 Install the versioned browser package directly from GitHub Releases.
 
 ```sh
-npm install https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4.tgz
+npm install https://github.com/xuio/fastspice/releases/download/v1.0.5/fastspice-1.0.5.tgz
 ```
 
 See the [browser package guide](../web/packages/fastspice/) for Web Workers,

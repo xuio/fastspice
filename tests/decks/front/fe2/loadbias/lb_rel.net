@@ -1,0 +1,16 @@
+* file next to the including file
+Vd d 0 5
+Ra d x 10k
+Rb d y 10k
+M1 x y 0 0 n
+M2 y x 0 0 n
+.model n NMOS(vto=1 kp=1m)
+Rc d n 1k
+Rn n 0 1k
+Cn n 0 1u
+.include sub/rel.inc
+.tran 1m
+.meas tran vx FIND V(x) AT 1m
+.meas tran vy FIND V(y) AT 1m
+.meas tran vn FIND V(n) AT 1n
+.end

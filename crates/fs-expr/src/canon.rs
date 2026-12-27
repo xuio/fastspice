@@ -59,8 +59,10 @@ pub enum CNode {
     Const(u32),
     Op(Op, Vec<u32>),
     /// `a ** n` with `n` a constant integer written in the expression (operand 1 is a Const
-    /// node): sign-correct power (probe f6c_clamp).
-    PowInt(u32, u32),
+    /// node): sign-correct power (probe f6c_clamp). The flag is `n <= 0`: the tangent's factor
+    /// `n * a**(n-1)` can be non-finite and is guarded. It is part of the shape, so
+    /// programs with `n >= 1` carry no guard.
+    PowInt(u32, u32, bool),
     /// State parameter `k` of a stateful call (module docs): parameter number
     /// `pars.len() + k`, no tangent, never flagged.
     SPar(u16),
@@ -263,7 +265,7 @@ impl Builder<'_> {
                     let a = self.node(args[0])?;
                     let b = self.node(args[1])?;
                     let deps = self.c.deps[a as usize].clone();
-                    return Ok(self.push(CNode::PowInt(a, b), deps));
+                    return Ok(self.push(CNode::PowInt(a, b, *n < 1.0), deps));
                 }
             }
         }
@@ -577,7 +579,7 @@ impl Canon {
                         scratch[x as usize] = true;
                     }
                 }
-                CNode::PowInt(a, b) => {
+                CNode::PowInt(a, b, _) => {
                     scratch[*a as usize] = true;
                     scratch[*b as usize] = true;
                 }
@@ -608,7 +610,9 @@ impl Canon {
                 CNode::Var(i) => k.extend([1, *i as u64]),
                 CNode::Par(i) => k.extend([2, *i as u64]),
                 CNode::Const(s) => k.extend([3, *s as u64]),
-                CNode::PowInt(a, b) => k.extend([4, *a as u64, *b as u64]),
+                CNode::PowInt(a, b, guard) => {
+                    k.extend([if *guard { 9 } else { 4 }, *a as u64, *b as u64])
+                }
                 CNode::Op(op, args) => {
                     k.extend([5, op_code(*op), args.len() as u64]);
                     k.extend(args.iter().map(|&a| a as u64));
@@ -699,7 +703,7 @@ impl Canon {
                         }
                     }
                 }
-                CNode::PowInt(a, b) => {
+                CNode::PowInt(a, b, _) => {
                     cond[*a as usize] = false;
                     cond[*b as usize] = false;
                 }

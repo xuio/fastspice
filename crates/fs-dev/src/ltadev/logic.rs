@@ -375,9 +375,10 @@ pub fn timer_latches(s: u32, w: u8) -> u32 {
 ///   point at `tset + maxon` itself, a posted breakpoint, keeps Q, as PWMLATCH's blanking, so the
 ///   output stage slews in the step after the breakpoint, not in the step before it), or at a
 ///   point with n3 tripped (`TMR_TRIP` in `w`; no blanking by `minon`, chip U probe p3/mo*),
-///   Q low and the minoff wait starts at `t`;
+///   Q low and the minoff wait starts at `tset + maxon`, after a trip at `t`;
 /// - Q low: the wait ends strictly after `tset + minoff`; then with go and run on a new on-phase starts
-///   at `t` (go rising: full maxon, chip AF x3c; run off: no new cycle, chip AG x5a; a run that
+///   at `tset + minoff` if both were on before this point, else at `t`
+///   (go rising: full maxon, chip AF x3c; run off: no new cycle, chip AG x5a; a run that
 ///   falls inside an on-phase keeps it [I]). `minoff` is the effective wait (spec 17.2: with n2
 ///   connected the caller passes `minoff / V(n2)`).
 ///
@@ -392,26 +393,40 @@ pub fn timer_next(
     minoff: f64,
     minon: f64,
 ) -> (u32, f64) {
-    timer_next_blank(s, tset, w, t, maxon, minoff, minon, 0.0)
+    timer_next_blank(s, tset, w, f64::NEG_INFINITY, t, maxon, minoff, minon, 0.0)
+}
+
+/// The start of the phase that follows one ended by its time at `te`, seen at the first
+/// point `t` after it. It is `te`, so a cycle's length does not depend on the steps after its
+/// breakpoints, but not before the last accepted point `t0` (an n2 wait can end in the past when
+/// V(n2) rises), and `t` when the new phase of length `d` would be over at `t` already.
+#[inline]
+fn phase_start(te: f64, t0: f64, t: f64, d: f64) -> f64 {
+    let ts = fs_spec::fmax(te, t0);
+    if ts < t && ts + d > t { ts } else { t }
 }
 
 /// [`timer_next`] with an n3 blanking window `blank` (spec 17.2): an n3 trip at a point
 /// `t <= tset + blank` of an on-phase does not end it (Q holds to the first point after
 /// `tset + blank`, as the go rule's `minon`). `blank` = `minon` for a TIMER without `nobreak`
 /// (chip R closed loop: a CCM restart whose current is already above the limit keeps the switch
-/// on ~120 ns), 0 with `nobreak` (chip U probes p3/mo*: no blanking).
+/// on ~120 ns), 0 with `nobreak` (chip U probes p3/mo*: no blanking). `t0`: the last accepted
+/// point (`phase_start`).
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn timer_next_blank(
     s: u32,
     tset: f64,
     w: u8,
+    t0: f64,
     t: f64,
     maxon: f64,
     minoff: f64,
     minon: f64,
     blank: f64,
 ) -> (u32, f64) {
+    let on = tmr::GO | tmr::RUN;
+    let ready = s & on == on;
     let s = timer_latches(s, w);
     if s & tmr::GO == 0 {
         if s & tmr::Q != 0 && w & pin::TMR_TRIP == 0 && t <= tset + minon {
@@ -422,18 +437,24 @@ pub fn timer_next_blank(
     if s & tmr::Q != 0 {
         // blank 0 (nobreak, or minon 0) never holds a trip, not even at t == tset
         let blanked = blank > 0.0 && t <= tset + blank;
-        if t > tset + maxon || (w & pin::TMR_TRIP != 0 && !blanked) {
+        if t > tset + maxon {
+            let ts = phase_start(tset + maxon, t0, t, minoff);
+            return ((s & !tmr::Q) | tmr::WAIT, ts);
+        }
+        if w & pin::TMR_TRIP != 0 && !blanked {
             return ((s & !tmr::Q) | tmr::WAIT, t);
         }
         return (s, tset);
     }
-    let s = if s & tmr::WAIT != 0 && t > tset + minoff {
-        s & !tmr::WAIT
-    } else {
-        s
-    };
+    let ended = s & tmr::WAIT != 0 && t > tset + minoff;
+    let s = if ended { s & !tmr::WAIT } else { s };
     if s & (tmr::WAIT | tmr::RUN) == tmr::RUN {
-        return (s | tmr::Q, t);
+        let ts = if ended && ready {
+            phase_start(tset + minoff, t0, t, maxon)
+        } else {
+            t
+        };
+        return (s | tmr::Q, ts);
     }
     (s, tset)
 }
@@ -1358,7 +1379,7 @@ mod tests {
                         let (n, ts) = if blank == 0.0 {
                             timer_next(s, tset, w, t, maxon, minoff, minon)
                         } else {
-                            timer_next_blank(s, tset, w, t, maxon, minoff, minon, blank)
+                            timer_next_blank(s, tset, w, 10.0, t, maxon, minoff, minon, blank)
                         };
                         let go = w & pin::TMR_GO_ON != 0
                             || (w & pin::TMR_GO_OFF == 0 && s & tmr::GO != 0);
@@ -1378,12 +1399,20 @@ mod tests {
                             let blanked = blank > 0.0 && t <= tset + blank;
                             let end = t > tset + maxon || (w & pin::TMR_TRIP != 0 && !blanked);
                             assert_eq!((q, wait), (!end, end || wait0));
-                            assert_eq!(ts, if end { t } else { tset });
+                            // An expired phase ends at its time, not at this point
+                            let te = if t > tset + maxon { tset + maxon } else { t };
+                            assert_eq!(ts, if end { te } else { tset });
                         } else {
                             let ready = !wait0 || t > tset + minoff;
                             assert_eq!(q, ready && run);
                             assert_eq!(wait, !ready);
-                            assert_eq!(ts, if q { t } else { tset });
+                            let both = tmr::GO | tmr::RUN;
+                            let te = if wait0 && s & both == both {
+                                tset + minoff
+                            } else {
+                                t
+                            };
+                            assert_eq!(ts, if q { te } else { tset });
                         }
                         // one flip per point: an ended on-phase is waiting, not on again
                         if q0 && !q && go {
@@ -1394,18 +1423,33 @@ mod tests {
             }
         }
         // a free-running cycle: on at 0 for 5 (the breakpoint at 5 keeps Q: left limit), off at
-        // the next point 5.5 for 3, on again at the first point after 8.5
+        // the next point 5.5 for 3 from 5 on, on again at the first point after 8, timed from 8
         let w = pin::TMR_GO_ON | pin::TMR_RUN_ON;
-        let (s, ts) = timer_next(0, 0.0, w, 0.0, maxon, minoff, 0.0);
-        assert_eq!((s & tmr::Q, ts), (tmr::Q, 0.0));
-        let (s, ts) = timer_next(s, ts, w, 5.0, maxon, minoff, 0.0);
-        assert_eq!((s & (tmr::Q | tmr::WAIT), ts), (tmr::Q, 0.0));
-        let (s, ts) = timer_next(s, ts, w, 5.5, maxon, minoff, 0.0);
-        assert_eq!((s & (tmr::Q | tmr::WAIT), ts), (tmr::WAIT, 5.5));
-        let (s, ts) = timer_next(s, ts, w, 8.5, maxon, minoff, 0.0);
-        assert_eq!((s & (tmr::Q | tmr::WAIT), ts), (tmr::WAIT, 5.5));
-        let (s, ts) = timer_next(s, ts, w, 8.6, maxon, minoff, 0.0);
-        assert_eq!((s & (tmr::Q | tmr::WAIT), ts), (tmr::Q, 8.6));
+        let mut at = (0, 0.0);
+        for (t, on, start) in [
+            (0.0, true, 0.0),
+            (5.0, true, 0.0),
+            (5.5, false, 5.0),
+            (8.0, false, 5.0),
+            (8.6, true, 8.0),
+            (13.0, true, 8.0),
+            (13.1, false, 13.0),
+        ] {
+            at = timer_next(at.0, at.1, w, t, maxon, minoff, 0.0);
+            assert_eq!((at.0 & tmr::Q != 0, at.1), (on, start), "t = {t}");
+        }
+    }
+
+    /// Bounds of the scheduled start: never before the last accepted point, and the point
+    /// itself when the new phase would already be over there.
+    #[test]
+    fn timer_phase_start_bounds() {
+        assert_eq!(phase_start(5.0, 4.0, 5.5, 3.0), 5.0);
+        assert_eq!(phase_start(5.0, 5.2, 5.5, 3.0), 5.2);
+        assert_eq!(phase_start(5.0, 5.0, 9.0, 3.0), 9.0);
+        assert_eq!(phase_start(5.0, 5.0, 5.5, 0.0), 5.5);
+        assert_eq!(phase_start(5.0, 4.0, 5.5, f64::INFINITY), 5.0);
+        assert_eq!(phase_start(5.0, f64::NAN, 5.5, 3.0), 5.5);
     }
 
     #[test]

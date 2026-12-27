@@ -1,0 +1,13 @@
+parameters after such a number: declined
+Vb b 0 0.6
+Vg g 0 -0.5
+Vm m 0 3
+Vq1 nq1 0 2
+Q1 nq1 b 0 QX IC=0.2 5 3 m=2
+.model QX NPN(IS=1e-15 BF=100)
+.model JX NJF(VTO=-2 BETA=1e-3)
+.model MX NMOS(VTO=1 KP=1e-4)
+.model DX D(IS=1e-14)
+.tran 1u
+.meas tran iq1 FIND I(Vq1) AT 0.5u
+.end

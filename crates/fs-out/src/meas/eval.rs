@@ -580,9 +580,7 @@ impl<'a> Evaluator<'a> {
         Ok(match (col, mids) {
             (Column::Real(v), None) => V::RA(v.clone()),
             (Column::Complex(v), None) => V::CA(v.clone()),
-            (Column::Real(v), Some(m)) => {
-                V::RA(m.iter().map(|&t| np_interp(t, plot.x(), v)).collect())
-            }
+            (Column::Real(v), Some(m)) => V::RA(interp_mids(m, plot.x(), v, plot.x_sorted())),
             (Column::Complex(v), Some(m)) => {
                 let re: Vec<f64> = v.iter().map(|z| z.re).collect();
                 let im: Vec<f64> = v.iter().map(|z| z.im).collect();
@@ -926,7 +924,7 @@ impl<'a> Evaluator<'a> {
             hi = py_min(py_max(hi, xmin), xmax);
         }
         let y = self.wave(expr, ctx)?;
-        let (xs, ys) = segment(x, &y, lo, hi);
+        let (xs, ys) = segment(x, plot.x_sorted(), &y, lo, hi);
         let span = hi - lo;
         let complex = ys.is_complex();
         let npts = xs.len();
@@ -1307,6 +1305,57 @@ pub fn np_interp(t: f64, xp: &[f64], fp: &[f64]) -> f64 {
     }
     // last j with xp[j] <= t
     let j = xp.partition_point(|&v| v <= t) - 1;
+    interp_at(t, xp, fp, j)
+}
+
+/// `np_interp` at many points `m` (the INTEG/AVG/RMS segment midpoints, ascending): the same
+/// value bit for bit, but a cursor walks the axis instead of one binary search per point.
+/// Only on a sorted, NaN-free axis (`Plot::x_sorted`, decided
+/// once per plot): there the last sample `<= t` is unique, so the cursor and `partition_point`
+/// agree; an unsorted axis keeps the per-point `np_interp`. NaN and out-of-range points take
+/// `np_interp`'s early returns; a point below the previous one, or more than a few samples
+/// beyond it, falls back to a binary search (on the remaining axis), so unordered or sparse
+/// points cost no more than before.
+fn interp_mids(m: &[f64], xp: &[f64], fp: &[f64], xp_sorted: bool) -> Vec<f64> {
+    let n = xp.len();
+    if !xp_sorted || n == 0 {
+        return m.iter().map(|&t| np_interp(t, xp, fp)).collect();
+    }
+    const WALK: usize = 8;
+    // the previous in-range point and its segment start
+    let mut cur: Option<(f64, usize)> = None;
+    m.iter()
+        .map(|&t| {
+            if t.is_nan() || t < xp[0] || t > xp[n - 1] {
+                return np_interp(t, xp, fp);
+            }
+            let j = match cur {
+                // xp[jp] <= tp <= t and xp is sorted: the answer lies at or after jp
+                Some((tp, jp)) if t >= tp => {
+                    let mut j = jp;
+                    let mut k = 0;
+                    while k < WALK && j + 1 < n && xp[j + 1] <= t {
+                        j += 1;
+                        k += 1;
+                    }
+                    if k == WALK && j + 1 < n && xp[j + 1] <= t {
+                        j += xp[j..].partition_point(|&v| v <= t) - 1;
+                    }
+                    j
+                }
+                _ => xp.partition_point(|&v| v <= t) - 1,
+            };
+            cur = Some((t, j));
+            interp_at(t, xp, fp, j)
+        })
+        .collect()
+}
+
+/// The interpolation of `np_interp` once `j` (the last sample `<= t`, `t` inside the axis and
+/// not NaN) is known.
+#[inline]
+fn interp_at(t: f64, xp: &[f64], fp: &[f64], j: usize) -> f64 {
+    let n = xp.len();
     // non-finite samples (float32 overflow to inf): LTspice interpolates as
     // y0 + (y1 - y0)*frac even on a sample, so inf data gives NaN (probe f32meas: FIND of a
     // 1e200 node prints nan); numpy would return the inf
@@ -1400,29 +1449,48 @@ fn crossings(x: &[f64], d: &V, edge: Edge, td: f64) -> Vec<f64> {
 }
 
 /// Points on [lo, hi] including linearly interpolated end points (meas.py `_segment`).
-fn segment(x: &[f64], y: &V, lo: f64, hi: f64) -> (Vec<f64>, V) {
+/// `x_sorted`: `x` is non-decreasing and NaN-free (`Plot::x_sorted`), so the samples strictly
+/// inside the window are one index range found by two binary searches (same set as the scan).
+fn segment(x: &[f64], x_sorted: bool, y: &V, lo: f64, hi: f64) -> (Vec<f64>, V) {
     let n = x.len();
-    let sel: Vec<usize> = (0..n).filter(|&i| x[i] > lo && x[i] < hi).collect();
+    let sel: Vec<usize> = if x_sorted && !lo.is_nan() {
+        // (a NaN `hi` gives b = 0: empty, as the scan; a NaN `lo` would give a = 0, so it
+        // takes the scan, which selects nothing)
+        let a = x.partition_point(|&v| v <= lo);
+        let b = x.partition_point(|&v| v < hi);
+        (a..b.max(a)).collect()
+    } else {
+        (0..n).filter(|&i| x[i] > lo && x[i] < hi).collect()
+    };
     let mut xs = Vec::with_capacity(sel.len() + 2);
     xs.push(lo);
     xs.extend(sel.iter().map(|&i| x[i]));
     xs.push(hi);
+    // a scalar becomes a constant waveform (its end points then go through np_interp: inf
+    // gives NaN there); an array is used in place, not copied
+    let spread;
     let full = match y {
-        V::R(r) => V::RA(vec![*r; n]),
-        V::C(z) => V::CA(vec![*z; n]),
-        a => a.clone(),
+        V::R(r) => {
+            spread = V::RA(vec![*r; n]);
+            &spread
+        }
+        V::C(z) => {
+            spread = V::CA(vec![*z; n]);
+            &spread
+        }
+        a => a,
     };
     let ys = if full.is_complex() {
         let mut v = Vec::with_capacity(xs.len());
-        v.push(interp_end(x, &full, lo).to_c());
+        v.push(interp_end(x, full, lo).to_c());
         v.extend(sel.iter().map(|&i| full.c_at(i)));
-        v.push(interp_end(x, &full, hi).to_c());
+        v.push(interp_end(x, full, hi).to_c());
         V::CA(v)
     } else {
         let mut v = Vec::with_capacity(xs.len());
-        v.push(interp_end(x, &full, lo).re());
+        v.push(interp_end(x, full, lo).re());
         v.extend(sel.iter().map(|&i| full.re_at(i)));
-        v.push(interp_end(x, &full, hi).re());
+        v.push(interp_end(x, full, hi).re());
         V::RA(v)
     };
     (xs, ys)
@@ -1991,5 +2059,243 @@ mod tests {
         assert_eq!(lt_probe("v(xu1.x2.mid,out)"), "v(u1:2:mid,out)");
         assert_eq!(lt_probe("v(out)"), "v(out)");
         assert_eq!(lt_probe("i(xu1.r1)"), "i(xu1.r1)");
+    }
+
+    // ---- midpoint cursor and in-place segment vs the code they replaced ----
+
+    /// `np_interp` as it was before the cursor (one binary search per point), kept verbatim
+    /// as the reference.
+    fn old_np_interp(t: f64, xp: &[f64], fp: &[f64]) -> f64 {
+        let n = xp.len();
+        if n == 0 {
+            return f64::NAN;
+        }
+        if t.is_nan() {
+            return t;
+        }
+        if t < xp[0] {
+            return fp[0];
+        }
+        if t > xp[n - 1] {
+            return fp[n - 1];
+        }
+        let j = xp.partition_point(|&v| v <= t) - 1;
+        let seg = if j == n - 1 { j.saturating_sub(1) } else { j };
+        if n > 1 && !(fp[seg].is_finite() && fp[seg + 1].is_finite()) {
+            let frac = (t - xp[seg]) / (xp[seg + 1] - xp[seg]);
+            return fp[seg] + (fp[seg + 1] - fp[seg]) * frac;
+        }
+        if j == n - 1 || xp[j] == t {
+            return fp[j];
+        }
+        let slope = (fp[j + 1] - fp[j]) / (xp[j + 1] - xp[j]);
+        let mut r = slope * (t - xp[j]) + fp[j];
+        if r.is_nan() {
+            r = slope * (t - xp[j + 1]) + fp[j + 1];
+            if r.is_nan() && fp[j] == fp[j + 1] {
+                r = fp[j];
+            }
+        }
+        r
+    }
+
+    /// `segment` as it was before (full scan, waveform cloned), kept verbatim as the reference.
+    fn old_segment(x: &[f64], y: &V, lo: f64, hi: f64) -> (Vec<f64>, V) {
+        let n = x.len();
+        let sel: Vec<usize> = (0..n).filter(|&i| x[i] > lo && x[i] < hi).collect();
+        let mut xs = Vec::with_capacity(sel.len() + 2);
+        xs.push(lo);
+        xs.extend(sel.iter().map(|&i| x[i]));
+        xs.push(hi);
+        let full = match y {
+            V::R(r) => V::RA(vec![*r; n]),
+            V::C(z) => V::CA(vec![*z; n]),
+            a => a.clone(),
+        };
+        let ys = if full.is_complex() {
+            let mut v = Vec::with_capacity(xs.len());
+            v.push(interp_end(x, &full, lo).to_c());
+            v.extend(sel.iter().map(|&i| full.c_at(i)));
+            v.push(interp_end(x, &full, hi).to_c());
+            V::CA(v)
+        } else {
+            let mut v = Vec::with_capacity(xs.len());
+            v.push(interp_end(x, &full, lo).re());
+            v.extend(sel.iter().map(|&i| full.re_at(i)));
+            v.push(interp_end(x, &full, hi).re());
+            V::RA(v)
+        };
+        (xs, ys)
+    }
+
+    fn v_bits(v: &V) -> Vec<u64> {
+        match v {
+            V::R(r) => vec![r.to_bits()],
+            V::C(z) => vec![z.re.to_bits(), z.im.to_bits()],
+            V::RA(a) => a.iter().map(|r| r.to_bits()).collect(),
+            V::CA(a) => a
+                .iter()
+                .flat_map(|z| [z.re.to_bits(), z.im.to_bits()])
+                .collect(),
+        }
+    }
+
+    /// `Plot::x_sorted`'s rule.
+    fn axis_sorted(x: &[f64]) -> bool {
+        x.is_sorted() && !x.iter().any(|v| v.is_nan())
+    }
+
+    fn assert_mids_exact(m: &[f64], xp: &[f64], fp: &[f64]) {
+        let got = interp_mids(m, xp, fp, axis_sorted(xp));
+        assert_eq!(got.len(), m.len());
+        for (&t, g) in m.iter().zip(&got) {
+            let want = old_np_interp(t, xp, fp);
+            assert_eq!(g.to_bits(), want.to_bits(), "t={t:e} xp={xp:?} fp={fp:?}");
+            assert_eq!(np_interp(t, xp, fp).to_bits(), want.to_bits());
+        }
+    }
+
+    /// Deterministic xorshift64* (fixed seed, no dependency).
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        }
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+        fn unit(&mut self) -> f64 {
+            (self.next() >> 11) as f64 / (1u64 << 53) as f64
+        }
+    }
+
+    /// Ascending midpoints of the sample points inside [lo, hi] (as the INTEG/AVG/RMS caller
+    /// builds them).
+    fn window_mids(x: &[f64], lo: f64, hi: f64) -> Vec<f64> {
+        let mut xs = vec![lo];
+        xs.extend(x.iter().copied().filter(|&v| v > lo && v < hi));
+        xs.push(hi);
+        (0..xs.len() - 1)
+            .map(|i| (xs[i] + xs[i + 1]) / 2.0)
+            .collect()
+    }
+
+    #[test]
+    fn midpoint_cursor_fixed_cases() {
+        let x = [0.0, 0.1, 0.1, 0.6, 1.0, 2.0];
+        let y = [-0.0, 10.0, 20.0, 1.0, f64::INFINITY, 2.0];
+        let cases: [&[f64]; 8] = [
+            // ties: the last duplicate wins
+            &[0.0, 0.05, 0.1, 0.1, 0.33, 0.6, 0.7, 1.0, 1.5, 2.0],
+            // narrow window
+            &[0.33, 0.35, 0.37],
+            // out of range
+            &[-1.0, 3.0, f64::INFINITY, f64::NEG_INFINITY],
+            // unordered
+            &[0.9, 0.2, 0.1, 1.9, 0.0],
+            // NaN queries
+            &[f64::NAN, 0.5, f64::NAN, 0.7],
+            // empty
+            &[],
+            // signed zero, last sample
+            &[-0.0, 0.0, 2.0],
+            // repeated point
+            &[0.7, 0.7, 0.7],
+        ];
+        for m in cases {
+            assert_mids_exact(m, &x, &y);
+            // single point
+            assert_mids_exact(m, &x[..1], &y[..1]);
+            // empty axis: NaN
+            assert_mids_exact(m, &[], &[]);
+            // unsorted axis
+            assert_mids_exact(m, &[0.0, 1.0, 0.5, 2.0], &[1.0, 2.0, 3.0, 4.0]);
+            // NaN in the axis
+            assert_mids_exact(m, &[0.0, f64::NAN, 2.0], &[1.0, 2.0, 3.0]);
+        }
+        // a long walk past the cursor's linear steps goes through the binary search
+        let x: Vec<f64> = (0..100).map(f64::from).collect();
+        let y: Vec<f64> = x.iter().map(|v| v * v).collect();
+        assert_mids_exact(&[0.5, 1.5, 50.5, 51.5, 99.0, 3.25], &x, &y);
+    }
+
+    #[test]
+    fn midpoint_cursor_matches_per_point_lookup_randomized() {
+        let mut r = Rng(0x0f16_95c0_ffee_1234);
+        for case in 0..3000 {
+            let n = r.below(40) as usize;
+            // sorted axis with duplicate runs (breakpoints), occasionally unsorted / NaN
+            let mut x = Vec::with_capacity(n);
+            let mut t = -1.0 + r.unit();
+            for _ in 0..n {
+                if r.below(5) != 0 {
+                    t += r.unit() * 1e-3;
+                }
+                x.push(t);
+            }
+            match case % 10 {
+                7 if n > 2 => x.swap(0, n - 1),
+                8 if n > 1 => x[r.below(n as u64) as usize] = f64::NAN,
+                _ => {}
+            }
+            let y: Vec<f64> = (0..n)
+                .map(|_| match r.below(30) {
+                    0 => f64::INFINITY,
+                    1 => f64::NEG_INFINITY,
+                    2 => f64::NAN,
+                    3 => -0.0,
+                    _ => (r.unit() - 0.5) * 1e3,
+                })
+                .collect();
+            let x0 = x.first().copied().unwrap_or(0.0);
+            let x1 = x.last().copied().unwrap_or(0.0);
+            let span = x1 - x0;
+            // full window, narrow window, beyond both ends
+            let a = x0 + r.unit() * span;
+            let b = a + r.unit() * span * 0.05;
+            let mut queries = vec![
+                window_mids(&x, x0, x1),
+                window_mids(&x, a, b),
+                window_mids(&x, x0 - 1.0, x1 + 1.0),
+            ];
+            // random unordered points, with exact samples, NaN and out-of-range among them
+            let k = r.below(20) as usize;
+            queries.push(
+                (0..k)
+                    .map(|_| match r.below(6) {
+                        0 if n > 0 => x[r.below(n as u64) as usize],
+                        1 => f64::NAN,
+                        2 => x0 - r.unit(),
+                        _ => x0 + r.unit() * span,
+                    })
+                    .collect(),
+            );
+            for m in &queries {
+                assert_mids_exact(m, &x, &y);
+            }
+            // segment: index range + in-place waveform against the old scan + clone
+            if n > 0 {
+                let sorted = axis_sorted(&x);
+                let z: Vec<C64> = y.iter().map(|&v| C64::new(v, -v)).collect();
+                let bits = |v: &[f64]| v.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
+                for yv in [
+                    V::RA(y.clone()),
+                    V::CA(z),
+                    V::R(y[0]),
+                    V::C(C64::new(1.0, 2.0)),
+                ] {
+                    for (lo, hi) in [(x0, x1), (a, b), (b, a), (f64::NAN, b), (a, f64::NAN)] {
+                        let (xs_new, ys_new) = segment(&x, sorted, &yv, lo, hi);
+                        let (xs_old, ys_old) = old_segment(&x, &yv, lo, hi);
+                        assert_eq!(bits(&xs_new), bits(&xs_old));
+                        assert_eq!(v_bits(&ys_new), v_bits(&ys_old));
+                        assert_eq!(ys_new.is_complex(), ys_old.is_complex());
+                    }
+                }
+            }
+        }
     }
 }
