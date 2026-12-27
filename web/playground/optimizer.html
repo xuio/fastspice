@@ -3,61 +3,97 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RC circuit optimizer · FastSpice</title>
-<meta name="description" content="Run 1,000 SPICE transients in parallel, inspect the best RC step response and download your winning netlist. Runs locally in your browser.">
-<link rel="canonical" href="https://xuio.github.io/fastspice/optimizer.html">
+<title>STUDY_TITLE · FastSpice</title>
+<meta name="description" content="STUDY_SUMMARY">
+<link rel="canonical" href="STUDY_URL">
+<meta property="og:url" content="STUDY_URL">
+<meta property="og:title" content="STUDY_TITLE · FastSpice">
+<meta property="og:description" content="STUDY_SUMMARY">
 <link rel="icon" href="./icon.svg">
 <link rel="stylesheet" href="./src/optimizer/style.css">
+<link rel="stylesheet" href="./src/workspace.css">
 </head>
-<body>
-<header><nav><a class="brand" href="./"><img src="./icon.svg" width="30" height="30" alt="">FastSpice</a>
-<a href="./gallery/">Gallery</a><a href="./">Playground</a><a href="https://github.com/xuio/fastspice#install" id="install">Install ↗</a></nav></header>
+<body data-study="STUDY_SLUG">
+WORKSPACE_NAV
 <main>
-<section class="intro">
-<div><small>Design explorer &nbsp; / &nbsp; 01</small>
-<h1>Find the right RC pair.</h1>
-<p>Choose a voltage 100 µs after a 1 V step. Run 1,000 transient simulations on this device to find the closest match.</p></div>
-<svg viewBox="0 0 320 125" role="img" aria-label="One volt step through resistor R into capacitor C to ground. Measure across C.">
-<g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M22 51h20V27h20V39h40l5-9 10 18 10-18 10 18 10-18 5 9h122M215 39v30m-21 0h42m-42 7h42m-21 0v26m-14 0h28m-24 5h20m-16 5h12"/>
-<circle cx="274" cy="39" r="4" fill="white"/><circle cx="215" cy="39" r="3" fill="currentColor"/></g>
-<g fill="currentColor" font-size="14" font-family="monospace"><text x="24" y="76">1 V</text><text x="123" y="18">R</text><text x="249" y="78">C</text><text x="253" y="22">OUT</text></g></svg>
-</section>
-<form id="settings"><fieldset>
-<label>Target (V)<input id="target" type="number" min="0.2" max="0.95" step="0.001" value="0.632" required></label>
-<label>Tolerance (±mV)<input id="tolerance" type="number" min="1" max="100" step="1" value="10" required></label>
-<label>Workers<select id="workers"></select></label>
-</fieldset><button type="submit" id="run">▶ &nbsp; Run 1,000 designs</button></form>
-<section class="results">
+<header>
+<div><h1>STUDY_TITLE</h1><p>STUDY_SUMMARY</p></div>
+<button id="share" type="button" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 14l4-4M7 11l-2 2a4 4 0 1 0 6 6l2-2m4-4 2-2a4 4 0 1 0-6-6l-2 2"/></svg>Share setup</button>
+</header>
+<nav class="studies" aria-label="Circuit studies">STUDY_LINKS</nav>
+<noscript>Enable JavaScript to run the simulator locally.</noscript>
+<div class="bench">
+<form id="settings">
+<fieldset disabled>
+<div class="row"><h2>Design settings</h2><button id="reset" type="button">Reset</button></div>
+STUDY_DIAGRAM
+<div id="custom" hidden>
+<label>Netlist template<textarea id="template" rows="8" maxlength="65536" spellcheck="false"></textarea></label>
+<p>Replace two values with <code>{{x}}</code> and <code>{{y}}</code>. Keep suffixes in the deck. Use one analysis and a scalar .meas. Complex measurements use dB.</p>
+<div class="fields"><label>Measure<input id="measure"></label><label>Plot trace<input id="trace"></label></div>
+<label>Objective<select id="goal"><option value="target">Match target</option><option value="min">Minimize with an upper limit</option><option value="max">Maximize with a lower limit</option></select></label>
+</div>
+<label id="bound-label" hidden><span id="bound-name"></span><input id="bound" type="number" step="any" value="1"></label>
+<div id="limits" class="fields"></div>
+<details id="ranges"><summary>Component ranges</summary><div id="bounds" class="fields"></div></details>
+<div class="row caption"><span>Simulations</span><span id="shape"></span></div>
+<div class="segment" id="sizes" role="group" aria-label="Simulations">
+<label><input name="size" type="radio" value="100">100</label>
+<label><input name="size" type="radio" value="1000" checked>1,000</label>
+<label><input name="size" type="radio" value="10000">10,000</label>
+</div>
+<label class="row">Parallel workers<select id="workers"></select></label>
+<label class="check"><input id="compare" type="checkbox">Compare with one worker</label>
+</fieldset>
+<button id="run" type="submit" disabled>Run simulations</button>
+<p id="message" role="alert"></p>
+</form>
+<div class="results">
+<section class="console">
+<div class="row top"><span id="status" role="status">Ready</span><span class="local">Local WebAssembly</span></div>
 <div class="stats">
-<div><span>Simulated</span><strong id="count">0 / 1,000</strong></div>
+<div><span>Simulated</span><strong id="count">0</strong></div>
 <div><span>Designs / sec</span><strong id="speed">—</strong></div>
 <div><span>Elapsed</span><strong id="time">—</strong></div>
-<div><span>Within tolerance</span><strong id="pass">—</strong></div>
-<div><span>Outside tolerance</span><strong id="reject">—</strong></div>
+<div><span>Passed</span><strong id="pass">—</strong></div>
+<div><span id="rate-label">Pass rate</span><strong id="yield">—</strong></div>
 </div>
-<progress id="progress" max="1000" value="0" aria-label="Designs simulated"></progress>
+<progress id="progress" max="1000" value="0" aria-label="Completed simulations"></progress>
 <div class="panels">
-<article><h2>Design space</h2>
-<p>40 resistances × 25 capacitances</p>
-<canvas id="grid" width="800" height="500" role="img" aria-label="Candidate grid, with higher capacitance at the top and higher resistance to the right"></canvas>
-<div class="legend"><span>200 Ω</span><span>R → 2.15 kΩ</span></div>
-<div class="key"><span>Below</span><span>In range</span><span>Above</span><span>Best</span></div>
-<p id="hover">C increases from 20 to 260 nF ↑</p></article>
-<article><h2>Closest response</h2><p id="pair">The best pair will appear here.</p>
-<svg viewBox="0 0 420 252" id="trace" role="img" aria-label="Simulated output voltage versus time">
-<defs><pattern id="lines" x="42" y="12" width="60" height="50" patternUnits="userSpaceOnUse"><path d="M60 0H0V50" stroke="#385373" stroke-width="1.5" fill="none"/></pattern></defs>
-<rect x="42" y="12" width="360" height="200" fill="url(#lines)" stroke="#385373"/>
-<g fill="#b3c9df" font-size="12"><text x="6" y="18">1 V</text><text x="6" y="116">0.5</text><text x="17" y="215">0</text><text x="39" y="234">0</text><text x="150" y="234">100</text><text x="271" y="234">200</text><text x="364" y="234">300 µs</text></g>
-<rect id="band" x="42" width="360" fill="#30e4bc" opacity=".18"/>
-<path id="goal" stroke="#62e7cc" stroke-dasharray="4 4" fill="none"/>
-<path id="wave" stroke="#80b7ff" stroke-width="2.6" fill="none"/>
-<circle id="sample" cx="162" r="4.5" fill="#ffda76" visibility="hidden"/></svg>
-<div class="legend"><span id="volts">V(out) at 100 µs</span><span id="error">—</span></div>
-</article></div>
-<div class="end"><span role="status" id="status">Ready · Local WebAssembly</span>
-<button id="csv" disabled>Results CSV</button><button id="save" disabled>Best .net ↓</button></div>
+<article>
+<div class="row"><h2 id="map-title">Design space</h2><span id="map-label"></span></div>
+<p class="subtitle" id="hover"></p>
+<div class="map"><canvas id="grid" width="1000" height="600" tabindex="0" role="img" aria-label="Design map. Click or use arrow keys and Enter to inspect a completed cell."></canvas></div>
+<div class="axis"><span id="axis-xmin"></span><span id="xname"></span><span id="axis-xmax"></span></div>
+<div class="key"><span id="legend-a">Below</span><span>Pass</span><span id="legend-b">Above</span><span>Best</span></div>
+</article>
+<article>
+<div class="row"><h2 id="trace-title">Response</h2><span id="trace-label"></span></div>
+<p class="subtitle" id="pair"></p>
+<svg id="plot" viewBox="0 0 400 240" role="img" aria-label="Simulation response">
+<g id="axes"></g><path id="band"/><path id="guide"/><path id="overlay"/><path id="wave"/><circle id="sample" r="4" visibility="hidden"/></svg>
+<div class="axis"><span id="volts"></span><span id="error"></span></div>
+<div id="reference"></div>
+</article>
+</div>
+<div class="workers"><span>Workers</span><div id="lanes"></div><span id="rejected"></span></div>
 </section>
-<footer>Timing includes worker startup and result transfer after engine compilation. The grid uses ideal components.
-<a href="https://github.com/xuio/fastspice/tree/main/examples">Automate with Python ↗</a></footer>
-</main><script type="module" src="./src/optimizer/main.ts"></script>
+<div id="comparison" hidden></div>
+<section class="inspection">
+<div class="row"><h2 id="selection">Inspect a design</h2><button id="best" disabled>Show best</button></div>
+<p id="detail">Select a cell after the run to inspect its measurements and compare traces.</p>
+<div class="actions">
+<button id="open" disabled>Open in editor ↗</button><button id="pin" disabled>Pin trace</button>
+<button id="save" disabled>Netlist ↓</button><button id="csv" disabled>CSV ↓</button>
+<button id="python" disabled>Python ↓</button><button id="agent" disabled>Agent task ↓</button>
+</div>
+</section>
+</div>
+</div>
+<section class="notes"><div><h2>How this circuit works</h2><p>STUDY_NOTE</p></div>
+<div><h2>How timing works</h2><p>Each design runs in a separate simulation. Wall time includes worker startup and result transfer after compilation. The comparison repeats the same inputs with one worker. Browser scheduling and system load affect both times.</p></div></section>
+<footer><label>Theme <select id="theme"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select></label> <a href="https://github.com/xuio/fastspice/tree/main/examples/design-search">Python examples ↗</a>
+<a href="https://github.com/xuio/fastspice/tree/main/skills/fastspice">Agent skill ↗</a></footer>
+</main>
+<script type="module" src="./src/optimizer/main.ts"></script>
 </body></html>

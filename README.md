@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://xuio.github.io/fastspice/optimizer.html"><strong>Run 1,000 designs ↗</strong></a> &nbsp;·&nbsp;
+  <a href="https://xuio.github.io/fastspice/optimize/rc-timing/"><strong>Run 1,000 designs ↗</strong></a> &nbsp;·&nbsp;
   <a href="https://xuio.github.io/fastspice/">Playground</a> &nbsp;·&nbsp;
   <a href="https://xuio.github.io/fastspice/gallery/">Circuit gallery</a> &nbsp;·&nbsp;
   <a href="#install">Install</a> &nbsp;·&nbsp;
@@ -28,9 +28,14 @@
 
 ## Quick start
 
-**[Find the best RC pair in 1,000 simulations](https://xuio.github.io/fastspice/optimizer.html)**.
-Set a target voltage and tolerance, watch the designs run in parallel and
-download the closest circuit. Everything runs locally in the browser.
+**[Find the best RC pair in 1,000 simulations](https://xuio.github.io/fastspice/optimize/rc-timing/)**.
+Set a target voltage and compare one worker with several on your own device.
+Select a design to inspect its waveform, edit the netlist or export the sweep to Python.
+
+[Optimize a buck converter](https://xuio.github.io/fastspice/optimize/buck-converter/) ·
+[Design a low-pass filter](https://xuio.github.io/fastspice/optimize/low-pass-filter/) ·
+[Estimate tolerance yield](https://xuio.github.io/fastspice/optimize/monte-carlo/) ·
+[Sweep your own circuit](https://xuio.github.io/fastspice/optimize/custom/)
 
 Try the [class-D amplifier](https://xuio.github.io/fastspice/?example=classd) in your browser.
 Change the input frequency and press **Run**. To run your own designs,

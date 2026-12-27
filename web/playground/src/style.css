@@ -1,11 +1,11 @@
 [hidden] { display: none !important; }
 :root {
-  --fg: #1d1f23;
-  --muted: #646a73;
-  --line: #d9dce1;
+  --fg: #10243e;
+  --muted: #52647c;
+  --line: #dbe3ee;
   --bg: #ffffff;
   --bg2: #f5f6f8;
-  --accent: #1f5fbf;
+  --accent: #175ccb;
   --ok: #1d7a3a;
   --err: #b42318;
   --grid: rgba(0, 0, 0, 0.08);
@@ -14,11 +14,11 @@
   --on-accent: #ffffff;
   --overlay: rgba(0, 0, 0, 0.35);
   --select: rgba(31, 95, 191, 0.10);
-  --select-line: #1f5fbf;
+  --select-line: #175ccb;
   --crosshair: #6b7280;
   /* trace palette (plot.ts reads --trace0..9 at draw time); Tableau-10, the light hues darkened
      to >= 3:1 on --bg (test/contrast.test.ts) */
-  --trace0: #1f77b4; --trace1: #d62728; --trace2: #2ca02c; --trace3: #9467bd; --trace4: #d9650b;
+  --trace0: #1865ce; --trace1: #007c70; --trace2: #2ca02c; --trace3: #9467bd; --trace4: #d9650b;
   --trace5: #0e8a99; --trace6: #8c564b; --trace7: #c9489f; --trace8: #7f7f7f; --trace9: #858611;
   --shadow: rgba(0, 0, 0, 0.15);
   /* netlist editor (CodeMirror, src/editor) */
@@ -49,9 +49,9 @@
 :root[data-theme="dark"] {
   --fg: #e3e5e8;
   --muted: #9aa1ab;
-  --line: #3a3f47;
-  --bg: #17191d;
-  --bg2: #22252b;
+  --line: #2b425f;
+  --bg: #0b192e;
+  --bg2: #12243b;
   --accent: #5b9bf0;
   --ok: #4cc276;
   --err: #f0706a;
@@ -64,7 +64,7 @@
   --select-line: #8ab8f5;
   --crosshair: #9aa1ab;
   /* Okabe-Ito based, lifted for the dark background: bright, distinct, colour-blind-aware */
-  --trace0: #56b4e9; --trace1: #ff7f50; --trace2: #2fd3a0; --trace3: #f0e442; --trace4: #c792ea;
+  --trace0: #79bfff; --trace1: #46dfbf; --trace2: #ff9365; --trace3: #f0e442; --trace4: #c792ea;
   --trace5: #ffb000; --trace6: #ff8fc8; --trace7: #5ce1e6; --trace8: #c0c6cf; --trace9: #a3e04f;
   --shadow: rgba(0, 0, 0, 0.5);
   /* syntax palette (One Dark-like hues, >= 4.5:1 on --bg) */
@@ -77,7 +77,7 @@
   --cm-caret: #ffd23f; --cm-bracket: #5fd35f; --cm-bracket-bg: rgba(95, 211, 95, 0.22);
   --cm-bracket-bad-bg: rgba(240, 112, 106, 0.25);
   --warn: #e3b341;
-  --bg3: #2b2f36;
+  --bg3: #1c324f;
   --hover: rgba(91, 155, 240, 0.12);
   color-scheme: dark;
 }
@@ -137,17 +137,11 @@ button { white-space: nowrap; }
 .bar .status { flex: 0 1 auto; min-width: 0; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; }
 .bar .runstats { flex: 1 1 0; }
 @media (max-width: 980px) { .bar .runstats { display: none; } }
-.gallery-link, .repo-link { color: var(--accent); text-decoration: none; font-weight: 600; white-space: nowrap; padding: 4px 0; }
-.repo-link:hover, .repo-link:focus-visible { text-decoration: underline; }
-.gallery-link { display: inline-flex; gap: 5px; align-items: center; padding: 6px 9px; border-radius: 6px; background: var(--select); }
-.gallery-link:hover { text-decoration: underline; }
 #example-note { padding: 5px 12px; text-align: center; background: var(--select); font-size: var(--fs-sm); }
 #example-note a { white-space: nowrap; color: var(--accent); margin-left: 6px; }
 .embed :is(.repo-link, .gallery-link) { display: none; }
 .bar h1 { display: inline-flex; align-items: center; gap: 5px; }
 .bar button.primary:not(.stop)::before { content: ""; display: inline-block; border-block: 4px solid transparent; border-left: 7px solid currentColor; margin-right: 6px; }
-@media (max-width: 1199px) { .bar .repo-link { display: none; } }
-@media (max-width: 930px) and (min-width: 801px), (max-width: 475px) { .bar .optimizer-link { display: none; } }
 @media (max-width: 800px) {
   .bar h1 span, .bar .field-label { display: none; }
   .bar .bar-files { order: 2; padding: 0; border: 0; flex: 1 1 calc(100% - 40px); min-width: 0; }
@@ -336,7 +330,7 @@ pre.panel { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; fo
 .panel thead th { color: var(--muted); font-weight: 500; }
 .panel tbody th { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-weight: 500; }
 .panel td.fail { color: var(--err); }
-.panel td.nan { color: var(--muted, #646a73); font-style: italic; }
+.panel td.nan { color: var(--muted, #52647c); font-style: italic; }
 #panel-emc { user-select: text; }
 #panel-emc .fsv-final-verdict { white-space: normal; margin: 0 0 4px; }
 
@@ -403,3 +397,61 @@ pre.panel { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; fo
 .measx-four-table { margin-top: 0.8em; }
 .measx-four-table caption { text-align: left; font-weight: 600; padding: 0.2em 0; }
 .measx-empty { color: var(--muted, #888); margin: 0.4em 0; }
+
+/* The waveform editor keeps its keyboard shortcuts, splitters and theme palette. */
+html:not(.embed) .bar h1 {display:none}
+html:not(.embed) .bar {
+  background:var(--bg); flex:none; padding:9px 16px;
+  --chrome-h:36px; --radius:7px; --fs-sm:13px;
+}
+html:not(.embed) .bar .bar-group {border-left:0; gap:6px; padding-left:0}
+html:not(.embed) .bar button.primary {padding:0 20px; box-shadow:0 2px 4px #0e4cab21}
+html:not(.embed) .bar .status.ok:before {content:""; display:inline-block; width:7px; height:7px; background:currentColor; border-radius:50%; margin-right:6px}
+html:not(.embed) .plot-head {padding:8px 12px; background:var(--bg); font-size:13px}
+html:not(.embed) .toolbar {padding-block:5px; background:var(--bg2)}
+html:not(.embed) .tabs {min-height:36px; background:var(--bg)}
+html:not(.embed) .tabs button.active {color:var(--accent); background:var(--select); font-weight:600; border-radius:5px 5px 0 0}
+html:not(.embed) .layout {margin:9px; border:1px solid var(--line); border-radius:10px; overflow:hidden; background:var(--bg); box-shadow:0 3px 14px #0d25400a}
+html:not(.embed) body {background:var(--bg2)}
+@media(max-width:1000px){html:not(.embed) .bar {flex-wrap:wrap; padding:6px 9px; gap:5px}}
+@media(max-width:800px){
+  html:not(.embed) .layout {margin:0; border-radius:0; border:0; overflow-y:auto}
+  html:not(.embed) .bar {--chrome-h:34px; --fs-sm:12px}
+  html:not(.embed) .bar .bar-files {order:4; flex:1 0 100%; gap:4px}
+  html:not(.embed) .bar .status {order:0;flex:1; min-width:0}
+  html:not(.embed) .bar .grow {display:none}
+  html:not(.embed) .bar #run {order:3}
+  html:not(.embed) .bar .bar-files button {padding:0 6px}
+}
+
+/* Use a common title strip for the editor and instrument panes. */
+.deck-head,html:not(.embed) .plot-head {
+  display:flex; align-items:center; gap:9px; flex:none; padding:6px 13px;
+  min-height:40px; border-bottom:1px solid var(--line); background:var(--bg);
+  color:var(--fg); font-size:13px;
+}
+.deck-head svg,.plot-head svg {color:var(--accent)}
+#deck-title {min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:600 12px var(--mono)}
+#to-optimizer {color:var(--accent); background:var(--select); border:0; border-radius:6px; font-size:12px; font-weight:600; padding:5px 9px}
+#to-optimizer:hover {text-decoration:underline}
+.embed .deck-head {display:none}
+html:not(.embed) .plot-title {color:var(--fg); font-weight:600}
+html:not(.embed) .trace-pick {padding-block:3px}
+html:not(.embed) .trace-pick #trace-filter {height:29px; padding:5px 9px; border-radius:7px}
+html:not(.embed) .traces label:has(input:checked) {background:var(--select); color:var(--accent)}
+html:not(.embed) .traces input {accent-color:var(--accent)}
+html:not(.embed) .panel {padding:12px 16px}
+html:not(.embed) .panel table.readings {display:block}
+.readings thead {position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden}
+.readings tbody {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); gap:8px; margin-top:10px}
+.readings tr {display:grid; background:var(--bg2); border:1px solid var(--line); padding:10px 12px; border-radius:9px; gap:4px; overflow-wrap:anywhere}
+.panel .readings tr :is(td,th) {padding:0; border:0}
+.panel .readings th {color:var(--muted); font-size:12px}
+.panel .readings td {font-weight:600; font-size:16px; letter-spacing:-.02em}
+@media(min-width:801px) {
+  html:not(.embed) .layout {margin:12px; grid-template-columns:clamp(240px,var(--left-w,34%),calc(100% - 366px)) 6px minmax(0,1fr)}
+  html:not(.embed) .layout.editor-collapsed {grid-template-columns:minmax(0,1fr)}
+  html:not(.embed) .toolbar {gap:2px; padding-inline:4px}
+  html:not(.embed) .toolbar .tool-group {padding-inline:3px}
+  html:not(.embed) .toolbar button {padding-inline:6px}
+}

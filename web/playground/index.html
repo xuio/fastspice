@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>FastSpice playground · Run LTspice netlists in your browser</title>
-    <meta name="description" content="Simulate circuits locally with FastSpice. Open an LTspice netlist or try an example, then explore waveforms and measurements in your browser." />
+    <meta name="description" content="Run LTspice netlists and explore 40 example circuits. Optimize up to 10,000 designs locally in your browser and compare waveforms with FastSpice." />
     <link rel="canonical" href="https://xuio.github.io/fastspice/" />
     <link rel="sitemap" type="application/xml" href="./sitemap.xml" />
     <meta property="og:url" content="https://xuio.github.io/fastspice/" />
@@ -28,13 +28,10 @@
     </script>
   </head>
   <body>
+    WORKSPACE_NAV
     <header class="bar">
       <button id="ui-editor" type="button" class="icon-btn" aria-pressed="true" aria-label="Show / hide the netlist editor" title="Show / hide the netlist editor"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg><span>Editor</span></button>
       <h1><img src="/icon.svg" width="24" height="24" alt="">FastSpice <span>Playground</span></h1>
-      <a class="gallery-link" href="./gallery/" title="Browse and search circuit examples"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 1h5.5v5.5H1zM9.5 1H15v5.5H9.5zM1 9.5h5.5V15H1zM9.5 9.5H15V15H9.5z"/></svg> Gallery</a>
-      <a class="gallery-link optimizer-link" href="./optimizer.html" title="Simulate 1,000 RC designs in parallel">Optimize</a>
-      <a class="repo-link" href="https://github.com/xuio/fastspice" target="_blank" rel="noopener noreferrer"
-         aria-label="FastSpice on GitHub (opens in a new tab)" title="Source, CLI and Python on GitHub">GitHub <span aria-hidden="true">★</span></a>
       <div class="bar-group bar-files" role="group" aria-label="Deck">
         <label class="field">
           <span class="field-label">Example</span>
@@ -66,12 +63,19 @@
     <aside id="example-note" hidden>Temporary edits · Save via Share <a href="./">My workspace</a></aside>
     <main class="layout">
       <section class="left">
+        <div class="deck-head">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 4-4 4 4 4m6-8 4 4-4 4M9 2 7 14"/></svg>
+          <strong id="deck-title">deck.net</strong>
+          <span class="grow"></span>
+          <button id="to-optimizer" type="button" title="Use this netlist in a custom parameter sweep">Sweep parameters ↗</button>
+        </div>
         <textarea id="netlist" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Netlist"></textarea>
         <div id="problems" class="problems" hidden></div>
         <div id="files" class="files"></div>
       </section>
       <section class="right">
         <div class="plot-head">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h3l2-5 4 10 2-5h3"/></svg>
           <span id="plot-title" class="plot-title">No waveform yet</span>
           <span class="grow"></span>
           <label class="field" id="complex-wrap" hidden>
@@ -142,7 +146,7 @@
           </div>
         </div>
         <nav class="tabs" role="tablist">
-          <button type="button" role="tab" data-tab="meas" class="active">.meas</button>
+          <button type="button" role="tab" data-tab="meas" class="active">Measurements</button>
           <button type="button" role="tab" data-tab="log">Log</button>
           <button type="button" role="tab" data-tab="output">Output</button>
           <button type="button" role="tab" data-tab="emc" hidden title="EMC final measurement (FFT view with the receiver or limits on)">EMC</button>

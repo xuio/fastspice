@@ -1,151 +1,458 @@
-import { createFastspice, type Fastspice, type RawPlot } from "fastspice";
-import { better, columns, deck, grid, rows, score, sweep, type Point } from "./grid";
+import { createFastspice, type Fastspice } from "fastspice";
+import { encodeState, MAX_URL_LENGTH } from "../share/codec";
+import { installTheme } from "../theme";
+import { designs, netlist, evaluate, better, sizes, sweep, type Design, type Spec, type Point } from "./studies";
+import {
+  form,
+  fields,
+  base,
+  custom,
+  root,
+  input,
+  count,
+  defaults,
+  restore,
+  size,
+  update,
+  specification,
+  setupURL,
+} from "./settings";
+import { el, fmt, extract, heatmap, plot, type Trace } from "./plots";
+import { agentTask, csv, python } from "./export";
 
-const el = (id: string) => document.getElementById(id)!;
-const input = (id: string) => el(id) as HTMLInputElement;
-const fmt = (n: number) => n.toLocaleString("en-US");
-const workers = el("workers") as HTMLSelectElement;
-const max = Math.min(8, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
-for (let i = 1; i <= max; i++) workers.add(new Option(String(i), String(i)));
-workers.value = String(Math.min(4, max));
 const canvas = el("grid") as HTMLCanvasElement;
-const ctx = canvas.getContext("2d")!;
-const all = grid();
+const progress = el("progress") as HTMLProgressElement;
+const message = (e: unknown) => (el("message").textContent = e instanceof Error ? e.message : String(e));
+const text = (id: string, v: string) => (el(id).textContent = v);
 const results = new Map<number, Point>();
-let best: Point | undefined;
-let controller: AbortController | undefined;
-let engine: Fastspice | undefined;
-const cells = (i: number) => [i % columns * 20, (rows - 1 - Math.floor(i / columns)) * 20];
-const label = (p: Point) => `${fmt(p.ohms)} Ω · ${p.nf} nF`;
-function paint() {
-  for (const d of all) {
-    const [x, y] = cells(d.index);
-    const p = results.get(d.index);
-    ctx.fillStyle = !p ? "#203958" : p === best ? "#ffda76" : p.pass ? "#30e4bc" :
-      p.volts < input("target").valueAsNumber ? "#539bf5" : "#b196f8";
-    ctx.fillRect(x+1,y+1,17,17);
+const workerCount = () => Number(input("workers").value);
+let engine: Promise<Fastspice> | undefined;
+function load() {
+  return (engine ??= createFastspice({ threads: 1 }).catch((e) => {
+    engine = undefined;
+    throw e;
+  }));
+}
+let spec: Spec,
+  items: Design[] = [],
+  best: Point | undefined,
+  selected: Point | undefined;
+let bestTrace: Trace | undefined, current: Trace | undefined, pinned: { point: Point; trace: Trace } | undefined;
+let controller: AbortController | undefined,
+  inspection: AbortController | undefined,
+  cursor = 0;
+let cols = 40,
+  rows = 25;
+const pair = (p: Design) => fmt(p.x) + " " + spec.x[1] + " · " + fmt(p.y) + " " + spec.y[1];
+const heading = (p: Point) => "#" + count(p.index + 1) + " · " + pair(p);
+function map() {
+  heatmap(spec, results, cols, rows, best, selected);
+}
+function show(p: Point, trace: Trace) {
+  current = trace;
+  plot(spec, trace, pinned?.trace);
+  text("trace-label", spec.trace + " · " + trace.unit + " vs " + trace.axis);
+  text("pair", pair(p) + " · " + (p.pass ? "Within limits" : "Outside limits"));
+  text("volts", spec.metric + " " + fmt(p.value) + " " + spec.unit);
+  text("error", spec.goal === "target" ? "Δ " + fmt(p.score) + " " + spec.unit : "");
+  if (["rc-timing", "monte-carlo"].includes(spec.slug)) {
+    const marker = el("sample");
+    marker.setAttribute("visibility", "visible");
+    marker.setAttribute("cx", String(47 + 340 / 3));
+    marker.setAttribute("cy", String(211 - 194 * p.value));
   }
-  if (best) {
-    const [x,y] = cells(best.index);
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = "#fff";
-    ctx.strokeRect(x+1.5,y+1.5,16,16);
-  }
+  text("reference", pinned ? "Pinned · " + heading(pinned.point) : "");
+  text("selection", heading(p) + (best === p ? (p.pass ? " · Best" : " · Closest rejected") : ""));
+  text(
+    "detail",
+    Object.entries(p.measures)
+      .map(([k, v]) => k + " " + fmt(v))
+      .join("   ·   "),
+  );
 }
-function reset() {
-  results.clear();
-  best = undefined;
-  paint();
-  el("wave").removeAttribute("d");
-  el("sample").setAttribute("visibility", "hidden");
-  const y = 212 - 200 * input("target").valueAsNumber;
-  const half = input("tolerance").valueAsNumber / 5;
-  el("goal").setAttribute("d", Number.isFinite(y) ? `M42 ${y}H402M162 12V212` : "");
-  el("band").setAttribute("y", String(Math.max(12,y-half) || 12));
-  el("band").setAttribute("height", String(Math.max(0,Math.min(212,y+half)-Math.max(12,y-half)) || 0));
-  el("pair").textContent = "The best pair will appear here.";
-  el("volts").textContent = "V(out) at 100 µs";
-  el("count").textContent = "0 / 1,000";
-  el("hover").textContent = "C increases from 20 to 260 nF ↑";
-  for (const name of ["error", "pass", "reject", "time", "speed"]) el(name).textContent = "—";
-  (el("progress") as HTMLProgressElement).value = 0;
-  input("save").disabled = input("csv").disabled = true;
-  el("status").textContent = "Ready · Local WebAssembly";
+function buttons() {
+  const available = !!selected && !controller && !inspection;
+  for (const id of ["open", "save", "pin"]) input(id).disabled = !available;
+  input("best").disabled = !!controller || !best;
+  input("csv").disabled = !!controller || !results.size;
+  input("python").disabled = input("agent").disabled = !!controller || !items.length;
 }
-function plot(p: Point, w: RawPlot) {
-  const values = w.columns[w.variables.findIndex(v => v.name.toLowerCase() === "v(out)")];
-  if (!values) throw new Error("Missing V(out) trace");
-  const path = Array.from(w.x, (t,i) => [t*1e6-1, values[i]])
-    .filter(([t]) => t >= 0)
-    .map(([t,v]) => (42+1.2*t).toFixed(2) + "," + (212-200*v).toFixed(2));
-  el("wave").setAttribute("d", "M" + path.join(" L"));
-  el("sample").setAttribute("cy", String(212-200*p.volts));
-  el("sample").setAttribute("visibility", "visible");
-  el("pair").textContent = label(p) + (p.pass ? " · In range" : " · Outside tolerance");
-  el("volts").textContent = p.volts.toFixed(5) + " V";
-  el("error").textContent = (p.error*1000).toFixed(3) + " mV error";
+function lanes(done: number[], busy: boolean[]) {
+  const box = el("lanes");
+  if (box.childElementCount !== done.length) box.replaceChildren(...done.map(() => document.createElement("span")));
+  done.forEach((v, i) => {
+    const lane = box.children[i];
+    lane.textContent = "W" + (i + 1) + " · " + count(v);
+    lane.className = busy[i] ? "busy" : "";
+    lane.setAttribute("aria-label", `Worker ${i + 1}, ${v} completed, ${busy[i] ? "active" : "idle"}`);
+  });
 }
-canvas.onpointermove = event => {
-  const x = Math.floor(columns*event.offsetX/canvas.clientWidth);
-  const y = rows - 1 - Math.floor(rows*event.offsetY/canvas.clientHeight);
-  const p = results.get(y*columns + x);
-  if (p) el("hover").textContent = label(p) + " · " + p.volts.toFixed(5) + " V";
-};
-canvas.onpointerleave = () => { el("hover").textContent = "C increases from 20 to 260 nF ↑"; };
-function download(name: string, text: string) {
-  const link = document.createElement("a");
-  link.download = name;
-  link.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
-}
-el("save").onclick = () => { if (best) download("best.net", deck(best)); };
-el("csv").onclick = () => download("designs.csv", ["R_ohm,C_nF,V_out_V,error_V,in_range",
-  ...Array.from(results.values()).sort((a,b) => a.index-b.index)
-    .map(p => [p.ohms,p.nf,p.volts,p.error,p.pass].join(","))].join("\n")+"\n");
 
-const form = el("settings") as HTMLFormElement;
-form.oninput = reset;
-form.onsubmit = async event => {
+function clear() {
+  inspection?.abort();
+  inspection = undefined;
+  selected = best = current = bestTrace = pinned = undefined;
+  items = [];
+  results.clear();
+  cursor = 0;
+  update();
+  [cols, rows] = sizes.get(size())!;
+  spec = { ...base, size: size(), seed: 42 };
+  progress.max = size();
+  progress.value = 0;
+  text("message", "");
+  text("status", "Ready · " + count(size()) + " designs");
+  text("selection", "Inspect a design");
+  text("detail", "After the run, select any cell to compare its waveform with the best design.");
+  text("pin", "Pin trace");
+  text("reference", "");
+  text("rejected", "");
+  el("comparison").hidden = true;
+  text("count", "0");
+  for (const name of ["speed", "time", "pass", "yield"]) text(name, "—");
+  lanes(Array(workerCount()).fill(0), []);
+  buttons();
+  paintEmpty();
+}
+function paintEmpty() {
+  const mc = base.slug === "monte-carlo";
+  text("rate-label", mc ? "Yield" : "Pass rate");
+  text("map-title", mc ? "Trial map" : "Design space");
+  text("map-label", cols + " × " + rows);
+  text("trace-title", "Response");
+  text("trace-label", custom ? input("trace").value : spec.trace);
+  text("axis-xmin", mc ? "1" : input("xmin").value);
+  text("axis-xmax", mc ? count(size()) : input("xmax").value);
+  text("xname", mc ? "Trial order →" : spec.x[0] + " " + spec.x[1] + " →");
+  text(
+    "hover",
+    mc
+      ? "Independent samples · seed " + input("seed").value
+      : spec.y[0] + " " + input("ymin").value + "–" + input("ymax").value + " " + spec.y[1] + " ↑",
+  );
+  text("pair", "The leading response will appear here.");
+  text("volts", "");
+  text("error", "");
+  const target = (custom ? input("goal").value : base.goal) === "target";
+  text("legend-a", target ? "Below" : "Low");
+  text("legend-b", target ? "Above" : "High");
+  plot(spec);
+  map();
+  // Give the initial RC study an explicitly labelled analytical reference.
+  // Never count these estimates as simulations or make them exportable.
+  if (base.slug !== "rc-timing" || fields.querySelector(":invalid")) return;
+  try {
+    spec = specification();
+  } catch {
+    return;
+  }
+  const preview = new Map<number, Point>();
+  for (const d of designs(spec))
+    preview.set(d.index, evaluate(spec, d, { vout: -Math.expm1(-100000 / (d.x * d.y)) }));
+  heatmap(spec, preview, cols, rows);
+  const mid = preview.get(Math.floor(rows / 2) * cols + Math.floor(cols / 2))!;
+  const samples: [number, number][] = Array.from({ length: 301 }, (_, i) => [
+    i,
+    -Math.expm1((-i * 1000) / (mid.x * mid.y)),
+  ]);
+  plot(spec, { samples, axis: "µs", unit: "V", log: false });
+  text("status", "Analytical preview · ready to simulate");
+  text("trace-label", "V(out) · V vs µs");
+  text("pair", pair(mid) + " · ideal RC");
+  text("volts", "Target " + spec.target + " V at 100 µs");
+}
+
+async function simulate(s: Spec, d: Design, signal: AbortSignal) {
+  const e = await load();
+  const r = await e.run(netlist(s, d), { signal });
+  if (r.exitCode || !r.waveform)
+    throw Error(r.stderr.slice(-280) || "No waveform. Check the analysis and saved signals.");
+  if (s.slug === "custom" && !r.waveform.variables.some((v) => v.name.toLowerCase() === s.trace.toLowerCase())) {
+    throw Error(
+      "Trace not found. Try " +
+        r.waveform.variables
+          .slice(1, 5)
+          .map((v) => v.name)
+          .join(", ") +
+        ".",
+    );
+  }
+  return { point: evaluate(s, d, r.meas), wave: r.waveform };
+}
+function elapsed(seconds: number) {
+  return seconds < 60
+    ? seconds.toFixed(2) + " s"
+    : Math.floor(seconds / 60) + "m " + Math.floor(seconds % 60) + "s";
+}
+async function batch(ac: AbortController, n: number, baseline: boolean) {
+  const counts = Array(n).fill(0),
+    busy = Array(n).fill(false);
+  let passed = 0,
+    total = 0;
+  const start = performance.now();
+  function refresh() {
+    const dt = (performance.now() - start) / 1000;
+    progress.value = total;
+    text("count", count(total));
+    text("speed", dt ? count(Math.round(total / dt)) : "—");
+    text("time", elapsed(dt));
+    text("pass", count(passed));
+    text("yield", total ? ((100 * passed) / total).toFixed(1) + "%" : "—");
+    text("rejected", count(total - passed) + " rejected");
+    lanes(counts, busy);
+    if (!baseline) map();
+  }
+  const clock = setInterval(refresh, 100);
+  try {
+    await sweep(items, n, ac.signal, async (d, lane) => {
+      busy[lane] = true;
+      const { point: p, wave } = await simulate(spec, d, ac.signal);
+      if (ac.signal.aborted) return;
+      busy[lane] = false;
+      counts[lane]++;
+      total++;
+      if (p.pass) passed++;
+      if (baseline) {
+        const previous = results.get(p.index)!;
+        if (p.pass !== previous.pass || p.value !== previous.value)
+          throw Error("Worker counts gave different results. No speed ratio reported.");
+      } else {
+        results.set(d.index, p);
+        if (better(p, best)) {
+          const trace = extract(spec, wave);
+          best = p;
+          bestTrace = trace;
+          text("trace-title", p.pass ? "Best response" : "Leading response");
+          show(p, trace);
+        }
+      }
+    });
+    return (performance.now() - start) / 1000;
+  } finally {
+    clearInterval(clock);
+    refresh();
+  }
+}
+form.onsubmit = async (event) => {
   event.preventDefault();
   if (controller) {
     controller.abort();
     return;
   }
-  reset();
-  const target = input("target").valueAsNumber;
-  const tolerance = input("tolerance").valueAsNumber / 1000;
-  const lanes = Number(workers.value);
-  const fields = form.querySelector("fieldset")!;
-  const ac = controller = new AbortController();
-  fields.disabled = true;
-  el("run").textContent = "Stop";
-  el("status").textContent = "Loading simulation engine…";
-  let start = 0, last = 0, passed = 0;
-  function refresh() {
-    const n = results.size;
-    last = performance.now();
-    const seconds = (last-start)/1000;
-    el("count").textContent = fmt(n) + " / 1,000";
-    el("speed").textContent = seconds > 0 ? fmt(Math.round(n/seconds)) : "—";
-    el("time").textContent = seconds.toFixed(2) + " s";
-    el("pass").textContent = fmt(passed);
-    el("reject").textContent = fmt(n-passed);
-    (el("progress") as HTMLProgressElement).value = n;
-    paint();
-  }
+  clear();
   try {
-    engine ??= await createFastspice({ threads: 1 });
-    const instance = engine;
-    start = performance.now();
-    el("status").textContent = "Simulating on " + lanes + (lanes === 1 ? " worker…" : " workers…");
-    await sweep(all, lanes, ac.signal, async d => {
-      const result = await instance.run(deck(d), { signal: ac.signal });
-      if (ac.signal.aborted) return;
-      if (result.exitCode || !result.waveform) throw new Error("Simulation failed at " + d.ohms + " Ω");
-      const p = score(d, result.meas.vout, target, tolerance);
-      if (better(p,best)) {
-        plot(p, result.waveform);
-        best = p;
-      }
-      results.set(d.index,p);
-      if (p.pass) passed++;
-      if (performance.now()-last > 70) refresh();
-    });
-    el("status").textContent = ac.signal.aborted ? "Stopped · Partial results" :
-      (passed ? "Complete · Best pair highlighted" : "Complete · No pair within tolerance");
+    spec = specification();
+    items = designs(spec);
   } catch (e) {
-    el("status").textContent = ac.signal.aborted ? "Stopped · Partial results" :
-      "Incomplete · " + (e instanceof Error ? e.message : "Engine unavailable");
+    message(e);
+    return;
+  }
+  const n = workerCount();
+  if (matchMedia("(max-width:925px)").matches) el("run").scrollIntoView({ block: "start" });
+  const ac = (controller = new AbortController());
+  fields.disabled = true;
+  input("share").disabled = true;
+  el("run").classList.add("running");
+  text("run", "■  Stop");
+  text("status", "Compiling simulation engine…");
+  map();
+  plot(spec);
+  text("pair", "Waiting for first simulation…");
+  text("volts", "");
+  let baseline = false,
+    parallel = 0;
+  try {
+    await load();
+    ac.signal.throwIfAborted();
+    text("status", "Running · " + n + " worker" + (n === 1 ? "" : "s"));
+    parallel = await batch(ac, n, false);
+    ac.signal.throwIfAborted();
+    if (input("compare").checked) {
+      baseline = true;
+      text("status", "Comparing · one worker");
+      const stats = ["count", "speed", "time", "pass", "yield", "rejected", "lanes"].map((k) =>
+        el(k).cloneNode(true),
+      );
+      let serial: number;
+      try {
+        serial = await batch(ac, 1, true);
+      } finally {
+        for (const node of stats) el((node as HTMLElement).id).replaceWith(node);
+        progress.value = results.size;
+      }
+      ac.signal.throwIfAborted();
+      el("comparison").hidden = false;
+      text(
+        "comparison",
+        `One worker ${elapsed(serial)} · ${n} workers ${elapsed(parallel)} · ${(serial / parallel).toFixed(2)}× throughput on this device`,
+      );
+    }
+    text(
+      "status",
+      `${count(results.size)} simulations in ${elapsed(parallel)}` + (best?.pass ? "" : " · No passing design"),
+    );
+  } catch (e) {
+    const stopped = ac.signal.aborted;
     ac.abort();
-    engine?.dispose();
-    engine = undefined;
+    text(
+      "status",
+      baseline
+        ? "Comparison incomplete · parallel results retained"
+        : stopped
+          ? "Stopped · partial results"
+          : "Incomplete · " + count(results.size) + " designs",
+    );
+    if (!stopped) message(e);
   } finally {
-    if (start) refresh();
-    input("save").disabled = input("csv").disabled = !results.size;
-    fields.disabled = false;
     controller = undefined;
-    el("run").textContent = "▶  Run 1,000 designs";
+    for (const lane of el("lanes").children) lane.className = "";
+    fields.disabled = false;
+    input("share").disabled = false;
+    el("run").classList.remove("running");
+    update();
+    if (best && bestTrace) {
+      select(best, bestTrace);
+    }
+    buttons();
   }
 };
-reset();
+function select(p: Point, t: Trace) {
+  selected = p;
+  cursor = p.index;
+  text("trace-title", p === best && p.pass ? "Best response" : "Selected response");
+  show(p, t);
+  map();
+  buttons();
+}
+async function inspect(p?: Point) {
+  if (!p || controller) return;
+  inspection?.abort();
+  inspection = undefined;
+  if (p === best && bestTrace) {
+    select(p, bestTrace);
+    return;
+  }
+  const ac = (inspection = new AbortController());
+  buttons();
+  text("message", "");
+  try {
+    const { wave } = await simulate(spec, p, ac.signal);
+    if (!ac.signal.aborted) select(p, extract(spec, wave));
+  } catch (e) {
+    if (!ac.signal.aborted) message(e);
+  } finally {
+    if (inspection === ac) {
+      inspection = undefined;
+      buttons();
+    }
+  }
+}
+function index(e: MouseEvent) {
+  const rect = canvas.getBoundingClientRect();
+  const x = Math.floor((cols * (e.clientX - rect.left)) / rect.width),
+    y = rows - 1 - Math.floor((rows * (e.clientY - rect.top)) / rect.height);
+  return x + cols * y;
+}
+function hover(idx: number) {
+  const p = results.get(idx);
+  if (p) text("hover", heading(p) + " · " + fmt(p.value) + " " + spec.unit);
+}
+canvas.onpointermove = (e) => hover(index(e));
+canvas.onclick = (e) => void inspect(results.get(index(e)));
+canvas.onkeydown = (e) => {
+  const delta: Record<string, number> = { ArrowDown: -cols, ArrowUp: cols, ArrowLeft: -1, ArrowRight: 1 };
+  if (e.key === "Enter") void inspect(results.get(cursor));
+  else if (Object.hasOwn(delta, e.key)) {
+    e.preventDefault();
+    cursor = Math.min(size() - 1, Math.max(0, cursor + delta[e.key]));
+    hover(cursor);
+    heatmap(spec, results, cols, rows, best, results.get(cursor));
+  }
+};
+el("best").onclick = () => void inspect(best);
+el("pin").onclick = () => {
+  if (!selected || !current) return;
+  pinned = pinned ? undefined : { point: selected, trace: current };
+  text("pin", pinned ? "Unpin trace" : "Pin trace");
+  show(selected, current);
+};
+function download(name: string, content: string) {
+  const a = document.createElement("a");
+  a.download = name;
+  a.href = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+el("csv").onclick = () =>
+  download(spec.slug + ".csv", csv([...results.values()].sort((a, b) => a.index - b.index)));
+el("save").onclick = () => {
+  if (selected) download(spec.slug + "-" + (selected.index + 1) + ".net", netlist(spec, selected));
+};
+el("python").onclick = () => download(spec.slug + ".py", python(spec, items, workerCount()));
+el("agent").onclick = () => download(spec.slug + "-task.md", agentTask(spec));
+el("open").onclick = async () => {
+  if (!selected) return;
+  try {
+    const url = new URL(root);
+    url.search = "?candidate=1";
+    url.hash =
+      "s=" +
+      (await encodeState({ netlist: netlist(spec, selected), traces: [spec.trace], deck: spec.slug + ".net" }));
+    if (url.href.length > MAX_URL_LENGTH) throw Error("Deck too large for a link. Download the netlist instead.");
+    window.open(url, "_blank", "noopener");
+  } catch (e) {
+    message(e);
+  }
+};
+el("share").onclick = async () => {
+  try {
+    if (!form.reportValidity()) return;
+    specification();
+    if (custom && !confirm("The link includes the entire netlist. Only share circuits you intend others to read."))
+      return;
+    const url = await setupURL();
+    try {
+      await navigator.clipboard.writeText(url);
+      text("share", "Link copied");
+      setTimeout(() => text("share", "Share setup"), 1800);
+    } catch {
+      prompt("Copy this setup link", url);
+    }
+  } catch (e) {
+    message(e);
+  }
+};
+form.oninput = () => {
+  if (!controller) clear();
+};
+el("reset").onclick = () => {
+  defaults();
+  history.replaceState(null, "", location.pathname);
+  clear();
+};
+form.addEventListener(
+  "invalid",
+  (e) => {
+    if (el("bounds").contains(e.target as Node)) (el("ranges") as HTMLDetailsElement).open = true;
+  },
+  true,
+);
+async function init() {
+  defaults();
+  installTheme(el("theme") as HTMLSelectElement, () => {});
+  let error: unknown;
+  fields.disabled = false;
+  try {
+    await restore();
+  } catch (e) {
+    defaults();
+    error = e;
+  }
+  input("run").disabled = false;
+  clear();
+  if (error) message(error);
+  input("share").disabled = false;
+  const nav = document.querySelector<HTMLElement>(".studies [aria-current]")!;
+  nav.parentElement!.scrollLeft = nav.offsetLeft - nav.parentElement!.offsetLeft - 10;
+}
+void init();

@@ -4,7 +4,9 @@
 
 ## Unreleased
 
-- Added a browser search over 1,000 RC networks with a measured waveform and CSV export.
+- Connected the editor, gallery and optimizer. Run 100, 1,000 or 10,000 simulations
+  across seven circuit studies or a custom netlist. Compare worker counts, pin a
+  waveform and export measurements, a Python script or instructions for an agent.
 - Added a netlist preflight tool, filter tolerance study and converter design search.
 - Documented the default-step boost converter discrepancy and a tested workaround.
 - Added installation options for [CI and containers](INSTALL.md#continuous-integration).

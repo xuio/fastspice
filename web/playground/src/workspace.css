@@ -1,0 +1,100 @@
+.workspace {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 56px;
+  padding: 0 clamp(16px, 3vw, 56px);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  font:
+    550 14px/1.35 system-ui,
+    sans-serif;
+  color: var(--fg);
+}
+.workspace a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  text-decoration: none;
+  padding: 9px 13px;
+  white-space: nowrap;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.workspace a:hover,
+.workspace a[aria-current] {
+  background: var(--select);
+  color: var(--accent);
+  text-decoration: none;
+}
+.workspace .wordmark {
+  padding: 0;
+  margin-right: clamp(12px, 2.7vw, 50px);
+  font-size: 20px;
+  letter-spacing: -0.7px;
+  font-weight: 740;
+  color: var(--fg);
+}
+.workspace .wordmark:hover {
+  background: none;
+}
+.workspace .space {
+  flex: 1;
+}
+.workspace small {
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--select);
+  padding: 3px 6px;
+  border-radius: 5px;
+}
+@media (max-width: 940px) {
+  .workspace small {
+    display: none;
+  }
+}
+.workspace .resource {
+  font-size: 13px;
+}
+.embed .workspace {
+  display: none;
+}
+@media (max-width: 770px) {
+  .workspace .resource,
+  .workspace .space {
+    display: none;
+  }
+  .workspace {
+    justify-content: space-between;
+    padding: 0 12px;
+    min-height: 51px;
+    gap: 1px;
+  }
+  .workspace a {
+    padding: 9px 8px;
+    font-size: 13px;
+  }
+  .workspace .wordmark {
+    margin-right: 4px;
+  }
+}
+@media (max-width: 540px) {
+  .workspace .wordmark span {
+    display: none;
+  }
+  .workspace a {
+    gap: 4px;
+  }
+}
+@media (max-width: 380px) {
+  .workspace .mode svg {
+    display: none;
+  }
+  .workspace {
+    padding: 0 8px;
+  }
+}

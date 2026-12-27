@@ -1,4 +1,6 @@
 // Static HTML for GitHub Pages. All circuit links and text work without JavaScript.
+import { navigation } from "../workspace.ts";
+import { studies } from "../src/optimizer/studies.ts";
 import { readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
 import type { Plugin } from "vite";
@@ -49,14 +51,7 @@ function page(title: string, description: string, content: string, circuit?: Cir
 <script defer src="${relative}gallery.js"></script>
 </head>
 <body>
-<header><nav class="wrap" aria-label="Primary">
-  <a class="brand" href="${relative}../"><img src="${relative}../icon.svg" width="32" height="32" alt="">FastSpice</a>
-  <a class="current" href="${relative}" ${circuit ? "" : 'aria-current="page"'}>${icon("grid")} Gallery</a>
-  <a class="docs" href="${relative}../optimizer.html">Optimizer</a>
-  <a class="docs" href="${repo}/blob/main/docs/USER-GUIDE.md">Docs ${icon("open")}</a>
-  <a class="github" href="${repo}">GitHub ${icon("open")}</a>
-  <a class="button" href="${relative}../">${icon("run")} Playground</a>
-</nav></header>
+${navigation("Explore",relative+"../")}
 <main class="wrap">${content}</main>
 <footer><div class="wrap"><a class="brand" href="${repo}"><img width="24" height="24" src="${relative}../icon.svg" alt="">FastSpice</a>
 <a href="${relative}../optimizer.html">RC optimizer</a><a href="${repo}#install">Install CLI</a><a href="${repo}/tree/main/crates/fs-py">Python API</a><a href="${repo}">GitHub ${icon("open")}</a></div></footer>
@@ -83,6 +78,7 @@ function index(): string {
       <p>Explore ${circuits.length} working SPICE circuits. Open any example to edit and simulate it locally.</p></div>
       <label class="search" hidden>${icon("search")}<input type="search" id="search" placeholder="Search circuits" aria-label="Search circuits" autocomplete="off"><kbd>/</kbd></label>
     </div>
+    <a class="explore-lab" href="../optimizer.html"><strong>Run 1,000 circuits in parallel</strong> <span>Try the design optimizer →</span></a>
     <div class="tools" hidden><div class="filters" role="group" aria-label="Circuit category">
       ${groups.map(g => `<button aria-pressed="${g === "All"}">${g}</button>`).join("")}
     </div><span role="status" id="count"></span></div>
@@ -128,9 +124,10 @@ function detail(c: Circuit, text: string): string {
 
 export function galleryFiles() {
   const files = new Map<string, string | Buffer>();
-  const urls = [site, gallery, site + "optimizer.html"];
+  const urls = [site, gallery, ...studies.map(s=>site+"optimize/"+s.slug+"/")];
   files.set("gallery/index.html", index());
   for (const name of ["gallery.css", "gallery.js"]) files.set("gallery/" + name, asset(name));
+  files.set("gallery/gallery.css", asset("gallery.css").toString()+"\n"+asset("../src/workspace.css"));
   for (const c of circuits) {
     const source = asset("../../../" + c.source);
     const dir = "gallery/" + c.slug + "/";

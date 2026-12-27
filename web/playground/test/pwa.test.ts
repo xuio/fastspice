@@ -41,7 +41,7 @@ test("service worker: precache on install, cached shell for page loads, network 
   };
   // network: a 304 for b.js (no body: passed through as it is), else a 200
   const network = async (req: { url: string }) => (req.url.endsWith("/b.js") ? new Response(null, { status: 304 }) : new Response("network"));
-  new Function("self", "caches", "fetch", serviceWorkerSource("v1", ["./", "./index.html", "./optimizer.html", "./assets/a.js", "./assets/b.js", "./assets/c.js"]))(self, caches, network);
+  new Function("self", "caches", "fetch", serviceWorkerSource("v1", ["./", "./index.html", "./optimizer.html", "./optimize/rc-timing/index.html", "./assets/a.js", "./assets/b.js", "./assets/c.js"]))(self, caches, network);
   let wait: Promise<unknown> = Promise.resolve();
   handlers.install({ waitUntil: (p: Promise<unknown>) => (wait = p) });
   await wait;
@@ -61,7 +61,8 @@ test("service worker: precache on install, cached shell for page loads, network 
   };
   const COI = "same-origin require-corp";
   assert.equal(await get("https://x.io/app/optimizer.html","navigate"), `200 body of https://x.io/app/optimizer.html | text/plain | ${COI}`);
-  for (const path of ["gallery", "gallery/?q=RC", "gallery/555-timer/", "gallery/555-timer/example.net", "sitemap.xml", "google123abc.html"]) {
+  assert.equal(await get("https://x.io/app/optimize/rc-timing/?a=1","navigate"), `200 body of https://x.io/app/optimize/rc-timing/index.html | text/plain | ${COI}`);
+  for (const path of ["optimize/unknown/", "gallery", "gallery/?q=RC", "gallery/555-timer/", "gallery/555-timer/example.net", "sitemap.xml", "google123abc.html"]) {
     assert.equal(await get("https://x.io/app/" + path, "navigate"), "not handled");
   }
   assert.equal(await get("https://x.io/app/?example=rc", "navigate"), `200 body of https://x.io/app/ | text/plain | ${COI}`);

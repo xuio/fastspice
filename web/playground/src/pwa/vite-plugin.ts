@@ -9,26 +9,33 @@ export function pwaServiceWorker(publicFiles: string[]): Plugin {
     name: "fastspice-pwa-sw",
     apply: "build",
     enforce: "post",
-    async generateBundle(_opts, bundle) {
-      const names = Object.keys(bundle).filter(appAsset).sort();
-      const enc = new TextEncoder();
-      const parts: Uint8Array[] = [];
-      for (const n of names) {
-        const f = bundle[n];
-        parts.push(enc.encode(`\0${n}\0`));
-        if (f.type === "chunk") parts.push(enc.encode(f.code));
-        else parts.push(typeof f.source === "string" ? enc.encode(f.source) : f.source);
-      }
-      parts.push(enc.encode(publicFiles.join("\0")));
-      const all = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
-      let off = 0;
-      for (const p of parts) {
-        all.set(p, off);
-        off += p.length;
-      }
-      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", all));
-      const version = [...digest.slice(0, 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
-      this.emitFile({ type: "asset", fileName: "sw.js", source: serviceWorkerSource(version, precacheList([...names, ...publicFiles])) });
+    generateBundle: {
+      order: "post",
+      async handler(_opts, bundle) {
+        const names = Object.keys(bundle).filter(appAsset).sort();
+        const enc = new TextEncoder();
+        const parts: Uint8Array[] = [];
+        for (const n of names) {
+          const f = bundle[n];
+          parts.push(enc.encode(`\0${n}\0`));
+          if (f.type === "chunk") parts.push(enc.encode(f.code));
+          else parts.push(typeof f.source === "string" ? enc.encode(f.source) : f.source);
+        }
+        parts.push(enc.encode(publicFiles.join("\0")));
+        const all = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
+        let off = 0;
+        for (const p of parts) {
+          all.set(p, off);
+          off += p.length;
+        }
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", all));
+        const version = [...digest.slice(0, 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
+        this.emitFile({
+          type: "asset",
+          fileName: "sw.js",
+          source: serviceWorkerSource(version, precacheList([...names, ...publicFiles])),
+        });
+      },
     },
   };
 }

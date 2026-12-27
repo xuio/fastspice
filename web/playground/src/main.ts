@@ -6,6 +6,7 @@ import { startupAction } from "./autorun";
 import { CancelledError, createFastspice, type Fastspice, measDetails, type RawPlot, type RunResult } from "fastspice";
 import "uplot/dist/uPlot.min.css";
 import "./style.css";
+import "./workspace.css";
 import { EXAMPLES, type Example } from "./examples";
 import { type ComplexMode, Scope } from "./plot";
 import { register, type Shortcut, SHORTCUTS } from "./shortcuts";
@@ -93,6 +94,11 @@ let running: AbortController | null = null;
 let ranOnce = false;
 const runStrip = new RunStrip($<HTMLSpanElement>("runstats"));
 let deckName = "deck.net";
+function nameDeck(name: string) {
+  deckName = name;
+  $("deck-title").textContent = name;
+  $("deck-title").title = name;
+}
 /** deckName is an example's file name: the first edit makes it the user's deck.net (A4). */
 let deckFromExample = false;
 const extraFiles = new Map<string, Uint8Array>();
@@ -139,7 +145,7 @@ function loadExample(id: string): void {
   const ex = EXAMPLES.find((e) => e.id === id);
   if (!ex) return;
   ui.netlist.value = ex.text;
-  deckName = ex.file;
+  nameDeck(ex.file);
   deckFromExample = true;
   preferred = ex.show ?? [];
   forgetDeck();
@@ -165,7 +171,20 @@ const embedMode = link.embed;
 const exampleId = new URLSearchParams(location.search).get("example");
 const linkedExample = link.state || link.gist ? undefined : EXAMPLES.find(ex => ex.id === exampleId);
 // A gallery visit is a scratch session. Never mix its files or edits with the saved workspace.
-const temporary = embedMode || !!linkedExample;
+const fromStudy = !!link.state && new URLSearchParams(location.search).has("candidate");
+const temporary = embedMode || !!linkedExample || fromStudy;
+if (fromStudy) $("example-note").hidden = false;
+$("to-optimizer").onclick = async () => {
+  try {
+    if (extraFiles.size) throw Error("A custom sweep needs a standalone netlist. Inline the added models first.");
+    const { encodeState, MAX_URL_LENGTH } = await import("./share/codec");
+    const payload = await encodeState({netlist:ui.netlist.value});
+    const url = new URL("./optimize/custom/",location.href);
+    url.hash = "deck="+payload;
+    if (url.href.length>MAX_URL_LENGTH) throw Error("Netlist too long for a link. Paste it in Optimize → Custom netlist.");
+    location.assign(url.href);
+  } catch(e) { setStatus(e instanceof Error ? e.message : "Could not open sweep","err"); }
+};
 /** Added files not kept across reloads (over the size cap, or the browser refused). */
 let unsavedFiles: ReadonlySet<string> = new Set();
 const project = new ProjectStore(
@@ -207,7 +226,7 @@ if (linkedExample) {
 } else if (saved !== null) {
   ui.netlist.value = saved;
   savedNetlist = saved;
-  deckName = storeGet(DECK_STORE) ?? "deck.net";
+  nameDeck(storeGet(DECK_STORE) ?? "deck.net");
   ui.example.value = "custom";
 } else {
   loadExample(EXAMPLES[0].id);
@@ -219,7 +238,7 @@ ui.example.addEventListener("change", () => {
 ui.netlist.addEventListener("input", () => {
   ui.example.value = "custom";
   if (deckFromExample) {
-    deckName = "deck.net"; // an edited example is the user's deck: downloads and error locations use this name
+    nameDeck("deck.net"); // an edited example is the user's deck: downloads and error locations use this name
     deckFromExample = false;
   }
   saveDeck(ui.netlist.value);
@@ -247,7 +266,7 @@ const shared = attachShare(ui.open, {
   }),
   apply: (st) => {
     ui.netlist.value = st.netlist;
-    deckName = st.deck ?? "deck.net";
+    nameDeck(st.deck ?? "deck.net");
     touched = true;
     preferred = st.traces ?? [];
     if (st.complex) scope.mode = ui.complexMode.value = st.complex as ComplexMode; // runs after module init
@@ -288,7 +307,7 @@ ui.openInput.addEventListener("change", async () => {
     return;
   }
   ui.netlist.value = await f.text();
-  deckName = f.name;
+  nameDeck(f.name);
   deckFromExample = false;
   ui.example.value = "custom";
   preferred = [];
@@ -361,7 +380,7 @@ if (!temporary) {
     if (!touched && saved === null && p.netlist !== null) {
       ui.netlist.value = p.netlist; // localStorage was full or blocked when it was saved
       savedNetlist = p.netlist;
-      deckName = p.deckName;
+      nameDeck(p.deckName);
       deckFromExample = false;
       ui.example.value = "custom";
       preferred = [];
@@ -618,6 +637,7 @@ function renderMeas(r: RunResult): void {
   // the run picker's selection: hidden .step runs leave the table (all hidden: show them all)
   const cols = measColumns(runs, measHidden);
   const table = document.createElement("table");
+  if (runs === 1 && names.length <= 12) table.className = "readings";
   const head = table.createTHead().insertRow();
   head.append(th("name"));
   for (const i of cols) head.append(th(runs > 1 ? `step ${i + 1}` : "value"));
