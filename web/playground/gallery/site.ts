@@ -59,7 +59,7 @@ function page(title: string, description: string, content: string, circuit?: Cir
 </nav></header>
 <main class="wrap">${content}</main>
 <footer><div class="wrap"><a class="brand" href="${repo}"><img width="24" height="24" src="${relative}../icon.svg" alt="">FastSpice</a>
-<a href="${repo}#install">Install CLI</a><a href="${repo}/tree/main/crates/fs-py">Python API</a><a href="${repo}">GitHub ${icon("open")}</a></div></footer>
+<a href="${relative}../optimizer.html">RC optimizer</a><a href="${repo}#install">Install CLI</a><a href="${repo}/tree/main/crates/fs-py">Python API</a><a href="${repo}">GitHub ${icon("open")}</a></div></footer>
 </body></html>\n`;
 }
 

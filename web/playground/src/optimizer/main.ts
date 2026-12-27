@@ -133,7 +133,7 @@ form.onsubmit = async event => {
       if (performance.now()-last > 70) refresh();
     });
     el("status").textContent = ac.signal.aborted ? "Stopped · Partial results" :
-      (passed ? "Complete · Best pair highlighted" : "Complete · No pair met both constraints");
+      (passed ? "Complete · Best pair highlighted" : "Complete · No pair within tolerance");
   } catch (e) {
     el("status").textContent = ac.signal.aborted ? "Stopped · Partial results" :
       "Incomplete · " + (e instanceof Error ? e.message : "Engine unavailable");
