@@ -145,14 +145,24 @@ binding, run `python -m pip install ./crates/fs-py` from a checkout.
 
 ## JavaScript and TypeScript
 
-Install the versioned browser package directly from GitHub Releases.
+Install the [browser SDK from npm](https://www.npmjs.com/package/@fastspice/browser).
+The simulation runs locally in Web Workers.
 
 ```sh
-npm install https://github.com/xuio/fastspice/releases/download/v1.0.5/fastspice-1.0.5.tgz
+npm install @fastspice/browser@1.0.5
 ```
 
-See the [browser package guide](../web/packages/fastspice/) for Web Workers,
-WebAssembly builds and Vite configuration.
+```js
+import { createFastspice } from "@fastspice/browser";
+```
+
+For Vite, set `optimizeDeps: { exclude: ["@fastspice/browser"] }` and
+`worker: { format: "es" }`. The [npm example](https://www.npmjs.com/package/@fastspice/browser#readme)
+runs a complete RC transient and reads the measured voltage.
+
+The [GitHub release tarball](https://github.com/xuio/fastspice/releases/download/v1.0.5/fastspice-1.0.5.tgz)
+uses the unscoped name `fastspice`. For that build, follow the
+[tarball guide](../web/packages/fastspice/) for import paths and Vite configuration.
 
 ## Verify a simulation
 

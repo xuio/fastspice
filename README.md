@@ -84,6 +84,12 @@ brew install xuio/tap/fastspice
 python -m pip install fastspice
 ```
 
+**[Browser SDK](https://www.npmjs.com/package/@fastspice/browser)** · JavaScript and TypeScript with WebAssembly
+
+```sh
+npm install @fastspice/browser@1.0.5
+```
+
 **[Rust CLI](https://crates.io/crates/fastspice)** · Rust 1.93+ on arm64
 
 ```sh
