@@ -52,6 +52,7 @@ function page(title: string, description: string, content: string, circuit?: Cir
 <header><nav class="wrap" aria-label="Primary">
   <a class="brand" href="${relative}../"><img src="${relative}../icon.svg" width="32" height="32" alt="">FastSpice</a>
   <a class="current" href="${relative}" ${circuit ? "" : 'aria-current="page"'}>${icon("grid")} Gallery</a>
+  <a class="docs" href="${relative}../optimizer.html">Optimizer</a>
   <a class="docs" href="${repo}/blob/main/docs/USER-GUIDE.md">Docs ${icon("open")}</a>
   <a class="github" href="${repo}">GitHub ${icon("open")}</a>
   <a class="button" href="${relative}../">${icon("run")} Playground</a>
@@ -127,7 +128,7 @@ function detail(c: Circuit, text: string): string {
 
 export function galleryFiles() {
   const files = new Map<string, string | Buffer>();
-  const urls = [site, gallery];
+  const urls = [site, gallery, site + "optimizer.html"];
   files.set("gallery/index.html", index());
   for (const name of ["gallery.css", "gallery.js"]) files.set("gallery/" + name, asset(name));
   for (const c of circuits) {

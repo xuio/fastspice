@@ -147,6 +147,7 @@ button { white-space: nowrap; }
 .bar h1 { display: inline-flex; align-items: center; gap: 5px; }
 .bar button.primary:not(.stop)::before { content: ""; display: inline-block; border-block: 4px solid transparent; border-left: 7px solid currentColor; margin-right: 6px; }
 @media (max-width: 1199px) { .bar .repo-link { display: none; } }
+@media (max-width: 930px) and (min-width: 801px), (max-width: 475px) { .bar .optimizer-link { display: none; } }
 @media (max-width: 800px) {
   .bar h1 span, .bar .field-label { display: none; }
   .bar .bar-files { order: 2; padding: 0; border: 0; flex: 1 1 calc(100% - 40px); min-width: 0; }

@@ -108,7 +108,7 @@ self.addEventListener("fetch", (e) => {
   url.hash = "";
   url.search = "";
   // Static HTML such as search engine verification files must reach the server.
-  if (url.pathname.endsWith(".html") && url.href !== urlOf("index.html")) return;
+  if (url.pathname.endsWith(".html") && !PRECACHED.has(url.href)) return;
   // The gallery is a separate static site under the same Pages scope.
   if (url.href === urlOf("gallery") || url.href.startsWith(urlOf("gallery/")) || url.href === urlOf("sitemap.xml")) return;
   if (ENGINE_URLS.has(url.href)) {

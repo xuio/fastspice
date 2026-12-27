@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RC circuit optimizer · FastSpice</title>
+<meta name="description" content="Run 1,000 SPICE transients in parallel, inspect the best RC step response and download your winning netlist. Runs locally in your browser.">
+<link rel="canonical" href="https://xuio.github.io/fastspice/optimizer.html">
+<link rel="icon" href="./icon.svg">
+<link rel="stylesheet" href="./src/optimizer/style.css">
+</head>
+<body>
+<header><nav><a class="brand" href="./"><img src="./icon.svg" width="30" height="30" alt="">FastSpice</a>
+<a href="./gallery/">Gallery</a><a href="./">Playground</a><a href="https://github.com/xuio/fastspice#install" id="install">Install ↗</a></nav></header>
+<main>
+<section class="intro">
+<div><small>Design explorer &nbsp; / &nbsp; 01</small>
+<h1>Find the right RC pair.</h1>
+<p>Choose a voltage 100 µs after a 1 V step. Run 1,000 transient simulations on this device to find the closest match.</p></div>
+<svg viewBox="0 0 320 125" role="img" aria-label="One volt step through resistor R into capacitor C to ground. Measure across C.">
+<g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M22 51h20V27h20M62 39h40l5-9 10 18 10-18 10 18 10-18 5 9h122M215 39v30m-21 0h42m-42 7h42m-21 0v26m-14 0h28m-24 5h20m-16 5h12"/>
+<circle cx="274" cy="39" r="4" fill="white"/><circle cx="215" cy="39" r="3" fill="currentColor"/></g>
+<g fill="currentColor" font-size="14" font-family="monospace"><text x="24" y="76">1 V</text><text x="123" y="18">R</text><text x="249" y="78">C</text><text x="253" y="22">OUT</text></g></svg>
+</section>
+<form id="settings"><fieldset>
+<label>Target (V)<input id="target" type="number" min="0.2" max="0.95" step="0.001" value="0.632" required></label>
+<label>Tolerance (±mV)<input id="tolerance" type="number" min="1" max="100" step="1" value="10" required></label>
+<label>Workers<select id="workers"></select></label>
+</fieldset><button type="submit" id="run">▶ &nbsp; Run 1,000 designs</button></form>
+<section class="results">
+<div class="stats">
+<div><span>Simulated</span><strong id="count">0 / 1,000</strong></div>
+<div><span>Designs / sec</span><strong id="speed">—</strong></div>
+<div><span>Elapsed</span><strong id="time">—</strong></div>
+<div><span>Within tolerance</span><strong id="pass">—</strong></div>
+<div><span>Outside tolerance</span><strong id="reject">—</strong></div>
+</div>
+<progress id="progress" max="1000" value="0" aria-label="Designs simulated"></progress>
+<div class="panels">
+<article><h2>Design space</h2>
+<p>40 resistances × 25 capacitances</p>
+<canvas id="grid" width="800" height="500" role="img" aria-label="Candidate grid, with higher capacitance at the top and higher resistance to the right"></canvas>
+<div class="legend"><span>200 Ω</span><span>R → 2.15 kΩ</span></div>
+<div class="key"><span>Below</span><span>In range</span><span>Above</span><span>Best</span></div>
+<p id="hover">C increases from 20 to 260 nF ↑</p></article>
+<article><h2>Closest response</h2><p id="pair">The best pair will appear here.</p>
+<svg viewBox="0 0 420 252" id="trace" role="img" aria-label="Simulated output voltage versus time">
+<defs><pattern id="lines" x="42" y="12" width="60" height="50" patternUnits="userSpaceOnUse"><path d="M60 0H0V50" stroke="#385373" stroke-width="1.5" fill="none"/></pattern></defs>
+<rect x="42" y="12" width="360" height="200" fill="url(#lines)" stroke="#385373"/>
+<g fill="#b3c9df" font-size="12"><text x="6" y="18">1 V</text><text x="6" y="116">0.5</text><text x="17" y="215">0</text><text x="39" y="234">0</text><text x="150" y="234">100</text><text x="271" y="234">200</text><text x="364" y="234">300 µs</text></g>
+<rect id="band" x="42" width="360" fill="#30e4bc" opacity=".18"/>
+<path id="goal" stroke="#62e7cc" stroke-dasharray="4 4" fill="none"/>
+<path id="wave" stroke="#80b7ff" stroke-width="2.6" fill="none"/>
+<circle id="sample" cx="162" r="4.5" fill="#ffda76" visibility="hidden"/></svg>
+<div class="legend"><span id="volts">V(out) at 100 µs</span><span id="error">—</span></div>
+</article></div>
+<div class="end"><span role="status" id="status">Ready · Local WebAssembly</span>
+<button id="csv" disabled>Results CSV</button><button id="save" disabled>Best .net ↓</button></div>
+</section>
+<footer>Timing includes worker startup and result transfer after engine compilation. The grid uses ideal components.
+<a href="https://github.com/xuio/fastspice/tree/main/examples">Automate with Python ↗</a></footer>
+</main><script type="module" src="./src/optimizer/main.ts"></script>
+</body></html>
