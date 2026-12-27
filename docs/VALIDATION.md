@@ -42,7 +42,8 @@ python examples/compatibility/validate.py --default-boost-step
 
 On [boost_sync.net](../tests/decks/analytic/boost_sync.net) the default
 FastSpice run measured 0.690890 A average inductor current. The averaged
-model predicts 0.693385 A. The 0.36% difference exceeds the fixture's 0.30%
+model predicts 0.693385 A. LTspice 17.2.4 measured 0.693162 A at its default
+timestep on the same deck. The 0.36% difference exceeds the fixture's 0.30%
 tolerance. The default-step check above returns a nonzero exit code for that reason.
 
 The first command runs this case using a temporary copy with

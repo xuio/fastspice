@@ -22,9 +22,14 @@ sensitivity to those assumptions. Real inductors have resistance and parasitics.
 
 The 54 candidates vary pulse width, inductance and capacitance at 200 kHz.
 Keep outputs within 5 V ±50 mV and ripple ≤50 mV peak to peak.
-Rank by average output power divided by average input power over the last
-40 periods. The 1.0.4 winner used **2,140 ns, 68 µH and 22 µF**, giving
+Rank by average output power divided by average input power over the
+40 periods from 2.8 to 3.0 ms. Two additional periods keep the measurement
+endpoint inside the transient. The 1.0.4 winner used **2,140 ns, 68 µH and 22 µF**, giving
 5.020 V and 6.89 mV ripple. 38 candidates passed.
+
+Replaying that same winning deck in LTspice 17.2.4 on macOS gave 5.02025 V
+and 6.88756 mV ripple. For this comparison, both simulators measured the
+same 200 µs interval with a 50 ns maximum timestep.
 
 This model uses an ideal pulse source with switch resistance, winding resistance
 and capacitor ESR. Efficiency includes those losses only. It excludes gate drive,

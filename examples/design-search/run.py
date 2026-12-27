@@ -32,7 +32,7 @@ Rswitch sw a 80m
 L1 a out {l}u Rser=40m
 C1 out 0 {c}u Rser=20m
 Rload out 0 5
-.tran 0 3m 0 50n
+.tran 0 3.01m 0 50n
 .meas TRAN vavg AVG V(out) FROM 2.8m TO 3m
 .meas TRAN ripple PP V(out) FROM 2.8m TO 3m
 .meas TRAN pin AVG (-V(sw)*I(V1)) FROM 2.8m TO 3m
