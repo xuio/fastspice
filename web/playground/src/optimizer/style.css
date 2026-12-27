@@ -1,0 +1,69 @@
+* { box-sizing:border-box }
+body { margin:0; color:#152b45; background:#f3f6fa; font:16px/1.5 system-ui,sans-serif }
+main, nav { width:min(1136px,92%); margin:auto }
+header { background:white; border-bottom:1px solid #dfe6ef }
+nav,.brand,form,fieldset,.intro,.stats,.end,.legend,.key,footer { display:flex; align-items:center; gap:20px }
+nav { min-height:68px; font-size:14px; font-weight:550 }
+a { color:inherit; text-decoration:none }
+a:hover { text-decoration:underline }
+.brand { font-size:20px; font-weight:740; letter-spacing:-.7px; margin-right:auto; gap:9px }
+.intro { justify-content:space-between; margin:38px 0 25px }
+.intro svg { width:29%; margin:0 4%; color:#245ebe; background-image:radial-gradient(#bed0e5 .8px,transparent 1px); background-size:12px 12px }
+small { color:#1e5bbb; text-transform:uppercase; font-weight:720; letter-spacing:1.7px; font-size:12px }
+h1 { margin:.12em 0; font-size:clamp(34px,4vw,48px); line-height:1.18; letter-spacing:-.05em }
+p { margin:6px 0; color:#51637a; max-width:60ch }
+form { background:#fff; border:1px solid #dfe6ef; border-radius:14px; margin:0 0 18px; padding:20px 24px; align-items:flex-end }
+fieldset { border:0; padding:0; margin:0; flex:1; min-width:0 }
+label { flex:1; font-weight:600; font-size:13px }
+input,select,button { font:inherit; color:inherit; border:1px solid #cad7e6; border-radius:7px; padding:8px 12px; height:42px; background:transparent; min-width:0 }
+input,select { display:block; width:100%; margin-top:5px; font-size:16px; font-weight:500; background:white }
+button { cursor:pointer; font-weight:600; white-space:nowrap; font-size:14px }
+#run { background:#195ac6; min-width:210px; border:none; color:white }
+#run:hover { background:#124397 }
+button:disabled { opacity:.4; cursor:default }
+.results { border-radius:16px; background:#0d2038; color:white; font-variant-numeric:tabular-nums; overflow:hidden; box-shadow:0 12px 30px #152b4510 }
+.stats,.end { padding:20px 28px }
+.stats { justify-content:space-between; gap:12px; flex-wrap:wrap }
+.stats span,article p,.legend,.key { font-size:13px; color:#b3c9df }
+.stats strong { display:block; font-size:clamp(19px,2.4vw,27px); letter-spacing:-.04em; font-weight:600 }
+#pass { color:#55dfc2 }
+progress { display:block; appearance:none; border:none; width:100%; height:3px; background:#253e5a; accent-color:#30e4bc }
+progress::-webkit-progress-bar { background:#253e5a }
+progress::-webkit-progress-value { background:#30e4bc }
+.panels { display:grid; grid-template-columns:1fr 1fr }
+article { padding:22px 28px 8px; min-width:0 }
+article+article { border-left:1px solid #29415e }
+h2 { font-size:18px; font-weight:600; margin:0; letter-spacing:-.02em }
+#grid,#trace { width:100%; display:block; margin:18px 0 8px }
+#grid { cursor:crosshair }
+.legend { justify-content:space-between; font-family:ui-monospace,monospace }
+.key { margin:14px 0 6px; flex-wrap:wrap; gap:12px }
+.key span:before { content:""; display:inline-block; width:10px; height:10px; background:#539bf5; border-radius:2px; margin-right:6px }
+.key span:nth-child(2):before { background:#30e4bc }
+.key span:nth-child(3):before { background:#b196f8 }
+.key span:last-child:before { background:#ffda76 }
+.end { border-top:1px solid #29415e; font-size:14px; gap:10px; flex-wrap:wrap }
+.end button { border-color:#4b6580 }
+.end button:enabled:hover { background:#24405e }
+#status { margin-right:auto; overflow-wrap:anywhere; color:#b3c9df }
+footer { justify-content:space-between; font-size:13px; color:#51637a; padding:24px 0 40px }
+footer a { color:#195ac6; white-space:nowrap; font-weight:600 }
+@media(max-width:760px) {
+  nav { gap:12px; font-size:12px }
+  .brand { font-size:16px; gap:5px }
+  .brand img { width:23px; height:23px }
+  .intro { margin:22px 0 }
+  .intro svg { display:none }
+  form,footer { display:block }
+  form,article,.stats,.end { padding:16px }
+  fieldset { gap:9px; flex-wrap:wrap }
+  label { min-width:94px; font-size:12px }
+  input,select { padding:6px }
+  #run { width:100%; margin-top:16px }
+  .panels { grid-template-columns:1fr }
+  article+article { border-left:none; border-top:1px solid #29415e }
+  #status { width:100% }
+  footer a { display:block; margin-top:10px }
+  .stats div { min-width:28% }
+}
+@media(max-width:386px) { nav a:last-child { display:none } }

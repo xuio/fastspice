@@ -10,7 +10,7 @@ The Python package and CLI install separately.
 | Ubuntu, Debian, Fedora, Arch, WSL2 or a Linux compute node | [Standalone CLI](#standalone-cli) for x86-64-v3 or arm64 |
 | Windows x64 or arm64 | [Scoop or portable ZIP](#windows) |
 | Notebooks, optimizers and Python agents | [PyPI](#python) |
-| CI or a build container | [Pinned CLI](#continuous-integration) |
+| CI or a build container | [GitHub Action](#continuous-integration) or [Docker](#docker) |
 | Nix, Rust or a custom build | [Build from source](#build-from-source) |
 | Browser application | [JavaScript and TypeScript](#javascript-and-typescript) |
 
@@ -87,10 +87,23 @@ Try the [measurement example](../examples/python-automation/) or
 [screen a directory of designs](../examples/ai-agent-workflow/).
 On Windows, use the native CLI with a Python subprocess or run the Linux wheel inside WSL2.
 
+## Docker
+
+The Linux CLI image is available for arm64 and x86-64-v3. In a POSIX shell,
+mount the circuit directory with its includes and a writable output directory.
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" ghcr.io/xuio/fastspice:1.0.5 -b nominal.net
+```
+
+For reproducible builds, pin the [multi-architecture image](https://github.com/xuio/setup-fastspice#docker)
+to `ghcr.io/xuio/fastspice@sha256:2750a8d24c338f7e3e70399c251adf9cd06d4aac5be105d630cdeec71e58a5e1`.
+The image runs the CLI directly and contains no shell.
+
 ## Continuous integration
 
 The [GitHub Action](../README.md#github-action) installs a checked release on
-Linux x64, Linux arm64 and macOS arm64. Omit the path to install only. For other
+Linux and Windows x64 or arm64, and macOS arm64. Omit the path to install only. For other
 runners, use the standalone installer with a job-local directory. Pin the installer
 revision in your pipeline. Use `--jobs` to respect the CPU allocation.
 

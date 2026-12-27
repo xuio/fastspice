@@ -39,7 +39,8 @@ test("each bundled example has one gallery page, the original deck and its simul
 test("sitemap lists one canonical URL per page, with unique titles and descriptions", () => {
   const sitemap = files.get("sitemap.xml").toString();
   const urls = Array.from(sitemap.matchAll(/<loc>(.*?)<\/loc>/g), m => m[1]);
-  assert.equal(urls.length, circuits.length + 2);
+  assert.equal(urls.length, circuits.length + 3);
+  assert.ok(urls.includes(root + "optimizer.html"));
   assert.ok(urls.includes(root));
   const titles = new Set(), descriptions = new Set();
   for (const [path, content] of files) {

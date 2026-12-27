@@ -47,6 +47,6 @@ export default defineConfig({
   worker: { format: "es" },
   // Example decks are read from tests/decks of the repository.
   server: { fs: { allow: [repo] } },
-  build: { target: "es2022", chunkSizeWarningLimit: 1024 },
+  build: { rolldownOptions: { input: { playground: join(repo, "web/playground/index.html"), optimizer: join(repo, "web/playground/optimizer.html") } }, target: "es2022", chunkSizeWarningLimit: 1024 },
   plugins: [circuitGallery(), thirdPartyLicences(), pwaServiceWorker(["manifest.webmanifest", "icon.svg"])], // PWA
 });

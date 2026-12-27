@@ -40,9 +40,6 @@ npm pack --pack-destination ../../../out
 ```
 
 Install the resulting tarball into a separate app and check a known measurement.
-From the repository root, an npm publisher can run
-`npm publish ./out/fastspice-1.0.5.tgz --access public` for this version.
-The same tarball can be installed from GitHub Releases.
 
 ## Rust CLI
 
@@ -71,3 +68,16 @@ published and resume with the remaining packages in dependency order using
 On each release, update the version and archive digests in [install.sh](install.sh)
 and check the pinned links in the installation guide and README. The [action](action.sh) uses the same installer. Test with an empty input
 (install only), a single file and a directory of independent decks.
+
+## Scoped npm releases
+
+Download the GitHub release `.tgz` and its matching `.tgz.sha256` into a fresh
+directory. Run `python3.12 .github/packaging/browser.py path/to/fastspice-VERSION.tgz`.
+This verifies the digest, preserves the compiled files, adds the license and
+updates the package identity to `@fastspice/browser`. Run `npm pack` in the
+generated `npm/package` directory. Smoke-test the resulting tarball in a fresh
+project before staging it with `npm stage publish ./TARBALL.tgz --access public`.
+Review the stage and approve with two-factor authentication before advertising
+a registry release. Preserve the unscoped GitHub tarball for existing users.
+
+[Distribution review files](distributions/) cover WinGet, Conda, Arch Linux and Nixpkgs.

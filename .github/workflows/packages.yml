@@ -1,0 +1,67 @@
+name: Build package candidates
+on:
+  push:
+    branches: [main, discovery/adoption]
+    paths:
+      - '.github/packaging/distributions/**'
+      - '.github/workflows/packages.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  conda:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39
+        with:
+          environment-name: build
+          create-args: >-
+            -c conda-forge
+            rattler-build
+      - name: Compile the CLI and test the installed package
+        shell: bash -el {0}
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            printf "c_stdlib: [macosx_deployment_target]\nc_stdlib_version: ['11.0']\n" > variants.yaml
+          else
+            printf "c_stdlib: [sysroot]\nc_stdlib_version: ['2.17']\n" > variants.yaml
+          fi
+          rattler-build build --recipe .github/packaging/distributions/conda -m variants.yaml --output-dir out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: conda-${{ matrix.os }}
+          path: out/*/fastspice-*.conda
+          if-no-files-found: error
+  arch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Package the pinned Linux CLI as an unprivileged user
+        run: |
+          mkdir -p out
+          docker run --rm -v "$PWD/.github/packaging/distributions/aur:/recipe:ro" -v "$PWD/out:/out" \
+            archlinux:base-devel bash -eu -c '
+              useradd -m builder
+              cp /recipe/PKGBUILD /home/builder/
+              cd /home/builder
+              runuser -u builder -- makepkg --printsrcinfo > /out/.SRCINFO
+              runuser -u builder -- makepkg --noconfirm
+              pacman -U --noconfirm fastspice-bin-*.pkg.tar.zst
+              fastspice --version
+              cp *.pkg.tar.zst /out/'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: arch-x86_64
+          path: |
+            out/*.pkg.tar.zst
+            out/.SRCINFO
+          include-hidden-files: true
+          if-no-files-found: error
