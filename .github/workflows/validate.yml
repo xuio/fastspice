@@ -43,6 +43,25 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # The hosted ARM64 image may lack WinGet. Server 2025 ships an older schema.
+      - name: Provision the Microsoft WinGet client for manifest schema 1.28
+        shell: powershell
+        working-directory: ${{ runner.temp }}
+        run: |
+          $base = 'https://github.com/microsoft/winget-cli/releases/download/v1.30.320'
+          $bundle = 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle'
+          $deps = 'DesktopAppInstaller_Dependencies.zip'
+          function Get-VerifiedFile($name, $hash) {
+            curl.exe -fsSL --retry 3 "$base/$name" -o $name
+            if ($LASTEXITCODE -or (Get-FileHash $name).Hash -ne $hash) { throw "Invalid $name" }
+          }
+          Get-VerifiedFile $bundle 'b2e5161a4e767b18965712a709ddb1b9c01e277a315deb0e125637fa2e627a3c'
+          Get-VerifiedFile $deps '30201a7a84d2204ec2f22729794f86f726cde5c6f33437d1e54a2bc113b500a0'
+          Expand-Archive $deps -DestinationPath dependencies
+          $files = (Get-ChildItem "dependencies/$env:RUNNER_ARCH" -Recurse -Include *.appx,*.msix).FullName
+          if (!$files) { throw 'WinGet dependencies missing' }
+          Add-AppxPackage -Path $bundle -DependencyPath $files
+          (Get-AppxPackage Microsoft.DesktopAppInstaller).InstallLocation | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Validate, install and test the portable CLI on a hosted runner
         shell: pwsh
         run: |
@@ -53,7 +72,7 @@ jobs:
           winget settings --enable LocalManifestFiles
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           try {
-            winget install --manifest $manifest --scope user --disable-interactivity --source winget
+            winget install --manifest $manifest --scope user --disable-interactivity
             if ($LASTEXITCODE) { throw "WinGet installation failed ($LASTEXITCODE)" }
             $cli = "$env:LOCALAPPDATA\Microsoft\WinGet\Links\fastspice.exe"
             & $cli --version
