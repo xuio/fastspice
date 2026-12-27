@@ -60,7 +60,7 @@ test("service worker: precache on install, cached shell for page loads, network 
     return `${r.status} ${await r.text()} | ${r.headers.get("Content-Type") ?? "-"} | ${coi}`;
   };
   const COI = "same-origin require-corp";
-  for (const path of ["gallery", "gallery/?q=RC", "gallery/555-timer/", "gallery/555-timer/example.net", "sitemap.xml"]) {
+  for (const path of ["gallery", "gallery/?q=RC", "gallery/555-timer/", "gallery/555-timer/example.net", "sitemap.xml", "google123abc.html"]) {
     assert.equal(await get("https://x.io/app/" + path, "navigate"), "not handled");
   }
   assert.equal(await get("https://x.io/app/?example=rc", "navigate"), `200 body of https://x.io/app/ | text/plain | ${COI}`);
