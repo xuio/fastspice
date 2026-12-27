@@ -247,9 +247,9 @@ model libraries and output formats.
 
 ## GitHub Action
 
-[Setup FastSpice](https://github.com/xuio/setup-fastspice) installs a checksum-verified CLI
-on Linux and Windows x64 or arm64, and Apple silicon macOS. Pass one file, a directory,
-or omit `path` to install only. For containers, see [Docker](docs/INSTALL.md#docker).
+[Setup FastSpice on GitHub Marketplace](https://github.com/marketplace/actions/setup-fastspice-circuit-simulator)
+installs the checksum-verified CLI on Linux and Windows (x64 or arm64) and Apple silicon macOS.
+Set `path` to a file or directory to run simulations, or omit it to install only.
 
 ```yaml
 steps:
@@ -262,6 +262,8 @@ steps:
 
 Simulation errors fail the step. Check design limits separately with the
 [Python regression example](examples/circuit-regression-testing/check.py).
+
+[Action source](https://github.com/xuio/setup-fastspice) · [Docker image](docs/INSTALL.md#docker)
 
 ## Documentation
 
