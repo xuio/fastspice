@@ -37,4 +37,4 @@ so worker and WebAssembly URLs resolve relative to the module. Serve the built a
 over HTTP or HTTPS. Multithreading requires cross-origin isolation.
 
 To build and install a local tarball, follow the
-[packaging guide](https://github.com/xuio/fastspice/tree/main/packaging).
+[packaging guide](https://github.com/xuio/fastspice/tree/main/.github/packaging).

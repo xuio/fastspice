@@ -1,0 +1,49 @@
+name: Verify distribution
+on:
+  push:
+    branches: [main, discovery/adoption]
+    paths:
+      - '.github/workflows/validate.yml'
+      - '.github/packaging/distributions/**'
+      - 'examples/**'
+      - 'tests/decks/analytic/**'
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install a published wheel and verify the analytical fixtures
+        run: |
+          version=${RELEASE:-v1.0.4}
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          python3 -m venv .venv
+          source .venv/bin/activate
+          if [[ -n "$RELEASE" ]]; then
+            gh release download "$version" -p '*manylinux*x86_64.whl' -p SHA256SUMS
+            grep 'manylinux.*x86_64.whl$' SHA256SUMS | sed 's|wheels/||' | sha256sum -c -
+            pip install --no-deps ./*.whl
+          else
+            pip install --only-binary=:all: "fastspice==${version#v}"
+          fi
+          python -c "import fastspice; assert fastspice.__version__ == '${version#v}'"
+          python examples/compatibility/check.py examples/batch-simulation
+          python examples/compatibility/validate.py
+          python examples/circuit-regression-testing/check.py
+          python examples/design-search/run.py filter out/filter
+          python examples/design-search/run.py buck out/buck
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ github.event.release.tag_name }}
+  winget:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Validate portable installer manifests
+        shell: pwsh
+        run: |
+          winget validate --manifest .github/packaging/distributions/winget/manifests/x/xuio/FastSpice/1.0.4

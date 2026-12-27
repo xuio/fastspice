@@ -1,5 +1,9 @@
 # FastSpice examples
 
+Start with a [filter or converter design search](design-search/) or
+[check your own decks](compatibility/) before a long simulation.
+The smaller exercises below use the same two RC networks.
+
 Run from the [repository root](../README.md#install). The CLI and Python package install
 separately. All examples use local files and workers by default. Both input decks drive
 a 100 nF capacitor with a 1 V step. At 100 µs after the rising edge, a 1 kΩ resistor gives

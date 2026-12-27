@@ -8,7 +8,8 @@
 </p>
 
 <p align="center">
-  <a href="https://xuio.github.io/fastspice/"><strong>Open playground ↗</strong></a> &nbsp;·&nbsp;
+  <a href="https://xuio.github.io/fastspice/optimizer.html"><strong>Run 1,000 designs ↗</strong></a> &nbsp;·&nbsp;
+  <a href="https://xuio.github.io/fastspice/">Playground</a> &nbsp;·&nbsp;
   <a href="https://xuio.github.io/fastspice/gallery/">Circuit gallery</a> &nbsp;·&nbsp;
   <a href="#install">Install</a> &nbsp;·&nbsp;
   <a href="#performance">Benchmarks</a> &nbsp;·&nbsp;
@@ -20,10 +21,16 @@
   <a href="https://github.com/xuio/fastspice/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/xuio/fastspice?label=release&amp;color=2563eb"></a>
   <a href="https://pypi.org/project/fastspice/"><img alt="PyPI" src="https://img.shields.io/pypi/v/fastspice?label=PyPI&amp;color=087f8c"></a>
   <a href="https://crates.io/crates/fastspice"><img alt="crates.io" src="https://img.shields.io/crates/v/fastspice?label=crates.io&amp;color=995029"></a>
+  <a href="https://github.com/xuio/fastspice/actions/workflows/validate.yml"><img alt="Distribution checks" src="https://github.com/xuio/fastspice/actions/workflows/validate.yml/badge.svg"></a>
+  <a href="https://github.com/xuio/setup-fastspice/actions/workflows/test.yml"><img alt="Setup action tests" src="https://github.com/xuio/setup-fastspice/actions/workflows/test.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT-0 license" src="https://img.shields.io/badge/license-MIT--0-58677c"></a>
 </p>
 
 ## Quick start
+
+**[Find the best RC pair in 1,000 simulations](https://xuio.github.io/fastspice/optimizer.html)**.
+Set a target voltage and tolerance, watch the designs run in parallel and
+download the closest circuit. Everything runs locally in the browser.
 
 Try the [class-D amplifier](https://xuio.github.io/fastspice/?example=classd) in your browser.
 Change the input frequency and press **Run**. To run your own designs,
@@ -105,7 +112,7 @@ and sort the results by measurement. The [CLI](docs/USER-GUIDE.md) writes a
 JSONL report with a record for each job. The [Python API](crates/fs-py/) returns
 measurements in memory, so a search can skip writing thousands of waveform files.
 
-Copy the [FastSpice skill](skills/fastspice/) into your agent’s skills directory
+[Install the FastSpice skill](skills/)
 for worker limits, measurement checks and failure handling. The agent can use
 the CLI directly without an MCP server.
 
@@ -138,6 +145,9 @@ waveform samples repeat across worker counts. Timestamps and timing counters can
 
 | Next step | Working example |
 | :--- | :--- |
+| Tune a sensor filter and estimate tolerance yield | [360 RLC designs and 256 trials](examples/design-search/#filter-a-noisy-sensor-input) |
+| Trade off ripple and efficiency in a 12 V to 5 V converter | [Buck converter search](examples/design-search/#tune-a-12-v-to-5-v-converter) |
+| Find unsupported models before a batch | [Netlist checker](examples/compatibility/) |
 | Separate unsupported decks, simulation errors and out-of-spec designs | [Agent workflow with JSONL output](examples/ai-agent-workflow/) |
 | Find the best resistor and check component tolerances | [Parameter search](examples/parameter-optimization/) · [Monte Carlo](examples/monte-carlo/) |
 | Read waveforms from Python | [Native API](examples/python-automation/) · [spicelib adapter](examples/spicelib/) |
@@ -211,6 +221,9 @@ the playground to change a component and rerun it without disturbing your saved 
 
 ## Circuit support
 
+[Compatibility matrix](docs/VALIDATION.md) · [Check your decks](examples/compatibility/) ·
+[Accuracy report and known limitations](docs/VALIDATION.md#numerical-validation)
+
 FastSpice reads LTspice `.net` and `.cir` files, including many PSpice model libraries.
 Draw schematics in LTspice and export the netlist for simulation.
 
@@ -228,14 +241,14 @@ model libraries and output formats.
 
 ## GitHub Action
 
-The [composite action](action.yml) installs the checksum-verified v1.0.4 CLI on
-Linux x64, Linux arm64 and macOS arm64. Pass a netlist or a directory of decks.
-Omit `path` for installation only.
+[Setup FastSpice](https://github.com/xuio/setup-fastspice) installs a checksum-verified CLI
+on Linux and Windows x64 or arm64, and Apple silicon macOS. Pass one file, a directory,
+or omit `path` to install only. For containers, see [Docker](docs/INSTALL.md#docker).
 
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: xuio/fastspice@c06c92e152f7ac976a50c7e5593782bead192271
+  - uses: xuio/setup-fastspice@2a4019cbca1fade61d75397a4bf74a5bbebc6609 # v1.0.0
     with:
       path: circuits
       jobs: auto
@@ -245,6 +258,8 @@ Simulation errors fail the step. Check design limits separately with the
 [Python regression example](examples/circuit-regression-testing/check.py).
 
 ## Documentation
+
+[Release history](docs/CHANGELOG.md) · [Roadmap](docs/ROADMAP.md) · [Report a circuit issue](https://github.com/xuio/fastspice/issues/new?template=simulation.yml)
 
 [User guide](docs/USER-GUIDE.md) · [Python API](crates/fs-py/) · [Browser API](web/packages/fastspice/) ·
 [Examples](examples/) · [Packaging](.github/packaging/) · [Releases](https://github.com/xuio/fastspice/releases)

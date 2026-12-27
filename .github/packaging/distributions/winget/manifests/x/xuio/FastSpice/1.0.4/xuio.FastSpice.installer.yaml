@@ -1,0 +1,22 @@
+PackageIdentifier: xuio.FastSpice
+PackageVersion: 1.0.4
+InstallerType: zip
+NestedInstallerType: portable
+UpgradeBehavior: uninstallPrevious
+Commands:
+- fastspice
+Installers:
+- Architecture: x64
+  NestedInstallerFiles:
+  - RelativeFilePath: fastspice-1.0.4-x86_64-pc-windows-msvc\fastspice.exe
+    PortableCommandAlias: fastspice
+  InstallerUrl: https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-x86_64-pc-windows-msvc.zip
+  InstallerSha256: 99D91FC557A64F645FE0C5997377A242C8C5B6D2943EAC95A863F4175565066B
+- Architecture: arm64
+  NestedInstallerFiles:
+  - RelativeFilePath: fastspice-1.0.4-aarch64-pc-windows-msvc\fastspice.exe
+    PortableCommandAlias: fastspice
+  InstallerUrl: https://github.com/xuio/fastspice/releases/download/v1.0.4/fastspice-1.0.4-aarch64-pc-windows-msvc.zip
+  InstallerSha256: 2AEFAFC6DCADED48B2E1A5E54F8EAE9B771970B7081149534370A6A8F3250790
+ManifestType: installer
+ManifestVersion: 1.10.0

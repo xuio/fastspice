@@ -23,6 +23,18 @@ Use the CLI and Python binding independently. Export schematics to netlists befo
 - Use `--hosts` only with authorized workers. It copies netlists and included files. Match
   engine builds and set per-host concurrency, e.g. `--hosts 'local?jobs=2,ssh://lab?jobs=4'`.
 
+## Search and verify
+
+- [Study examples](https://github.com/xuio/fastspice/tree/main/examples/design-search)
+  cover filter optimization, component tolerances and converter losses. Run in a new output
+  directory. Compare every hard constraint before ranking. Keep rejected designs separate
+  from failed simulations. Recheck the winning circuit and report model assumptions.
+- For unexpected switching results, reduce the maximum time step and repeat over the same
+  measurement interval. Record both results. Preserve every device and original model.
+  Check the [known discrepancies](https://github.com/xuio/fastspice/blob/main/docs/VALIDATION.md).
+- To confirm in LTspice on macOS, use the original deck and model paths with
+  [LTspice MCP](https://github.com/xuio/ltspice-mcp). Compare identical units and time windows.
+
 ## Interpret results
 
 1. Check every deck. CLI codes are 0 success, 1 simulation failure, 2 usage, 3 unsupported,

@@ -1,0 +1,36 @@
+name: Simulation discrepancy or unsupported netlist
+description: Report a rejected circuit, missing measurement or numerical difference.
+title: "[Simulation] "
+body:
+  - type: markdown
+    attributes:
+      value: Remove confidential details, local paths and proprietary models. Only share circuits you have permission to publish.
+  - type: input
+    id: version
+    attributes:
+      label: FastSpice version, operating system and CPU
+      description: Include fastspice --version or the Python package version. For the playground, include the browser version.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Minimal circuit and exact command
+      description: Include the analysis directive, timestep and any essential model definitions.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed result or diagnostic key
+      description: Include the exit code, relevant warnings and measurement units.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result and reference
+      description: Include the reference simulator version, model, measurement window or formula, and acceptable error.
+    validations:
+      required: true

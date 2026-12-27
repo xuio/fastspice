@@ -1,0 +1,48 @@
+schema_version: 1
+
+context:
+  version: "1.0.4"
+
+package:
+  name: fastspice
+  version: ${{ version }}
+
+source:
+  url: https://github.com/xuio/fastspice/archive/refs/tags/v${{ version }}.tar.gz
+  sha256: 39d0a72c1e77c235e9919ca1c8f8edab8890fc51f51d2cc8a87dd6b4ddba7da3
+
+build:
+  number: 0
+  skip: win or x86_64
+  script:
+    - cargo-bundle-licenses --format yaml --output THIRDPARTY.yml
+    - cargo install --path crates/fs-cli --root "$PREFIX" --locked --no-track
+
+requirements:
+  build:
+    - ${{ compiler('rust') }}
+    - ${{ compiler('c') }}
+    - ${{ stdlib('c') }}
+    - cargo-bundle-licenses
+
+tests:
+  - script:
+      - fastspice --version
+      - fastspice -b tests/decks/analytic/rc_step.net
+      - test -s tests/decks/analytic/rc_step.raw
+    files:
+      source:
+        - tests/decks/analytic/rc_step.net
+
+about:
+  homepage: https://github.com/xuio/fastspice
+  summary: Parallel SPICE circuit simulator for LTspice netlists
+  license: MIT-0
+  license_file:
+    - LICENSE
+    - THIRD_PARTY.md
+    - THIRDPARTY.yml
+
+extra:
+  recipe-maintainers:
+    - xuio
