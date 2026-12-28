@@ -6,10 +6,30 @@ import circuits from "../gallery/circuits.json" with { type: "json" };
 import plots from "../gallery/plots.json" with { type: "json" };
 import { studies } from "../src/optimizer/studies.ts";
 import { galleryFiles } from "../gallery/site.ts";
+import { navigation } from "../workspace.ts";
 
 const files = galleryFiles();
 const root = "https://xuio.github.io/fastspice/";
 const index = files.get("gallery/index.html").toString();
+
+test("static demo links lead to the canonical RC study at every page depth", () => {
+  const demo = root + "optimize/rc-timing/";
+  const home = navigation("Simulate", "./");
+  assert.match(home, /href="\.\/optimize\/rc-timing\/">Try 1,000 RC simulations/);
+  assert.match(index, /class="explore-lab" href="\.\.\/optimize\/rc-timing\/"/);
+  assert.match(index, /Run 1,000 RC simulations/);
+  const pages = new Map(files);
+  pages.set("index.html", home);
+  pages.set("optimize/custom/index.html", navigation("Optimize", "../../"));
+  for (const [path, content] of pages) {
+    if (!path.endsWith("index.html")) continue;
+    const html = content.toString();
+    assert.doesNotMatch(html, /href="[^"]*optimizer\.html/, path);
+    const links = Array.from(html.matchAll(/href="([^"]*optimize\/rc-timing\/)"/g));
+    assert.ok(links.length, path);
+    for (const [, href] of links) assert.equal(new URL(href, root + path).href, demo, path);
+  }
+});
 
 test("each bundled example has one gallery page, the original deck and its simulation", () => {
   const examples = readFileSync(new URL("../src/examples.ts", import.meta.url), "utf8");

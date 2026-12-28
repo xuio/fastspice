@@ -1,5 +1,5 @@
 // Static HTML for GitHub Pages. All circuit links and text work without JavaScript.
-import { navigation } from "../workspace.ts";
+import { navigation, rcDemoPath } from "../workspace.ts";
 import { studies } from "../src/optimizer/studies.ts";
 import { readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
@@ -54,7 +54,7 @@ function page(title: string, description: string, content: string, circuit?: Cir
 ${navigation("Explore",relative+"../")}
 <main class="wrap">${content}</main>
 <footer><div class="wrap"><a class="brand" href="${repo}"><img width="24" height="24" src="${relative}../icon.svg" alt="">FastSpice</a>
-<a href="${relative}../optimizer.html">RC optimizer</a><a href="${repo}#install">Install CLI</a><a href="${repo}/tree/main/crates/fs-py">Python API</a><a href="${repo}">GitHub ${icon("open")}</a></div></footer>
+<a href="${relative}../${rcDemoPath}">RC optimizer</a><a href="${repo}#install">Install CLI</a><a href="${repo}/tree/main/crates/fs-py">Python API</a><a href="${repo}">GitHub ${icon("open")}</a></div></footer>
 </body></html>\n`;
 }
 
@@ -78,7 +78,17 @@ function index(): string {
       <p>Explore ${circuits.length} working SPICE circuits. Open any example to edit and simulate it locally.</p></div>
       <label class="search" hidden>${icon("search")}<input type="search" id="search" placeholder="Search circuits" aria-label="Search circuits" autocomplete="off"><kbd>/</kbd></label>
     </div>
-    <a class="explore-lab" href="../optimizer.html"><strong>Run 1,000 circuits in parallel</strong> <span>Try the design optimizer →</span></a>
+    <a class="explore-lab" href="../${rcDemoPath}">
+      <svg class="rc-plot" viewBox="0 0 124 64" aria-hidden="true" fill="none" stroke-width="2">
+        <path stroke="#344e70" stroke-width="1" d="M2 5h120M2 32h120M2 59h120M2 5v54M42 5v54M82 5v54M122 5v54"/>
+        <path stroke="#658cda" d="M2 59Q14 5 62 5H122M2 59Q48 29 122 22"/>
+        <path stroke="#41e5cf" d="M2 59C26 22 58 11 122 8"/>
+        <circle cx="42" cy="21" r="4" fill="#ffda80"/>
+      </svg>
+      <span><strong>Run 1,000 RC simulations</strong>
+        Find the resistor and capacitor pair closest to your target voltage.</span>
+      <span class="lab-action">Open optimizer ${icon("arrow")}</span>
+    </a>
     <div class="tools" hidden><div class="filters" role="group" aria-label="Circuit category">
       ${groups.map(g => `<button aria-pressed="${g === "All"}">${g}</button>`).join("")}
     </div><span role="status" id="count"></span></div>

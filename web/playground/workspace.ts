@@ -1,10 +1,15 @@
 // Shared, static navigation. Relative URLs also work when Pages hosts the app below a prefix.
+export const rcDemoPath = "optimize/rc-timing/";
+
 export function navigation(active: string, root: string) {
   const links = [
     ["Simulate", "", "M2 12h4l3-8 5 16 3-8h5"],
-    ["Optimize", "optimizer.html", "M3 19V9h3v10zm7 0V4h3v15zm7 0v-7h3v7z"],
+    ["Optimize", rcDemoPath, "M3 19V9h3v10zm7 0V4h3v15zm7 0v-7h3v7z"],
     ["Explore", "gallery/", "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"],
   ];
+  const demo = active === "Simulate"
+    ? `<a class="rc-demo" href="${root}${rcDemoPath}">Try 1,000 RC simulations <span aria-hidden="true">→</span></a>`
+    : "";
   return `<nav class="workspace" aria-label="FastSpice workspace">
     <a class="wordmark" href="${root}" aria-label="FastSpice home"><img src="${root}icon.svg" width="29" height="29" alt=""><span>FastSpice</span></a>
     ${links
@@ -21,5 +26,6 @@ export function navigation(active: string, root: string) {
     <span class="space"></span>
     <a class="resource" href="https://github.com/xuio/fastspice/blob/main/docs/USER-GUIDE.md">Docs</a>
     <a class="resource" href="https://github.com/xuio/fastspice">GitHub ↗</a>
+    ${demo}
   </nav>`;
 }

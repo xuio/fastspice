@@ -45,16 +45,32 @@
 .workspace .space {
   flex: 1;
 }
+.workspace .rc-demo {
+  margin-left: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 13px;
+  font-weight: 650;
+}
+.workspace .rc-demo:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+  filter: brightness(1.09);
+}
 .workspace small {
+  display: none;
   font-size: 11px;
-  color: var(--accent);
-  background: var(--select);
+  color: var(--on-accent);
+  background: var(--accent);
   padding: 3px 6px;
   border-radius: 5px;
 }
-@media (max-width: 940px) {
-  .workspace small {
+@media (max-width: 1050px) {
+  .workspace .rc-demo {
     display: none;
+  }
+  .workspace small {
+    display: inline;
   }
 }
 .workspace .resource {
@@ -80,6 +96,19 @@
   }
   .workspace .wordmark {
     margin-right: 4px;
+  }
+}
+@media (max-width: 620px) {
+  .workspace .mode:has(small) {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 1px 4px;
+    padding-block: 4px;
+    text-align: center;
+  }
+  .workspace small {
+    grid-column: 1 / -1;
+    padding: 1px 5px;
   }
 }
 @media (max-width: 540px) {
