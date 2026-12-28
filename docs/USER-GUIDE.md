@@ -9,6 +9,18 @@ The quickest way to see it work is the browser playground,
 [xuio.github.io/fastspice](https://xuio.github.io/fastspice/): the same engine compiled to
 WebAssembly, running on your machine.
 
+[Interactive labs](https://xuio.github.io/fastspice/labs/) let you adjust a circuit and see
+the result. Start with the [RC sweep](https://xuio.github.io/fastspice/optimize/rc-timing/).
+Select **Compare all three modes** to time the same grid as individual decks with one worker,
+individual decks in parallel, and parallel batches of `.step` points. Each mode saves only
+measurements. Select a cell to simulate its waveform. The initial analytical preview contributes
+nothing to the simulation count.
+
+**Python** exports the exact list of inputs for a replay with `fastspice.Study` (custom decks
+use `run_many`). **Native study** exports a circuit and a TOML file for the built-in studies.
+Save both together. The native optimizer can search between grid points, and the native tolerance
+sampler draws its own sequence. See sections 5.10 and 5.11.
+
 New here? Read chapter 2, then look up your task in the table of 2.1. The four long examples of
 chapter 10 go from the deck to the answer. Coming from an RF tool: [COMING-FROM-ADS.md](COMING-FROM-ADS.md).
 

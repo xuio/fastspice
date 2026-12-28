@@ -107,8 +107,10 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== scope.origin) return;
   url.hash = "";
   url.search = "";
+  if (url.pathname.endsWith("/") && PRECACHED.has(url.href+"index.html") && url.href!==scope.href) {
+    url.pathname += "index.html";
+  }
   if (url.href.startsWith(urlOf("optimize/"))) {
-    if (url.pathname.endsWith("/")) url.pathname += "index.html";
     if (!PRECACHED.has(url.href)) return;
   }
   // Static HTML such as search engine verification files must reach the server.

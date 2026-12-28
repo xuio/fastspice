@@ -36,9 +36,28 @@ const metricNames: Record<string, string> = {
 };
 function setSize(n: number) {
   const option = form.querySelector<HTMLInputElement>('input[name=size][value="' + n + '"]');
-  if (!option) throw Error("Unknown workload");
+  if (!option || (n === 100000 && base.slug !== "rc-timing")) throw Error("Unknown workload");
   option.checked = true;
 }
+// Keep min/max as the source of truth for shared setups, including old links.
+function syncNominals() {
+  if (base.slug !== "monte-carlo") return;
+  for (const key of ["x", "y"]) {
+    const lo = input(key + "min").valueAsNumber,
+      hi = input(key + "max").valueAsNumber;
+    input(key + "nom").value = String(+((lo + hi) / 2).toPrecision(12));
+    input(key + "pct").value = String(+((100 * (hi - lo)) / (hi + lo)).toPrecision(12));
+  }
+}
+el("bounds").addEventListener("input", syncNominals);
+el("nominals").addEventListener("input", () => {
+  for (const key of ["x", "y"]) {
+    const n = input(key + "nom").valueAsNumber,
+      pct = input(key + "pct").valueAsNumber / 100;
+    input(key + "min").value = String(+(n * (1 - pct)).toPrecision(12));
+    input(key + "max").value = String(+(n * (1 + pct)).toPrecision(12));
+  }
+});
 export function defaults() {
   el("bounds").replaceChildren();
   el("limits").replaceChildren();
@@ -53,6 +72,16 @@ export function defaults() {
       );
   }
   if (base.slug === "monte-carlo") {
+    const parts = el("nominals");
+    parts.hidden = false;
+    parts.replaceChildren();
+    for (const key of ["x", "y"] as const) {
+      const [name, unit] = base[key];
+      const p = field(key + "pct", "Tolerance (±%)", 0, 0);
+      p.querySelector("input")!.max = "100";
+      parts.append(field(key + "nom", name + " (" + unit + ")", 0, 0), p);
+    }
+    syncNominals();
     const seed = field("seed", "Seed", 42, 0);
     seed.querySelector("input")!.step = "1";
     seed.querySelector("input")!.max = "4294967295";
@@ -74,7 +103,7 @@ export function defaults() {
     el("limits").append(field("limit" + i, metricNames[key] + (op === "min" ? " ≥" : " ≤"), n, 0)),
   );
   el("custom").hidden = !custom;
-  (el("ranges") as HTMLDetailsElement).open = custom || base.slug === "monte-carlo";
+  (el("ranges") as HTMLDetailsElement).open = custom;
   if (custom) {
     input("template").value = base.template;
     input("measure").value = base.metric;
@@ -84,6 +113,11 @@ export function defaults() {
   }
   workers.value = String(Math.min(4, max));
   input("compare").checked = false;
+  input("pairs").checked = false;
+  el("compare-parts").hidden = base.slug !== "monte-carlo";
+  const rc = base.slug === "rc-timing";
+  el("engine-mode").hidden = el("challenge").hidden = !rc;
+  input("mode").value = rc ? "step" : "parallel";
   setSize(base.size ?? 1000);
 }
 export function size() {
@@ -91,9 +125,14 @@ export function size() {
 }
 export function update() {
   const n = size();
+  el("challenge-note").hidden = n !== 100000;
   el("shape").textContent = base.slug === "monte-carlo" ? "Seeded trials" : sizes.get(n)!.join(" × ");
   el("run").textContent = "▶  Run " + count(n) + " designs";
-  input("compare").disabled = workers.value === "1";
+  const rc = base.slug === "rc-timing";
+  if (!input("mode").value || !rc) input("mode").value = "parallel";
+  workers.disabled = rc && input("mode").value === "serial" && !input("compare").checked;
+  el("compare-label").textContent = rc ? "Compare all three modes" : "Compare with one worker";
+  input("compare").disabled = !rc && workers.value === "1";
   if (input("compare").disabled) input("compare").checked = false;
   if (custom) {
     const target = input("goal").value === "target";
@@ -110,7 +149,9 @@ export function specification(): Spec {
   for (const k of ["x", "y"] as const) {
     const lo = input(k + "min").valueAsNumber,
       hi = input(k + "max").valueAsNumber;
-    if (!(hi > lo) || !Number.isFinite(hi - lo) || (!custom && lo <= 0))
+    if (s.slug === "monte-carlo" && (!(lo > 0) || !(hi >= lo)))
+      throw Error("Set a positive nominal value and a tolerance from 0% up to, but below, 100%.");
+    if (s.slug !== "monte-carlo" && (!(hi > lo) || !Number.isFinite(hi - lo) || (!custom && lo <= 0)))
       throw Error(
         "Check " +
           s[k][0] +
@@ -120,7 +161,10 @@ export function specification(): Spec {
     s[k][2] = lo;
     s[k][3] = hi;
   }
-  if (s.slug === "monte-carlo") s.seed = input("seed").valueAsNumber;
+  if (s.slug === "monte-carlo") {
+    if (s.x[2] === s.x[3] && s.y[2] === s.y[3]) throw Error("Give at least one component a nonzero tolerance.");
+    s.seed = input("seed").valueAsNumber;
+  }
   if (s.slug === "buck-converter" && s.x[3] >= 4996)
     throw Error("Pulse width and both 2 ns edges must fit inside the 5 µs period.");
   if (custom) {
@@ -152,7 +196,7 @@ export function specification(): Spec {
 
 function controls() {
   return [...fields.querySelectorAll<HTMLInputElement>("input[id],select[id],textarea[id]")].filter(
-    (c) => custom || !c.closest("#custom"),
+    (c) => !c.closest("#nominals") && (custom || !c.closest("#custom")),
   );
 }
 export async function setupURL() {
@@ -182,6 +226,7 @@ export async function restore() {
     }
   }
   if (!workers.value) workers.value = "1";
+  syncNominals();
   update();
   if (!fields.querySelector(":invalid")) specification();
   else throw Error("Invalid settings");

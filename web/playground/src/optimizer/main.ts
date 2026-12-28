@@ -1,5 +1,6 @@
 import { createFastspice, type Fastspice } from "fastspice";
 import { encodeState, MAX_URL_LENGTH } from "../share/codec";
+import { registerServiceWorker } from "../pwa/register";
 import { installTheme } from "../theme";
 import { designs, netlist, evaluate, better, sizes, sweep, type Design, type Spec, type Point } from "./studies";
 import {
@@ -18,7 +19,10 @@ import {
   setupURL,
 } from "./settings";
 import { el, fmt, extract, heatmap, plot, type Trace } from "./plots";
+import { studyFiles } from "./native";
 import { agentTask, csv, python } from "./export";
+import { measure, sameResult, stepGroups, stepRow } from "./batch";
+import { toleranceReport } from "./yield";
 
 const canvas = el("grid") as HTMLCanvasElement;
 const progress = el("progress") as HTMLProgressElement;
@@ -75,6 +79,9 @@ function buttons() {
   for (const id of ["open", "save", "pin"]) input(id).disabled = !available;
   input("best").disabled = !!controller || !best;
   input("csv").disabled = !!controller || !results.size;
+  input("study").hidden = custom;
+  input("study").disabled = !!controller || !items.length;
+  el("study-hint").hidden = true;
   input("python").disabled = input("agent").disabled = !!controller || !items.length;
 }
 function lanes(done: number[], busy: boolean[]) {
@@ -108,9 +115,10 @@ function clear() {
   text("reference", "");
   text("rejected", "");
   el("comparison").hidden = true;
+  el("yield-report").hidden = true;
   text("count", "0");
   for (const name of ["speed", "time", "pass", "yield"]) text(name, "—");
-  lanes(Array(workerCount()).fill(0), []);
+  lanes(Array(input("mode").value === "serial" ? 1 : workerCount()).fill(0), []);
   buttons();
   paintEmpty();
 }
@@ -140,7 +148,7 @@ function paintEmpty() {
   map();
   // Give the initial RC study an explicitly labelled analytical reference.
   // Never count these estimates as simulations or make them exportable.
-  if (base.slug !== "rc-timing" || fields.querySelector(":invalid")) return;
+  if (base.slug !== "rc-timing" || size() > 10000 || fields.querySelector(":invalid")) return;
   try {
     spec = specification();
   } catch {
@@ -184,7 +192,11 @@ function elapsed(seconds: number) {
     ? seconds.toFixed(2) + " s"
     : Math.floor(seconds / 60) + "m " + Math.floor(seconds % 60) + "s";
 }
-async function batch(ac: AbortController, n: number, baseline: boolean) {
+type Mode = "step" | "parallel" | "serial";
+const modeName = { step: "Optimized sweep", parallel: "Parallel decks", serial: "Sequential" };
+async function batch(ac: AbortController, mode: Mode, baseline: boolean) {
+  const n = mode === "serial" ? 1 : workerCount();
+  const engine = await load();
   const counts = Array(n).fill(0),
     busy = Array(n).fill(false);
   let passed = 0,
@@ -200,30 +212,46 @@ async function batch(ac: AbortController, n: number, baseline: boolean) {
     text("yield", total ? ((100 * passed) / total).toFixed(1) + "%" : "—");
     text("rejected", count(total - passed) + " rejected");
     lanes(counts, busy);
-    if (!baseline) map();
+    if (!baseline && total !== lastDraw) {
+      map();
+      lastDraw = total;
+    }
   }
-  const clock = setInterval(refresh, 100);
+  let lastDraw = 0;
+  const clock = setInterval(refresh, spec.size > 10000 ? 500 : 100);
   try {
-    await sweep(items, n, ac.signal, async (d, lane) => {
+    const groups = mode === "step" ? stepGroups(spec, items) : items.map((d) => [d]);
+    await sweep(groups, n, ac.signal, async (ds, lane) => {
       busy[lane] = true;
-      const { point: p, wave } = await simulate(spec, d, ac.signal);
-      if (ac.signal.aborted) return;
+      const single =
+        spec.slug === "rc-timing" || spec.slug === "monte-carlo" ? null : await simulate(spec, ds[0], ac.signal);
+      const points = single
+        ? [single.point]
+        : mode === "step"
+          ? await stepRow(engine, spec, ds, ac.signal)
+          : [await measure(engine, spec, ds[0], ac.signal)];
+      ac.signal.throwIfAborted();
       busy[lane] = false;
-      counts[lane]++;
-      total++;
-      if (p.pass) passed++;
-      if (baseline) {
-        const previous = results.get(p.index)!;
-        if (p.pass !== previous.pass || p.value !== previous.value)
-          throw Error("Worker counts gave different results. No speed ratio reported.");
-      } else {
-        results.set(d.index, p);
-        if (better(p, best)) {
-          const trace = extract(spec, wave);
-          best = p;
-          bestTrace = trace;
-          text("trace-title", p.pass ? "Best response" : "Leading response");
-          show(p, trace);
+      counts[lane] += points.length;
+      for (const p of points) {
+        total++;
+        if (p.pass) passed++;
+        if (baseline) {
+          if (!sameResult(p, results.get(p.index)!))
+            throw Error("The modes disagreed on a result. No speed ratio reported.");
+        } else {
+          results.set(p.index, p);
+          if (better(p, best)) {
+            best = p;
+            if (single) {
+              bestTrace = extract(spec, single.wave);
+              text("trace-title", p.pass ? "Best response" : "Leading response");
+              show(p, bestTrace);
+            } else {
+              text("pair", pair(p) + " · waveform after sweep");
+              text("volts", p.value.toPrecision(6) + " V");
+            }
+          }
         }
       }
     });
@@ -259,37 +287,82 @@ form.onsubmit = async (event) => {
   plot(spec);
   text("pair", "Waiting for first simulation…");
   text("volts", "");
-  let baseline = false,
-    parallel = 0;
+  let baseline = false;
+  const mode = input("mode").value as Mode;
   try {
     await load();
     ac.signal.throwIfAborted();
-    text("status", "Running · " + n + " worker" + (n === 1 ? "" : "s"));
-    parallel = await batch(ac, n, false);
+    text("status", modeName[mode] + " · running");
+    const duration = await batch(ac, mode, false);
     ac.signal.throwIfAborted();
+    if (!bestTrace && best) {
+      const checked = await simulate(spec, best, ac.signal);
+      if (!sameResult(checked.point, best)) throw Error("Winner failed independent verification");
+      bestTrace = extract(spec, checked.wave);
+      show(best, bestTrace);
+    }
+    if (spec.slug === "monte-carlo") {
+      text("status", "Checking tolerance limits…");
+      await toleranceReport(
+        spec,
+        [...results.values()],
+        input("pairs").checked,
+        n,
+        ac.signal,
+        async (s, d) => measure(await load(), s, d, ac.signal),
+        (message) => text("status", message),
+      );
+    }
     if (input("compare").checked) {
       baseline = true;
-      text("status", "Comparing · one worker");
+      const times = new Map<Mode, number>([[mode, duration]]);
+      const modes: Mode[] = spec.slug === "rc-timing" ? ["serial", "parallel", "step"] : ["serial", "parallel"];
       const stats = ["count", "speed", "time", "pass", "yield", "rejected", "lanes"].map((k) =>
         el(k).cloneNode(true),
       );
-      let serial: number;
       try {
-        serial = await batch(ac, 1, true);
+        for (const m of modes) {
+          if (m === mode) continue;
+          text("status", "Comparing · " + modeName[m]);
+          times.set(m, await batch(ac, m, true));
+          ac.signal.throwIfAborted();
+        }
       } finally {
         for (const node of stats) el((node as HTMLElement).id).replaceWith(node);
         progress.value = results.size;
       }
-      ac.signal.throwIfAborted();
-      el("comparison").hidden = false;
-      text(
-        "comparison",
-        `One worker ${elapsed(serial)} · ${n} workers ${elapsed(parallel)} · ${(serial / parallel).toFixed(2)}× throughput on this device`,
-      );
+      const box = el("comparison");
+      const heading = document.createElement("h2");
+      heading.textContent = count(results.size) + " matching results · elapsed time";
+      box.replaceChildren(heading);
+      const slowest = Math.max(...times.values());
+      for (const m of modes) {
+        const dt = times.get(m)!,
+          row = document.createElement("div");
+        row.className = "timing";
+        const label = document.createElement("span"),
+          track = document.createElement("div"),
+          bar = document.createElement("i"),
+          time = document.createElement("span"),
+          ratio = document.createElement("strong");
+        const workers = m === "serial" ? 1 : n;
+        label.textContent = modeName[m] + " · " + workers + (workers === 1 ? " worker" : " workers");
+        bar.style.width = (100 * dt) / slowest + "%";
+        track.append(bar);
+        time.textContent = elapsed(dt);
+        ratio.textContent = m === "serial" ? "Reference" : (times.get("serial")! / dt).toFixed(2) + "×";
+        row.append(label, track, time, ratio);
+        box.append(row);
+      }
+      const note = document.createElement("p");
+      note.textContent =
+        "Speed relative to sequential runs on this device. The selected mode ran first. Later runs may reuse workers.";
+      box.append(note);
+      box.hidden = false;
     }
     text(
       "status",
-      `${count(results.size)} simulations in ${elapsed(parallel)}` + (best?.pass ? "" : " · No passing design"),
+      count(results.size) + " simulations in " + elapsed(duration) + (best?.pass ? "" : " · No passing design"),
     );
   } catch (e) {
     const stopped = ac.signal.aborted;
@@ -297,7 +370,7 @@ form.onsubmit = async (event) => {
     text(
       "status",
       baseline
-        ? "Comparison incomplete · parallel results retained"
+        ? "Comparison incomplete · primary results retained"
         : stopped
           ? "Stopped · partial results"
           : "Incomplete · " + count(results.size) + " designs",
@@ -336,7 +409,8 @@ async function inspect(p?: Point) {
   buttons();
   text("message", "");
   try {
-    const { wave } = await simulate(spec, p, ac.signal);
+    const { wave, point } = await simulate(spec, p, ac.signal);
+    if (!sameResult(point, p)) throw Error("The new measurement differs from this cell.");
     if (!ac.signal.aborted) select(p, extract(spec, wave));
   } catch (e) {
     if (!ac.signal.aborted) message(e);
@@ -387,6 +461,18 @@ el("csv").onclick = () =>
   download(spec.slug + ".csv", csv([...results.values()].sort((a, b) => a.index - b.index)));
 el("save").onclick = () => {
   if (selected) download(spec.slug + "-" + (selected.index + 1) + ".net", netlist(spec, selected));
+};
+el("study").onclick = () => {
+  const files = studyFiles(spec);
+  const hint = el("study-hint");
+  hint.hidden = false;
+  hint.textContent = "Save the baseline circuit and study together. Run " + files.command + ". " + files.note + " ";
+  for (const [name, body] of Object.entries(files.contents)) {
+    const b = document.createElement("button");
+    b.textContent = name + " ↓";
+    b.onclick = () => download(name, body);
+    hint.append(b);
+  }
 };
 el("python").onclick = () => download(spec.slug + ".py", python(spec, items, workerCount()));
 el("agent").onclick = () => download(spec.slug + "-task.md", agentTask(spec));
@@ -455,4 +541,5 @@ async function init() {
   const nav = document.querySelector<HTMLElement>(".studies [aria-current]")!;
   nav.parentElement!.scrollLeft = nav.offsetLeft - nav.parentElement!.offsetLeft - 10;
 }
+registerServiceWorker({ root: root.href });
 void init();

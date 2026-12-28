@@ -10,6 +10,7 @@
 <p align="center">
   <a href="https://xuio.github.io/fastspice/optimize/rc-timing/"><strong>Run 1,000 designs ↗</strong></a> &nbsp;·&nbsp;
   <a href="https://xuio.github.io/fastspice/">Playground</a> &nbsp;·&nbsp;
+  <a href="https://xuio.github.io/fastspice/labs/">Interactive labs</a> &nbsp;·&nbsp;
   <a href="https://xuio.github.io/fastspice/gallery/">Circuit gallery</a> &nbsp;·&nbsp;
   <a href="#install">Install</a> &nbsp;·&nbsp;
   <a href="#performance">Benchmarks</a> &nbsp;·&nbsp;
@@ -29,8 +30,19 @@
 ## Quick start
 
 **[Find the best RC pair in 1,000 simulations](https://xuio.github.io/fastspice/optimize/rc-timing/)**.
-Set a target voltage and compare one worker with several on your own device.
-Select a design to inspect its waveform, edit the netlist or export the sweep to Python.
+Compare sequential runs, parallel decks and batched `.step` sweeps on your device.
+Start with 1,000 designs or try the 100,000-design grid on a desktop.
+Inspect a waveform, reproduce the grid with Python’s `fastspice.Study`, or download
+a circuit and TOML study for `fastspice opt` or `fastspice tol`.
+
+### [Interactive labs](https://xuio.github.io/fastspice/labs/)
+
+| Try it in your browser | What to look for |
+| --- | --- |
+| [Eye diagram](https://xuio.github.io/fastspice/eye-diagram/) | Change the IBIS drive corner and check the receiver mask and jitter. |
+| [RF matching](https://xuio.github.io/fastspice/s-parameters/) | Tune an LC network on a Smith chart and export a Touchstone file. |
+| [Tolerance analysis](https://xuio.github.io/fastspice/optimize/monte-carlo/) | Compare ±1% and ±5% parts and find the worst RC corner. |
+| [Loop stability](https://xuio.github.io/fastspice/loop-stability/) | Adjust compensation and measure crossover and phase margin. |
 
 [Optimize a buck converter](https://xuio.github.io/fastspice/optimize/buck-converter/) ·
 [Design a low-pass filter](https://xuio.github.io/fastspice/optimize/low-pass-filter/) ·

@@ -231,6 +231,11 @@ textarea {
     12px/1.5 ui-monospace,
     monospace;
 }
+#challenge-note {
+  grid-column: 1/-1;
+  font-size: 12px;
+  line-height: 1.55;
+}
 #custom p,
 #message {
   font-size: 12px;
@@ -703,5 +708,83 @@ footer a:first-of-type {
   }
   footer a:first-of-type {
     margin: 0;
+  }
+}
+.histogram {
+  display: flex;
+  gap: 2px;
+  height: 115px;
+  margin: 14px 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+.histogram span {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: end;
+}
+.histogram b {
+  background: #119686;
+}
+.histogram i {
+  background: #8d6add;
+}
+#yield-report p,
+#study-hint {
+  margin-top: 12px;
+}
+#study-hint button {
+  margin: 5px 5px 0 0;
+}
+#sizes:has(#challenge:not([hidden])) label {
+  font-size: 12px;
+}
+#comparison h2,
+.timing span {
+  color: var(--fg);
+}
+#comparison p {
+  font-size: 12px;
+  font-weight: 450;
+  margin-top: 12px;
+}
+.timing {
+  display: grid;
+  grid-template-columns: 205px minmax(0, 1fr) 78px 80px;
+  gap: 12px;
+  align-items: center;
+  font-size: 13px;
+  margin-top: 10px;
+}
+.timing div {
+  height: 8px;
+  background: var(--paper);
+  border-radius: 8px;
+}
+.timing i {
+  display: block;
+  height: 100%;
+  border-radius: 8px;
+  background: var(--accent);
+  min-width: 2px;
+}
+.timing span:nth-child(3),
+.timing strong {
+  text-align: right;
+}
+@media (max-width: 670px) {
+  .timing {
+    grid-template-columns: 1fr auto auto;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .timing div {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+}
+@media (min-width: 641px) and (max-width: 925px) {
+  #sizes {
+    grid-column: 1/-1;
   }
 }

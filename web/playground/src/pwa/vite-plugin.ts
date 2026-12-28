@@ -2,7 +2,7 @@
 // content of the app files (and the names of the extra public files), so every change to
 // the app, the worker or the wasm yields a new service worker and an update prompt.
 import type { Plugin } from "vite";
-import { appAsset, precacheList, serviceWorkerSource } from "./sw-source";
+import { appAsset, precacheList, serviceWorkerSource } from "./sw-source.ts";
 
 export function pwaServiceWorker(publicFiles: string[]): Plugin {
   return {

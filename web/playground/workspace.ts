@@ -5,6 +5,7 @@ export function navigation(active: string, root: string) {
   const links = [
     ["Simulate", "", "M2 12h4l3-8 5 16 3-8h5"],
     ["Optimize", rcDemoPath, "M3 19V9h3v10zm7 0V4h3v15zm7 0v-7h3v7z"],
+    ["Labs", "labs/", "M9 3h6M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3M8 14h8"],
     ["Explore", "gallery/", "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"],
   ];
   const demo = active === "Simulate"

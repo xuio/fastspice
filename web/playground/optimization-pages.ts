@@ -64,6 +64,7 @@ function render(source: string, s: Study, nested: boolean) {
     .replaceAll("STUDY_SUMMARY", s.description)
     .replaceAll("STUDY_URL", url)
     .replace("STUDY_NOTE", s.note)
+    .replace("STUDY_TIMING", s.slug === "rc-timing" ? "All modes save only measurements. Optimized sweeps group resistance values with .step. The best waveform is simulated after timing. Comparisons repeat the grid and check every result." : "Each design runs separately. The comparison repeats the same inputs with one worker.")
     .replace("STUDY_SLUG", s.slug)
     .replace("STUDY_DIAGRAM", diagram(s))
     .replace("WORKSPACE_NAV", navigation("Optimize", root))

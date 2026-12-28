@@ -106,7 +106,7 @@ export function heatmap(
     const p = points.get(i);
     const x = (i % cols) * dx,
       y = (rows - 1 - Math.floor(i / cols)) * dy;
-    const f = p ? (p.value - min) / (max - min || 1) : 0;
+    const f = p ? Math.round((100 * (p.value - min)) / (max - min || 1)) / 100 : 0;
     ctx.fillStyle = !p
       ? "#233e5d"
       : p === best
@@ -116,7 +116,7 @@ export function heatmap(
           : (s.goal === "target" ? p.value < s.target : f < 0.5)
             ? `hsl(212 83% ${30 + f * 43}%)`
             : `hsl(258 78% ${41 + f * 32}%)`;
-    const gap = cols > 50 ? 1 : 3;
+    const gap = cols > 200 ? 0 : cols > 50 ? 1 : 3;
     ctx.fillRect(x + gap / 2, y + gap / 2, dx - gap, dy - gap);
   }
   for (const p of [best, selected])

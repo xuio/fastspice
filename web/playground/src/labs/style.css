@@ -1,0 +1,260 @@
+main {
+  max-width: 1310px;
+}
+header {
+  margin-bottom: 26px;
+}
+.back {
+  display: inline-block;
+  margin-bottom: 16px;
+  font-weight: 600;
+}
+.lab-grid {
+  margin-bottom: 28px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 22px;
+}
+.lab-grid a {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 4px 12px #11284c06;
+}
+.lab-grid a:hover {
+  border-color: var(--accent);
+  text-decoration: none;
+}
+.lab-copy {
+  padding: 21px 23px 26px;
+}
+.lab-copy small {
+  color: var(--accent);
+  font-weight: 680;
+  letter-spacing: 0.04em;
+}
+.lab-copy h2 {
+  display: flex;
+  justify-content: space-between;
+  font-size: 21px;
+  margin: 6px 0;
+}
+.lab-copy span {
+  color: var(--accent);
+}
+.lab-art {
+  background:
+    radial-gradient(#294364 1px, transparent 1px) center/14px 14px,
+    linear-gradient(115deg, #112948, #0b192e);
+  text-align: center;
+}
+.lab-art svg {
+  width: 100%;
+  height: 145px;
+  display: block;
+  padding: 5px;
+}
+#controls fieldset {
+  align-items: end;
+}
+#controls label {
+  min-width: 0;
+}
+#controls input[type="file"] {
+  font-size: 12px;
+  width: 100%;
+  padding: 6px;
+}
+#controls small {
+  display: block;
+  margin-top: 6px;
+  font-size: 11px;
+}
+#visual {
+  padding: 18px 22px 24px;
+  border-top: 1px solid var(--edge);
+  min-height: 290px;
+  --muted: #bad0e8;
+  --fg: #eaf4ff;
+  --line: #344f70;
+}
+#visual .fsv-eye {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+#visual .fsv-ana-fig {
+  margin: 0;
+}
+#visual figcaption {
+  margin-top: 12px;
+  color: #c0d2e7;
+}
+#visual canvas {
+  cursor: default;
+}
+#visual:empty::after {
+  content: "Run the simulation to see measured data.";
+  color: var(--muted);
+}
+#visual .curves {
+  width: 100%;
+  display: block;
+}
+#visual input {
+  display: block;
+  width: 100%;
+  margin: 12px auto;
+  padding: 0;
+  accent-color: #42dfc6;
+}
+#visual label {
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  display: block;
+}
+#visual svg text {
+  font: 12px system-ui;
+  fill: #bdd3ec;
+}
+#visual .smith {
+  width: 100%;
+  max-width: 360px;
+  display: block;
+  cursor: crosshair;
+  margin: auto;
+  touch-action: manipulation;
+}
+#metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#metrics strong {
+  font-size: clamp(16px, 1.52vw, 23px);
+}
+#metrics strong[data-pass="false"] {
+  color: #ffb188;
+}
+#metrics strong[data-pass="true"] {
+  color: #49e3c9;
+}
+#downloads {
+  justify-content: start;
+  flex-wrap: wrap;
+}
+#downloads:not(:empty) {
+  margin-bottom: 16px;
+}
+#source pre,
+#sim-log pre {
+  background: var(--paper);
+  overflow: auto;
+  font:
+    12px/1.6 ui-monospace,
+    monospace;
+  padding: 14px;
+  border-radius: 8px;
+  max-height: 300px;
+}
+#sim-log {
+  margin-top: 10px;
+}
+#visual .rf {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+#visual h2 {
+  font-size: 14px;
+  color: #daedff;
+}
+#visual p {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+#visual .legend {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+#visual .legend b {
+  font-size: 13px;
+}
+#visual .legend b:first-child {
+  color: #47e3cb;
+}
+#visual .legend b:nth-child(2) {
+  color: #b4a1ff;
+}
+#visual .sweep-plot {
+  cursor: crosshair;
+}
+#visual .readout {
+  color: var(--fg);
+  font-weight: 600;
+  margin-top: 12px;
+}
+#visual input[type="range"] {
+  margin: 6px auto;
+  height: 24px;
+}
+#controls :user-invalid {
+  border-color: var(--danger);
+}
+#visual .axis-label {
+  margin-top: 14px;
+}
+@media (min-width: 1350px) {
+  .lab-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1150px) {
+  #visual .rf {
+    grid-template-columns: 1fr;
+  }
+  #visual .smith {
+    max-width: 315px;
+  }
+}
+@media (max-width: 670px) {
+  #visual {
+    padding: 16px 12px;
+  }
+  #metrics {
+    grid-template-columns: repeat(2, 1fr);
+    row-gap: 12px;
+  }
+  #metrics div:nth-child(3) {
+    border-left: 0;
+  }
+  #metrics strong {
+    font-size: clamp(16px, 5vw, 20px);
+  }
+  #visual .fsv-eye {
+    grid-template-rows: 180px auto;
+  }
+  #controls fieldset {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 10px;
+  }
+  #controls label:has(#network) {
+    grid-column: 1/-1;
+  }
+  #visual .curves text {
+    font-size: 17px;
+  }
+  .lab-art svg {
+    height: 112px;
+  }
+  .lab-copy {
+    padding: 16px;
+  }
+  .lab-grid {
+    gap: 14px;
+  }
+}

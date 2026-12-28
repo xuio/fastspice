@@ -22,13 +22,13 @@ function prompt(onReload: () => void): void {
   document.body.append(box);
 }
 
-export function registerServiceWorker(opts: { showPrompt?: boolean } = {}): void {
+export function registerServiceWorker(opts: { showPrompt?: boolean; root?: string } = {}): void {
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
   const showPrompt = opts.showPrompt ?? true;
   window.addEventListener("load", async () => {
     let reg: ServiceWorkerRegistration;
     try {
-      reg = await navigator.serviceWorker.register("./sw.js");
+      reg = await navigator.serviceWorker.register((opts.root ?? "./")+"sw.js");
     } catch {
       return; // e.g. file:// or a private window: the page works without it
     }

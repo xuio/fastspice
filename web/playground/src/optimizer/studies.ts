@@ -1,4 +1,4 @@
-// All dimensions refer to the displayed units. Each point is a separate SPICE deck.
+// All dimensions refer to the displayed units. Each point is one SPICE simulation.
 export type Axis = [name: string, unit: string, min: number, max: number];
 export type Goal = "target" | "min" | "max";
 export interface Study {
@@ -122,7 +122,7 @@ Rload out 0 5
     slug: "monte-carlo",
     name: "Monte Carlo",
     title: "Monte Carlo tolerance analysis",
-    description: "Estimate how often component tolerances keep the RC step response within specification.",
+    description: "Simulate up to 10,000 RC circuits. See how component tolerances affect yield before building one.",
     note: "Sample resistance and capacitance independently from uniform distributions over the ranges below. The seed reproduces the draws. Each cell represents a trial in sequence. Yield is the fraction of valid measurements inside the voltage limits.",
     x: ["Resistance", "Ω", 990, 1010],
     y: ["Capacitance", "nF", 90, 110],
@@ -232,6 +232,7 @@ export const sizes = new Map([
   [100, [10, 10]],
   [1000, [40, 25]],
   [10000, [125, 80]],
+  [100000, [400, 250]],
 ]);
 export type Spec = Study & { size: number; seed: number };
 export type Design = { index: number; x: number; y: number };

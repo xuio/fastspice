@@ -35,15 +35,24 @@ STUDY_DIAGRAM
 </div>
 <label id="bound-label" hidden><span id="bound-name"></span><input id="bound" type="number" step="any" value="1"></label>
 <div id="limits" class="fields"></div>
+<div class="fields" id="nominals" hidden></div>
+<label id="compare-parts" class="check" hidden><input type="checkbox" id="pairs">Also compare ±1% and ±5% parts</label>
 <details id="ranges"><summary>Component ranges</summary><div id="bounds" class="fields"></div></details>
 <div class="row caption"><span>Simulations</span><span id="shape"></span></div>
 <div class="segment" id="sizes" role="group" aria-label="Simulations">
 <label><input name="size" type="radio" value="100">100</label>
 <label><input name="size" type="radio" value="1000" checked>1,000</label>
 <label><input name="size" type="radio" value="10000">10,000</label>
+<label id="challenge" hidden><input name="size" type="radio" value="100000">100,000</label>
 </div>
+<p id="challenge-note" hidden>Large sweep · Allow several hundred MB of free memory. Comparing all modes can take several minutes. Use a smaller grid on mobile.</p>
+<label id="engine-mode" hidden>Execution<select id="mode">
+<option value="step">Optimized sweep · .step</option>
+<option value="parallel">Parallel decks</option>
+<option value="serial">Sequential decks</option>
+</select></label>
 <label class="row">Parallel workers<select id="workers"></select></label>
-<label class="check"><input id="compare" type="checkbox">Compare with one worker</label>
+<label class="check"><input id="compare" type="checkbox"><span id="compare-label">Compare with one worker</span></label>
 </fieldset>
 <button id="run" type="submit" disabled>Run simulations</button>
 <p id="message" role="alert"></p>
@@ -79,19 +88,21 @@ STUDY_DIAGRAM
 <div class="workers"><span>Workers</span><div id="lanes"></div><span id="rejected"></span></div>
 </section>
 <div id="comparison" hidden></div>
+<section class="inspection" id="yield-report" hidden aria-label="Tolerance report"></section>
 <section class="inspection">
 <div class="row"><h2 id="selection">Inspect a design</h2><button id="best" disabled>Show best</button></div>
 <p id="detail">Select a cell after the run to inspect its measurements and compare traces.</p>
 <div class="actions">
 <button id="open" disabled>Open in editor ↗</button><button id="pin" disabled>Pin trace</button>
-<button id="save" disabled>Netlist ↓</button><button id="csv" disabled>CSV ↓</button>
-<button id="python" disabled>Python ↓</button><button id="agent" disabled>Agent task ↓</button>
+<button id="save" disabled>Selected netlist ↓</button><button id="csv" disabled>CSV ↓</button>
+<button id="python" disabled>Python ↓</button><button id="study" disabled>Native study ↓</button><button id="agent" disabled>Agent task ↓</button>
 </div>
+<p id="study-hint" hidden></p>
 </section>
 </div>
 </div>
 <section class="notes"><div><h2>How this circuit works</h2><p>STUDY_NOTE</p></div>
-<div><h2>How timing works</h2><p>Each design runs in a separate simulation. Wall time includes worker startup and result transfer after compilation. The comparison repeats the same inputs with one worker. Browser scheduling and system load affect both times.</p></div></section>
+<div><h2>How timing works</h2><p>STUDY_TIMING Wall time includes worker startup and result transfers after compilation. Browser scheduling and system load affect timing.</p></div></section>
 <footer><label>Theme <select id="theme"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select></label> <a href="https://github.com/xuio/fastspice/tree/main/examples/design-search">Python examples ↗</a>
 <a href="https://github.com/xuio/fastspice/tree/main/skills/fastspice">Agent skill ↗</a></footer>
 </main>

@@ -6,6 +6,10 @@ import { better, designs, evaluate, netlist, sizes, studies, sweep } from "../sr
 import { csv, python } from "../src/optimizer/export.ts";
 import { extract } from "../src/optimizer/plots.ts";
 
+import { measure, sameResult, stepGroups, stepRow } from "../src/optimizer/batch.ts";
+import { bins, interval, toleranceSpec } from "../src/optimizer/yield.ts";
+import { studyFiles } from "../src/optimizer/native.ts";
+
 const rc = { ...studies[0], size: 1000, seed: 42 };
 const module = await WebAssembly.compile(
   readFileSync(new URL("../../packages/fastspice/dist/fastspice.wasm", import.meta.url)),
@@ -93,5 +97,77 @@ test("each study produces a passing real measurement, trace and replayable expor
     assert.ok(extract(spec, r.waveform!).samples.length > 10, s.slug);
     assert.equal(csv([p]).trim().split("\n").length, 2);
     assert.ok(python(spec, grid, 2).includes("fastspice.run_many"));
+  }
+});
+
+test("every stepped row has one capacitance, a bounded size and the same index order", () => {
+  for (const size of sizes.keys()) {
+    const s = { ...rc, size },
+      grid = designs(s),
+      groups = stepGroups(s, grid);
+    assert.ok(groups.every((g) => g.length <= 80 && g.every((d) => d.y === g[0].y)));
+    assert.deepEqual(groups.flat(), grid);
+  }
+});
+
+test("measurement-only batches agree with independent RC runs and reject incomplete rows", async () => {
+  const engine = { run: (deck, opts) => runInThread(module, deck, opts) };
+  const signal = new AbortController().signal;
+  const row = stepGroups(rc, designs(rc))[7];
+  const points = await stepRow(engine, rc, row, signal);
+  for (const i of [0, 17, row.length - 1]) {
+    const d = row[i];
+    const full = await engine.run(netlist(rc, d), {});
+    const p = evaluate(rc, d, full.meas);
+    assert.ok(sameResult(points[i], p));
+    assert.ok(sameResult(await measure(engine, rc, d, signal), p));
+    assert.ok(!sameResult({ ...p, pass: !p.pass }, p));
+    assert.ok(!sameResult({ ...p, value: p.value + 1e-5 }, p));
+  }
+  const invalid = { run: async () => ({ exitCode: 0, measAll: { vout: [0.6] } }) };
+  await assert.rejects(stepRow(invalid, rc, row, signal), /Incomplete/);
+});
+
+test("tolerance comparisons use the same draws and count all trials at the edges", () => {
+  const s = { ...studies.find((x) => x.slug === "monte-carlo"), size: 100, seed: 42 };
+  const a = designs(toleranceSpec(s, 0.01)),
+    b = designs(toleranceSpec(s, 0.05));
+  assert.ok(a.every((d, i) => Math.abs((d.x - 1000) * 5 - (b[i].x - 1000)) < 1e-6));
+  const fixed = structuredClone(s);
+  fixed.x[2] = fixed.x[3] = 1000;
+  assert.ok(designs(fixed).every((d) => d.x === 1000));
+  assert.match(studyFiles(fixed).contents["monte-carlo.toml"], /fsx = "0%"/);
+  const points = [0.58, 0.63, 0.63, 0.7].map((vout, i) => evaluate(s, a[i], { vout }));
+  const { hist } = bins(points, 4);
+  assert.equal(hist[3].bad, 1);
+  assert.equal(
+    hist.reduce((n, h) => n + h.good, 0),
+    2,
+  );
+  assert.equal(bins(points.slice(1, 3)).hist[0].good, 2);
+  const [lo, hi] = interval(50, 100);
+  assert.ok(Math.abs(lo - 0.40383) < 1e-4 && Math.abs(hi - 0.59617) < 1e-4);
+  assert.ok(interval(0, 100)[0] < 1e-10);
+  assert.ok(interval(100, 100)[1] > 1 - 1e-10);
+});
+
+test("built-in native studies and Python replays bind the displayed axes", async () => {
+  for (const s of studies) {
+    const spec = { ...s, size: 100, seed: 42 };
+    if (s.slug === "custom") {
+      assert.throws(() => studyFiles(spec));
+      continue;
+    }
+    const { contents, command } = studyFiles(spec);
+    const deck = contents[s.slug + ".cir"],
+      config = contents[s.slug + ".toml"];
+    assert.doesNotMatch(deck, /\{\{/);
+    assert.match(deck, /\.param fsx=.* fsy=/);
+    assert.ok(config.includes('deck = "' + s.slug + '.cir"'));
+    assert.match(config, /\[goal\]/);
+    assert.ok(command.startsWith(s.slug === "monte-carlo" ? "fastspice tol " : "fastspice opt "));
+    assert.ok(python(spec, designs(spec), 2).includes("fastspice.Study("));
+    const r = await runInThread(module, deck);
+    assert.equal(r.exitCode, 0, s.slug + " " + r.stderr);
   }
 });

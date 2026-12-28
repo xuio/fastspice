@@ -1,5 +1,6 @@
 // Static HTML for GitHub Pages. All circuit links and text work without JavaScript.
 import { navigation, rcDemoPath } from "../workspace.ts";
+import { labPaths } from "../src/labs/catalog.ts";
 import { studies } from "../src/optimizer/studies.ts";
 import { readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
@@ -134,7 +135,7 @@ function detail(c: Circuit, text: string): string {
 
 export function galleryFiles() {
   const files = new Map<string, string | Buffer>();
-  const urls = [site, gallery, ...studies.map(s=>site+"optimize/"+s.slug+"/")];
+  const urls = [site, gallery, ...labPaths.map(path=>site+path+"/"), ...studies.map(s=>site+"optimize/"+s.slug+"/")];
   files.set("gallery/index.html", index());
   for (const name of ["gallery.css", "gallery.js"]) files.set("gallery/" + name, asset(name));
   files.set("gallery/gallery.css", asset("gallery.css").toString()+"\n"+asset("../src/workspace.css"));

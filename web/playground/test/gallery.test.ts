@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import circuits from "../gallery/circuits.json" with { type: "json" };
 import plots from "../gallery/plots.json" with { type: "json" };
+import { labPaths } from "../src/labs/catalog.ts";
 import { studies } from "../src/optimizer/studies.ts";
 import { galleryFiles } from "../gallery/site.ts";
 import { navigation } from "../workspace.ts";
@@ -60,8 +61,9 @@ test("each bundled example has one gallery page, the original deck and its simul
 test("sitemap lists one canonical URL per page, with unique titles and descriptions", () => {
   const sitemap = files.get("sitemap.xml").toString();
   const urls = Array.from(sitemap.matchAll(/<loc>(.*?)<\/loc>/g), m => m[1]);
-  assert.equal(urls.length, circuits.length + 2 + studies.length);
+  assert.equal(urls.length, circuits.length + 2 + studies.length + labPaths.length);
   for(const s of studies) assert.ok(urls.includes(root + "optimize/" + s.slug + "/"));
+  for(const path of labPaths) assert.equal(urls.filter(u=>u===root+path+"/").length,1);
   assert.ok(urls.includes(root));
   const titles = new Set(), descriptions = new Set();
   for (const [path, content] of files) {

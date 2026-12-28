@@ -1,3 +1,4 @@
+import { studyDeck, studyFiles } from "./native.ts";
 import type { Spec, Design, Point } from "./studies";
 
 export function csv(points: Point[]) {
@@ -24,14 +25,19 @@ Run with Python and fastspice==1.1.0. Record the platform and software version.
 - Read summary.json and results.jsonl. Report failed measurements separately.
 - If no design passed, report that. Otherwise run best.net independently,
   compare the measured values with the selected design and explain the tradeoffs.
-- Keep the inputs and raw measurements. Never substitute an estimate for a failed run.
+${s.slug === "custom" ? "" : "- Optional native follow-up: download the .toml and .cir companions, run " + studyFiles(s).command + " and summarize the native report. " + studyFiles(s).note + "\n"}- Keep the inputs and raw measurements. Never substitute an estimate for a failed run.
 `;
 }
 
 // Pass circuit text as JSON data, never as executable Python. Include the exact
 // decimal substitutions, so another random number generator is not required.
 export function python(s: Spec, inputs: Design[], workers: number) {
-  const spec = { ...s, workers, inputs: inputs.map((d) => [d.index, String(d.x), String(d.y)]) };
+  const spec = {
+    ...s,
+    workers,
+    study: s.slug === "custom" ? null : studyDeck(s),
+    inputs: inputs.map((d) => [d.index, String(d.x), String(d.y)]),
+  };
   return `"""Reproduce this FastSpice sweep. Install fastspice==1.1.0. Review the deck before running."""
 import json
 import math
@@ -50,8 +56,9 @@ def deck(x, y):
 
 def evaluate(x, result):
     if not result.ok:
-        raise ValueError(result.message or "Simulation failed")
-    m = {k.lower(): abs(v) if isinstance(v, complex) else v for k, v in result.meas.items()}
+        raise ValueError(getattr(result,"reason",None) or getattr(result,"message",None) or "Simulation failed")
+    values = result.values if spec["study"] else result.meas
+    m = {k.lower(): abs(v) if isinstance(v, complex) else v for k, v in values.items()}
     kind = spec["slug"]
     if kind == "buck-converter":
         if not 0 < m["pout"] <= m["pin"]:
@@ -82,15 +89,23 @@ def evaluate(x, result):
 best = None
 passed = errors = 0
 with (out / "results.jsonl").open("w") as log, TemporaryDirectory() as work:
-    # Bound the number of decks and output files on disk.
+    study = None
+    if spec["study"]:
+        source = Path(work) / "study.cir"
+        source.write_text(spec["study"], encoding="utf-8")
+        study = fastspice.Study(source, jobs=spec["workers"])
+    # Bound temporary files for custom decks and memory for parameter batches.
     for start in range(0, spec["size"], 64):
         batch = spec["inputs"][start:start + 64]
-        paths = []
-        for i, x, y in batch:
-            path = Path(work) / f"case-{i}.net"
-            path.write_text(deck(x, y), encoding="utf-8")
-            paths.append(path)
-        results = fastspice.run_many(paths, jobs=spec["workers"], timeout=30, notices="summary")
+        if study is not None:
+            results = study.run_batch([{"fsx":float(x), "fsy":float(y)} for i,x,y in batch])
+        else:
+            paths = []
+            for i, x, y in batch:
+                path = Path(work) / f"case-{i}.net"
+                path.write_text(deck(x, y), encoding="utf-8")
+                paths.append(path)
+            results = fastspice.run_many(paths, jobs=spec["workers"], timeout=30, notices="summary")
         if len(results) != len(batch):
             raise RuntimeError("Incomplete simulation batch")
         for (i, x, y), result in zip(batch, results):
