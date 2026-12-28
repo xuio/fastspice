@@ -38,7 +38,7 @@ function clear() {
 }
 
 export async function start(lab: Experiment) {
-  const engine = await createFastspice({ threads: 1 });
+  const engine = await createFastspice();
   let pending: AbortController | undefined;
   let timer: number | undefined;
   async function simulate() {
@@ -93,7 +93,7 @@ export async function start(lab: Experiment) {
         replay += "\nfastspice " + args.map((arg) => (arg.includes("(") ? '"' + arg + '"' : arg)).join(" ");
       }
       el("replay").textContent = replay;
-      const result = await engine.run(deck, { files, signal });
+      const result = await engine.run(deck, { files, signal, threads: 1 });
       signal.throwIfAborted();
       const log = [result.log, result.stderr, result.trap].filter(Boolean).join("\n");
       el("sim-log").hidden = !log;

@@ -18,7 +18,7 @@ export async function stepRow(engine: Pick<Fastspice, "run">, s: Spec, row: Desi
     .replace("{{x}}", "{rgrid}")
     .replace("{{y}}", String(capacity))
     .replace(".tran ", ".step param rgrid list " + row.map((d) => d.x).join(" ") + "\n.tran ");
-  const r = await engine.run(deck, { args: ["--no-raw"], signal });
+  const r = await engine.run(deck, { args: ["--no-raw"], signal, threads: 1 });
   if (r.exitCode !== 0) throw Error(r.stderr.slice(-280) || "RC sweep failed");
   const values = r.measAll.vout;
   if (values?.length !== row.length) throw Error("Incomplete RC sweep row");
@@ -26,7 +26,7 @@ export async function stepRow(engine: Pick<Fastspice, "run">, s: Spec, row: Desi
 }
 
 export async function measure(engine: Pick<Fastspice, "run">, s: Spec, d: Design, signal: AbortSignal) {
-  const r = await engine.run(netlist(s, d), { args: ["--no-raw"], signal });
+  const r = await engine.run(netlist(s, d), { args: ["--no-raw"], signal, threads: 1 });
   if (r.exitCode !== 0) throw Error(r.stderr.slice(-280) || "Measurement failed");
   return evaluate(s, d, r.meas);
 }

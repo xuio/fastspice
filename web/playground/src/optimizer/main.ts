@@ -31,8 +31,19 @@ const text = (id: string, v: string) => (el(id).textContent = v);
 const results = new Map<number, Point>();
 const workerCount = () => Number(input("workers").value);
 let engine: Promise<Fastspice> | undefined;
+// A non-shared engine can reuse workers across decks. Offline, the service
+// worker may only have cached the threads build. Still run one thread per lane.
+async function loadSweepEngine() {
+  if (!navigator.onLine) return createFastspice();
+  try {
+    return await createFastspice({ threads: 1 });
+  } catch (error) {
+    if (!crossOriginIsolated) throw error;
+    return createFastspice();
+  }
+}
 function load() {
-  return (engine ??= createFastspice({ threads: 1 }).catch((e) => {
+  return (engine ??= loadSweepEngine().catch((e) => {
     engine = undefined;
     throw e;
   }));
@@ -172,7 +183,7 @@ function paintEmpty() {
 
 async function simulate(s: Spec, d: Design, signal: AbortSignal) {
   const e = await load();
-  const r = await e.run(netlist(s, d), { signal });
+  const r = await e.run(netlist(s, d), { signal, threads: 1 });
   if (r.exitCode || !r.waveform)
     throw Error(r.stderr.slice(-280) || "No waveform. Check the analysis and saved signals.");
   if (s.slug === "custom" && !r.waveform.variables.some((v) => v.name.toLowerCase() === s.trace.toLowerCase())) {
