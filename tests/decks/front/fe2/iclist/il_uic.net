@@ -1,0 +1,8 @@
+LTspice starts a VDMOS at its IC= with uic: declined
+R1 c 0 1k
+R2 g 0 1k
+I1 0 c 1m
+M1 c g 0 VX IC=2,0.5
+.model VX VDMOS(VTO=1 KP=1e-2 CGS=1n CGDMAX=1n CGDMIN=1n CJO=1n)
+.tran 0 10u 0 10n uic
+.end

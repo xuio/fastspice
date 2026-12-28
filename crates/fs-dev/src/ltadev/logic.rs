@@ -128,6 +128,7 @@ pub struct Logic {
     pub off: u32,
     /// DFLOP toggle (spec 4.3): D is the node of the device's own n6, Td = 0, step stage. A
     /// rising CLK samples D as the pre-edge `¬s`, not the node voltage (D is then not read).
+    /// COUNTER: `div1clk` (spec 4.5): n7 is the CLK level while N = 1.
     pub toggle: bool,
 }
 
@@ -207,6 +208,9 @@ impl Logic {
                     s
                 };
                 // `n mod N` under the current N (spec 4.5; n < N unless N stepped down)
+                if self.toggle && self.cycles == 1 {
+                    return (n, b & pin::COUNT_CLK != 0);
+                }
                 (n, n % self.cycles.max(1) < self.width)
             }
             Kind::PhaseDet => {
@@ -294,6 +298,7 @@ impl Logic {
                 (s, s != 0)
             }
             Kind::DFlop | Kind::SrFlop | Kind::PhaseDet | Kind::PwmLatch => (0, false),
+            Kind::Counter if self.toggle && self.cycles == 1 => (0, bits & pin::COUNT_CLK != 0),
             Kind::Counter => (0, 0 < self.width),
             // spec 16.4: the latches from their on bits (inside a hysteresis band: off), the
             // ramp discharging when at or above its upper trip point, then with the clock held low

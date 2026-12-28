@@ -244,3 +244,19 @@ fn a_cut_inductor_draws_the_exact_impulse() {
         );
     }
 }
+
+/// Switches driven through 100 ns gate edges at the default maxstep (400 us). The step
+/// lengths of a located flip follow the step it lies in; scaled by maxstep alone they were longer
+/// than the edge, each flip was taken from the start of its step, and the boost lost 8 ns of its
+/// 4 us on-time (mean inductor current 0.36 % low). Converged (maxstep 100 ns and below): 0.69312 A
+/// and 8.3188 V.
+#[test]
+fn a_flip_inside_a_gate_edge_is_timed_within_the_edge() {
+    let f = common::root().join("tests/decks/analytic/boost_sync.net");
+    let r = common::try_run_text("boost_sync", &std::fs::read_to_string(f).unwrap(), &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let m = common::meas_lines(r.log.lines());
+    let get = |n: &str| m.iter().find(|(k, _)| k == n).unwrap().1;
+    assert!((get("iavg") / 0.69312 - 1.0).abs() < 3e-4, "{m:?}");
+    assert!((get("vavg") / 8.3188 - 1.0).abs() < 1e-4, "{m:?}");
+}

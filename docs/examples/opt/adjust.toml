@@ -1,0 +1,22 @@
+# fastspice opt adjust.toml
+# Search, then a tolerance check of the design found. The search takes large resistors to save
+# current; the check shows that the bias current then decides the output voltage.
+# With max = "47k" for Ra both parts pass.
+deck = "adjust.cir"
+
+[param]
+Ra = { min = "1k", max = "470k", series = "E24" }
+Rb = { min = "1k", max = "470k", series = "E24" }
+
+[goal]
+vout = { min = 3.135, max = 3.465 }
+idiv = "minimize"
+
+[tolerance]
+"R*" = "1%"
+Vref = "1%"
+Ib   = "50%"
+Rl   = "0"                   # not a part of the board
+
+[yield]
+min = 0.99

@@ -1,0 +1,6 @@
+* noise: an OTA with input noise declines
+V1 in 0 AC 1
+A1 0 in 0 0 0 0 out 0 OTA G=1m Rout=1k en=10n
+R2 out 0 1k
+.noise V(out) V1 dec 1 1 1k
+.end

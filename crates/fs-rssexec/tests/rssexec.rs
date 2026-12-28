@@ -124,9 +124,10 @@ fn sigterm_sigint_sighup_are_forwarded_to_the_child() {
     ] {
         let out = out_path(tag);
         // the child marks that it runs: rssexec has its handlers by then (before that, a
-        // signal would hit rssexec's default action, as for any process that is still starting)
+        // signal would hit rssexec's default action, as for any process that is still starting).
+        // `: >` and not `touch`: sh drops a SIGINT that comes while it waits for a command
         let ready = out_path(&format!("{tag}-ready"));
-        let script = format!("touch '{}'; exec sleep 30", ready.display());
+        let script = format!(": > '{}'; exec sleep 30", ready.display());
         let mut child = rssexec(&out, &["sh", "-c", &script]).spawn().unwrap();
         let t0 = Instant::now();
         while !ready.exists() {

@@ -14,6 +14,8 @@ pub mod guards;
 pub mod limit;
 pub mod op;
 pub mod random;
+pub mod sha256;
+pub mod steady;
 pub mod sweep;
 pub mod tempdir;
 #[cfg(not(target_arch = "wasm32"))]

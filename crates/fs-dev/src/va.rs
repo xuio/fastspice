@@ -52,6 +52,14 @@ struct Lane {
     gq: Vec<f64>,
     f: Vec<f64>,
     q: Vec<f64>,
+    /// function test: per row, the branch `(a, b)` of a potential source's own equation
+    /// (its flow unknown's row, in volts) or None (a KCL row, in amperes); the residual row the
+    /// previous load's linearization gives at this x; whether that load exists in this phase;
+    /// the test's failure.
+    rbr: Vec<Option<(UnknownId, UnknownId)>>,
+    lin: Vec<f64>,
+    lin_ok: bool,
+    cf: bool,
     bound: f64,
     /// first state of the kept variables (`va.keep.vals`, one state each)
     keep0: StateId,
@@ -336,6 +344,16 @@ impl DeviceKind for VaKind {
                 }
             }
             let (nm, nr) = (mat.len(), rows.len());
+            // a flow unknown's row is its branch's voltage equation
+            let node = |k: Option<u32>| k.map_or(fs_ir::GROUND, |k| node_u[k as usize]);
+            let mut rbr = vec![None; nr];
+            for (k, info) in module.nodes.iter().enumerate() {
+                if let Some((a, b)) = info.flow_of {
+                    if let Some(s) = rows.iter().position(|r| r.0 == node_u[k]) {
+                        rbr[s] = Some((node(a), node(b)));
+                    }
+                }
+            }
             let base: Vec<f64> = va.kept().collect();
             let keep0 = if base.is_empty() {
                 0
@@ -356,6 +374,10 @@ impl DeviceKind for VaKind {
                 gq: vec![0.0; nm],
                 f: vec![0.0; nr],
                 q: vec![0.0; nr],
+                rbr,
+                lin: vec![0.0; nr],
+                lin_ok: false,
+                cf: false,
                 bound: f64::INFINITY,
                 keep0,
                 base,
@@ -384,6 +406,30 @@ fn analysis(p: Phase) -> &'static [&'static str] {
 }
 
 impl Lane {
+    /// function test: every row's F (`f`) against the previous load's linearization
+    /// (`lin`) at this x. A potential source's row is a voltage: within `reltol` of its branch
+    /// voltage plus `vntol`. A KCL row is a current: within `reltol` of the largest KCL row of
+    /// the instance (an internal node's own sum is 0 at the solution) plus `abstol`.
+    fn fn_check(&mut self, reltol: f64, vntol: f64, abstol: f64, x: &[f64]) {
+        let mut imax = 0.0f64;
+        for (s, b) in self.rbr.iter().enumerate() {
+            if b.is_none() {
+                imax = fs_spec::fmax(imax, fs_spec::fmax(self.f[s].abs(), self.lin[s].abs()));
+            }
+        }
+        self.cf = false;
+        for (s, b) in self.rbr.iter().enumerate() {
+            let tol = match *b {
+                // `m` multiplies every output, a voltage row's too
+                Some((p, n)) => {
+                    self.m.abs() * (reltol * (x[p as usize] - x[n as usize]).abs() + vntol)
+                }
+                None => reltol * imax + abstol,
+            };
+            self.cf |= !((self.f[s] - self.lin[s]).abs() <= tol);
+        }
+    }
+
     fn load_x(&mut self, x: &[f64]) {
         for (v, &u) in self.xm.iter_mut().zip(&self.node_u) {
             *v = x[u as usize];
@@ -480,7 +526,23 @@ impl Group for VaGroup {
     }
     fn begin_phase(&mut self, cx: &PhaseCx) {
         self.phase = cx.phase;
+        for l in &mut self.lanes {
+            l.lin_ok = false;
+        }
     }
+
+    fn fn_test(&self) -> bool {
+        true
+    }
+
+    fn convfail_insts(&self, sink: &mut dyn FnMut(InstId)) {
+        for l in &self.lanes {
+            if l.cf {
+                sink(l.inst);
+            }
+        }
+    }
+
     /// The kept variables' values at a converged transient point (final when the core
     /// keeps the point: they are states). `h = 0`: the transient's start, from the operating
     /// point's start values.
@@ -570,6 +632,16 @@ impl Group for VaGroup {
                 status.noncon += 1;
             }
             l.bound = eo.bound_step.unwrap_or(f64::INFINITY);
+            // The previous load's F at this x, `J x - rhs`, before its stamps go
+            let chk = cx.fn_test() && l.lin_ok;
+            if chk {
+                for (o, &r) in l.lin.iter_mut().zip(&l.f) {
+                    *o = -r;
+                }
+                for (&(rs, cu, _), &g) in l.mat.iter().zip(&l.g) {
+                    l.lin[rs as usize] += g * x[cu as usize];
+                }
+            }
             l.g.fill(0.0);
             l.gq.fill(0.0);
             l.f.fill(0.0);
@@ -601,6 +673,12 @@ impl Group for VaGroup {
                     *g += ag0 * gq;
                 }
             }
+            if chk {
+                l.fn_check(cx.step.run.reltol, cx.step.run.vntol, cx.step.run.abstol, x);
+            } else {
+                l.cf = false;
+            }
+            status.convfail += u32::from(l.cf);
             // rhs = J x - F per row, matrix slots in plan order
             let mut rhs = std::mem::take(&mut l.f);
             for v in rhs.iter_mut() {
@@ -615,6 +693,7 @@ impl Group for VaGroup {
             }
             let finite = rhs.iter().chain(&l.g).all(|v| v.is_finite());
             l.f = rhs;
+            l.lin_ok = true;
             if !finite {
                 return Err(EvalError {
                     inst: l.inst,

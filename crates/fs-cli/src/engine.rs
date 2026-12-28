@@ -130,6 +130,15 @@ pub fn env_bits(name: &str) -> Result<u8, String> {
     }
 }
 
+/// One line on stderr in one write: the workers of `.step` points share it with their parent, and
+/// `eprintln!` writes a line in pieces, between which another process can write.
+pub fn phase_line(line: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+    let line = format!("{line}\n");
+    // a closed stderr is no reason to end the run
+    let _ = std::io::stderr().lock().write_all(line.as_bytes());
+}
+
 /// `FASTSPICE_PHASES=1` (benchmark switch; not result-changing: stderr only):
 /// one line per run phase, `fastspice: phase <name> <seconds> s [hwm <MiB> MiB]`, the wall
 /// time since `t0` and (Linux) the process's peak RSS so far. The scaling benches
@@ -147,10 +156,10 @@ pub fn phase(name: &str, t0: std::time::Instant) {
                 .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
         })
         .map_or(String::new(), |kb| format!(" hwm {} MiB", kb / 1024));
-    eprintln!(
+    phase_line(format_args!(
         "fastspice: phase {name} {:.6} s{hwm}",
         t0.elapsed().as_secs_f64()
-    );
+    ));
 }
 
 /// The diagnostic variables in effect: one WARNING line per non-zero variable (stderr and the
@@ -270,6 +279,8 @@ pub struct CoreRun {
     pub sw_capflips: u64,
     /// The analysis' final time (the Def Con notice, G6; 0 without a transient).
     pub final_time: f64,
+    /// `.tran ... steady`: start of the kept rows and the log line.
+    pub steady: Option<(Option<f64>, String)>,
     /// One-line statistics for `--stats`.
     pub summary: String,
     /// Named counters for `<deck>.stats.json` (`--stats`; read by `xtask bench` and `xtask e2e`).
@@ -304,6 +315,9 @@ pub struct CoreRun {
     /// stall (key `core:op:stall-accept`, count), a WARNING when stalls were left unaccepted
     /// because the budget was spent.
     pub stall: Option<String>,
+    /// The WARNING when points were accepted although a
+    /// nonlinear source disagrees with its own function there (key `core:fn-unmet`).
+    pub fn_unmet: Option<String>,
     /// (op.rs 10.): the NOTICE line when the pseudo transient with node
     /// pseudo-capacitance found an OP (key `core:op:ptran-pcap`, count).
     pub op_pcap: Option<String>,
@@ -673,6 +687,9 @@ mod imp {
             self.first.get_or_insert_with(std::time::Instant::now);
             self.inner.row_flags(scale, values, flags);
         }
+        fn restart(&mut self) {
+            self.inner.restart();
+        }
         fn end(&mut self) {
             self.inner.end();
         }
@@ -684,14 +701,14 @@ mod imp {
         let end = std::time::Instant::now();
         let first = first.unwrap_or(end);
         let s = |a: std::time::Instant, b: std::time::Instant| b.duration_since(a).as_secs_f64();
-        eprintln!(
+        super::phase_line(format_args!(
             "fastspice: phases step {}: plan {:.6} new {:.6} op {:.6} run {:.6}",
             c.step.index,
             s(t[0], t[1]),
             s(t[1], t[2]),
             s(t[2], first),
             s(first, end)
-        );
+        ));
     }
 
     fn fast_diag() -> u8 {
@@ -1114,6 +1131,7 @@ mod imp {
             ("g13_saturated", g.g13_saturated),
             ("g13_nojacob", g.g13_nojacob),
             ("g15", g.g15),
+            ("fn_unmet", g.fn_unmet),
             ("g15_saturated", g.g15_saturated),
             ("op_env", g.op_env),
             ("g12_points", g.g12_points),
@@ -1217,6 +1235,11 @@ mod imp {
                 ("srclt_bound", s.srclt_bound),
             ]);
         }
+        // `.options fs_bloc`: only where it located a jump or held one
+        if s.guards.blocs + s.guards.bloc_held > 0 {
+            counters.push(("blocs", s.guards.blocs));
+            counters.push(("bloc_held", s.guards.bloc_held));
+        }
         // only where a G6 Newton-limited crawl was rescued
         if s.guards.g6_ncrawl_raises > 0 {
             counters.push(("g6_ncrawl_raises", s.guards.g6_ncrawl_raises));
@@ -1284,6 +1307,7 @@ mod imp {
             sw_hj: s.guards.sw_hj,
             sw_capflips: s.guards.sw_capflip_count,
             final_time: s.final_time,
+            steady: s.steady.as_ref().map(|r| (r.from, r.message.clone())),
             implausible: s.guards.g12_first.map(|h| {
                 format!(
                     "WARNING: implausible node voltage {:.6e} V on unknown #{} at t = {:.6e} s \
@@ -1389,6 +1413,16 @@ mod imp {
                      Newton from its settled point",
                     s.ptran_pcap_ops,
                     fs_spec::op::PTRAN_PCAP
+                )
+            }),
+            fn_unmet: s.guards.fn_unmet_first.as_ref().map(|(t, name)| {
+                format!(
+                    "WARNING: core:fn-unmet: {} point(s) accepted at which a nonlinear source \
+                     does not agree with its own function (first: {name} at t = {t:.6e} s): the \
+                     node voltages settled within reltol but the source's value there jumps by \
+                     more than its tolerance, and no solution method found a point where both \
+                     agree; the source's output and what it drives may be wrong",
+                    s.guards.fn_unmet
                 )
             }),
             stall: (s.guards.g15 + s.guards.g15_saturated > 0).then(|| {
@@ -1858,6 +1892,7 @@ mod imp {
         };
         let mut run = traced(r, m, &sim).map_err(|e| with_notes(e, notes()))?;
         run.warnings = p.floating_warnings().to_vec();
+        run.warnings.extend_from_slice(p.line_notices());
         name_g12(&mut run, &sim, &p);
         run.jump = notes();
         lu_annotate(&mut run, &p);
@@ -1898,6 +1933,7 @@ mod imp {
             run.op_x = sim.op_solution().to_vec();
         }
         run.warnings = p.floating_warnings().to_vec();
+        run.warnings.extend_from_slice(p.line_notices());
         lu_annotate(&mut run, &p);
         Ok(run)
     }
@@ -1940,6 +1976,7 @@ mod imp {
             go(sink)
         };
         let mut run = traced(r, m, &sim)?;
+        run.warnings.extend_from_slice(p.line_notices());
         sweep_points(&mut run.counters);
         lu_annotate(&mut run, &p);
         Ok(run)

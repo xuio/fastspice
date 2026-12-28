@@ -82,7 +82,7 @@ pub const CHARGE: f64 = 1.602176462e-19;
 pub const CTOK: f64 = 273.15;
 pub const REFTEMP: f64 = 300.15;
 
-const KNOWN: &[&str] = &[
+pub(crate) const KNOWN: &[&str] = &[
     "is",
     "n",
     "rs",

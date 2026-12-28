@@ -28,6 +28,7 @@ fn run_of(f: &[f64], t: impl Fn(f64) -> C) -> AcRun {
         f: f.to_vec(),
         num: f.iter().map(|&x| t(x)).collect(),
         den: None,
+        trace: None,
     }
 }
 
@@ -383,7 +384,8 @@ fn failure_paths_are_loud() {
     let r = &rep.runs[0];
     assert!(r.error.is_none() && !r.pass);
     assert!(r.loop_.as_ref().unwrap().phase_margin().is_none());
-    assert!(r.notices.iter().any(|n| n.contains("never crosses 0 dB")));
+    let low = "stays below 0 dB (largest -6.0 dB)";
+    assert!(r.notices.iter().any(|n| n.contains(low)));
     assert!(rep.json().contains("\"phase_margin\":null"));
     assert!(rep.meas_lines().contains("phase_margin(V(t)): not found"));
     // option validation

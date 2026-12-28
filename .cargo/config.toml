@@ -5,3 +5,8 @@
 # fs-py _cpu.py), so an older CPU gets a message instead of an illegal instruction.
 [target.'cfg(target_arch = "x86_64")']
 rustflags = ["-C", "target-cpu=x86-64-v3"]
+
+# Tests and benches must not read or write the model cache of the user who runs them (fs-cli
+# model_cache.rs); a test of the cache itself names its own folder.
+[env]
+FASTSPICE_MODEL_CACHE = "off"

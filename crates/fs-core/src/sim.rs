@@ -343,6 +343,11 @@ pub struct GuardStats {
     /// steps at roundoff level for `G15_RUN` iterations in a row while device convergence
     /// tests kept failing), and stalls not accepted because the per-analysis budget was spent.
     pub g15: u64,
+    /// Points accepted as the last resort although a
+    /// nonlinear source disagrees with its own function there, and the first one (time,
+    /// instance name). Always reported by a WARNING.
+    pub fn_unmet: u64,
+    pub fn_unmet_first: Option<(f64, String)>,
     pub g15_saturated: u64,
     /// OP envelope check (op.rs `op_checked`): direct Newton OPs beyond the envelope
     /// that got gmin stepping as a second opinion (declined or kept).
@@ -499,6 +504,11 @@ pub struct GuardStats {
     /// `fs_swloc`: located flips given back to the step that converged across them, after
     /// Newton failed on the short steps.
     pub swloc_yields: u64,
+    /// Behavioral jump location (`.options fs_bloc`): candidates
+    /// retried to end before a located jump; jumps not located because they were dense or used
+    /// up their locations.
+    pub blocs: u64,
+    pub bloc_held: u64,
 }
 
 /// The first unresolved G17 firing of an analysis and the largest backward error of any.
@@ -569,7 +579,7 @@ pub struct StepRec {
     pub h: f64,
     /// What limited the planned step at the top of the step loop: 0 growth/LTE, 1 maxstep,
     /// 2 device max_step, 3 source rule cap, 4 breakpoint restart, 5 PULSE corner, 6 landing on
-    /// a breakpoint; +16 when the step started at a breakpoint, +32 forced order 1 (G3/G4),
+    /// a breakpoint, 8 the step across a located behavioral jump (`fs_bloc`); +16 when the step started at a breakpoint, +32 forced order 1 (G3/G4),
     /// +64 Def Con point.
     pub lim: u8,
     pub ord: u8,
@@ -724,6 +734,8 @@ pub struct RunStats {
     /// compiled tape did not fit the budget (logged and on stderr).
     pub ac_tape_over: Option<fs_lu::TapeOver>,
     pub final_time: f64,
+    /// `.tran ... steady` (crate::steady): where and why the run ended.
+    pub steady: Option<crate::steady::SteadyReport>,
     /// Unchecked steps (reporting only; they never feed
     /// back into the run): accepted transient points that did not pass the LTE accept rule,
     /// i.e. the G6 Def Con points (there is no step-floor clamp since G6 Def Con). The first point after

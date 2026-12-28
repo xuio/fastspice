@@ -320,9 +320,10 @@ impl Group for SourceGroup {
         }
         // each corner once, at the first accepted point whose window holds it (the eager
         // per-point re-posting cost ~1k table insertions per point on 120-source decks)
+        let near = cx.bk_near();
         for (s, cur) in self.insts.iter().zip(&mut self.cursors) {
             if let Some(w) = &s.wave {
-                w.breakpoints_lazy(cur, cx.t, sink);
+                w.breakpoints_lazy(cur, cx.t, near, sink);
             }
         }
     }
@@ -500,9 +501,11 @@ fn load_unprobed(c: &fs_ir::Circuit, inst: &fs_ir::Instance, i: InstId) -> Resul
     if src.is_some_and(|s| s.ac.is_some()) {
         return d("ac", "with an AC excitation");
     }
+    if c.wants_noise() {
+        return d("noise", "in a noise analysis");
+    }
     for a in &c.analyses {
         match a {
-            fs_ir::Analysis::Noise { .. } => return d("noise", "in .noise"),
             fs_ir::Analysis::Tf { .. } => return d("tf", "in .tf"),
             fs_ir::Analysis::Dc { sweeps }
                 if sweeps

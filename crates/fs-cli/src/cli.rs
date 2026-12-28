@@ -114,7 +114,8 @@ pub struct Help {
     pub summary: &'static str,
     /// The usage lines without the leading `fastspice ` (the first is prefixed `Usage: `).
     pub usage: &'static [&'static str],
-    /// Paragraphs (blank-line separated in the source: `\n\n`), wrapped to the width.
+    /// Paragraphs (blank-line separated in the source: `\n\n`), wrapped to the width; one that
+    /// starts with two spaces keeps its lines.
     pub about: &'static str,
     pub positionals: &'static [Pos],
     pub sections: &'static [Section],
@@ -171,6 +172,10 @@ impl Help {
         }
         for p in self.about.split("\n\n") {
             out.push('\n');
+            if p.starts_with("  ") {
+                let _ = writeln!(out, "{p}");
+                continue;
+            }
             for l in wrap(&p.replace('\n', " "), width) {
                 let _ = writeln!(out, "{l}");
             }

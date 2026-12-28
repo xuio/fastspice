@@ -349,6 +349,11 @@ struct SwGroup {
     last: Vec<[u64; 9]>,
     have: Vec<bool>,
     noncon: Vec<bool>,
+    /// function test, smooth and extended lanes: the last evaluation's current
+    /// `i = a*v + g*vc + c` as stamped (`[a, g, c]`, plain smooth lanes; the extended ones keep
+    /// theirs in their states), and whether the last load's test failed.
+    aff: Vec<[f64; 3]>,
+    cf: Vec<bool>,
     /// The states the last evaluation of each lane wrote (its first `n_states`): a hit writes
     /// them again, as the core rewrites state0 between loads (S0 := S1 at every attempt; a
     /// retried attempt at the same step key finds the recorded inputs, not the outputs).
@@ -425,6 +430,32 @@ const SW_XCUT_FLOOR: f64 = 1e-9;
 const SW_XPRED_DECADES: f64 = 0.8;
 
 impl Lane {
+    /// function test (`IterCx::fn_test`): the lane's current at this x against the
+    /// previous load's linearization, within `reltol*max + abstol`. Extended lanes computed it
+    /// in `eval` (`Res::lin_fail`); a plain smooth lane compares its two stamps (`aff`); a hard
+    /// lane's law is linear in its state, whose change is NONCON.
+    #[inline]
+    fn fn_fail(&self, r: &Res, cx: &IterCx, x: &[f64], aff: &mut [f64; 3]) -> bool {
+        if !self.plain || self.far.is_some() {
+            return cx.fn_test() && r.lin_fail;
+        }
+        if !self.is_smooth() {
+            return false;
+        }
+        let now = [r.stamp[0], r.stamp[4], r.stamp[9]];
+        let last = std::mem::replace(aff, now);
+        // the same law (a lane fully on or off): no difference to test
+        if !cx.fn_test() || now == last {
+            return false;
+        }
+        let v = x[self.t[0] as usize] - x[self.t[1] as usize];
+        let vc = x[self.t[2] as usize] - x[self.t[3] as usize];
+        let i = |s: &[f64; 3]| s[0] * v + s[1] * vc + s[2];
+        let (i1, lin) = (i(&now), i(&last));
+        let tol = cx.step.run.reltol * fs_spec::fmax(i1.abs(), lin.abs()) + cx.step.run.abstol;
+        !((i1 - lin).abs() <= tol)
+    }
+
     /// The smooth law's conductance (without gmin) recorded in the states `sv` (base `s`) of
     /// the last load: plain lanes keep `g`, extended lanes the raw control. `None` for a
     /// switch without a continuous transition (Vh >= 0 at level 1, Vh = 0 at level 2).
@@ -657,7 +688,7 @@ impl Lane {
                 && (was != on
                     || (self.dec_clamp.is_some() && was_clamp != e.clamp)
                     || (self.dec_dir.is_some() && was_block != e.block));
-            let lin_fail = cx.lin_check && {
+            let lin_fail = (cx.lin_check || cx.fn_test()) && {
                 let i0 = st.s0[s + 3];
                 let lin = i0
                     + st.s0[s + 4] * (v - st.s0[s + 6])
@@ -726,7 +757,7 @@ impl Lane {
                     || (self.dec_dir.is_some() && was_block != e.block));
             // FSSPEC-2 S1 in the load (state, clamp and blocking changes are NONCON above):
             // the current against the last load's linearization, the rule of `consistency`
-            let lin_fail = cx.lin_check && {
+            let lin_fail = (cx.lin_check || cx.fn_test()) && {
                 let i0 = st.s0[s + 3];
                 let lin =
                     i0 + st.s0[s + 4] * (v - st.s0[s + 6]) + st.s0[s + 5] * (vc - st.s0[s + 7]);
@@ -1090,6 +1121,18 @@ impl Group for SwGroup {
         true
     }
 
+    fn fn_test(&self) -> bool {
+        true
+    }
+
+    fn convfail_insts(&self, sink: &mut dyn FnMut(InstId)) {
+        for (l, &cf) in self.lanes.iter().zip(&self.cf) {
+            if cf {
+                sink(l.inst);
+            }
+        }
+    }
+
     /// G5: a smooth plain switch whose conductance moved
     /// by more than a decade since the last accepted point (state `s` holds `g(Vc)` of the
     /// last load). LTspice accepts such switch transitions only above `0.9·h` (measured on
@@ -1375,7 +1418,7 @@ impl Group for SwGroup {
         let mut status = IterStatus::default();
         if tier == Tier::Ref {
             self.key_valid = false;
-            for l in &self.lanes {
+            for (i, l) in self.lanes.iter().enumerate() {
                 let r = l.eval(self.gmin, cx, x, st);
                 if r.stamp[..r.n].iter().any(|v| !v.is_finite()) {
                     return Err(EvalError {
@@ -1386,6 +1429,8 @@ impl Group for SwGroup {
                 l.write(&r, out, dec);
                 status.noncon += r.noncon as u32;
                 status.lin_fail += r.lin_fail as u32;
+                self.cf[i] = l.fn_fail(&r, cx, x, &mut self.aff[i]);
+                status.convfail += self.cf[i] as u32;
             }
             return Ok(status);
         }
@@ -1483,12 +1528,16 @@ impl Group for SwGroup {
                     self.noncon[i] = r.noncon;
                     // a hit (below) is never a `lin_check` load: no residual
                     status.lin_fail += r.lin_fail as u32;
+                    self.cf[i] = l.fn_fail(&r, cx, x, &mut self.aff[i]);
                     let ns = l.n_states();
                     self.post[i][..ns].copy_from_slice(&st.s0[s..s + ns]);
                 } else {
                     let ns = l.n_states();
                     st.s0[s..s + ns].copy_from_slice(&self.post[i][..ns]);
+                    // the inputs of the last load: its linearization is exact here
+                    self.cf[i] = false;
                 }
+                status.convfail += self.cf[i] as u32;
             }
             status.noncon += self.noncon[i] as u32;
         }
@@ -1754,6 +1803,8 @@ impl DeviceKind for LtSwitch {
             last: vec![[0; 9]; n],
             have: vec![false; n],
             noncon: vec![false; n],
+            aff: vec![[0.0; 3]; n],
+            cf: vec![false; n],
             post: vec![[0.0; FAR_STATES as usize]; n],
             phase: Phase::Tran,
             xp_armed: (0..n).map(|_| std::cell::Cell::new(false)).collect(),

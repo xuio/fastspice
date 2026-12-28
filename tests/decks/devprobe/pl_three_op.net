@@ -1,0 +1,12 @@
+* pl_three_op: the matrix entries of P are the upper triangle, row by row: diagonal 10 20 30
+P1 a b c 0 d e f 0 m1
+I1 0 a 1
+I2 0 b 1
+I3 0 c 1
+R1 d 0 1
+R2 e 0 1
+R3 f 0 1
+.model m1 CPL R=10 0 0 20 0 30 L=350n 70n 10n 350n 70n 350n G=0 0 0 0 0 0 C=120p -9p -1p 120p -9p 120p length=1
+.options plotwinsize=0
+.op
+.end

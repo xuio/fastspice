@@ -11,6 +11,9 @@
 //! (the landing point can differ from `tstart` by rounding; it is never more than `delmin`
 //! away). LTspice's `.raw` stores `time - tstart` for these rows (fs-out's job).
 //!
+//! `.tran ... steady`: at the start of the kept window the core calls `restart()`: the
+//! rows so far are void and the next row is the first one, as if `tstart` lay there.
+//!
 //! `.ac` rows (analysis `"ac"`) are complex: every row holds two values per column,
 //! real and imaginary part interleaved (`values.len() == 2 * columns.len()`); the scale is the
 //! frequency. `.dc` rows (`"dc"`) carry the swept value (inner sweep) as the scale; `.tf`
@@ -66,6 +69,8 @@ pub trait RowSink {
     fn row_flags(&mut self, scale: f64, values: &[f64], _flags: RowFlags) {
         self.row(scale, values);
     }
+    /// The rows of this analysis so far are void (`.tran ... steady`).
+    fn restart(&mut self) {}
     fn end(&mut self);
 }
 
@@ -99,6 +104,10 @@ impl RowSink for Waveforms {
             c.push(*v);
         }
     }
+    fn restart(&mut self) {
+        self.scale.clear();
+        self.data.iter_mut().for_each(Vec::clear);
+    }
     fn end(&mut self) {}
 }
 
@@ -126,6 +135,10 @@ impl RowSink for FlaggedWaveforms {
     fn row_flags(&mut self, scale: f64, values: &[f64], flags: RowFlags) {
         self.waves.row(scale, values);
         self.flags.push(flags);
+    }
+    fn restart(&mut self) {
+        self.waves.restart();
+        self.flags.clear();
     }
     fn end(&mut self) {
         self.waves.end();
@@ -176,4 +189,89 @@ pub fn isource_current_column(col: &str) -> bool {
     };
     let leaf = inner.rsplit(':').next().unwrap_or(inner);
     !inner.contains('#') && leaf.starts_with(['I', 'i'])
+}
+
+/// LTspice's variable type of a network-parameter column by its word (`s21` of `S21(v1)`, any
+/// case; [`crate::NetSpec::columns`]); `None`: no such word.
+pub fn net_type(word: &str) -> Option<&'static str> {
+    let l = word.to_ascii_lowercase();
+    match l.as_str() {
+        "zout" | "rn" => return Some("impedance"),
+        "yin" | "yout" | "h22" => return Some("conductance"),
+        "h11" => return Some("impedance"),
+        "h12" | "h21" => return Some("H-parameter"),
+        "k" | "mu1" | "mu2" | "gmax" | "nf" | "nfmin" | "gopt" => return Some("S-parameter"),
+        _ => {}
+    }
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if let Some(port) = l.strip_prefix("zin") {
+        return (port.is_empty() || digits(port)).then_some("impedance");
+    }
+    let mut cs = l.chars();
+    let ty = match cs.next()? {
+        's' => "S-parameter",
+        'z' => "impedance",
+        'y' => "conductance",
+        _ => return None,
+    };
+    let ix = cs.as_str();
+    let ok = match ix.split_once('_') {
+        Some((i, j)) => digits(i) && digits(j),
+        None => ix.len() == 2 && digits(ix),
+    };
+    ok.then_some(ty)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{NetPort, NetPortKind, NetSpec};
+
+    fn spec(n: usize) -> NetSpec {
+        let port = NetPort {
+            name: "v".into(),
+            kind: NetPortKind::Nodes,
+            plus: 1,
+            minus: 0,
+            elem: None,
+            rser: None,
+            z0: 50.0,
+        };
+        NetSpec {
+            source: "v1".into(),
+            ports: vec![port; n],
+            noise: n == 2,
+            stab: n == 2,
+            loc: None,
+        }
+    }
+
+    #[test]
+    fn network_columns() {
+        let names = |n| -> Vec<String> { spec(n).columns().into_iter().map(|c| c.0).collect() };
+        let short = |n| -> String {
+            let v: Vec<String> = names(n).iter().map(|s| s.replace("(v1)", "")).collect();
+            v.join(" ")
+        };
+        assert_eq!(names(1), ["S11(v1)", "Zin(v1)", "Yin(v1)"]);
+        assert_eq!(
+            short(2),
+            "S11 S21 S12 S22 Z11 Z21 Z12 Z22 Y11 Y21 Y12 Y22 H11 H21 H12 H22 Zout Yout Zin Yin \
+             K mu1 mu2 Gmax NF NFmin Rn Gopt"
+        );
+        assert!(short(3).ends_with("Y33 Zin1 Zin2 Zin3"));
+        assert_eq!(names(3).len(), 30);
+        assert_eq!(names(10)[9..11], ["S10_1(v1)", "S1_2(v1)"]);
+        // every column has a type, nothing else has
+        for n in [1, 2, 3, 10, 100] {
+            for c in names(n) {
+                assert!(net_type(c.split('(').next().unwrap()).is_some(), "{c}");
+            }
+        }
+        for w in [
+            "v", "i", "s1", "s111", "s", "z_1", "h33", "sin", "zi", "yin1", "k1",
+        ] {
+            assert_eq!(net_type(w), None, "{w}");
+        }
+    }
 }

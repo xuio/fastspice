@@ -1,5 +1,5 @@
 //! Front-end fixes of 1.0.5: `.loadbias`, impossible K sets, Notes in the `.log`, element `IC=`
-//! in ngspice decks, bare numbers after `IC=`. Decks
+//! in ngspice decks, bare numbers on D, Q, J, M cards. Decks
 //! `tests/decks/front/fe2/{loadbias,kset,notes,ngic,iclist}`; the expected values are LTspice
 //! 17.2.4's and ngspice-46's, except where a test says otherwise.
 
@@ -276,6 +276,49 @@ fn a_number_after_ic_is_not_the_area() {
         assert_eq!(r.stderr.matches(&line).count(), 1, "{key}: {}", r.stderr);
         assert_eq!(r.log.matches(&line).count(), n, "{key}: {}", r.log);
     }
-    run("iclist/il_more.net", &[]).declines("lt:elem:Q:extra-value");
-    run("iclist/il_two.net", &[]).declines("lt:elem:D:extra-value");
+}
+
+/// LTspice 17.2.4 values (one deck per card there): it stops reading
+/// the card at a bare number it has no use for, and ignores the number after a MOSFET's model
+/// name, and the `IC=` of a D and of a VDMOS without `uic`. With `uic` LTspice starts a VDMOS at its
+/// `IC=`: declined.
+#[test]
+fn a_stray_number_ends_the_card() {
+    let (q, j, m, d, v) = (-1.18716e-5, -0.00225, -0.0002, -0.000118716, -0.02);
+    let r = run("iclist/il_drop.net", &[]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    for (name, want) in [
+        ("id1", 3.0 * d),
+        ("id2", d),
+        ("id3", 3.0 * d),
+        ("iq4", 3.0 * q),
+        ("iq5", q),
+        ("iq6", q),
+        ("ij7", 3.0 * j),
+        ("ij8", j),
+        ("im9", 2.0 * m),
+        ("im10", m),
+        ("im11", 5.0 * m),
+        ("im12", 5.0 * m),
+        ("im13", m),
+        ("iv14", v),
+        ("iv15", 2.0 * v),
+        ("iv16", v),
+        ("iv17", 2.0 * v),
+        ("iv18", v),
+    ] {
+        r.near(name, want);
+    }
+    // every card says what was dropped (M10 and M16: the 3 and the rest; the log lists 10 of a kind)
+    assert!(r.log.contains("lt:elem:M:extra-value: 1 more not listed"));
+    for (key, n) in [("D", 3), ("Q", 3), ("J", 2), ("M", 10)] {
+        let line = format!("NOTICE: lt:elem:{key}:extra-value at il_drop.net:");
+        assert_eq!(r.log.matches(&line).count(), n, "{key}: {}", r.log);
+    }
+    for (key, who) in [("D", "d2"), ("M", "m17 (+1 more)")] {
+        let line = format!("lt:elem:{key}:ic-unused: IC= of {who} ignored");
+        assert_eq!(r.log.matches(&line).count(), 1, "{key}: {}", r.log);
+    }
+    assert!(r.stderr.contains("5 m=2 ignored"), "{}", r.stderr);
+    run("iclist/il_uic.net", &[]).declines("lt:elem:M:ic-unused");
 }

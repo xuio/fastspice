@@ -1,0 +1,26 @@
+* VDMOS cgso is cgs; the last one counts (LTspice 17.2.4 probe)
+Vd d 0 5
+Vg g 0 0 AC 1
+M0 d0 g0 0 0 M0m 
+Vd0 d d0 0
+Vg0 g g0 0
+.model M0m VDMOS(Vto=2 Kp=1 Cgdmin=10p Cgdmax=100p Cjo=20p )
+M1 d1 g1 0 0 M1m 
+Vd1 d d1 0
+Vg1 g g1 0
+.model M1m VDMOS(Vto=2 Kp=1 Cgdmin=10p Cgdmax=100p Cjo=20p cgs=100p)
+M2 d2 g2 0 0 M2m 
+Vd2 d d2 0
+Vg2 g g2 0
+.model M2m VDMOS(Vto=2 Kp=1 Cgdmin=10p Cgdmax=100p Cjo=20p cgso=100p)
+M3 d3 g3 0 0 M3m 
+Vd3 d d3 0
+Vg3 g g3 0
+.model M3m VDMOS(Vto=2 Kp=1 Cgdmin=10p Cgdmax=100p Cjo=20p cgs=50p cgso=100p)
+M4 d4 g4 0 0 M4m 
+Vd4 d d4 0
+Vg4 g g4 0
+.model M4m VDMOS(Vto=2 Kp=1 Cgdmin=10p Cgdmax=100p Cjo=20p cgso=100p cgs=50p)
+.ac list 1k 1Meg
+.options numdgt=15 reltol=1e-7 abstol=1e-15 vntol=1e-9
+.end

@@ -1,0 +1,9 @@
+* ol_rlc: lossy line O, R L C, mismatched
+O1 in 0 out 0 m1
+V1 s 0 PULSE(0 1 1n .1n .1n 5n 100n) AC 1
+Rs s in 50
+Rl out 0 75
+.model m1 LTRA(R=10 L=250n C=100p len=.5)
+.options plotwinsize=0
+.tran 0 30n 0 20p
+.end

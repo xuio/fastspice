@@ -99,21 +99,28 @@ pub fn parse_file(
 /// Filesystem reader for [`parse_file`]: a name is tried as given, then relative to the
 /// directory of the top-level file and the extra include directories.
 pub fn fs_reader(top: &str, include_dirs: &[String]) -> impl FnMut(&str) -> Option<String> {
+    let mut rd = fs_reader_at(top, include_dirs);
+    move |name: &str| rd(name).map(|(_, s)| s)
+}
+
+/// [`fs_reader`] that also returns the path of the file it read.
+pub fn fs_reader_at(
+    top: &str,
+    include_dirs: &[String],
+) -> impl FnMut(&str) -> Option<(std::path::PathBuf, String)> {
     let mut dirs: Vec<std::path::PathBuf> = Vec::new();
     if let Some(p) = std::path::Path::new(top).parent() {
         dirs.push(p.to_path_buf());
     }
     dirs.extend(include_dirs.iter().map(std::path::PathBuf::from));
     move |name: &str| {
-        let p = std::path::Path::new(name);
+        let p = std::path::PathBuf::from(name);
+        let read = |p: std::path::PathBuf| std::fs::read_to_string(&p).ok().map(|s| (p, s));
         if p.is_absolute() || name == top {
-            return std::fs::read_to_string(p).ok();
+            return read(p);
         }
-        for d in &dirs {
-            if let Ok(s) = std::fs::read_to_string(d.join(p)) {
-                return Some(s);
-            }
-        }
-        std::fs::read_to_string(p).ok()
+        dirs.iter()
+            .find_map(|d| read(d.join(&p)))
+            .or_else(|| read(p))
     }
 }

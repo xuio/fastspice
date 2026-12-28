@@ -1,0 +1,11 @@
+* smallsig() in an AC analysis (LTspice 17.2.4 probe)
+V1 1 0 PULSE(1 2 1u 1u 1u 5u 10u) AC 1
+R1 1 0 1k
+B1 a 0 V=smallsig()
+B2 b 0 V=smallsig()*V(1)
+B3 c 0 I=-smallsig()*V(1)*V(1)
+R3 c 0 1
+B4 d 0 V=V(1)*(1-smallsig())
+.ac list 1 1k
+.options numdgt=15 reltol=1e-7 abstol=1e-15 vntol=1e-9
+.end

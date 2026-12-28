@@ -1,0 +1,21 @@
+* 1.6 Gbit/s link with IBIS parts: driver, lossy trace beside a quiet one, receiver with termination
+* Six runs: the corners typ, min, max of the file, each without and with a 15 ohm series resistor.
+.ibis chip file="../../../tests/decks/ibis/link.ibs"
+.include bits.inc
+.param k=0 Rser=1m
+.step param k list 0 1 2
+.step param Rser list 1m 15
+Von on 0 1
+Voff off 0 0
+* pins: pad in en rx supply ground (NC = unused); supply=file: the supply of the corner
+X1 a bit on NC NC NC chip pin=1 supply=file corner={k}
+Rs a a1 {Rser}
+W1 a1 a2 0 b1 b2 0 N=2 L=0.12 RLGCMODEL=pair fmax=20g
+.model pair W MODELTYPE=RLGC N=2
++ Lo=350n 70n 350n  Co=120p -9p 120p
++ Ro=5 0.5 5  Rs=6e-4 6e-5 6e-4  Gd=1.5e-11 -1e-12 1.5e-11
+R1 a2 0 50
+R2 b2 0 50
+X2 b1 off off rx NC NC chip pin=1 supply=file corner={k}
+.tran 0 79n
+.end

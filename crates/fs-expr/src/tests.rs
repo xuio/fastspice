@@ -1249,6 +1249,117 @@ fn condition_only_decisions() {
     assert_eq!(got.iter().filter(|g| g.2).count(), 3);
 }
 
+/// `Canon::locatable` (`fs_bloc`): comparisons of values are located, the
+/// `if` over one is not (nor one over a comparison of comparisons), an `if` over a value is;
+/// the kinks of `limit`, `min` and `max` never are.
+#[test]
+fn locatable_decisions() {
+    let mut pool = ExprPool::default();
+    let v: Vec<ExprId> = (1..=3)
+        .map(|k| pool.push(ExprNode::Leaf(Leaf::V(k))))
+        .collect();
+    let one = pool.push(ExprNode::Const(1.0));
+    let two = pool.push(ExprNode::Const(2.0));
+    let cmp = pool.push(ExprNode::Op(Op::Gt, vec![v[0], v[1]]));
+    let e1 = pool.push(ExprNode::Op(Op::If, vec![cmp, one, two]));
+    let e2 = pool.push(ExprNode::Op(Op::If, vec![v[2], one, two]));
+    let e3 = pool.push(ExprNode::Op(Op::Limit, vec![v[0], one, two]));
+    let e4 = pool.push(ExprNode::Op(Op::Max, vec![v[0], v[2]]));
+    let step = pool.push(ExprNode::Op(Op::U, vec![v[1]]));
+    // a comparison of a truth value: its crossing value jumps
+    let e5 = pool.push(ExprNode::Op(Op::Lt, vec![cmp, v[2]]));
+    let canon = Canon::new(&pool, &[e1, e2, e3, e4, step, e5]).unwrap();
+    let loc = canon.locatable();
+    assert_eq!(loc.len(), canon.decisions.len());
+    let mut got: Vec<Op> = Vec::new();
+    for (d, &l) in canon.decisions.iter().zip(&loc) {
+        let crate::canon::CNode::Op(op, _) = &canon.nodes[d.node as usize] else {
+            unreachable!()
+        };
+        if l {
+            got.push(*op);
+        }
+    }
+    // the comparison, the `if` over V(3) and `u`
+    assert_eq!(got.len(), 3, "{got:?}");
+    for op in [Op::Gt, Op::If, Op::U] {
+        assert!(got.contains(&op), "{got:?}");
+    }
+}
+
+/// A comparison whose `if` is continuous at the crossing (a kink, as `max` makes one) is
+/// not located; one that jumps, however little, and one the test cannot decide are.
+#[test]
+fn kinks_are_not_located() {
+    let mut p = ExprPool::default();
+    let x = p.push(ExprNode::Leaf(Leaf::V(1)));
+    let y = p.push(ExprNode::Leaf(Leaf::V(2)));
+    let z = p.push(ExprNode::Leaf(Leaf::V(3)));
+    let mut c = |v: f64| p.push(ExprNode::Const(v));
+    let (zero, one, k, a, b) = (c(0.0), c(1.0), c(3.7e-3), c(0.7), c(2.1));
+    let (three, three2, near) = (c(3.0), c(3.0), c(2.1000001));
+    let mut op = |o: Op, a: &[ExprId]| p.push(ExprNode::Op(o, a.to_vec()));
+    let kx = op(Op::Mul, &[k, x]);
+    let pos = op(Op::Gt, &[x, zero]);
+    let neg = op(Op::Lt, &[zero, x]);
+    let kinked = op(Op::If, &[pos, kx, zero]);
+    let mirrored = op(Op::If, &[neg, kx, zero]);
+    // two nodes: x-y > 0 against k*(x-y), the difference written twice; and x >= y
+    let (d1, d2) = (op(Op::Sub, &[x, y]), op(Op::Sub, &[x, y]));
+    let kd = op(Op::Mul, &[k, d2]);
+    let dpos = op(Op::Gt, &[d1, zero]);
+    let diff = op(Op::If, &[dpos, kd, zero]);
+    let ge = op(Op::Ge, &[x, y]);
+    let (xz, yz) = (op(Op::Mul, &[x, z]), op(Op::Mul, &[y, z]));
+    let larger = op(Op::If, &[ge, xz, yz]);
+    // 3*x - 2.1 is 0 at x = 0.7 only to rounding
+    let above = op(Op::Gt, &[x, a]);
+    let x3 = op(Op::Mul, &[three, x]);
+    let line = op(Op::Sub, &[x3, b]);
+    let rounded = op(Op::If, &[above, line, zero]);
+    let y3 = op(Op::Mul, &[three2, x]);
+    let off = op(Op::Sub, &[y3, near]);
+    let small_jump = op(Op::If, &[above, off, zero]);
+    let jump = op(Op::If, &[pos, one, zero]);
+    let gated = op(Op::If, &[pos, y, zero]);
+    let inner = op(Op::If, &[above, kx, zero]);
+    let nested = op(Op::If, &[pos, inner, zero]);
+    let product = op(Op::Mul, &[pos, kx]);
+    let en = op(Op::Gt, &[y, one]);
+    let both = op(Op::And, &[pos, en]);
+    let logic = op(Op::If, &[both, kx, zero]);
+    let slope = op(Op::Ddt, &[kinked]);
+    let two = op(Op::Add, &[kinked, jump]);
+    let twice = op(Op::Add, &[kinked, mirrored]);
+    let located = |root: ExprId| {
+        let c = Canon::with_state(&p, &[root]).unwrap();
+        c.locatable().into_iter().filter(|&l| l).count()
+    };
+    for (what, root) in [
+        ("k*x", kinked),
+        ("0 < x", mirrored),
+        ("k*(x-y)", diff),
+        ("x*z or y*z", larger),
+        ("3*x-2.1", rounded),
+        ("two kinks", twice),
+    ] {
+        assert_eq!(located(root), 0, "{what}");
+    }
+    for (what, root, n) in [
+        ("1 or 0", jump, 1),
+        ("jump of 1e-7", small_jump, 1),
+        ("y or 0", gated, 1),
+        ("branch with a jump", nested, 2),
+        ("comparison as a factor", product, 1),
+        ("part of a condition", logic, 2),
+        ("ddt of a kink", slope, 1),
+        ("one comparison, a kink and a jump", two, 1),
+        ("a comparison alone", pos, 1),
+    ] {
+        assert_eq!(located(root), n, "{what}");
+    }
+}
+
 /// `hold(x)` (held conditions): with states a call `w*x + X`
 /// (value `X` in the transient, `x` in the OP form, extra roots `[x, x]`); without states and
 /// in the small-signal canon `x` itself. A comparison that reaches the value only through a
@@ -1274,6 +1385,8 @@ fn hold_rewrite_and_condition_only() {
         };
         assert_eq!(co[k], *op == Op::Gt, "{op:?}");
     }
+    // the held condition changes when a point is accepted: nothing to locate (`fs_bloc`)
+    assert!(c.locatable().iter().all(|&l| !l));
     let eval = |vars: &[f64], spars: &[f64]| {
         let mut pars: Vec<f64> = c.pars.iter().map(|&l| par_value(l, 0.0, 27.0)).collect();
         pars.extend_from_slice(spars);

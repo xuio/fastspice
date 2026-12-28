@@ -1,12 +1,15 @@
 // The "Analyze" view: the engine's post-processing analyses (fs-analysis through
 // Fastspice.analyze, the same as `fastspice analyze KIND`) on the finished run's .raw. One kind at
-// a time, a few options per kind, the report as tables (analyze.ts), the spectrogram as an image.
-import type { AnalysisKind, AnalysisReports, RawPlot, StftReport } from "fastspice";
+// a time, a few options per kind, the report as tables (analyze.ts), the spectrogram and the eye as images.
+import type { AnalysisKind, AnalysisReports, EyeReport, RawPlot, StftReport } from "fastspice";
 import { type AnaKind, buildOptions, cellText, familyOf, kindsFor, numbersIn, reportSections, verdictOf } from "./analyze";
 import { eng, visibleX } from "./chart";
 import { spiceNum } from "./command";
+import { eyeFigures } from "./eyeview";
 import { parseStepRef } from "./math";
 import type { ViewerCtx } from "./index";
+import { ramp } from "./ramp";
+import { MAX_VAL } from "./settings";
 import { noData, type View, viewTraces } from "./views";
 
 /** The kinds this plot offers (.step statistics only with several runs). */
@@ -46,15 +49,22 @@ export const ANALYZE_VIEW: View = {
       ctx.rerender();
     });
     head.append(kindSel);
-    const inputs: [string, HTMLInputElement | HTMLSelectElement][] = [];
+    const inputs: [string, HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement][] = [];
     for (const f of kind.fields) {
       const key = `${kind.id}.${f.key}`;
       const lab = el("label", "field");
       lab.title = f.title;
-      let inp: HTMLInputElement | HTMLSelectElement;
+      let inp: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
       if (f.type === "choice") {
         inp = el("select");
         for (const [v, t] of f.choices ?? []) inp.add(new Option(t, v));
+      } else if (f.type === "lines") {
+        inp = el("textarea");
+        inp.rows = 2;
+        inp.cols = 34;
+        inp.maxLength = MAX_VAL - 1;
+        inp.placeholder = f.placeholder ?? "";
+        inp.spellcheck = false;
       } else {
         inp = el("input");
         inp.type = "text";
@@ -148,6 +158,7 @@ export const ANALYZE_VIEW: View = {
         status.prepend(b);
       }
       if ((rep as { kind: string }).kind === "stft") body.append(...spectrograms(rep as StftReport));
+      if ((rep as { kind: string }).kind === "eye") body.append(...eyeFigures(rep as EyeReport, eng));
       for (const sec of reportSections(rep)) {
         if (!sec.tables.length && !sec.notices.length && !sec.error) continue;
         const s = el("section", "fsv-ana-sec");
@@ -180,7 +191,9 @@ export const ANALYZE_VIEW: View = {
     go.addEventListener("click", run);
     for (const [, i] of inputs) {
       i.addEventListener("keydown", (e) => {
-        if ((e as KeyboardEvent).key === "Enter") run();
+        const k = e as KeyboardEvent;
+        // in a field of several lines Enter is a new line
+        if (k.key === "Enter" && (!(i instanceof HTMLTextAreaElement) || k.ctrlKey || k.metaKey)) run();
       });
       if (i instanceof HTMLSelectElement) i.addEventListener("change", run);
     }
@@ -243,15 +256,3 @@ function spectrograms(rep: StftReport): HTMLElement[] {
   }
   return out;
 }
-
-/** Dark blue -> green -> yellow (perceptually ordered, readable in both themes). */
-function ramp(u: number): [number, number, number] {
-  const stops: [number, number, number][] = [[13, 8, 135], [84, 2, 163], [139, 10, 165], [185, 50, 137], [219, 92, 104], [244, 136, 73], [254, 188, 43], [240, 249, 33]];
-  const x = u * (stops.length - 1);
-  const i = Math.min(stops.length - 2, Math.floor(x));
-  const t = x - i;
-  const a = stops[i];
-  const b = stops[i + 1];
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-}
-

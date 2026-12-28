@@ -11,6 +11,8 @@
 //!   at the reference node): a unit current injected at unknown `a` and taken out at `b`
 //!   moves the output by `z[a] - z[b]`;
 //! - every group's noise sources (`Group::ac_noise`): column `k` gets `|z_a - z_b|^2 * psd`.
+//! - correlated sources of frequency-dependent groups (`Group::ac_noise_freq`): the group gives
+//!   the output density of a whole column.
 //!
 //! Rows (analysis `"noise"`, real): `gain` = |H|, one column per declared noise component of
 //! a top-level instance (`V(r1)`, `V(d1.rs)`, `V(d1.sid)`, ..., the instance total `V(d1)` after
@@ -31,7 +33,7 @@ use fs_ir::output::{RowFlags, RowMeta, RowSink};
 use fs_ir::{Analysis, Circuit};
 use fs_lu::{C64, Scalar};
 
-use crate::ac::{dc_step, engine_err, fold_slots, freq_list};
+use crate::ac::{Fold, dc_step, engine_err, fold_slots, freq_list};
 use crate::engine::{Engine, IterOut};
 use crate::newton::Cycle;
 use crate::op::op_checked;
@@ -112,8 +114,6 @@ struct Layout {
     names: Vec<String>,
     /// Per plan group: first declaration index.
     goff: Vec<usize>,
-    /// Per plan group: number of declarations.
-    gnum: Vec<usize>,
     /// Per declaration: its power slot.
     slot: Vec<usize>,
     nslots: usize,
@@ -182,13 +182,12 @@ fn layout(p: &Plan) -> Layout {
     }
     let mut elems: Vec<Elem> = Vec::new();
     let mut elem_of: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    let (mut goff, mut gnum) = (Vec::new(), Vec::new());
+    let mut goff = Vec::new();
     let mut decl = 0usize;
     let mut decl_elem: Vec<(usize, &'static str)> = Vec::new();
     for r in &p.groups {
         let key = r.kind.key();
         goff.push(decl);
-        gnum.push(r.noise_names.len());
         for &(inst, comp) in &r.noise_names {
             let x = &c.instances[inst as usize];
             let lname = x.name.to_lowercase();
@@ -255,11 +254,82 @@ fn layout(p: &Plan) -> Layout {
     Layout {
         names,
         goff,
-        gnum,
         slot,
         nslots,
         cols,
     }
+}
+
+/// One noise source as its group lists it ([`list_sources`]): declaration `k` of group `gi`, a
+/// current with the density `psd` that enters at unknown `a` and leaves at `b`.
+pub(crate) struct Listed {
+    pub gi: usize,
+    pub k: usize,
+    pub a: usize,
+    pub b: usize,
+    pub psd: fs_dev::api::noise::Psd,
+    /// The declaration and both unknowns exist.
+    pub ok: bool,
+}
+
+impl Listed {
+    /// The error of an invalid source or density (NaN or negative) at `f`.
+    pub fn invalid(&self, f: f64) -> SimError {
+        let Listed { gi, k, a, b, .. } = self;
+        let psd = self.psd.at(f);
+        SimError::Internal(format!(
+            "invalid noise source at {f:e} Hz: group {gi}: source k={k} ({a},{b}) psd={psd:e}"
+        ))
+    }
+}
+
+/// The noise sources of the circuit at the operating point (after `ac_load`), in the groups'
+/// call order: the order of every sum over them.
+pub(crate) fn list_sources<E: Engine>(p: &Plan, e: &mut E) -> Vec<Listed> {
+    let mut v = Vec::new();
+    e.ac_noise(&mut |gi, k, a, b, psd| {
+        let (k, a, b) = (k as usize, a as usize, b as usize);
+        let ok = k < p.groups[gi].noise_names.len() && a < p.n_unk && b < p.n_unk;
+        v.push(Listed {
+            gi,
+            k,
+            a,
+            b,
+            psd,
+            ok,
+        });
+    });
+    v
+}
+
+/// The correlated sources (`Group::ac_noise_freq`) at `f`, after `ac_freq` at `f`: `add(group, k,
+/// c)` per column with the correlation of the outputs whose adjoint solutions are `z` (by unknown,
+/// ground = 0). Returns the error of the first invalid one (unknown column, a density that is
+/// negative or NaN), which is not added.
+pub(crate) fn correlated<E: Engine>(
+    p: &Plan,
+    e: &mut E,
+    z: &[&[C64]],
+    f: f64,
+    mut add: impl FnMut(usize, usize, &[C64]),
+) -> Option<SimError> {
+    let mut bad = None;
+    e.ac_noise_freq(z, &mut |gi, k, c| {
+        let own = |o: usize| c[fs_dev::api::noise::tri(o, o)].re;
+        let ok =
+            (k as usize) < p.groups[gi].noise_names.len() && (0..z.len()).all(|o| own(o) >= 0.0);
+        if ok {
+            add(gi, k as usize, c);
+        } else {
+            bad.get_or_insert_with(|| {
+                let v: Vec<f64> = (0..z.len()).map(own).collect();
+                SimError::Internal(format!(
+                    "invalid noise source at {f:e} Hz: group {gi}: column k={k} {v:?}"
+                ))
+            });
+        }
+    });
+    bad
 }
 
 /// One noise source of the per-analysis table: its `pw` slot, the unknowns of its current's
@@ -374,6 +444,7 @@ pub(crate) fn run_noise<E: Engine>(
     let (mut fre, mut fim) = (vec![0.0; n_slots], vec![0.0; n_slots]);
     // consecutive frequencies are solved in lanes (T1: in lockstep, `Engine::ac_noise_lanes`);
     // frequency-dependent groups keep one frequency at a time (as in `ac::run_ac`)
+    let fold = Fold::new(p, if freq_dep { n_slots } else { 0 });
     let lanes = if freq_dep { 1 } else { fs_lu::AC_LANES };
     // frequency-dependent: the lane matrices are built here; otherwise the engine builds
     // `G + j w C` itself (`Engine::ac_noise_gc_lanes`), as `ac::run_ac` does
@@ -405,22 +476,19 @@ pub(crate) fn run_noise<E: Engine>(
     // sums into `pw`); per frequency only `psd.at(f)` (the device's own expression) and the
     // weighting. An invalid entry (`slot == usize::MAX`) fails at the first frequency, as
     // the per-frequency listing did.
-    let (mut srcs, mut src_ids) = (Vec::new(), Vec::new());
-    e.ac_noise(&mut |gi, k, a, bb, psd| {
-        let (k, a, bb) = (k as usize, a as usize, bb as usize);
-        let ok = k < lay.gnum[gi] && a < z.len() && bb < z.len();
-        srcs.push(NoiseSrc {
-            slot: if ok {
-                lay.slot[lay.goff[gi] + k]
+    let listed = list_sources(p, e);
+    let srcs: Vec<NoiseSrc> = (listed.iter())
+        .map(|s| NoiseSrc {
+            slot: if s.ok {
+                lay.slot[lay.goff[s.gi] + s.k]
             } else {
                 usize::MAX
             },
-            a: if ok { a } else { 0 },
-            b: if ok { bb } else { 0 },
-            psd,
-        });
-        src_ids.push((gi, k, a, bb));
-    });
+            a: if s.ok { s.a } else { 0 },
+            b: if s.ok { s.b } else { 0 },
+            psd: s.psd,
+        })
+        .collect();
     // the table as compact arrays for the per-frequency loop: the same
     // sources, terms and order into `pw`; a table with an invalid entry keeps the listing loop
     // below (it fails at the first frequency), as does a frequency with an invalid PSD value
@@ -468,8 +536,8 @@ pub(crate) fn run_noise<E: Engine>(
             }
             e.ac_freq(w);
             let a = e.ac_bufs();
-            fold_slots(p, [&a.fre[0], &a.fre[1], &a.fre[2]], &mut fre);
-            fold_slots(p, [&a.fim[0], &a.fim[1], &a.fim[2]], &mut fim);
+            fold.run([&a.fre[0], &a.fre[1], &a.fre[2]], &mut fre);
+            fold.run([&a.fim[0], &a.fim[1], &a.fim[2]], &mut fim);
             let y = &mut ys[l];
             let mut fin = true;
             for s in 0..n_slots {
@@ -520,27 +588,27 @@ pub(crate) fn run_noise<E: Engine>(
             if !bad {
                 bad = accumulate_sources(&src_ix, &src_psd, &z, &mut pw, f);
             }
-            let mut bad_src: Option<String> = None;
+            let mut bad_src: Option<SimError> = None;
             if bad {
                 // the listing loop: names the first invalid source in table order
                 pw.iter_mut().for_each(|v| *v = 0.0);
                 for (i, s) in srcs.iter().enumerate() {
                     let psd = s.psd.at(f);
                     if s.slot == usize::MAX || psd.is_nan() || psd < 0.0 {
-                        bad_src.get_or_insert_with(|| {
-                            let (gi, k, a, bb) = src_ids[i];
-                            format!("group {gi}: source k={k} ({a},{bb}) psd={psd:e}")
-                        });
+                        bad_src.get_or_insert_with(|| listed[i].invalid(f));
                         continue;
                     }
                     let d = z[s.a].sub(z[s.b]);
                     pw[s.slot] += (d.re * d.re + d.im * d.im) * psd;
                 }
             }
-            if let Some(m) = bad_src {
-                return Err(SimError::Internal(format!(
-                    "invalid noise source at {f:e} Hz: {m}"
-                )));
+            if freq_dep && bad_src.is_none() {
+                bad_src = correlated(p, e, &[&z[..]], f, |gi, k, c| {
+                    pw[lay.slot[lay.goff[gi] + k]] += c[0].re;
+                });
+            }
+            if let Some(e) = bad_src {
+                return Err(e);
             }
             let gain = (h.re * h.re + h.im * h.im).sqrt();
             row[0] = gain;

@@ -1,0 +1,8 @@
+* noise of an amplifier file with its own noise block, also outside its band
+.snp AMP "amp.s2p" active=1 dc=short
+V1 s 0 AC 1
+R1 s in 35
+X1 in out AMP
+R2 out 0 90
+.noise V(out) V1 lin 25 0.8g 5.2g
+.end

@@ -32,7 +32,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, mpsc};
 
 /// Stack of a worker thread (as fs-py's workers: deep subcircuit/expression recursion).
-const STACK: usize = 64 << 20;
+pub(crate) const STACK: usize = 64 << 20;
 
 /// Reorder window of [`ordered`] per thread: results that may exist at once (in flight plus
 /// finished and not yet consumed) = this x threads. 2: a worker can run one job ahead while

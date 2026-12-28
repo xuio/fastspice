@@ -197,7 +197,7 @@ fn run_inner<E: Engine>(
     // 4.2 16 switch-crossing location (`.options fs_swloc`): only
     // with free hard switches and the no-carry latch (`fs_xhard=2`: a retry decides the
     // crossing from the accepted state, so the step that ends before it stays off). The jump
-    // step past the located crossing is `maxstep * 10^-fs_swlocj` (fixed per run).
+    // step past the located crossing is at most `maxstep * 10^-fs_swlocj` (`SlScale`).
     let swloc_on = o.swloc && xhard_on && o.xhard == 2;
     let swloc_hj = maxstep * SWLOC_JUMP_REL[usize::from(o.swlocj.clamp(1, 9)) - 1];
     stats.guards.sw_hj = if swloc_on { swloc_hj } else { 0.0 };
@@ -230,9 +230,19 @@ fn run_inner<E: Engine>(
     let mut sl_before = true;
     // one bit per accepted point of the last 64: a jump step across a located crossing
     let mut sl_hist: u64 = 0;
-    // The end of the floor window of a located crossing (the crossing + `swloc_hj`),
-    // from its location on; the step-error tests do not cut a step there below `swloc_hf`
+    // The end of the floor window of a located crossing (the crossing + `sl.hj`),
+    // from its location on; the step-error tests do not cut a step there below `sl.hf`
     let mut sl_win: Option<f64> = None;
+    // 4.2 16 behavioral jump location (`.options fs_bloc`): only with a comparison of a
+    // behavioral source to locate. `bl_c0`: the decisions' crossing values at the accepted
+    // point; `bl_br`: the bracket of the current jump (`BLOC_BRACKET_REL` of the step it was
+    // first located in); `bl_n`: its locations; `bl_tc`: the crossing the next step ends just
+    // past; `bl_end`: the end of the step it was first located in; `bl_hist`: one bit per
+    // accepted point of the last 64, a step planned across a located jump.
+    let bloc_on = o.bloc && !p.dec_loc.is_empty();
+    let mut bl_c0 = vec![0.0f64; if bloc_on { p.n_decisions } else { 0 }];
+    let (mut bl_br, mut bl_n, mut bl_end, mut bl_hist) = (0.0f64, 0u32, 0.0f64, 0u64);
+    let mut bl_tc: Option<f64> = None;
     // G24: floor points accepted against a step-error test in a row up to the last
     // accepted point (at most `G24_MAX_RUN`: a floor attempt that a step-error test rejects
     // after that many is controlled as before, so the floor never crawls)
@@ -253,9 +263,8 @@ fn run_inner<E: Engine>(
     // G23 reject before the next accepted point goes to the Def Con raise, so retries cannot
     // cycle without progress)
     let mut g24_retry_at: Option<u64> = None;
-    let swloc_hf = swloc_hj * SWLOC_FLOOR_REL;
-    // the margin by which the step before a located crossing ends short of it
-    let swloc_hb = swloc_hj * SWLOC_BEFORE_REL;
+    // the step lengths of the current flip's location (set by its first location)
+    let mut sl = SlScale::new(swloc_hj, f64::INFINITY);
     // `floor`: no longer a step limit (G6 / Def Con); it scales the
     // breakpoint-restart guard, the G2 retry, where G9 looks for Newton 2-cycles and the G6
     // crawl bound
@@ -331,6 +340,8 @@ fn run_inner<E: Engine>(
         src_fact: 1.0,
         src_lt: false,
     };
+    // the devices' `max_step` counts below this only
+    debug_assert!(sc.out_of_reach() > maxstep);
     // tstart > 0 is a breakpoint: LTspice restarts the step there (probe core/tstart) and the
     // first output row lies on it
     if ts.tstart > 0.0 {
@@ -343,6 +354,7 @@ fn run_inner<E: Engine>(
         started: ts.tstart <= 0.0,
         g12_stop: o.g12_stop,
         sw_edge: false,
+        steady: None,
         xhbe: if xhard_on && o.xhbe && !p.inds.br.is_empty() {
             let sw = e.xhard_states();
             (!sw.is_empty()).then(|| {
@@ -645,6 +657,9 @@ fn run_inner<E: Engine>(
     // step; `rej_h` is taken by the next attempt (set only by such a rejection)
     let mut x_rej = vec![0.0; if o.rpred != 0 { e.x().len() } else { 0 }];
     let mut rej_h: Option<f64> = None;
+    // `.tran ... steady`: the stop rule sees every accepted point
+    out.steady = crate::steady::SteadyRun::new(p, tstop, ts.tstart, maxstep, minbreak, &hist.x_n)
+        .map(Box::new);
     sink.begin("tran", &p.columns);
     sink.meta(&p.meta);
     if ts.tstart <= 0.0 {
@@ -672,7 +687,7 @@ fn run_inner<E: Engine>(
         if t > bt.first() {
             bt.clear_first();
         }
-        if aeu(t, tstop, 100) || t >= tstop {
+        if aeu(t, tstop, 100) || t >= tstop || out.steady.as_ref().is_some_and(|s| s.stopped()) {
             break;
         }
         // 4.2 9 (devices' max_step bound and the source step rules apply with maxstep; the
@@ -684,6 +699,18 @@ fn run_inner<E: Engine>(
                 lim = k;
             }
             h = fmin(h, cap);
+        }
+        // 4.2 16 `fs_bloc`: the crossing values of the accepted point; the step across a located
+        // jump ends half a bracket past it
+        if bloc_on {
+            bl_c0.copy_from_slice(e.dec_cross());
+            if let Some(tc) = bl_tc {
+                let cap = tc + 0.5 * bl_br - t;
+                if cap < h {
+                    h = fmax(cap, hmin_at(t));
+                    lim = 8;
+                }
+            }
         }
         // at a breakpoint: within bktol(t) = max(minbreak, hmin(t)) of it counts (step 10
         // drops it as passed; was delmin: a point minbreak short of a corner
@@ -825,7 +852,7 @@ fn run_inner<E: Engine>(
             retry = true;
             // 4.2 16 (`fs_swloc`): the next attempt after a located switch crossing (the
             // retry that ends just before it, then the next point's step; or the retry of the
-            // step it lies in) ends at most `swloc_hj` past the crossing; the attempt that
+            // step it lies in) ends at most `sl.hj` past the crossing; the attempt that
             // reaches it runs at order 1 (the jump step).
             // A jump attempt the step control rejected (no Newton failure) re-pends its
             // crossing: the retry, if it still reaches the crossing, is again the order-1 jump
@@ -840,7 +867,7 @@ fn run_inner<E: Engine>(
                 sl_pending = Some(sl_tc);
             }
             if let Some(tc) = sl_pending {
-                let cap = fmax(tc - t, 0.0) + swloc_hj;
+                let cap = fmax(tc - t, 0.0) + sl.hj;
                 if cap < h {
                     h = cap;
                     lim = (lim & !15) | 7;
@@ -936,6 +963,11 @@ fn run_inner<E: Engine>(
             let forced = forced_step;
             cyc.on = h <= floor_eps;
             // fs_itl: the soft limit of this attempt (0 = the full limit)
+            if !cyc.fn_tran {
+                // From here on the attempts are the transient's own, not an OP method's
+                cyc.fn_tran = true;
+                cyc.fn_fails = 0;
+            }
             cyc.itl = if o.itl == 0 {
                 0
             } else if last_cut
@@ -1536,7 +1568,7 @@ fn run_inner<E: Engine>(
                         g3_vn += 1;
                     }
                     // (`fs_swloc`): in the floor window of a located crossing, a converged
-                    // attempt at the floor step (`swloc_hj * SWLOC_FLOOR_REL`) is accepted
+                    // attempt at the floor step (`SlScale::hf`) is accepted
                     // although a step-error test (charge or strict LTE, G5 band, band voltage
                     // guard) rejected it. Across and right after the flip the estimates span the
                     // switch discontinuity or sit at the solution's noise level on stiff islands
@@ -1544,12 +1576,12 @@ fn run_inner<E: Engine>(
                     // as the step falls), so they do not fall with the step: the step crawled to
                     // 1e-18 s and G6 Def Con bridged the flip. The event cuts below and
                     // Newton failures still cut below the floor. Bound: the window is
-                    // `swloc_hj` past the crossing, at most 1/SWLOC_FLOOR_REL + its part before
+                    // `sl.hj` past the crossing, at most 1/SWLOC_FLOOR_REL + its part before
                     // the crossing in floor steps, once per located flip.
                     if swloc_on
                         && !accept
                         && !lte_only
-                        && h <= swloc_hf * (1.0 + 1e-9)
+                        && h <= sl.hf * (1.0 + 1e-9)
                         && sl_win.is_some_and(|w| t - h < w)
                     {
                         accept = true;
@@ -1692,14 +1724,14 @@ fn run_inner<E: Engine>(
                     // 4.2 16 switch-crossing location (`.options fs_swloc`)
                     // a converged candidate on which a free hard switch flipped and whose
                     // located crossing (`Engine::xhard_cross`, the control linear over the
-                    // step) lies more than `swloc_hj` before its end retries to end just before
+                    // step) lies more than `sl.hj` before its end retries to end just before
                     // the crossing; the next step crosses it as the order-1 jump step. Without
                     // it the jump is integrated over the whole step at order 2 and the sample
                     // after it misses the switched peak (v 24.1 V of 33.4 V at maxstep).
                     // A curved control crosses before its chord (a rising sine), so the
                     // retry can still hold the flip: it is located again (`swloc_relocate`) for
                     // as long as it does, instead of being accepted as an ordinary step.
-                    // Bound: from one accepted point at most 2 + log2(h / 2 `swloc_hb`)
+                    // Bound: from one accepted point at most 2 + log2(h / 2 `sl.hb`)
                     // locations (every one from the third on halves the step), `sl_max` per
                     // flip; held while more than SWLOC_RATE_K of the last 64 points were jump
                     // steps.
@@ -1720,17 +1752,22 @@ fn run_inner<E: Engine>(
                             if sl_hist.count_ones() > SWLOC_RATE_K {
                                 stats.guards.swloc_held += 1;
                             } else {
-                                // an order-1 step that ends within `swloc_hj` past the crossing
-                                // and starts within 2 `swloc_hb` before it is the jump step as
-                                // taken (no retry). Otherwise: a crossing more than 2 `swloc_hb`
-                                // after the step start -> retry to end `swloc_hb` before it
+                                // an order-1 step that ends within `sl.hj` past the crossing
+                                // and starts within 2 `sl.hb` before it is the jump step as
+                                // taken (no retry). Otherwise: a crossing more than 2 `sl.hb`
+                                // after the step start -> retry to end `sl.hb` before it
                                 // (unless that is below hmin), then the jump step; else retry
                                 // from the step start as the jump step.
                                 let k = if sl_at == Some(points) { sl_k } else { 0 };
                                 let (f, bisect) = swloc_relocate(k, h, f, sl_last);
                                 let (fh, rh) = (f * h, (1.0 - f) * h);
-                                let before = fh > 2.0 * swloc_hb && fh - swloc_hb >= hmin_at(t - h);
-                                if rh > swloc_hj || ord != 1 || fh > 2.0 * swloc_hb {
+                                // The flip's step lengths follow the step it is first
+                                // located in
+                                if sl_n == 0 {
+                                    sl = SlScale::new(swloc_hj, h);
+                                }
+                                let before = fh > 2.0 * sl.hb && fh - sl.hb >= hmin_at(t - h);
+                                if rh > sl.hj || ord != 1 || fh > 2.0 * sl.hb {
                                     swloc = true;
                                     xcut = true;
                                     sl_armed = false;
@@ -1752,6 +1789,47 @@ fn run_inner<E: Engine>(
                                     sl_last = (h, f);
                                 } else {
                                     sl_taken = true;
+                                }
+                            }
+                        }
+                    }
+                    // 4.2 16 behavioral jump location (`.options fs_bloc`): a candidate
+                    // across which a comparison of a behavioral source switched the source is
+                    // retried to end half a bracket before the crossing (its crossing value
+                    // linear over the step); the next step crosses it with one bracket. A
+                    // jump of an algebraic source is in no charge estimate: without the rule
+                    // it takes effect at the end of whatever step it falls in, and a latch or
+                    // switch behind it is late by up to that step. A crossing within a
+                    // bracket of the start: the retry ends half a bracket past it. Bound:
+                    // BLOC_MAX locations per jump (a curved control is located again), held
+                    // while more than BLOC_RATE_K of the last 64 points were such steps, none
+                    // for a step of at most 1.5 brackets.
+                    let mut bloc = None;
+                    if bloc_on && accept && !xcut && !lte_only && h > floor {
+                        if let Some(f) = guards.loc_cross(
+                            e.decisions(),
+                            &p.dec_loc,
+                            &p.dec_inst,
+                            &bl_c0,
+                            e.dec_cross(),
+                        ) {
+                            let br = if bl_n == 0 {
+                                fmax(BLOC_BRACKET_REL * h, floor)
+                            } else {
+                                bl_br
+                            };
+                            if h > 1.5 * br {
+                                if bl_n >= BLOC_MAX || bl_hist.count_ones() > BLOC_RATE_K {
+                                    stats.guards.bloc_held += 1;
+                                } else {
+                                    if bl_n == 0 {
+                                        (bl_br, bl_end) = (br, t);
+                                    }
+                                    bl_n += 1;
+                                    stats.guards.blocs += 1;
+                                    bloc = Some(f * h);
+                                    accept = false;
+                                    xcut = true;
                                 }
                             }
                         }
@@ -1844,8 +1922,7 @@ fn run_inner<E: Engine>(
                         // step, a short step after a location gave way, or a step the location
                         // took as the jump step (the point before it can be accepted before the
                         // flip is located)
-                        out.sw_edge =
-                            flip && (sl_jump || ((sl_n > 0 || sl_taken) && h <= swloc_hj));
+                        out.sw_edge = flip && (sl_jump || ((sl_n > 0 || sl_taken) && h <= sl.hj));
                         if flip {
                             sl_armed = true;
                             sl_pending = None;
@@ -1861,6 +1938,33 @@ fn run_inner<E: Engine>(
                                 sl_n = 0;
                                 sl_armed = true;
                                 sl_pending = None;
+                            }
+                        }
+                    }
+                    // `fs_bloc`: an accepted jump ends its location; so does a point past the
+                    // step it was located in (the control turned back)
+                    if bloc_on && accept {
+                        let past = |x: f64| t >= x - 0.25 * bl_br;
+                        let crossed = bl_tc.is_some_and(|tc| past(tc + 0.5 * bl_br));
+                        bl_hist = (bl_hist << 1) | u64::from(crossed);
+                        if crossed {
+                            bl_tc = None;
+                        }
+                        if bl_n > 0 {
+                            let jump = guards
+                                .loc_cross(
+                                    e.decisions(),
+                                    &p.dec_loc,
+                                    &p.dec_inst,
+                                    &bl_c0,
+                                    e.dec_cross(),
+                                )
+                                .is_some();
+                            // the output smoothing (4.14) must not blend the rows on the two
+                            // sides of the jump (as at a located switch flip)
+                            out.sw_edge |= jump;
+                            if jump || past(bl_end) {
+                                (bl_n, bl_tc) = (0, None);
                             }
                         }
                     }
@@ -2128,7 +2232,7 @@ fn run_inner<E: Engine>(
                         // point past it); the Newton-failure ceiling below still applies
                         if let Some(w) = sl_win {
                             if t < w {
-                                newh = fmax(newh, swloc_hf);
+                                newh = fmax(newh, sl.hf);
                             } else {
                                 sl_win = None;
                             }
@@ -2268,12 +2372,12 @@ fn run_inner<E: Engine>(
                     // attempt retries the step it was taken from, without remainders at this
                     // point; any other rejected step's estimate passes the corner rule again
                     want = if swloc {
-                        // End `swloc_hb` before the located crossing, or retry the
+                        // End `sl.hb` before the located crossing, or retry the
                         // step as the jump step (the attempt start caps it to end at most
-                        // `swloc_hj` past the crossing and sets order 1)
+                        // `sl.hj` past the crossing and sets order 1)
                         split_from = None;
                         let fh = sl_frac * h;
-                        sl_end = t + fh + swloc_hj;
+                        sl_end = t + fh + sl.hj;
                         sl_win = Some(sl_end);
                         if sl_bisect {
                             sl_pending = None;
@@ -2281,7 +2385,16 @@ fn run_inner<E: Engine>(
                             fh
                         } else {
                             sl_pending = Some(t + fh);
-                            if sl_before { fh - swloc_hb } else { h }
+                            if sl_before { fh - sl.hb } else { h }
+                        }
+                    } else if let Some(fh) = bloc {
+                        // the order stays: the retry ends before the jump
+                        split_from = None;
+                        bl_tc = Some(t + fh);
+                        if fh > bl_br {
+                            fh - 0.5 * bl_br
+                        } else {
+                            fh + 0.5 * bl_br
                         }
                     } else if let Some(w) = g16_want {
                         no_latch = true;
@@ -2318,7 +2431,7 @@ fn run_inner<E: Engine>(
                         // (`fs_swloc`): the step-error retry in the floor window of a
                         // located crossing is not below the floor step (see the acceptance above)
                         let w = if swloc_on && sl_win.is_some_and(|win| t < win) {
-                            fmax(w, swloc_hf)
+                            fmax(w, sl.hf)
                         } else {
                             w
                         };
@@ -2468,6 +2581,7 @@ fn run_inner<E: Engine>(
     stats.lda_off = cyc.lda_off;
     debug_assert_eq!(fails.failures, stats.newton_failures);
     stats.final_time = t;
+    stats.steady = out.steady.map(|s| s.report(p, t));
     sink.end();
     Ok(())
 }
@@ -2777,6 +2891,7 @@ fn vgrow_free(p: &Plan) -> (Vec<u8>, u64) {
                 K::LtADevice
                     | K::TLine
                     | K::LtMachine
+                    | K::Ibis
                     | K::LtSwitch
                     | K::LtCSwitch
                     | K::PSwitch
@@ -2962,18 +3077,18 @@ const VGROW_MAX_CUTS: u32 = 2;
 /// `maxstep * SWLOC_JUMP_REL[fs_swlocj - 1]` (literal decades: no `powi` in the step rules).
 const SWLOC_JUMP_REL: [f64; 9] = [1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9];
 /// `fs_swloc`: the floor step in the window of a located crossing, as a fraction of the
-/// jump step `swloc_hj`.
+/// jump step (`SlScale::hj`).
 const SWLOC_FLOOR_REL: f64 = 1e-4;
 /// `fs_swloc` (accuracy): the step before a located crossing ends this
-/// fraction of the jump step `swloc_hj` short of it. The order-1 jump step integrates its
+/// fraction of the jump step (`SlScale::hj`) short of it. The order-1 jump step integrates its
 /// whole length with the switched state, so the part before the crossing is an error of the
 /// switched quantity (an inductor's current: `dV * margin / L` per flip; at a margin of
-/// `swloc_hj / 2` a 614 kHz boost at maxstep 20 ns lost 0.3 % of its peak current and 1.2 % of
+/// half the jump step a 614 kHz boost at maxstep 20 ns lost 0.3 % of its peak current and 1.2 % of
 /// its ripple against the converged answer, base 0.04 %). Kept above the floor step so a
 /// control that is not linear over the step still mostly crosses in the jump step.
 const SWLOC_BEFORE_REL: f64 = 1e-2;
 /// `fs_swloc`: re-pends of a located crossing after rejected jump attempts, per flip.
-/// Sized so the re-pended jump steps can fall from `swloc_hj` into the floor window
+/// Sized so the re-pended jump steps can fall from `SlScale::hj` into the floor window
 /// (1/SWLOC_FLOOR_REL = 1e4 ~ 2^13.3 below it) where a converged attempt is accepted. At 4 the
 /// budget ran out on the way down and an order-2 step crossed the flip: one deck peaks 1.8 %
 /// low (fix round, 16 and 64 identical, peaks within 0.03 % of converged).
@@ -2987,8 +3102,8 @@ const SWLOC_RATE_K: u32 = 16;
 const SWLOC_NF_MAX: u32 = 3;
 /// `fs_swloc`: the most locations per flip, twice the bound of one accepted point. From
 /// one accepted point the third location and every later one halve the step, and a crossing
-/// within `2 swloc_hb` of the start is taken as the jump step, so there are at most
-/// `2 + log2(maxstep / (2 swloc_hb)) = 2 + log2(10^(j + 2) / 2)` of them (`10/3 > log2(10)`).
+/// within `2 SlScale::hb` of the start is taken as the jump step, so there are at most
+/// `2 + log2(maxstep / (2 hb)) = 2 + log2(10^(j + 2) / 2)` of them (`10/3 > log2(10)`).
 fn swloc_loc_max(j: u8) -> u32 {
     2 * (2 + 10 * (u32::from(j.clamp(1, 9)) + 2) / 3)
 }
@@ -3029,6 +3144,47 @@ fn swloc_relocate(k: u32, h: f64, f: f64, last: (f64, f64)) -> (f64, bool) {
         (f, false)
     }
 }
+/// `fs_swloc`: the step lengths around one located flip. The jump step is at most the
+/// run's `hj_max` and at most the step the flip was first located in: the order-1 jump step
+/// integrates its whole length with the switched state, so a margin (or a step taken as the jump
+/// step from its start) that is long against the steps in use moves the flip. With `maxstep`
+/// alone as the scale, a boost with 100 ns gate edges at a 400 us maxstep (margin 0.4 us) took
+/// every step across a flip from its start: 8 ns of a 4 us on-time lost, the mean current 0.36 %
+/// low.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SlScale {
+    /// the jump step past the crossing
+    hj: f64,
+    /// the margin by which the step before the crossing ends short of it
+    hb: f64,
+    /// the floor step in the window of the crossing: the run's, at most the margin. Not
+    /// scaled further down: on a stiff floating island the estimates do not fall with the step,
+    /// and a floor of 1e-4 of a short located step let it crawl below 1e-15 s again
+    hf: f64,
+}
+
+impl SlScale {
+    fn new(hj_max: f64, h: f64) -> SlScale {
+        let hj = fmin(hj_max, h);
+        SlScale {
+            hj,
+            hb: hj * SWLOC_BEFORE_REL,
+            hf: fmin(hj_max * SWLOC_FLOOR_REL, hj * SWLOC_BEFORE_REL),
+        }
+    }
+}
+
+/// `fs_bloc`: the step across a located jump of a behavioral source,
+/// as a fraction of the step the jump was found in: the jump's time is then known to 1 % of the
+/// step the control allowed (the margin `SWLOC_BEFORE_REL` of the switches).
+const BLOC_BRACKET_REL: f64 = 1e-2;
+/// `fs_bloc`: locations per jump. The chord of a control with a constant slope hits at once, a
+/// curved one is located again; the rest is taken as it is.
+const BLOC_MAX: u32 = 4;
+/// `fs_bloc`: a jump is not located while more than this many of the last 64 accepted points
+/// were steps across located ones (a chattering comparator keeps the normal control).
+const BLOC_RATE_K: u32 = 16;
+
 const ITL_WIN: u32 = 8;
 const ITL_ARM: u32 = 6;
 const ITL_PROBE_EVERY: u32 = 16;
@@ -3350,6 +3506,15 @@ fn accept_point<E: Engine>(
             scale = out.tstart;
         }
     }
+    if let Some(s) = out.steady.as_deref_mut()
+        && let crate::steady::Mark::Begin(a) = s.point(t, e.x(), bt)
+    {
+        // the kept window starts here, as a tstart would
+        sink.restart();
+        stats.rows = 0;
+        out.started = true;
+        scale = a;
+    }
     sink.accepted(t);
     // taken on a breakpoint too: the flag must not reach a later (Def Con) point
     let flip = std::mem::take(&mut out.sw_edge);
@@ -3379,6 +3544,8 @@ struct OutCx {
     /// The step to the point being accepted crosses a located switch flip (`fs_swloc`):
     /// its row and the one before it are not smoothed. Taken by the output of the point.
     sw_edge: bool,
+    /// `.tran ... steady`.
+    steady: Option<Box<crate::steady::SteadyRun>>,
 }
 
 /// rule data, fixed per run (`OutCx::xhbe`).

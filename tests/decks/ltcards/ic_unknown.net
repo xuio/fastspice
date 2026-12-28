@@ -1,0 +1,8 @@
+* .ic on a node that does not exist (LTspice 17.2.4 probe)
+V1 1 0 1
+R1 1 2 1k
+C1 2 0 1n
+.ic V(nope)=3 V(2)=.5
+.tran 5u
+.options numdgt=15
+.end

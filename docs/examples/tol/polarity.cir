@@ -1,0 +1,8 @@
+* Series diode against reverse polarity
+V1 in 0 5
+D1 in out silicon
+Rload out 0 50
+.model silicon D(IS=2n N=1.8 RS=0.1)
+.op
+.meas op vload max V(out)
+.end

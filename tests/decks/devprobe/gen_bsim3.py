@@ -204,7 +204,7 @@ t = ["* BSIM3 probe (parameter handling: version strings, nqsmod=1, capmod=4, mo
      ".dc VD 0 3 0.5\n", HDR, ".end\n"]
 write("bsim3_params", "".join(t))
 
-# --- keys of HSPICE-style level 49 cards. Aliases LTspice resolves
+# --- keys of level 49 cards from other simulators. Aliases LTspice resolves
 # (tref, vtho and its binning forms, ld, wd, n, php; the later of alias and target wins), the
 # series resistances rd/rs (used when rsh*nrd/nrs is 0), noise keys accepted without effect and
 # keys LTspice ignores ("Ignoring BSIM parameter" / "Unrecognized parameter ... ignored").

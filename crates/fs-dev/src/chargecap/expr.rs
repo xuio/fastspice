@@ -70,11 +70,36 @@ pub struct Lane<D> {
     cross: Vec<f64>,
     /// Inputs of the last evaluation: variable values, then parameter values.
     pub last_in: Vec<f64>,
+    /// function test: what the linearization before the last [`Exprs::eval`] gives at
+    /// that evaluation's inputs (`f` itself when they did not change), and the test's outcome
+    /// (kept by the owning group).
+    pub lin: f64,
+    pub cf: bool,
     have_last: bool,
     pub dev: D,
 }
 
 impl<D> Lane<D> {
+    /// The present linearization at the inputs `new` (before they replace `last_in`).
+    fn predict(&mut self, new: &[f64]) {
+        self.lin = self.f;
+        if self.have_last {
+            for ((t, a), b) in self.tans.iter().zip(new).zip(&self.last_in) {
+                self.lin += t * (a - b);
+            }
+        }
+    }
+
+    /// function test of a charge or flux: `k` = `d(output)/d(f)`, `i` the output, `atol`
+    /// its absolute tolerance. A difference of a few roundings of `f` is none (at a small step
+    /// `k` is large).
+    pub fn fn_check(&mut self, on: bool, k: f64, i: f64, reltol: f64, atol: f64) -> bool {
+        let d = (self.f - self.lin).abs();
+        let round = 8.0 * f64::EPSILON * fs_spec::fmax(self.f.abs(), self.lin.abs());
+        self.cf = on && !(d <= round || k.abs() * d <= reltol * i.abs() + atol);
+        self.cf
+    }
+
     fn inputs(&self, x: &[f64], t: f64, temp: f64, buf: &mut Vec<f64>) {
         buf.clear();
         for v in &self.vars {
@@ -247,6 +272,8 @@ pub fn lane<D>(
         bits: vec![false; nd],
         cross: vec![0.0; nd],
         last_in: Vec::new(),
+        lin: 0.0,
+        cf: false,
         have_last: false,
         dev,
     })
@@ -302,6 +329,8 @@ impl<D> Exprs<D> {
                 Tier::Ref => {
                     for lane in &mut sh.lanes {
                         lane.inputs(x, t, temp, &mut sh.inbuf);
+                        // before `take` replaces the linearization
+                        lane.predict(&sh.inbuf);
                         let nv = lane.canon.n_vars();
                         let (vars, pars) = sh.inbuf.split_at(nv);
                         lane.t0.eval(&lane.canon, vars, pars, &mut sh.eo);
@@ -321,6 +350,7 @@ impl<D> Exprs<D> {
                                 .iter()
                                 .zip(&sh.inbuf)
                                 .all(|(a, b)| a.to_bits() == b.to_bits());
+                        lane.predict(&sh.inbuf);
                         if !same {
                             lane.last_in.clone_from(&sh.inbuf);
                             lane.have_last = true;

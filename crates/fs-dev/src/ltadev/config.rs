@@ -140,6 +140,9 @@ pub struct Cfg {
     pub pwm_cap: bool,
     /// COUNTER current outputs [n4, n5] (spec 4.5), `None` when tied to com or another type.
     pub iouts: [Option<UnknownId>; 2],
+    /// COUNTER `pseudo=P` (spec 4.5): `(P, Iout)`, n5 carries `Iout * u(j)` with the random
+    /// number `u` of the draw `j = floor(rising edges / P)`; `None` without `pseudo`.
+    pub pseudo: Option<(u32, f64)>,
     /// EXTOSC (spec 16): the analog part; `None` for other types.
     pub osc: Option<OscCfg>,
     /// TIMER (spec 17): the phase times and trip points; `None` for other types.
@@ -623,7 +626,7 @@ fn norton_stage(
         Err(decline(
             id,
             format!("lt:adev:combo:isrc-{what}"),
-            format!("Isrc/Isink with {msg}: unmeasured (spec 6.4)"),
+            format!("Isrc/Isink with {msg}: unmeasured"), // spec 6.4
         ))
     };
     if slew {
@@ -649,7 +652,7 @@ fn norton_stage(
                 return Err(decline(
                     id,
                     format!("lt:adev:value:{key}"),
-                    "Isrc/Isink 0 with its level 0 and no resistance (LTspice: NaN, spec 6.4)",
+                    "Isrc/Isink 0 with its level 0 and no resistance (LTspice: NaN)", // spec 6.4
                 ));
             }
             let g = if rr == 0.0 { 0.0 } else { 1.0 / rr };
@@ -674,7 +677,7 @@ fn norton_stage(
         return Err(decline(
             id,
             "lt:adev:value:isrc",
-            "Isrc/Isink clamp of a state without conductance and level: unmeasured (spec 6.4)",
+            "Isrc/Isink clamp of a state without conductance and level: unmeasured", // spec 6.4
         ));
     }
     // Rclamp sets the clamp's resistance (probes r04, r05: slope 1/Rclamp beyond the level)
@@ -685,7 +688,7 @@ fn norton_stage(
             return Err(decline(
                 id,
                 "lt:adev:value:rclamp",
-                "Rclamp must be > 0 (spec 6.4)",
+                "Rclamp must be > 0", // spec 6.4
             ));
         }
     };
@@ -759,7 +762,7 @@ pub fn resolve(
             return Err(decline(
                 id,
                 "lt:adev:EXTOSC",
-                "EXTOSC: turned off by .options fs_adev_extosc=0 (spec 16)",
+                "EXTOSC: turned off by .options fs_adev_extosc=0", // spec 16
             ));
         }
         // spec 17: on by default; `.options fs_adev_timer=0` declines it
@@ -768,21 +771,21 @@ pub fn resolve(
             return Err(decline(
                 id,
                 "lt:adev:TIMER",
-                "TIMER: turned off by .options fs_adev_timer=0 (spec 17)",
+                "TIMER: turned off by .options fs_adev_timer=0", // spec 17
             ));
         }
         "inv" => {
             return Err(decline(
                 id,
                 "lt:adev:INV",
-                "LTspice rejects the INV keyword (\"Unknown special function name\", probe o26)",
+                "LTspice rejects the INV keyword (\"Unknown special function name\")", // probe o26
             ));
         }
         "samplehold" | "varistor" | "modulator" | "modulate" | "modulate2" | "ota" | "ota2" => {
             return Err(decline(
                 id,
                 format!("lt:adev:{}", ty.to_ascii_uppercase()),
-                "analog special-function A-device: not implemented (spec 1, open item 10)",
+                "analog special-function A-device: not implemented", // spec 1, open item 10
             ));
         }
         _ => {
@@ -805,15 +808,34 @@ pub fn resolve(
     let mut cyc_expr: Option<OffProg> = None;
     let (mut slope_prog, mut verr_prog): (Option<OffProg>, Option<OffProg>) = (None, None);
     for p in &inst.params {
-        let k = p.key.as_str();
+        let mut k = p.key.as_str();
         if k == "type" {
+            continue;
+        }
+        // `isource`: another name of `isrc` (probe ltcards/ad_flags)
+        if k == "isource" && !matches!(kind, Kind::PwmLatch | Kind::ExtOsc | Kind::Timer) {
+            k = "isrc";
+        }
+        // no effect in LTspice (probes ltcards/ad_flags, ad_linear: the same edges and
+        // voltages with and without the key)
+        if matches!(
+            (kind, k),
+            (Kind::SrFlop, "forceon")
+                | (Kind::PhaseDet, "linear")
+                | (Kind::Buf | Kind::And | Kind::Or | Kind::Xor, "burst")
+        ) {
             continue;
         }
         // per-type parameters (probes adev2 co_*, ar_*); elsewhere: unknown to us
         let typed = match kind {
             // iout: no effect on the n4/n5 current (q30, spec 4.5)
             // clkoffset: the n5 shift (spec 4.5, probes c_*)
-            Kind::Counter => matches!(k, "duty" | "offset" | "iout" | "clkoffset"),
+            Kind::Counter => {
+                matches!(
+                    k,
+                    "duty" | "offset" | "iout" | "clkoffset" | "pseudo" | "div1clk"
+                )
+            }
             // areset: accepted, no effect in any probed case (adev2 ar_*); Isrc/Isink: the
             // current-source stage of spec 6.4 (probe p3: identical on every gate and flop)
             // Rclamp: the clamp of that stage; no effect on the other stages (probes r01-r10)
@@ -848,13 +870,13 @@ pub fn resolve(
                 decline(
                     id,
                     format!("lt:adev:TIMER:{k}"),
-                    "parameter of the timer: semantics not measured (spec 17.3)",
+                    "parameter of the timer: semantics not measured", // spec 17.3
                 )
             } else {
                 decline(
                     id,
                     format!("lt:adev:param:{k}"),
-                    "unknown parameter of the timer (spec 17.3)",
+                    "unknown parameter of the timer", // spec 17.3
                 )
             });
         }
@@ -864,13 +886,13 @@ pub fn resolve(
                 decline(
                     id,
                     format!("lt:adev:EXTOSC:{k}"),
-                    "parameter of the oscillator: semantics not measured (spec 16.6)",
+                    "parameter of the oscillator: semantics not measured", // spec 16.6
                 )
             } else {
                 decline(
                     id,
                     format!("lt:adev:param:{k}"),
-                    "unknown parameter of the oscillator (spec 16.6)",
+                    "unknown parameter of the oscillator", // spec 16.6
                 )
             });
         }
@@ -912,7 +934,7 @@ pub fn resolve(
                 return Err(decline(
                     id,
                     "lt:adev:PWMLATCH:ic",
-                    "ic other than 0 or 1 on the PWM latch: initial state not measured (spec 15.5)",
+                    "ic other than 0 or 1 on the PWM latch: initial state not measured", // spec 15.5
                 ));
             }
         }
@@ -929,7 +951,7 @@ pub fn resolve(
             return Err(decline(
                 id,
                 "lt:adev:PWMLATCH:ref",
-                "PWMLATCH ref: value not measured (spec 15.3: 0.1, 0.5, 0.75, 0.9)",
+                "PWMLATCH ref: value not measured (measured: 0.1, 0.5, 0.75, 0.9)", // spec 15.3
             ));
         }
         // PWMLATCH `vh` (spec 15.3): 1m has no effect (a comparator hysteresis that small is not
@@ -941,7 +963,7 @@ pub fn resolve(
             return Err(decline(
                 id,
                 "lt:adev:PWMLATCH:vh",
-                "PWMLATCH vh: value not measured (spec 15.3: 0 and 1m, no effect)",
+                "PWMLATCH vh: value not measured (measured: 0 and 1m, no effect)", // spec 15.3
             ));
         }
         // PWMLATCH `verr` (spec 15.3): 4 LT-ok carriers agree with the comparator term below,
@@ -950,7 +972,7 @@ pub fn resolve(
             return Err(decline(
                 id,
                 "lt:adev:PWMLATCH:verr",
-                "PWMLATCH verr: comparator term not confirmed on all LT carriers (spec 15.3)",
+                "PWMLATCH verr: comparator term not confirmed on all LT carriers", // spec 15.3
             ));
         }
         if kind == Kind::PwmLatch && matches!(k, "verr" | "slope") {
@@ -962,7 +984,7 @@ pub fn resolve(
                     decline(
                         id,
                         format!("lt:adev:value:{k}"),
-                        format!("PWMLATCH {k} expression: unsupported node {what} (spec 15.3)"),
+                        format!("PWMLATCH {k} expression: unsupported node {what}"), // spec 15.3
                     )
                 })?,
                 _ => {
@@ -992,13 +1014,13 @@ pub fn resolve(
                 decline(
                     id,
                     format!("lt:adev:PWMLATCH:{k}"),
-                    "parameter of the PWM latch: semantics not measured (spec 15.6)",
+                    "parameter of the PWM latch: semantics not measured", // spec 15.6
                 )
             } else {
                 decline(
                     id,
                     format!("lt:adev:param:{k}"),
-                    "unknown parameter of the PWM latch (spec 15.6)",
+                    "unknown parameter of the PWM latch", // spec 15.6
                 )
             });
         }
@@ -1030,14 +1052,8 @@ pub fn resolve(
         }
         if !COMMON.contains(&k) && !typed {
             let why = match k {
-                "isrc" | "isink" => "current-source stage on this type: not measured (spec 6.4)",
-                // (stays loud): LTspice accepts it and switches COUNTER n5 by
-                // its own pseudo-random stream
-                "pseudo" => {
-                    "pseudo-random COUNTER n5: LTspice 17.2.4 draws the stream from its own \
-                     B-source rand(j) (generator unidentified), not reproducible (spec 4.5)"
-                }
-                _ => "unknown A-device parameter (LTspice: fatal \"Unknown parameter\", probe o09)",
+                "isrc" | "isink" => "current-source stage on this type: not measured", // spec 6.4
+                _ => "unknown A-device parameter (LTspice: fatal \"Unknown parameter\")", // probe o09
             };
             return Err(decline(id, format!("lt:adev:param:{k}"), why));
         }
@@ -1144,7 +1160,7 @@ pub fn resolve(
             Some(v) if v < 0.0 => Err(decline(
                 id,
                 format!("lt:adev:value:{k}"),
-                "negative value (LTspice fails on Td < 0, probe o11)",
+                "negative value (LTspice fails on Td < 0)", // probe o11
             )),
             v => Ok(v),
         }
@@ -1172,22 +1188,21 @@ pub fn resolve(
         return Err(decline(
             id,
             "lt:adev:combo:trise-tfall0",
-            "Trise or Tfall explicitly 0 with the other > 0: unmeasured stage (probe o06, open \
-             item 3)",
+            "Trise or Tfall explicitly 0 with the other > 0: unmeasured stage", // probe o06, open item 3
         ));
     }
     if slew && tau > 0.0 {
         return Err(decline(
             id,
             "lt:adev:combo:tau-trise",
-            "Tau with Trise/Tfall (LTspice: fatal, probe o01)",
+            "Tau with Trise/Tfall (LTspice: fatal)", // probe o01
         ));
     }
     if tau > 0.0 && cout > 0.0 {
         return Err(decline(
             id,
             "lt:adev:combo:tau-cout",
-            "Tau with Cout (LTspice: fatal \"specify only one of Cout and Tau\", probe o18)",
+            "Tau with Cout (LTspice: fatal \"specify only one of Cout and Tau\")", // probe o18
         ));
     }
     // Cout with Trise/Tfall: no effect at all, the waveforms are bitwise those without it
@@ -1197,7 +1212,7 @@ pub fn resolve(
         return Err(decline(
             id,
             "lt:adev:value:vhigh",
-            "slewing stage needs Vhigh > Vlow (clamp formulas, spec 6.2)",
+            "slewing stage needs Vhigh > Vlow", // clamp formulas, spec 6.2
         ));
     }
 
@@ -1214,7 +1229,7 @@ pub fn resolve(
         return Err(decline(
             id,
             "lt:adev:combo:rclamp-trise",
-            "Rclamp with Trise/Tfall: unmeasured (spec 6.4)",
+            "Rclamp with Trise/Tfall: unmeasured", // spec 6.4
         ));
     }
     let stage = if isrc.is_some() || isink.is_some() {
@@ -1292,7 +1307,7 @@ pub fn resolve(
             Some(k) => Err(decline(
                 id,
                 format!("lt:adev:{}:pin{}", ty.to_ascii_uppercase(), k + 1),
-                format!("{what} (open item 7)"),
+                what, // open item 7
             )),
             None => Ok(()),
         }
@@ -1338,7 +1353,8 @@ pub fn resolve(
             // `Ref=3 Vh=0.2` trips at 3.2/2.8, `Ref=3 Vt=1` at 1.2/0.8; vendor models
             // set their UVLO/OVLO thresholds with `ref=` only)
             let vt = get("vt").unwrap_or(reference);
-            let vh = nonneg("vh")?.unwrap_or(0.0);
+            // a negative Vh works as its magnitude (probe ltcards/ad_vhneg)
+            let vh = get("vh").unwrap_or(0.0).abs();
             thr = vt + vh;
             thr_lo = vt - vh;
             pin::SCH_HI | pin::SCH_LO
@@ -1417,7 +1433,7 @@ pub fn resolve(
                     return Err(decline(
                         id,
                         "lt:adev:PWMLATCH:duty",
-                        "PWMLATCH duty outside (0, 1]: not measured (spec 15.2 item 6)",
+                        "PWMLATCH duty outside (0, 1]: not measured", // spec 15.2 item 6
                     ));
                 }
                 duty = d;
@@ -1439,7 +1455,7 @@ pub fn resolve(
                     return Err(decline(
                         id,
                         "lt:adev:PWMLATCH:fullduty",
-                        "PWMLATCH fullduty with cycles: not measured (spec 15.2)",
+                        "PWMLATCH fullduty with cycles: not measured", // spec 15.2
                     ));
                 }
                 width = PWM_FULLDUTY;
@@ -1483,7 +1499,7 @@ pub fn resolve(
         Kind::PhaseDet => {
             // n3 = enable (tied to com: enabled; probes adev2 pd_iout, pd_en, pd_en2)
             unused(&[3, 4], "PHASEDET pins n4, n5 are unmeasured")?;
-            unused(&[5], "PHASEDET n6: unmeasured (spec 4.6)")?;
+            unused(&[5], "PHASEDET n6: unmeasured")?; // spec 4.6
             mask_of(&[0, 1, 2])
         }
     };
@@ -1592,11 +1608,24 @@ pub fn resolve(
         return Err(decline(
             id,
             "lt:adev:combo:isrc-toggle",
-            "DFLOP toggle (D on its own n6) with Isrc/Isink: unmeasured (spec 4.3, 6.4)",
+            "DFLOP toggle (D on its own n6) with Isrc/Isink: unmeasured", // spec 4.3, 6.4
         ));
     }
     let toggle = toggle_shape && matches!(stage, StageCfg::Step { .. });
     let mask = if toggle { mask & !pin::D } else { mask };
+    // COUNTER `div1clk` (spec 4.5): while N = 1, n7 follows the CLK level (it is low without the
+    // key); no effect for another N (probe ltcards/ad_div1clk). The other pins are not measured.
+    let div1clk = kind == Kind::Counter
+        && get("div1clk").is_some_and(|v| v != 0.0)
+        && (cycles == 1 || cyc_prog.is_some());
+    if div1clk && (conn(1) || conn(3) || conn(4) || conn(5) || get("duty").is_some()) {
+        return Err(decline(
+            id,
+            "lt:adev:param:div1clk",
+            "COUNTER div1clk with cycles = 1 (or a run-time cycles) and duty or a pin other than \
+             n1 and n7: not measured", // spec 4.5
+        ));
+    }
     // spec 4.3: the same node identity with the slewing
     // stage reads D from n6's reaction-free trajectory (probes p3/p5/p8)
     let dpred = kind == Kind::DFlop
@@ -1606,6 +1635,33 @@ pub fn resolve(
         && td_used == 0.0
         && matches!(stage, StageCfg::Slew { .. });
     let outs = [conn(6).then_some(t[6]), conn(5).then_some(t[5])];
+    // COUNTER `pseudo=P` (spec 4.5): only n5 differs, and it does not depend on N; the state then
+    // counts the clock edges (N = 2^30), so the other outputs must be unused
+    let pseudo = match get("pseudo") {
+        Some(p) if kind == Kind::Counter => {
+            let p = p.round();
+            if !(1.0..=CYC_MAX).contains(&p) {
+                return Err(decline(
+                    id,
+                    "lt:adev:value:pseudo",
+                    "COUNTER pseudo must round to an integer in [1, 2^30]",
+                ));
+            }
+            if conn(3) || conn(5) || conn(6) || cyc_prog.is_some() || clk_prog.is_some() {
+                return Err(decline(
+                    id,
+                    "lt:adev:param:pseudo",
+                    "COUNTER pseudo with another connected output than n5, or with a run-time \
+                     cycles or clkoffset", // spec 4.5
+                ));
+            }
+            cycles = CYC_MAX as u32;
+            (width, off) = counter_phases(cycles, None, None);
+            // without Iout the n5 current is 0 (LTspice 17.2.4)
+            Some((p as u32, get("iout").unwrap_or(0.0)))
+        }
+        _ => None,
+    };
     let iouts = if kind == Kind::Counter {
         [conn(3).then_some(t[3]), conn(4).then_some(t[4])]
     } else {
@@ -1619,7 +1675,7 @@ pub fn resolve(
             cycles,
             width,
             off,
-            toggle,
+            toggle: toggle || div1clk,
         },
         force,
         inp,
@@ -1645,6 +1701,7 @@ pub fn resolve(
         outs,
         pwm_cap,
         iouts,
+        pseudo,
         osc,
         timer,
         off_prog,
@@ -1700,8 +1757,7 @@ pub fn eaclk_sources(cfgs: &[Cfg], insts: &[Instance]) -> Result<(), Decline> {
             return Err(decline(
                 c.inst,
                 "lt:adev:PWMLATCH:eaclk",
-                "PWMLATCH EAclk names no EXTOSC whose output is the set input n1: not measured \
-                 (spec 15.3)",
+                "PWMLATCH EAclk names no EXTOSC whose output is the set input n1: not measured", // spec 15.3
             ));
         }
     }
@@ -1772,7 +1828,7 @@ pub fn clock_set_breaks(cfgs: &mut [Cfg]) -> Result<usize, Decline> {
                     c.inst,
                     "lt:adev:PWMLATCH:duty",
                     "PWMLATCH duty: measured only on a latch set directly from an EXTOSC n7 \
-                     whose own duty is not larger (spec 15.2 item 6)",
+                     whose own duty is not larger", // spec 15.2 item 6
                 ));
             }
         }
@@ -1784,7 +1840,7 @@ pub fn clock_set_breaks(cfgs: &mut [Cfg]) -> Result<usize, Decline> {
                 return Err(decline(
                     c.inst,
                     "lt:adev:PWMLATCH:fullduty",
-                    "PWMLATCH fullduty set from a TIMER or COUNTER: not measured (spec 15.2)",
+                    "PWMLATCH fullduty set from a TIMER or COUNTER: not measured", // spec 15.2
                 ));
             }
             continue;
@@ -1827,7 +1883,7 @@ fn timer_cfg(
         Some(_) => Err(bad(k, "TIMER phase time <= 0: unmeasured")),
         None => Err(bad(
             k,
-            "TIMER without this phase time: default not measured (spec 17.3)",
+            "TIMER without this phase time: default not measured", // spec 17.3
         )),
     };
     let minoff = pos("minoff")?;
@@ -1841,7 +1897,7 @@ fn timer_cfg(
         None => {
             return Err(bad(
                 "maxon",
-                "TIMER n6 ramp without maxon: unmeasured (spec 17.3)",
+                "TIMER n6 ramp without maxon: unmeasured", // spec 17.3
             ));
         }
         Some(_) => (pos("maxon")?, false),
@@ -1851,7 +1907,7 @@ fn timer_cfg(
         if t[5] != com && get(k).is_some() {
             return Err(bad(
                 k,
-                "TIMER n6 ramp with non-default output levels: unmeasured (spec 17.2)",
+                "TIMER n6 ramp with non-default output levels: unmeasured", // spec 17.2
             ));
         }
     }
@@ -1876,7 +1932,7 @@ fn timer_cfg(
     } else if get("invburst").is_some() {
         return Err(bad(
             "invburst",
-            "TIMER invburst with n4 tied to com: unmeasured (spec 17.3)",
+            "TIMER invburst with n4 tied to com: unmeasured", // spec 17.3
         ));
     } else {
         None
@@ -1898,13 +1954,13 @@ fn timer_cfg(
         if n2 {
             return Err(bad(
                 "td-n2",
-                "TIMER Td with the n2 wait divisor: unmeasured (spec 17.3)",
+                "TIMER Td with the n2 wait divisor: unmeasured", // spec 17.3
             ));
         }
         if t[5] != com {
             return Err(bad(
                 "td-n6",
-                "TIMER Td with the n6 ramp: unmeasured (spec 17.3)",
+                "TIMER Td with the n6 ramp: unmeasured", // spec 17.3
             ));
         }
     }
@@ -1944,7 +2000,7 @@ fn extosc_cfg(
             decline(
                 id,
                 format!("lt:adev:EXTOSC:{k}"),
-                format!("EXTOSC without {k}: default not measured (spec 16.6)"),
+                format!("EXTOSC without {k}: default not measured"), // spec 16.6
             )
         })
     };
@@ -2032,7 +2088,7 @@ fn extosc_cfg(
     {
         return Err(bad(
             "ref-default",
-            "EXTOSC Ref with n4 or n5 connected and its Vt/Vtgo absent: unmeasured (spec 16.6)",
+            "EXTOSC Ref with n4 or n5 connected and its Vt/Vtgo absent: unmeasured", // spec 16.6
         ));
     }
     let run = if conn(3) {

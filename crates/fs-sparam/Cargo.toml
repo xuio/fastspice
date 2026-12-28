@@ -1,0 +1,16 @@
+[package]
+name = "fs-sparam"
+description = "N-port network parameters: S-parameter data type, S/Z/Y/H/G conversions, change of reference resistance, stability and gain, noise parameters, mixed mode, de-embedding, quality checks, and the Touchstone 1.x / 2.x reader and writer (bytes in, bytes out)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs-libm.workspace = true
+fs-lu.workspace = true
+fs-spec.workspace = true
+
+[lints]
+workspace = true

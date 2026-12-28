@@ -1,0 +1,16 @@
+* PWM comparator as a behavioral source: exact duty of cmp = 0.37, of the latched q = 0.63
+* The ramp and the threshold are linear in time, so the crossing is known in closed form:
+* ramp 0..1 V in 9.99 us, period 10 us, threshold 0.63 V -> crossing 6.2937 us after each ramp start.
+Vsaw saw 0 PULSE(0 1 0 9.99u 10n 0 10u)
+Vc c 0 0.63
+Bcmp cmp 0 V=if(V(saw)>V(c),1,0)
+Rcmp cmp 0 1k
+* the source charges a capacitor while the comparator is low: the average is the duty
+Bi 0 x I=if(V(saw)>V(c),0,1m)
+Rx x 0 1k
+Cx x 0 1u
+.tran 0 2m
+.meas tran duty AVG V(cmp) FROM=1m TO=2m
+.meas tran vx AVG V(x) FROM=1m TO=2m
+.options plotwinsize=0
+.end

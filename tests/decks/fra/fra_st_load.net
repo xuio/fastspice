@@ -1,0 +1,16 @@
+* .fra with .step: two-pole loop whose load moves the gain and the second pole
+E1 n1 0 0 B 100
+R1 n1 n2 1k
+C1 n2 0 159.155n
+E2 n3 0 n2 0 1
+R2 n3 n4 1k
+C2 n4 0 795.775p
+RL n4 0 {RL}
+E3 A 0 n4 0 1
+@1 A B fstart=4k fend=256k oct=2 pp0=10m tsettle=0.3m
+.param RL=1k
+.step param RL list 1k 3k 10k
+.fra
+.meas tran vmax MAX V(B)
+.save V(A) V(B)
+.end

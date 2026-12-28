@@ -595,7 +595,39 @@ impl<'a> Evaluator<'a> {
         })
     }
 
+    /// A network parameter `s21(v1)`: the column, else the deck's own function of that
+    /// name, else a missing vector.
+    fn net_probe(&mut self, word: &str, text: &str, ctx: Ctx<'_>) -> Result<V, Stop> {
+        let column = match ctx {
+            Ctx::Plot(p) | Ctx::Mid(p, _) => p.column(&text.to_lowercase()).is_some(),
+            Ctx::Scalar => false,
+        };
+        if !column && self.funcs.contains_key(word) {
+            let arg = parse(&text[word.len() + 1..text.len() - 1]).map_err(parse_stop)?;
+            return self.eval(&Node::Call(word.to_string(), vec![arg]), ctx);
+        }
+        self.vector(text, ctx)
+    }
+
     fn probe(&mut self, text: &str, ctx: Ctx<'_>) -> Result<V, Stop> {
+        if let Some((w, _)) = text.split_once('(')
+            && fs_ir::output::net_type(w).is_some()
+        {
+            return self.net_probe(w, text, ctx);
+        }
+        if let Some(inner) = (text.strip_prefix("loopgain(")).and_then(|t| t.strip_suffix(')')) {
+            // a `.loopgain` column; a deck's own `.func loopgain` only without one
+            let column = match ctx {
+                Ctx::Plot(p) | Ctx::Mid(p, _) => p.column(&text.to_lowercase()).is_some(),
+                Ctx::Scalar => false,
+            };
+            if !column && self.funcs.contains_key("loopgain") {
+                let args = inner.split(',').map(|a| parse(a).map_err(parse_stop));
+                let call = Node::Call("loopgain".into(), args.collect::<Result<_, _>>()?);
+                return self.eval(&call, ctx);
+            }
+            return self.vector(text, ctx);
+        }
         if matches!(ctx, Ctx::Scalar) {
             return err(format!("probe {text} outside a waveform context"));
         }
@@ -762,7 +794,7 @@ impl<'a> Evaluator<'a> {
         let expr = s.expr.as_deref().unwrap_or("");
         if s.op == MeasOp::Param {
             if let Some(plot) = self.orig.get(s.analysis) {
-                if has_probe(expr) {
+                if has_probe(expr) || has_net_column(expr, plot) {
                     // probes in a PARAM evaluate at the last point of the analysis
                     let v = self.wave(expr, Ctx::Plot(plot))?;
                     return Ok(match v {
@@ -1184,6 +1216,25 @@ fn py_max(a: f64, b: f64) -> f64 {
 }
 fn py_min(a: f64, b: f64) -> f64 {
     if b < a { b } else { a }
+}
+
+/// `expr` names a network-parameter column of the plot (`db(S21(v1))`).
+fn has_net_column(expr: &str, plot: &Plot) -> bool {
+    let mut words = expr.split(|c: char| !(c.is_alphanumeric() || c == '_'));
+    if !words.any(|w| fs_ir::output::net_type(w).is_some()) {
+        return false;
+    }
+    fn any(n: &Node, f: &dyn Fn(&str) -> bool) -> bool {
+        match n {
+            Node::Probe(t) => f(t),
+            Node::Num(_) | Node::Name(_) => false,
+            Node::Un(_, a) => any(a, f),
+            Node::Bin(_, a, b) => any(a, f) || any(b, f),
+            Node::Tern(a, b, c) => any(a, f) || any(b, f) || any(c, f),
+            Node::Call(_, v) => v.iter().any(|a| any(a, f)),
+        }
+    }
+    parse(expr).is_ok_and(|n| any(&n, &|t| plot.column(&t.to_lowercase()).is_some()))
 }
 
 /// meas.py's `re.search(r"\b[vi]\s*\(", expr, re.I)`.

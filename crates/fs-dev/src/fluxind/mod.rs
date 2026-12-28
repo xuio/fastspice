@@ -230,6 +230,7 @@ impl Group for FGroup {
                     self.temp,
                     skip,
                 );
+                let mut status = IterStatus::default();
                 for lane in self.ex.lanes_mut() {
                     if lane.bad() {
                         return Err(EvalError {
@@ -244,12 +245,31 @@ impl Group for FGroup {
                             what: "Flux= inductor stamp not finite",
                         });
                     }
+                    let run = &cx.step.run;
+                    let (k, v) = (
+                        cx.step.ag[0] / lane.dev.m,
+                        st.s0[(lane.dev.st + 1) as usize],
+                    );
+                    status.convfail +=
+                        u32::from(lane.fn_check(cx.fn_test(), k, v, run.reltol, run.vntol));
                     for (&c, &v) in lane.dev.cells.iter().zip(&lane.dev.stamp) {
                         out[c as usize] = v;
                     }
                     lane.write_dec(dec);
                 }
-                Ok(IterStatus::default())
+                Ok(status)
+            }
+        }
+    }
+
+    fn fn_test(&self) -> bool {
+        true
+    }
+
+    fn convfail_insts(&self, sink: &mut dyn FnMut(InstId)) {
+        for l in self.ex.lanes() {
+            if l.cf {
+                sink(l.inst);
             }
         }
     }

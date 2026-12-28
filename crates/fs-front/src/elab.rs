@@ -16,7 +16,7 @@
 //! provisional node/current references that are remapped when numbering is complete.
 
 use fs_ir::fx::{FxHashMap as HashMap, FxHashSet as HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use fs_ir::{
     Analysis, Circuit, DcKind, DcSweep, ExprId, ExprNode, IStr, InstFlags, InstId, InstKind,
@@ -35,8 +35,14 @@ use crate::library::{Dialect, ElemCard, Lib, model_class};
 use crate::num::{lt_value, round15, si_value};
 use crate::pool::Pool;
 use crate::sx;
+use crate::vary::{Catalog, Resolved};
 
+pub mod ibis;
+pub mod line;
 mod machine;
+mod net;
+pub mod snp;
+mod vary;
 
 /// An elaboration error: severity, feature key, message.
 #[derive(Clone, Debug)]
@@ -112,34 +118,38 @@ fn cat(a: &str, b: &str) -> String {
 /// Expression parse cache shared by all step points (templates are parsed once).
 #[derive(Default)]
 pub struct ParseCache {
-    map: HashMap<String, Result<Rc<Ast>, String>>,
+    map: HashMap<String, Result<Arc<Ast>, String>>,
     /// [`split_tokens`] of element/instance card texts (a pure function of the text), shared
     /// by every instance of a subcircuit card and by every step point.
-    toks: HashMap<String, Rc<[String]>>,
+    toks: HashMap<String, Arc<[String]>>,
     /// The run's generator of `mc()`/`flat()`/`gauss()` (`fs_spec::random`): one per load,
     /// continued across the step points.
     pub rng: fs_spec::random::LtRandom,
     /// The run's expression syntax (from the main deck's dialect; set before the first parse,
     /// so the text alone keys the map).
     pub syn: ast::Syntax,
+    /// Prepared IBIS models.
+    ibis: ibis::IbisCache,
 }
 
 impl ParseCache {
-    pub fn get(&mut self, src: &str) -> Result<Rc<Ast>, LErr> {
+    pub fn get(&mut self, src: &str) -> Result<Arc<Ast>, LErr> {
         if let Some(r) = self.map.get(src) {
             return r.clone().map_err(|m| err("syntax:expr", m));
         }
-        let r = ast::parse_with(src, self.syn).map(Rc::new).map_err(|e| e.0);
+        let r = ast::parse_with(src, self.syn)
+            .map(Arc::new)
+            .map_err(|e| e.0);
         self.map.insert(src.to_string(), r.clone());
         r.map_err(|m| err("syntax:expr", m))
     }
 
     /// `split_tokens(text)`, memoized.
-    pub fn tokens(&mut self, text: &str) -> Rc<[String]> {
+    pub fn tokens(&mut self, text: &str) -> Arc<[String]> {
         if let Some(t) = self.toks.get(text) {
             return t.clone();
         }
-        let t: Rc<[String]> = split_tokens(text).into();
+        let t: Arc<[String]> = split_tokens(text).into();
         self.toks.insert(text.to_string(), t.clone());
         t
     }
@@ -152,6 +162,8 @@ pub struct Cx {
     pub runtime: bool,
     /// `x` of `Q=`/`Flux=` expressions.
     pub allow_x: bool,
+    /// A constant of a `Laplace=` expression: `!=` is an operator there.
+    pub laplace: bool,
 }
 
 /// A-device types handed to fs-dev (one line per type; the kinds refuse what they do not
@@ -189,10 +201,17 @@ pub const ADEV_PWMLATCH: &str = "pwmlatch";
 const PARAM: Cx = Cx {
     runtime: false,
     allow_x: false,
+    laplace: false,
+};
+const LAPLACE: Cx = Cx {
+    runtime: false,
+    allow_x: false,
+    laplace: true,
 };
 const RUNTIME: Cx = Cx {
     runtime: true,
     allow_x: false,
+    laplace: false,
 };
 
 struct Env {
@@ -214,6 +233,14 @@ struct Env {
     /// SIMetrix preprocessor variables of this instance: the `vars:` values before its
     /// program runs, its final variables after.
     sx: Option<std::collections::HashMap<String, sx::Val>>,
+}
+
+/// What an X line stands for when it is no subcircuit ([`Elab::file_part`]).
+enum FilePart {
+    /// Scope instance and index of the `.snp` card.
+    Snp((usize, usize)),
+    /// Index of the `.ibis` card.
+    Ibis(usize),
 }
 
 enum Pending {
@@ -389,6 +416,8 @@ pub struct Elab<'a> {
     currents: Vec<(String, Option<char>, SrcLoc)>,
     current_ix: HashMap<(String, Option<char>), u32>,
     pending_controls: Vec<(InstId, Vec<String>, SrcLoc)>,
+    /// Pins of coupled IBIS packages, in deck order.
+    ibis_pins: Vec<ibis::PackagePin>,
     pending: Vec<Pending>,
     models: Vec<Model>,
     model_memo: HashMap<(usize, usize), ModelId>,
@@ -399,6 +428,18 @@ pub struct Elab<'a> {
     /// `@` FRA devices in card order and the `.fra` card's location, if any.
     fra_devs: Vec<fs_ir::FraDev>,
     fra_card: Option<SrcLoc>,
+    /// Ports and network-parameter cards (`.net`, `.lin`, `.sp`).
+    net: net::NetState,
+    /// Table files of lossy lines (`line.rs`).
+    line: line::LineState,
+    /// S-parameter blocks used so far (`snp.rs`).
+    snp: snp::SnpState,
+    /// The deck is stepped (this is one `.step` point).
+    stepped: bool,
+    /// The run's value overrides, or the catalogue being made.
+    vary: Option<Box<vary::State<'a>>>,
+    /// `.loopgain` cards in card order: the words after the card name.
+    loop_cards: Vec<(SrcLoc, Vec<String>)>,
     globals: HashSet<String>,
     temp: f64,
     /// `.options fs_crser=<nonzero>`: a capacitor with a numeric Rser
@@ -776,7 +817,7 @@ fn find_option(s: &str, opts: &[&str]) -> Option<usize> {
         }
         for o in opts {
             let e = i + o.len();
-            if e <= b.len() && s[i..e].eq_ignore_ascii_case(o) {
+            if e <= b.len() && b[i..e].eq_ignore_ascii_case(o.as_bytes()) {
                 let mut k = e;
                 while k < b.len() && b[k] == b' ' {
                     k += 1;
@@ -810,7 +851,7 @@ fn node_group(t: &str) -> Option<Vec<&str>> {
 /// [`node_group`]). Scanning stops at the first field that cannot be a node (a `key=value`, a
 /// `{}` expression, a call form like `POLY(2)` or `table(...)`, or a controlled-source keyword),
 /// so value lists after the nodes are never touched. None when nothing was expanded.
-fn expand_node_groups(text: &str, max_nodes: usize) -> Option<String> {
+pub(crate) fn expand_node_groups(text: &str, max_nodes: usize) -> Option<String> {
     let toks = split_tokens(text);
     let mut out: Vec<String> = vec![toks.first()?.clone()];
     let mut nodes = 0usize;
@@ -887,6 +928,7 @@ impl<'a> Elab<'a> {
             currents: Vec::new(),
             current_ix: HashMap::default(),
             pending_controls: Vec::new(),
+            ibis_pins: Vec::new(),
             pending: Vec::new(),
             models: Vec::new(),
             model_memo: HashMap::default(),
@@ -894,6 +936,12 @@ impl<'a> Elab<'a> {
             r_ac: None,
             fra_devs: Vec::new(),
             fra_card: None,
+            net: net::NetState::default(),
+            line: line::LineState::default(),
+            snp: snp::SnpState::default(),
+            stepped: false,
+            vary: None,
+            loop_cards: Vec::new(),
             globals: lib.globals.iter().cloned().collect(),
             temp,
             crser: false,
@@ -1056,7 +1104,11 @@ impl<'a> Elab<'a> {
                         format!("parameter {name} depends on itself"),
                     ));
                 }
-                let r = self.eval_text(text, e, PARAM);
+                let r = match self.vary_param(name, text, e) {
+                    Ok(Some(t)) => self.eval_text(&t, e, PARAM),
+                    Ok(None) => self.eval_text(text, e, PARAM),
+                    Err(x) => Err(x),
+                };
                 self.envs[e].busy.remove(name);
                 let v = r.map_err(|mut x| {
                     x.msg = format!("in parameter {name}: {}", x.msg);
@@ -1285,7 +1337,7 @@ impl<'a> Elab<'a> {
     }
 
     /// Model-card value: number/expression, or a string for bare words that are not
-    /// parameters (`mfg=Vishay`, `type=...`).
+    /// parameters (`mfg=...`, `type=...`).
     fn eval_value_or_str(&mut self, text: &str, env: usize) -> Result<Value, LErr> {
         let t = text.trim();
         let bare = !t.is_empty()
@@ -1404,7 +1456,7 @@ impl<'a> Elab<'a> {
                 if self.envs[env].dialect == Dialect::Ngspice {
                     self.ng_syntax(*k)?;
                 } else {
-                    self.syntax(*k, rt)?;
+                    self.syntax(*k, rt || (cx.laplace && *k == Syn::Ne))?;
                 }
                 self.lower(inner, env, cx, args)?
             }
@@ -1722,6 +1774,95 @@ impl<'a> Elab<'a> {
         Ok(self.pool.konst(x))
     }
 
+    /// The value of `.softstart` (the first card counts; a bare card is 0; LTspice reads a
+    /// literal number only: "Numerical value expected here"), 1 without the card.
+    fn softstart_scale(&self) -> Result<f64, LErr> {
+        let Some(d) = (self.lib.directives.iter()).find(|d| d.word == "softstart") else {
+            return Ok(1.0);
+        };
+        let t = d.rest.trim();
+        if t.is_empty() {
+            return Ok(0.0);
+        }
+        si_value(t).ok_or_else(|| {
+            err(
+                "syntax:softstart",
+                format!(".softstart {t}: a number is expected (as LTspice)"),
+            )
+        })
+    }
+
+    /// `rand(x)`, `random(x)`, `white(x)` of a B source: one number `u(n)` per integer `n`,
+    /// 0.5 below `x = 1`. `rand` holds `u(floor x)`; `random` goes from `u(n)` to `u(n + 1)` by
+    /// `3 t^2 - 2 t^3` between the fractions 1/8 and 7/8 of the interval; `white` does so over
+    /// the whole interval, minus 0.5 (LTspice 17.2.4 probes; test e2e_ltcards random_numbers). LTspice's own numbers are not
+    /// known, so `u` is `fs_ir::rnd` (built here from the same exact steps), with a notice.
+    fn random_stream(&mut self, name: &str, x: ExprId) -> ExprId {
+        use fs_ir::rnd;
+        self.diags.push(
+            Severity::Notice,
+            format!("lt:func:{name}"),
+            self.cur_loc,
+            format!(
+                "{name}(): the random numbers are fastspice's own (uniform, repeatable), not \
+                 LTspice's; compare averages and spectra, not single values"
+            ),
+        );
+        let k = |s: &mut Self, v: f64| s.pool.konst(v);
+        let op = |s: &mut Self, o: Op, a: ExprId, b: ExprId| s.pool.op(o, vec![a, b], true);
+        let unit = |s: &mut Self, n: ExprId| {
+            let (m, one) = (k(s, rnd::M), k(s, 1.0));
+            let wrap = |s: &mut Self, v: ExprId| {
+                let q = op(s, Op::Div, v, m);
+                let q = s.pool.op(Op::Floor, vec![q], true);
+                let q = op(s, Op::Mul, m, q);
+                op(s, Op::Sub, v, q)
+            };
+            let mut y = wrap(s, n);
+            for (a, c) in rnd::ROUNDS {
+                let (a, c) = (k(s, a), k(s, c));
+                let t = op(s, Op::Add, y, a);
+                let t = op(s, Op::Mul, t, y);
+                let t = op(s, Op::Add, t, c);
+                y = wrap(s, t);
+            }
+            let y = op(s, Op::Add, y, one);
+            let m1 = k(s, rnd::M + 1.0);
+            let y = op(s, Op::Div, y, m1);
+            let (on, start) = (op(s, Op::Ge, n, one), k(s, rnd::START));
+            s.pool.op(Op::If, vec![on, y, start], true)
+        };
+        let n = self.pool.op(Op::Floor, vec![x], true);
+        let u0 = unit(self, n);
+        if name == "rand" {
+            return u0;
+        }
+        let one = k(self, 1.0);
+        let n1 = op(self, Op::Add, n, one);
+        let u1 = unit(self, n1);
+        let mut t = op(self, Op::Sub, x, n);
+        if name == "random" {
+            let (lo, w, zero) = (k(self, 0.125), k(self, 0.75), k(self, 0.0));
+            t = op(self, Op::Sub, t, lo);
+            t = op(self, Op::Div, t, w);
+            t = op(self, Op::Max, t, zero);
+            t = op(self, Op::Min, t, one);
+        }
+        let (two, three) = (k(self, 2.0), k(self, 3.0));
+        let p = op(self, Op::Mul, two, t);
+        let p = op(self, Op::Sub, three, p);
+        let tt = op(self, Op::Mul, t, t);
+        let p = op(self, Op::Mul, tt, p);
+        let d = op(self, Op::Sub, u1, u0);
+        let d = op(self, Op::Mul, d, p);
+        let r = op(self, Op::Add, u0, d);
+        if name == "white" {
+            let half = k(self, 0.5);
+            return op(self, Op::Sub, r, half);
+        }
+        r
+    }
+
     fn find_func(&self, env: usize, name: &str) -> Option<(usize, &'a crate::library::FuncDef)> {
         let lib = self.lib;
         let mut cur = Some(env);
@@ -1795,20 +1936,54 @@ impl<'a> Elab<'a> {
         }
         if name == "softstart" {
             // parameters only (LTspice probes fe2/expr/ss_grid, ss_grid2, ss_params, ss_cap):
-            // softstart(a, b) = a > 1 ? a : min(b, 1), constant in a transient; in a B source
-            // LTspice stops ("softstart(): No such function", ss_tran)
+            // softstart(a, b) = a > s ? a : min(b, s), constant in a transient, with s = 1 or the
+            // value of `.softstart s` (probes ltcards/ss_*); in a B source LTspice stops
+            // ("softstart(): No such function", ss_tran)
             if rt {
+                let place = match self.cur_letter {
+                    'b' => {
+                        return Err(err(
+                            "lt:func:softstart:runtime",
+                            "softstart() in a B source: LTspice stops (No such function)",
+                        ));
+                    }
+                    'r' => "the value of a resistor",
+                    'c' => "the value of a capacitor",
+                    'l' => "the value of an inductor",
+                    'e' | 'f' | 'g' | 'h' => "a controlled source",
+                    _ => "an expression that is evaluated during the run",
+                };
                 return Err(err(
                     "lt:func:softstart:runtime",
-                    "softstart() in a B source: LTspice stops (No such function)",
+                    format!(
+                        "softstart() in {place}: it works only in .param and in the value of a V \
+                         or I source (set a .param with it and use that one here)"
+                    ),
                 ));
             }
             arity(2)?;
             self.diags.feature("lt:func:softstart");
-            let one = self.pool.konst(1.0);
-            let gt = self.pool.op(Op::Gt, vec![v[0], one], false);
-            let mn = self.pool.op(Op::Min, vec![v[1], one], false);
+            let s = self.softstart_scale()?;
+            let s = self.pool.konst(s);
+            let gt = self.pool.op(Op::Gt, vec![v[0], s], false);
+            let mn = self.pool.op(Op::Min, vec![v[1], s], false);
             return Ok(self.pool.op(Op::If, vec![gt, v[0], mn], false));
+        }
+        if name == "smallsig" && rt {
+            // 1 in a small-signal analysis (its operating point included), else 0
+            // (probes ltcards/sm_*)
+            arity(0)?;
+            self.diags.feature("lt:func:smallsig");
+            let on =
+                (self.lib.directives.iter()).any(|d| matches!(d.word.as_str(), "ac" | "noise"));
+            return Ok(self.pool.konst(f64::from(u8::from(on))));
+        }
+        if rt
+            && matches!(name, "rand" | "random" | "white")
+            && self.envs[env].dialect != Dialect::Ngspice
+        {
+            arity(1)?;
+            return Ok(self.random_stream(name, v[0]));
         }
         // ngspice B sources: `pwr(x, y)` keeps the sign of x (oracle: pwr(-2, 2) = -4,
         // pwr(-8, 1/3) = -2; numparam: 4 and 2, LTspice's pwr)
@@ -2109,6 +2284,46 @@ impl<'a> Elab<'a> {
         });
         self.push(i)?;
         Ok(())
+    }
+
+    /// The element `<letter>§name` that `name` (with its path) stands for; `None` without one or
+    /// with several.
+    fn section_name(&self, name: &str) -> Option<String> {
+        let (path, last) = name.split_at(name.rfind('.').map_or(0, |p| p + 1));
+        let mut found = ('a'..='z')
+            .map(|c| format!("{path}{c}\u{a7}{last}"))
+            .filter(|s| self.inst_ix.contains_key(s.as_str()) || self.failed_elems.contains(s));
+        match (found.next(), found.next()) {
+            (Some(full), None) => Some(full),
+            _ => None,
+        }
+    }
+
+    /// The schematic editor writes a part whose name does not start with its element letter as
+    /// `<letter>§name`; `I(name)` finds it (probe ltcards/sec_top). In a subcircuit LTspice
+    /// stops there (17.2.4, probe sec_sub), although its own model files do it: accepted with a
+    /// notice. A name with several such elements stays unknown.
+    fn resolve_section_names(&mut self) {
+        for i in 0..self.currents.len() {
+            let (n, term, loc) = &self.currents[i];
+            if term.is_some()
+                || self.inst_ix.contains_key(n.as_str())
+                || self.failed_elems.contains(n)
+            {
+                continue;
+            }
+            let Some(full) = self.section_name(n) else {
+                continue;
+            };
+            if n.contains('.') {
+                let l = (loc.line != 0).then_some(*loc);
+                let msg = format!("I({n}) reads the element {full}; LTspice 17.2.4 stops here");
+                self.diags
+                    .push(Severity::Notice, "lt:expr:section-name-in-subckt", l, msg);
+            }
+            self.diags.feature("lt:expr:section-name");
+            self.currents[i].0 = full;
+        }
     }
 
     /// `I(dev)` read by an expression (B source, E/G `VALUE=`) where `dev` has no branch
@@ -2460,6 +2675,10 @@ impl<'a> Elab<'a> {
         for part in split_top(&md.body, ',') {
             toks.extend(split_tokens(&part));
         }
+        if matches!(type_name.as_str(), "w" | "ltra" | "cpl") {
+            self.line_model(&type_name, &md.name, &toks, env, &mut params)?;
+            toks.clear();
+        }
         let mut i = 0;
         while i < toks.len() {
             let t = &toks[i];
@@ -2480,6 +2699,9 @@ impl<'a> Elab<'a> {
                     // LTspice reports it verbatim in its version warning), not an expression
                     let value = if key == "version" && is_dotted_version(v) {
                         Value::Str(v.trim().to_string())
+                    } else if key == "mfg" {
+                        // the maker's name is text, whatever it contains (`mfg=Alpha_&_Omega`)
+                        Value::Str(v.trim().trim_matches('"').to_string())
                     } else {
                         self.eval_value_or_str(v, env)?
                     };
@@ -2490,24 +2712,55 @@ impl<'a> Elab<'a> {
                     });
                 }
                 None => {
-                    if t.ends_with('%') {
+                    // a `+` alone is ignored (probe ltcards/mp_noeq)
+                    if t.ends_with('%') || t == "+" {
                         continue;
                     }
                     let key = low;
+                    // `key value` without `=` is `key=value` (`Roff 10G`; probes ltcards/mp_noeq,
+                    // id_mixed)
+                    let value = match toks.get(i) {
+                        Some(v)
+                            if key.starts_with(|c: char| c.is_ascii_alphabetic())
+                                && kv(v).is_none()
+                                && si_value(v.trim_start_matches(['-', '+'])).is_some() =>
+                        {
+                            i += 1;
+                            self.diags.feature("lt:model:param-without-equal");
+                            self.eval_value_or_str(v, env)?
+                        }
+                        _ => Value::Num(1.0),
+                    };
                     params.retain(|p| p.key != key);
                     params.push(Param {
                         key: key.into(),
-                        value: Value::Num(1.0),
+                        value,
                     });
                 }
             }
         }
-        let prefix = self.envs[env].prefix.clone();
+        let name = format!("{}{}", self.envs[env].prefix, md.name);
+        self.vary_model(&name, &mut params)?;
+        if matches!(type_name.as_str(), "njf" | "pjf")
+            && (params.iter()).any(|p| p.key == "alpha" && p.value != Value::Num(0.0))
+        {
+            // probe ltcards/jf_ion
+            self.diags.push(
+                Severity::Notice,
+                "lt:model:JFET:alpha",
+                Some(md.loc),
+                format!(
+                    "{}: ionization current (Alpha, Vk) in saturation only, 0 elsewhere; LTspice \
+                     keeps its last saturation value there",
+                    md.name
+                ),
+            );
+        }
         self.diags
             .feature(format!("{}:model:{type_name}", md.dialect.prefix()));
         let id = self.models.len() as ModelId;
         self.models.push(Model {
-            name: format!("{prefix}{}", md.name),
+            name,
             type_name,
             params,
             loc: Some(md.loc),
@@ -2667,7 +2920,38 @@ impl<'a> Elab<'a> {
         None
     }
 
-    /// Run the preprocessor program of `env`'s body: the element cards it emits for
+    /// The `.snp` or `.ibis` card that an X line means by `name`. A name that is also a subcircuit
+    /// (`sub`), or both cards, is an error: neither is taken silently.
+    fn file_part(
+        &self,
+        env: usize,
+        name: &str,
+        sub: Option<usize>,
+    ) -> Result<Option<FilePart>, LErr> {
+        let snp = self.find_snp(env, name);
+        let ibis = self.ibis_card(name);
+        let lib = self.lib;
+        let snp_at = snp.map(|(_, id)| ("an S-parameter block", lib.snps[id].loc));
+        let ibis_at = ibis.map(|c| ("an .ibis card", lib.ibis[c].loc));
+        let sub_at = sub.map(|s| ("a subcircuit", lib.scopes[s].loc));
+        let all = [snp_at, ibis_at, sub_at];
+        let mut all = all.into_iter().flatten();
+        if let (Some(a), Some(b)) = (all.next(), all.next()) {
+            let place = |(what, at): (&str, SrcLoc)| {
+                let file = lib.files[at.file as usize].path.display();
+                format!("{what} ({file}:{})", at.line)
+            };
+            let msg = format!(
+                "{name} is the name of {} and of {}: rename the card",
+                place(a),
+                place(b)
+            );
+            return Err(err("front:name:ambiguous", msg));
+        }
+        Ok(snp.map(FilePart::Snp).or(ibis.map(FilePart::Ibis)))
+    }
+
+    /// Run the preprocessor program of `env`'s body (SX-1): the element cards it emits for
     /// this instance. Its numeric variables become parameters of the instance (models and
     /// simulator expressions read them); top-level variables are global to every instance.
     fn sx_run(&mut self, env: usize, prog: &[sx::Node]) -> Vec<ElemCard> {
@@ -2907,6 +3191,15 @@ impl<'a> Elab<'a> {
             None
         };
         let found = self.find_subckt(env, &sname);
+        if let Some(at) = self.file_part(env, &sname, found.or(stdlib))? {
+            match at {
+                FilePart::Snp(at) => {
+                    self.elem_snp(&toks, end, env, card.loc, at, snp::Form::X)?;
+                }
+                FilePart::Ibis(c) => self.elem_ibis(&toks, end, c, env, card.loc)?,
+            }
+            return Ok(None);
+        }
         if found.is_none() && stdlib.is_some() {
             self.ps_stdlib_used(&sname, card.loc);
         }
@@ -3051,6 +3344,7 @@ impl<'a> Elab<'a> {
                     format!("{name}: {sname} has no parameter {k}"),
                 );
             }
+            let v = &*self.vary_x(&path, &key, v, env)?;
             let mut id = self.eval_text(v, env, PARAM)?;
             // a computed value reaches the subcircuit as 15-digit text read with the expression
             // parser; a plain literal keeps its exact reading (probe parity/sub_where X1, X2)
@@ -3059,6 +3353,10 @@ impl<'a> Elab<'a> {
                     id = self.pool.konst(round15(x, false));
                 }
             }
+            overrides.insert(key, id);
+        }
+        for (key, v) in self.vary_x_end(&path, def)? {
+            let id = self.eval_text(&v, env, PARAM)?;
             overrides.insert(key, id);
         }
         if !overrides.is_empty() {
@@ -3147,6 +3445,8 @@ impl<'a> Elab<'a> {
             None => card,
         };
         let toks = self.cache.tokens(&card.text);
+        let name = cat(&self.envs[env].prefix, &toks[0].to_lowercase());
+        let toks = self.vary_card(&name, letter, toks, env)?;
         let dp = card.dialect.prefix();
         let upper = letter.to_ascii_uppercase();
         self.diags.feature(format!("{dp}:elem:{upper}"));
@@ -3160,7 +3460,6 @@ impl<'a> Elab<'a> {
                 Ok(())
             }
         };
-        let name = cat(&self.envs[env].prefix, &toks[0].to_lowercase());
         let loc = card.loc;
         self.cur_letter = letter;
         match letter {
@@ -3175,7 +3474,8 @@ impl<'a> Elab<'a> {
             'k' => {
                 need(4)?;
                 let mut i = self.inst(name, InstKind::Mutual, vec![], loc);
-                let k = self.eval_value(&toks[toks.len() - 1], env)?;
+                let k = self.vary_main(&i.name, &toks[toks.len() - 1], env)?;
+                let k = self.eval_value(&k, env)?;
                 i.params.push(Param {
                     key: "k".into(),
                     value: k,
@@ -3190,6 +3490,11 @@ impl<'a> Elab<'a> {
             }
             'v' | 'i' => {
                 need(3)?;
+                if letter == 'v'
+                    && let Some(r) = self.elem_portnum(&toks, &name, env, loc, dp)
+                {
+                    return r;
+                }
                 self.elem_source(&toks, &name, env, loc, letter, dp)
             }
             '@' => {
@@ -3209,6 +3514,11 @@ impl<'a> Elab<'a> {
                 self.elem_b(card, &toks, &name, env, loc, dp)
             }
             'n' => self.elem_va(&toks, env, loc, dp, 'N'),
+            'o' => {
+                need(6)?;
+                self.elem_ltra(&toks, &name, env, loc)
+            }
+            'w' if Self::is_line(&toks) => self.elem_line(&toks, &name, env, loc, dp),
             'd' | 's' | 'w' | 'm' | 'q' | 'j' => self.elem_semi(&toks, &name, env, loc, letter, dp),
             't' => {
                 need(5)?;
@@ -3284,10 +3594,25 @@ impl<'a> Elab<'a> {
                     ),
                 ))
             }
-            _ => Err(decline(
-                format!("{dp}:elem:{upper}"),
-                format!("element type {upper} is not supported ({})", toks[0]),
-            )),
+            _ => {
+                if letter == 'y' && toks[0].eq_ignore_ascii_case("ylin") {
+                    return self.elem_ylin(&toks, env, loc);
+                }
+                if letter == 'p'
+                    && let Some(r) = self.elem_port(&toks, &name, env, loc, dp)
+                {
+                    return r;
+                }
+                if letter == 'p'
+                    && let Some(r) = self.elem_cpl(&toks, &name, env, loc)
+                {
+                    return r;
+                }
+                Err(decline(
+                    format!("{dp}:elem:{upper}"),
+                    format!("element type {upper} is not supported ({})", toks[0]),
+                ))
+            }
         }
     }
 
@@ -3757,7 +4082,7 @@ impl<'a> Elab<'a> {
                         key.as_str(),
                         "v" | "irms" | "mfg" | "pn" | "type" | "mtbf" | "pppkg"
                     ),
-                    'r' => matches!(key.as_str(), "tol" | "pwr"),
+                    'r' => matches!(key.as_str(), "tol" | "pwr" | "mfg" | "pn"),
                     _ => false,
                 };
                 if meta {
@@ -3931,6 +4256,7 @@ impl<'a> Elab<'a> {
                 Cx {
                     runtime: true,
                     allow_x: true,
+                    laplace: false,
                 },
             )?;
             inst = self.inst(name.to_string(), kind, vec![a, b], loc);
@@ -3945,6 +4271,7 @@ impl<'a> Elab<'a> {
                     format!("{name} has no value"),
                 ));
             };
+            let vtext = self.vary_main(name, &vtext, env)?.into_owned();
             let (kind, pv) = if letter == 'r' && number_before_dot(&vtext).is_some() {
                 (InstKind::Resistor, self.eval_value(&vtext, env)?)
             } else if letter == 'r' {
@@ -4363,6 +4690,17 @@ impl<'a> Elab<'a> {
                 }),
             });
             self.push(inst)?;
+        } else if self.stepped {
+            // Every `.step` point has the same columns, so a device that is disabled in
+            // some points keeps its `I(@n)`: an open circuit (a 0 A source), as LTspice's
+            let (a, b) = (self.term(env, &toks[1]), self.term(env, &toks[2]));
+            let mut inst = self.inst(name.to_string(), InstKind::Isource, vec![a, b], loc);
+            inst.source = Some(Source {
+                dc: Some(0.0),
+                ac: None,
+                wave: None,
+            });
+            self.push(inst)?;
         }
         self.fra_devs.push(fs_ir::FraDev {
             name: name.trim_start_matches('@').to_string(),
@@ -4430,7 +4768,10 @@ impl<'a> Elab<'a> {
                     }
                     "m" => m = self.eval_num(v, env)?,
                     "temp" => temp = Some(self.eval_num(v, env)?),
-                    "dc" => src.dc = Some(self.eval_inst_num(v, env)?),
+                    "dc" => {
+                        let v = self.vary_main(name, v, env)?;
+                        src.dc = Some(self.eval_inst_num(&v, env)?);
+                    }
                     _ => {
                         let value = self.eval_value(v, env)?;
                         params.push(Param {
@@ -4442,7 +4783,8 @@ impl<'a> Elab<'a> {
                 continue;
             }
             if low == "dc" && i < rest.len() {
-                src.dc = Some(self.eval_inst_num(&rest[i], env)?);
+                let v = self.vary_main(name, &rest[i], env)?;
+                src.dc = Some(self.eval_inst_num(&v, env)?);
                 i += 1;
                 continue;
             }
@@ -4521,13 +4863,15 @@ impl<'a> Elab<'a> {
                 continue;
             }
             if src.dc.is_none() && src.wave.is_none() && is_valueish(t) {
-                src.dc = Some(self.eval_inst_num(t, env)?);
+                let v = self.vary_main(name, t, env)?;
+                src.dc = Some(self.eval_inst_num(&v, env)?);
                 continue;
             }
             if src.dc.is_none() && src.wave.is_none() {
                 // a bare parameter name as the value
-                if let Ok(v) = self.eval_inst_num(t, env) {
-                    src.dc = Some(v);
+                if self.eval_inst_num(t, env).is_ok() {
+                    let v = self.vary_main(name, t, env)?;
+                    src.dc = Some(self.eval_inst_num(&v, env)?);
                     continue;
                 }
             }
@@ -4543,6 +4887,7 @@ impl<'a> Elab<'a> {
                 format!("unexpected token {t} in source {name}"),
             ));
         }
+        self.vary_source(name, &mut src, env)?;
         let kind = if letter == 'v' {
             InstKind::Vsource
         } else {
@@ -5274,7 +5619,8 @@ impl<'a> Elab<'a> {
         let htext = caret_pow(unbrace(h));
         let ast = self.cache.get(&htext)?;
         let mut konst = |a: &Ast| -> Result<f64, LErr> {
-            let id = self.lower(a, env, PARAM, None)?;
+            // `!=` is accepted here, unlike in a parameter (probe ltcards/lap_ne)
+            let id = self.lower(a, env, LAPLACE, None)?;
             self.pool.get_const(id).ok_or_else(|| {
                 decline(
                     "lt:laplace:non-constant",
@@ -5353,6 +5699,23 @@ impl<'a> Elab<'a> {
             // LTspice 17.2.4 trip-cuts F/H POLY(n) (devprobe btrip_hpoly; laptop probe
             // F POLY(1))
             mark_btrip(&mut i);
+            self.push(i)?;
+            return Ok(());
+        }
+        // `F1 a b VALUE={expr}` / `H1 a b VALUE={expr}`: `B1 a b I={expr}` / `V={expr}` (probe
+        // ltcards/fh_value)
+        if toks.len() == 4
+            && let Some((k, v)) = kv(&toks[3])
+            && k.eq_ignore_ascii_case("value")
+        {
+            self.diags.feature(format!("{dp}:elem:{up}:value"));
+            let e = self.eval_text(v, env, RUNTIME)?;
+            let kind = if letter == 'f' {
+                InstKind::BehavioralI
+            } else {
+                InstKind::BehavioralV
+            };
+            let i = self.behavioral(name, kind, vec![a, b], e, loc);
             self.push(i)?;
             return Ok(());
         }
@@ -5682,6 +6045,11 @@ impl<'a> Elab<'a> {
             }
             r
         };
+        let model = match bin_set {
+            // the member is chosen by L and W below
+            Some(_) => model,
+            None => self.vary_copy(name, model)?,
+        };
         let mtype = self.models[model as usize].type_name.clone();
         let mkeys: Vec<String> = self.models[model as usize]
             .params
@@ -5785,6 +6153,7 @@ impl<'a> Elab<'a> {
                 ));
             }
             let m = self.select_bin(name, set, &i)?;
+            let m = self.vary_copy(name, m)?;
             // every member must give the element kind of the first (type and level)
             let same = {
                 let (a, b) = (&self.models[m as usize], &self.models[model as usize]);
@@ -5948,7 +6317,8 @@ impl<'a> Elab<'a> {
     /// LTspice 17.2.4 (85 probes): on D, Q, J and M a bare number is the area
     /// only directly after the model name. After `IC=` it is one more value of that list (Q and J
     /// take 2 values, M 3, VDMOS 2, separated by blanks or commas); any other bare number is an
-    /// error in LTspice's log and is ignored.
+    /// error in LTspice's log, and the rest of the card is dropped with it ([`Self::extra_values`]).
+    /// M has no area: LTspice ignores a number directly after its model name and reads on.
     fn flags_and_values(
         &mut self,
         inst: &mut Instance,
@@ -6007,9 +6377,23 @@ impl<'a> Elab<'a> {
                 }
                 continue;
             }
+            if n == 0 && up == 'M' && dp == "lt" && is_valueish(t) {
+                self.diags.push(
+                    Severity::Notice,
+                    format!("{dp}:elem:{up}:extra-value"),
+                    self.cur_loc,
+                    format!(
+                        "{}: {t} ignored, as LTspice does (it logs an error): a MOSFET has no area, \
+                         use m= or w= and l=",
+                        inst.name
+                    ),
+                );
+                continue;
+            }
             if is_valueish(t) || inst.params.iter().all(|p| p.key != "area") {
                 self.diags.feature(format!("{dp}:elem:{up}:area"));
-                let v = self.eval_value(t, env)?;
+                let t = self.vary_area(&inst.name, t, env)?;
+                let v = self.eval_value(&t, env)?;
                 inst.params.push(Param {
                     key: "area".into(),
                     value: v,
@@ -6018,13 +6402,14 @@ impl<'a> Elab<'a> {
             }
             kvs.push(t.clone());
         }
+        self.vary_area_end(&inst.name, &mut kvs)?;
         self.kv_params(inst, &kvs, env, dp, up)
     }
 
-    /// The bare number `rest[n]` that is neither the area nor a value of `IC=`: ignored with a
-    /// Notice when only bare numbers follow. Declined when more follows (LTspice drops the `m=2`
-    /// of `D1 a c mod ic=0.2 5 m=2`, not probed for the others) and directly after the area
-    /// (`mod 3 5`, not probed).
+    /// The bare number `rest[n]` that is neither the area nor a value of `IC=`: LTspice stops
+    /// reading the card there (log: `Unknown parameter "5"`), so the number and everything after
+    /// it, also an `m=2`, is ignored with a Notice (65 probes). In
+    /// other dialects this holds only when nothing but bare numbers follows; more is declined.
     fn extra_values(
         &mut self,
         inst: &Instance,
@@ -6035,7 +6420,9 @@ impl<'a> Elab<'a> {
     ) -> Result<(), LErr> {
         let key = format!("{dp}:elem:{up}:extra-value");
         let text = rest[n..].join(" ");
-        if (n == 1 && is_valueish(&rest[0])) || !rest[n..].iter().all(|t| is_valueish(t)) {
+        if dp != "lt"
+            && ((n == 1 && is_valueish(&rest[0])) || !rest[n..].iter().all(|t| is_valueish(t)))
+        {
             return Err(decline(
                 key,
                 format!(
@@ -6051,7 +6438,7 @@ impl<'a> Elab<'a> {
             self.cur_loc,
             format!(
                 "{}: {text} ignored, as LTspice does (it logs an error): only the number directly \
-                 after the model name is an area",
+                 after the model name is an area, and LTspice stops reading the card at any other",
                 inst.name
             ),
         );
@@ -6142,6 +6529,52 @@ impl<'a> Elab<'a> {
         Ok(())
     }
 
+    /// LTspice 17.2.4 takes `IC=` on a D card and never uses it (the same start
+    /// with `uic`), and on a VDMOS it uses it only with `uic` (the capacitances start
+    /// charged), which is declined. Dropped with one notice per element kind. Q, J and M: 4.10.
+    /// Not in an ngspice deck ([`Self::ng_element_ic`]).
+    fn unused_ic(&mut self, c: &Circuit) {
+        if (self.lib.scopes.first()).is_some_and(|s| s.dialect == Dialect::Ngspice) {
+            return;
+        }
+        let uic = (c.analyses.iter()).any(|a| matches!(a, Analysis::Tran { uic: true, .. }));
+        for (kind, up, what) in [
+            (InstKind::Diode, 'D', "a diode"),
+            (InstKind::Vdmos, 'M', "a VDMOS"),
+        ] {
+            let mut names: Vec<String> = Vec::new();
+            for inst in self.insts.iter_mut().filter(|i| i.kind == kind) {
+                if let Some(at) = inst.params.iter().position(|p| p.key == "ic") {
+                    inst.params.remove(at);
+                    names.push(inst.name.to_string());
+                }
+            }
+            let Some(first) = names.first() else {
+                continue;
+            };
+            let who = match names.len() {
+                1 => first.clone(),
+                n => format!("{first} (+{} more)", n - 1),
+            };
+            let (severity, text) = if uic && kind == InstKind::Vdmos {
+                (
+                    Severity::Unsupported,
+                    format!(
+                        "IC= of {who} with uic: LTspice starts {what} at the given voltages, \
+                         which is not supported"
+                    ),
+                )
+            } else {
+                (
+                    Severity::Notice,
+                    format!("IC= of {who} ignored: LTspice does not use the IC= of {what} here"),
+                )
+            };
+            self.diags
+                .push(severity, format!("lt:elem:{up}:ic-unused"), None, text);
+        }
+    }
+
     /// Ngspice uses an element's `IC=` only in a transient with `uic`; every operating
     /// point (of `.op`, `.ac`, `.dc` and a `.tran` without `uic`) is solved without it, also for
     /// coupled inductors and inside subcircuits (ngspice-46). LTspice holds the `IC=` of C and L
@@ -6227,6 +6660,7 @@ impl<'a> Elab<'a> {
     // ------------------------------------------------------------------ finalization
 
     pub fn finish(mut self, mut c: Circuit) -> Circuit {
+        self.resolve_section_names();
         let sense_of = self.insert_current_senses();
         let n_prov = self.nodes.len();
         // numbering: ground, netlist nodes by first terminal appearance, internals, branches
@@ -6481,6 +6915,7 @@ impl<'a> Elab<'a> {
         // `.ic I(L)` of a transient without uic becomes the inductor's `ic=`
         let tran_no_uic = matches!(c.analyses.as_slice(), [Analysis::Tran { uic: false, .. }]);
         self.ng_element_ic(&c);
+        self.unused_ic(&c);
         let mut ic_set: HashSet<InstId> = HashSet::default();
         for p in std::mem::take(&mut self.pending) {
             match p {
@@ -6572,6 +7007,14 @@ impl<'a> Elab<'a> {
                                 Some(loc),
                                 format!("unknown node {n} in .nodeset ignored (as LTspice)"),
                             ),
+                            // LTspice: `Unknown node in .ic card: "x" -- ignoring` (probe
+                            // ltcards/ic_unknown)
+                            Target::Node(n) => self.diags.push(
+                                Severity::Warning,
+                                "lt:ic:unknown-node",
+                                Some(loc),
+                                format!("unknown node {n} in .ic ignored (as LTspice)"),
+                            ),
                             _ => self.diags.push(
                                 Severity::Error,
                                 "lt:ic:unresolved",
@@ -6586,18 +7029,20 @@ impl<'a> Elab<'a> {
                     literal,
                     loc,
                 } => {
+                    // `I(foo)` also names the element `<letter>§foo` (probe ltcards/sec_save)
+                    let elem = |n: &str| {
+                        (self.inst_ix.get(n).copied())
+                            .or_else(|| self.inst_ix.get(self.section_name(n)?.as_str()).copied())
+                    };
                     let find = |t: &Target| match t {
                         Target::Node(n) => node_by_name.get(n.as_str()).map(|&u| SaveItem::V(u)),
-                        Target::Current(n) => self.inst_ix.get(n.as_str()).map(|&i| SaveItem::I(i)),
+                        Target::Current(n) => elem(n).map(SaveItem::I),
                         Target::Port(i, p) => c
                             .ports
                             .iter()
                             .position(|sp| sp.inst == *i && sp.port == *p)
                             .map(|k| SaveItem::Port(k as u32)),
-                        Target::Term(n, k) => self
-                            .inst_ix
-                            .get(n.as_str())
-                            .map(|&i| SaveItem::Term(i, k.clone())),
+                        Target::Term(n, k) => elem(n).map(|i| SaveItem::Term(i, k.clone())),
                     };
                     // the literal name first (`Pending::Save::literal`)
                     let item = literal.as_ref().and_then(find).or_else(|| find(&target));
@@ -6800,6 +7245,7 @@ impl<'a> Elab<'a> {
                 }
             }
         }
+        self.net_fixup(&mut c, &node_by_name);
         // the circuit lives for the whole run: no growth slack (up to ~2x on a big deck)
         c.unknowns = unknowns;
         // LTspice's netlist order (subcircuit contents in place of their X line), kept only where
@@ -6817,6 +7263,7 @@ impl<'a> Elab<'a> {
             self.models[m as usize].params.retain(|p| p.key != "t_abs");
         }
         c.models = self.models;
+        c.snps = self.snp.blocks;
         c.exprs = pool.pool;
         c
     }
@@ -6838,6 +7285,7 @@ impl<'a> Elab<'a> {
         }
         self.select_analysis(c, &analysis_cards);
         self.fra_fixup(c);
+        self.loopgain_fixup(c);
         if let Some((name, loc)) = &self.r_ac {
             if c.analyses
                 .iter()
@@ -6851,6 +7299,193 @@ impl<'a> Elab<'a> {
                 );
             }
         }
+    }
+
+    /// `.loopgain Vname`, `.loopgain V1 V2 dm|cm` (fastspice's own card):
+    /// the probes go to the IR once every device is known. Without `.ac` (a deck switched
+    /// between analyses) the card is dropped with a notice.
+    fn loopgain_fixup(&mut self, c: &mut Circuit) {
+        use fs_ir::{LoopGain, LoopGainMode};
+        for (loc, toks) in std::mem::take(&mut self.loop_cards) {
+            let text = toks.join(" ");
+            if !matches!(c.analyses.first(), Some(Analysis::Ac { .. })) {
+                self.diags.push(
+                    Severity::Notice,
+                    "fs:loopgain:no-ac",
+                    Some(loc),
+                    format!(".loopgain {text} ignored: the loop gain needs an .ac analysis"),
+                );
+                continue;
+            }
+            let r = match toks.as_slice() {
+                [v] => self
+                    .loop_source(v)
+                    .map(|i| (LoopGainMode::Single, vec![i.clone()], i.1)),
+                [a, b, m] if m.eq_ignore_ascii_case("dm") || m.eq_ignore_ascii_case("cm") => {
+                    let dm = m.eq_ignore_ascii_case("dm");
+                    self.loop_source(a).and_then(|a| {
+                        let b = self.loop_source(b)?;
+                        if a.0 == b.0 {
+                            return Err(err(
+                                "fs:loopgain:pair",
+                                format!(".loopgain {text}: the pair needs two different sources"),
+                            ));
+                        }
+                        // one node for both sides: the differential injection cancels
+                        if dm && (a.2 == b.2 || a.3 == b.3) {
+                            return Err(err(
+                                "fs:loopgain:pair",
+                                format!(
+                                    ".loopgain {text}: both sources share a node, so there is no \
+                                     differential signal to break"
+                                ),
+                            ));
+                        }
+                        let mode = if dm {
+                            LoopGainMode::Dm
+                        } else {
+                            LoopGainMode::Cm
+                        };
+                        let name = format!("{},{},{}", a.1, b.1, if dm { "dm" } else { "cm" });
+                        Ok((mode, vec![a, b], name))
+                    })
+                }
+                _ => Err(err(
+                    "syntax:loopgain",
+                    format!(
+                        ".loopgain {text}: write .loopgain Vname, or .loopgain V1 V2 dm (or cm) \
+                         for a pair"
+                    ),
+                )),
+            };
+            let (mode, srcs, name) = match r {
+                Ok(v) => v,
+                Err(e) => {
+                    self.report(e, Some(loc));
+                    continue;
+                }
+            };
+            let column = format!("loopgain({name})");
+            if c.loopgains.iter().any(|l| l.column == column) {
+                self.report(
+                    err(
+                        "fs:loopgain:duplicate",
+                        format!(".loopgain {text}: the same probe twice"),
+                    ),
+                    Some(loc),
+                );
+                continue;
+            }
+            self.switching_notice(&text, loc);
+            c.loopgains.push(LoopGain {
+                mode,
+                sources: srcs.iter().map(|s| s.0).collect(),
+                column,
+            });
+        }
+    }
+
+    /// The V source `name` of a `.loopgain` card: instance, name, and its two nodes (with
+    /// `Rser` the far end of that resistor, which belongs to the second side of the probe).
+    fn loop_source(&self, name: &str) -> Result<(InstId, String, u32, u32), LErr> {
+        let low = name.to_lowercase();
+        let found = self.inst_ix.get(low.as_str()).copied();
+        let is_v = |i: &Instance| i.kind == InstKind::Vsource && !i.flags.synthetic;
+        let Some(id) = found.filter(|&i| is_v(&self.insts[i as usize])) else {
+            const LIST: usize = 20;
+            let all: Vec<&str> = (self.insts.iter())
+                .filter(|i| is_v(i))
+                .map(|i| i.name.as_str())
+                .collect();
+            let what = if found.is_some() {
+                "is not a voltage source"
+            } else {
+                "does not exist"
+            };
+            let have = match all.len() {
+                0 => "the circuit has none".to_string(),
+                n if n > LIST => {
+                    format!("use one of {} (+{} more)", all[..LIST].join(", "), n - LIST)
+                }
+                _ => format!("use one of {}", all.join(", ")),
+            };
+            return Err(err(
+                "fs:loopgain:source",
+                format!(
+                    ".loopgain: {name} {what}; the probe is a voltage source in the loop: {have}"
+                ),
+            ));
+        };
+        let part = |role: &str| {
+            let i = self.inst_ix.get(format!("{low}#{role}").as_str())?;
+            Some(&self.insts[*i as usize])
+        };
+        if part("cpar").is_some() {
+            return Err(decline(
+                "fs:loopgain:cpar",
+                format!(
+                    ".loopgain {name}: Cpar= of the source bridges the probe and changes the loop \
+                     gain; remove it, or draw the capacitor where it belongs"
+                ),
+            ));
+        }
+        let inst = &self.insts[id as usize];
+        let a = inst.terminals[0];
+        let b = part("rser").map_or(inst.terminals[1], |r| r.terminals[1]);
+        if a == b || a == 0 || b == 0 {
+            let what = if a == b {
+                "both ends of the source are the same node"
+            } else {
+                "one end of the source is ground"
+            };
+            return Err(err(
+                "fs:loopgain:nodes",
+                format!(
+                    ".loopgain {name}: {what}, so it does not cut a loop; put a 0 V source in \
+                     series with the loop's wire"
+                ),
+            ));
+        }
+        Ok((id, low, a, b))
+    }
+
+    /// A circuit with switching parts has no loop gain in `.ac` (every switch is frozen at the
+    /// operating point). Structural test, never an error: the part may be unrelated to the loop.
+    fn switching_notice(&mut self, card: &str, loc: SrcLoc) {
+        const NAMES: usize = 4;
+        let switching = |i: &&Instance| match i.kind {
+            InstKind::LtSwitch
+            | InstKind::LtCSwitch
+            | InstKind::PSwitch
+            | InstKind::PCSwitch
+            | InstKind::LtMachine => true,
+            InstKind::LtADevice => !matches!(
+                i.params.iter().find(|p| p.key == "type").map(|p| &p.value),
+                Some(Value::Str(t)) if ["ota", "varistor"].iter().any(|k| t.eq_ignore_ascii_case(k))
+            ),
+            InstKind::Vsource | InstKind::Isource => (i.source.as_ref())
+                .and_then(|s| s.wave.as_ref())
+                .is_some_and(|w| w.kind == WaveKind::Pulse),
+            _ => false,
+        };
+        let hits: Vec<&str> = (self.insts.iter().filter(switching))
+            .map(|i| i.name.as_str())
+            .collect();
+        if hits.is_empty() {
+            return;
+        }
+        let more = match hits.len().saturating_sub(NAMES) {
+            0 => String::new(),
+            n => format!(" (+{n} more)"),
+        };
+        let msg = format!(
+            ".loopgain {card}: this circuit contains switching parts ({}{more}). .ac sees them \
+             frozen at the operating point, so the loop gain of a switching converter is not \
+             valid here. Use an averaged model, or .fra with an @ device (transient injection)",
+            hits[..hits.len().min(NAMES)].join(", ")
+        );
+        self.diags
+            .push(Severity::Notice, "fs:loopgain:switching", Some(loc), msg);
     }
 
     /// `.fra`: the transient ends with the last enabled device's schedule (unless Tstop
@@ -6952,6 +7587,11 @@ impl<'a> Elab<'a> {
         let dp = d.dialect.prefix();
         let toks = split_tokens(&d.rest);
         match d.word.as_str() {
+            // read by softstart(); checked here for a deck that does not call it
+            "softstart" if d.dialect == Dialect::LtSpice => {
+                self.diags.feature("lt:dot:softstart");
+                self.softstart_scale()?;
+            }
             "tran" => {
                 self.diags.feature(format!("{dp}:dot:tran"));
                 let mut args = Vec::new();
@@ -6970,20 +7610,27 @@ impl<'a> Elab<'a> {
                     4 => (args[0], args[1], args[2], Some(args[3])),
                     _ => return Err(err("syntax:tran", "unparsable .tran")),
                 };
-                let (mut uic, mut startup) = (false, false);
+                let (mut uic, mut startup, mut steady) = (false, false, fs_ir::SteadyStop::Off);
+                let nodiscard = mods.iter().any(|m| m == "nodiscard");
+                let to_steady = mods.iter().any(|m| m == "steady");
                 for m in mods {
                     self.diags.feature(format!("{dp}:tran:{m}"));
                     match m.as_str() {
                         "uic" => uic = true,
                         "startup" => startup = true,
+                        "nodiscard" if to_steady => {}
                         "nodiscard" => self.diags.push(
                             Severity::Notice,
                             "lt:tran:nodiscard",
                             Some(d.loc),
-                            ".tran nodiscard ignored (affects only output before tstart)",
+                            ".tran nodiscard ignored (it has a meaning only with steady)",
                         ),
                         "steady" => {
-                            return Err(decline("lt:tran:steady", ".tran steady is not supported"));
+                            steady = if nodiscard {
+                                fs_ir::SteadyStop::All
+                            } else {
+                                fs_ir::SteadyStop::Window
+                            };
                         }
                         _ => {
                             return Err(err("syntax:tran", format!("unknown .tran modifier {m}")));
@@ -6997,6 +7644,7 @@ impl<'a> Elab<'a> {
                     tmax,
                     uic,
                     startup,
+                    steady,
                 });
             }
             "fra" => {
@@ -7039,6 +7687,7 @@ impl<'a> Elab<'a> {
                     tmax,
                     uic,
                     startup,
+                    steady: fs_ir::SteadyStop::Off,
                 });
             }
             "op" => {
@@ -7078,6 +7727,19 @@ impl<'a> Elab<'a> {
                     });
                 }
             }
+            "net" => {
+                self.diags.feature(format!("{dp}:dot:net"));
+                self.net_card(&toks, d.loc)?;
+            }
+            "lin" => {
+                self.diags.feature(format!("{dp}:dot:lin"));
+                self.lin_card(&toks, d.loc)?;
+            }
+            "sp" => {
+                self.diags.feature(format!("{dp}:dot:sp"));
+                let a = self.sp_card(&toks, d.loc)?;
+                c.analyses.push(a);
+            }
             "noise" => {
                 self.diags.feature(format!("{dp}:dot:noise"));
                 // `.noise out in list f1 f2 ...` (probe tests/decks/front/fe2/parse/noise_list:
@@ -7113,6 +7775,10 @@ impl<'a> Elab<'a> {
                         list: Vec::new(),
                     });
                 }
+            }
+            "loopgain" => {
+                self.diags.feature(format!("{dp}:dot:loopgain"));
+                self.loop_cards.push((d.loc, toks));
             }
             "tf" => {
                 self.diags.feature(format!("{dp}:dot:tf"));
@@ -7230,6 +7896,9 @@ impl<'a> Elab<'a> {
                                 });
                             }
                         }
+                        continue;
+                    }
+                    if self.net_save(t, d.loc) {
                         continue;
                     }
                     match self.probe_target(0, t) {
@@ -7774,10 +8443,23 @@ fn top_level_eq(s: &str) -> Option<usize> {
     None
 }
 
+/// What [`elaborate`] does about value overrides.
+pub enum Vary<'a> {
+    None,
+    /// Applies them; afterwards `done` has what each slot of the run became.
+    Apply {
+        set: &'a Resolved,
+        done: Vec<Option<f64>>,
+    },
+    /// Lists every value of the deck that has a name.
+    Record(Catalog),
+}
+
 /// Step-point construction helpers live in `step.rs`; this is the entry for one point, at
 /// circuit temperature `temp` with the swept parameter values `params` (`step::point_env`).
 /// `crser`: the command line's `fs_crser` (`--option fs_crser=N`), which overrides the deck's
 /// `.options fs_crser` (it must be known before the elements are elaborated).
+#[allow(clippy::too_many_arguments)]
 pub fn elaborate(
     lib: &Lib,
     diags: &mut Diags,
@@ -7786,8 +8468,11 @@ pub fn elaborate(
     temp: f64,
     params: &[(String, f64)],
     crser: Option<bool>,
+    vary: &mut Vary<'_>,
 ) -> Circuit {
     let mut e = Elab::new(lib, diags, cache, params, temp);
+    e.vary_start(vary);
+    e.stepped = !point.values.is_empty();
     e.crser = match (crser, crser_option(lib)) {
         (Some(on), _) => on,
         (None, Ok(on)) => on,
@@ -7833,6 +8518,7 @@ pub fn elaborate(
     }
     e.check_asserts(0);
     e.flatten(0, 0);
+    e.ibis_packages();
     e.directives(&mut c);
     // top-level .param values and .func definitions for .meas (fs-out): LTspice's .meas sees
     // the global parameters of the step point, not subcircuit ones (probes parity/mp_*)
@@ -7857,6 +8543,7 @@ pub fn elaborate(
             })
             .collect();
     }
+    e.vary_end(vary, &c);
     e.finish(c)
 }
 

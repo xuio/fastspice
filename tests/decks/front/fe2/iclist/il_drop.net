@@ -1,0 +1,65 @@
+LTspice stops reading a D, Q, J, M card at a bare number it has no use for
+Vb b 0 0.6
+Vg g 0 -0.5
+Vm m 0 3
+Vd1 nd1 0 0.6
+D1 nd1 0 DX 3 5 m=2
+Vd2 nd2 0 0.6
+D2 nd2 0 DX IC=0.2 5 m=2
+Vd3 nd3 0 0.6
+D3 nd3 0 DX 3 5 off area=7
+Vq4 nq4 0 2
+Q4 nq4 b 0 QX 3 5 m=2
+Vq5 nq5 0 2
+Q5 nq5 b 0 QX IC=0.2 5 3 m=2
+Vq6 nq6 0 2
+Q6 nq6 b 0 QX temp=27 3 m=2
+Vj7 nj7 0 2
+J7 nj7 g 0 JX 3 5 m=2
+Vj8 nj8 0 2
+J8 nj8 g 0 JX IC=0.2 5 3 m=2
+Vm9 nm9 0 5
+M9 nm9 m 0 0 MX 3 m=2
+Vm10 nm10 0 5
+M10 nm10 m 0 0 MX 3 5 m=2
+Vm11 nm11 0 5
+M11 nm11 m 0 0 MX 3 l=1u w=5u
+Vm12 nm12 0 5
+M12 nm12 m 0 0 MX l=1u w=5u 3 m=2
+Vm13 nm13 0 5
+M13 nm13 m 0 0 MX IC=0.2 5 3 7 m=2
+Vv14 nv14 0 5
+M14 nv14 m 0 VX 3
+Vv15 nv15 0 5
+M15 nv15 m 0 VX 3 m=2
+Vv16 nv16 0 5
+M16 nv16 m 0 VX 3 5 m=2
+Vv17 nv17 0 5
+M17 nv17 m 0 VX IC=0.2 5 m=2
+Vv18 nv18 0 5
+M18 nv18 m 0 VX IC=0.2 5 3 m=2
+.model QX NPN(IS=1e-15 BF=100)
+.model JX NJF(VTO=-2 BETA=1e-3)
+.model MX NMOS(VTO=1 KP=1e-4)
+.model VX VDMOS(VTO=1 KP=1e-2)
+.model DX D(IS=1e-14)
+.tran 1u
+.meas tran id1 FIND I(Vd1) AT 0.5u
+.meas tran id2 FIND I(Vd2) AT 0.5u
+.meas tran id3 FIND I(Vd3) AT 0.5u
+.meas tran iq4 FIND I(Vq4) AT 0.5u
+.meas tran iq5 FIND I(Vq5) AT 0.5u
+.meas tran iq6 FIND I(Vq6) AT 0.5u
+.meas tran ij7 FIND I(Vj7) AT 0.5u
+.meas tran ij8 FIND I(Vj8) AT 0.5u
+.meas tran im9 FIND I(Vm9) AT 0.5u
+.meas tran im10 FIND I(Vm10) AT 0.5u
+.meas tran im11 FIND I(Vm11) AT 0.5u
+.meas tran im12 FIND I(Vm12) AT 0.5u
+.meas tran im13 FIND I(Vm13) AT 0.5u
+.meas tran iv14 FIND I(Vv14) AT 0.5u
+.meas tran iv15 FIND I(Vv15) AT 0.5u
+.meas tran iv16 FIND I(Vv16) AT 0.5u
+.meas tran iv17 FIND I(Vv17) AT 0.5u
+.meas tran iv18 FIND I(Vv18) AT 0.5u
+.end

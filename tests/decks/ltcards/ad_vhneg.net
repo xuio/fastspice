@@ -1,0 +1,13 @@
+* SCHMITT with a negative Vh (LTspice 17.2.4 probe)
+V1 i 0 PWL(0 -1 10u 1 20u -1)
+A0 i 0 0 0 0 0 q0 0 SCHMITT vt=10m vh=-1m
+R0 q0 0 100k
+A1 i 0 0 0 0 0 q1 0 SCHMITT vt=10m vh=1m
+R1 q1 0 100k
+A2 i 0 0 0 0 0 q2 0 SCHMITT vt=10m vh=-100m
+R2 q2 0 100k
+A3 i 0 0 0 0 0 q3 0 SCHMITT vt=10m vh=100m
+R3 q3 0 100k
+.tran 20u
+.options numdgt=15
+.end

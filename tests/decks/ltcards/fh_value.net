@@ -1,0 +1,11 @@
+* F and H with VALUE=; a parameter name with # (LTspice 17.2.4 probe)
+.param r# = 1k
+V1 2 0 1.5
+R1 2 0 {r#}
+F1 5 0 VALUE={V(2)*2}
+R5 5 0 1
+H1 6 0 VALUE={V(2)*3+I(V1)}
+R6 6 0 1
+.op
+.options numdgt=15 reltol=1e-7 abstol=1e-15 vntol=1e-9
+.end

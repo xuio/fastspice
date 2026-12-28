@@ -93,13 +93,13 @@ pub fn resolve(ir: &fs_ir::Circuit, id: InstId) -> Result<(ShCfg, Pins), Decline
         (Some(_), Some(_)) => {
             return Err(p.refuse(
                 "clk-sh",
-                "only one of S/H and CLK may be connected (LTspice: fatal, probe sh_err_both)",
+                "only one of S/H and CLK may be connected (LTspice: fatal)", // probe sh_err_both
             ));
         }
         (None, None) => {
             return Err(p.refuse(
                 "noclock",
-                "either S/H or CLK must be connected (LTspice: fatal, probe sh_err_none)",
+                "either S/H or CLK must be connected (LTspice: fatal)", // probe sh_err_none
             ));
         }
     };
@@ -107,7 +107,7 @@ pub fn resolve(ir: &fs_ir::Circuit, id: InstId) -> Result<(ShCfg, Pins), Decline
         if pins.conn(k).is_some() {
             return Err(p.refuse(
                 &format!("pin{k}"),
-                format!("SAMPLEHOLD n{k} is not measured (n6 is driven, probe sh_pin6)"),
+                format!("SAMPLEHOLD n{k} is not measured (n6 is driven)"), // probe sh_pin6
             ));
         }
     }

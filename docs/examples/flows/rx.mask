@@ -1,0 +1,4 @@
+# invented for this example: 0.4 UI wide and 0.3 V high around the middle of the bit, 0.6 V = half the supply
+x ui
+y volt
+polygon 0.3,0.6 0.4,0.75 0.6,0.75 0.7,0.6 0.6,0.45 0.4,0.45

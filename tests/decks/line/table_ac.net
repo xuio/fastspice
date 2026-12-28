@@ -1,0 +1,9 @@
+* coupled lossy pair from a table file
+V1 s 0 DC 1 AC 1
+R1 s a1 50
+R2 a2 0 50
+W1 a1 a2 0 b1 b2 0 N=2 L=0.12 FILE="pair.rlgc"
+R3 b1 0 50
+R4 b2 0 50
+.ac dec 10 10k 10g
+.end

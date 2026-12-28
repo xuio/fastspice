@@ -538,8 +538,9 @@ pub fn run(d: &Dist<'_>) -> i32 {
     let mut bundles: Vec<Option<Bundle>> = Vec::with_capacity(n);
     let mut cost: Vec<u64> = Vec::with_capacity(n);
     let mut local_q: Vec<usize> = Vec::new();
+    let args = crate::model_cache::for_hosts(d.args).0;
     for (i, deck) in d.decks.iter().enumerate() {
-        match bundle::plan(deck, d.args, d.lib_dirs, d.dialect, d.raw) {
+        match bundle::plan(deck, &args, d.lib_dirs, d.dialect, d.raw) {
             Ok(b) => {
                 let c = b
                     .files
@@ -1564,7 +1565,10 @@ fn connect(
             Box::new(|| {}),
         )
     } else {
-        let cmd = worker_command(&host.spec, &d.ssh, d.exe)?;
+        let mut cmd = worker_command(&host.spec, &d.ssh, d.exe)?;
+        if let (Via::Local, Some(f)) = (&host.spec.via, crate::model_cache::for_hosts(d.args).1) {
+            cmd.env(crate::model_cache::VAR, f);
+        }
         let Conn {
             to: stdin,
             from: stdout,

@@ -1,0 +1,11 @@
+* PWL points closer together than minbreak, then a pulse shorter than the next step
+* tstop 10 s: minbreak 2e-11 s. Three points within 0.4 ps at 1 s, then a 5 V, 1 us pulse 0.5 ms later (inside the first step)
+V1 a 0 PWL(0 0 1 0 1.0000000000002 0 1.0000000000004 0 1.0005 0 1.0005001 5 1.0005011 5 1.0005012 0)
+R1 a b 1k
+R2 b 0 1k
+C1 b 0 10p
+.tran 10
+.options plotwinsize=0
+.meas tran vmax MAX V(b)
+.meas tran area INTEG V(a)
+.end

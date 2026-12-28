@@ -72,6 +72,7 @@ fn run(name: &str, deck: &str, maxstep: &str, args: &[&str]) -> Run {
 }
 
 const ON: [&str; 2] = ["--option", "fs_g16cut=1"];
+const OFF: [&str; 2] = ["--option", "fs_bloc=0"];
 
 /// The run's total of the counter `key` (the first in stats.json; the per-step ones follow).
 fn stat(r: &Run, key: &str) -> u64 {
@@ -108,11 +109,14 @@ fn a_pulse_shorter_than_the_step_reaches_the_latch() {
     let fine = run("g16cut-latch", &deck, "0.5n", &[]);
     assert!((q(&fine) - 2.436).abs() < 0.01, "converged {}", q(&fine));
     // without the cut the latch is never reset: it stays high
-    let off = run("g16cut-latch", &deck, "50n", &[]);
+    // (`fs_bloc=0`: the jump location, on by default since 1.1.0, finds the pulse without the cut)
+    let off = run("g16cut-latch", &deck, "50n", &OFF);
     assert!(q(&off) > 4.9, "off {}", q(&off));
     assert!(!off.log.contains("G16 step cut") && !off.stderr.contains("G16 step cut"));
-    let on = run("g16cut-latch", &deck, "50n", &ON);
+    let on = run("g16cut-latch", &deck, "50n", &[ON, OFF].concat());
     assert!((q(&on) - q(&fine)).abs() < 0.02, "on {}", q(&on));
+    let located = run("g16cut-latch", &deck, "50n", &[]);
+    assert!((q(&located) - q(&fine)).abs() < 0.02, "{}", q(&located));
     let cuts = stat(&on, "g16_cuts");
     assert!(cuts > 0);
     let line = format!("G16 step cut: {cuts} step(s)");

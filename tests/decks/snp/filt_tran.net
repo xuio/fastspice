@@ -1,0 +1,9 @@
+* S-parameter file in .tran: the filter of make_filt.cir as a part, step control left alone
+V1 s 0 PULSE(0.2 1 0.5n 0.5n 0.5n 4n 9n)
+Rs s in 20
+.snp F "filt.s2p"
+X1 in out F
+Rl out 0 300
+Cl out 0 1p
+.tran 20n
+.end

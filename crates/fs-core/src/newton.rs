@@ -161,6 +161,16 @@ pub(crate) struct Cycle {
     /// node test held while device convergence tests failed and were not waived (G7), 0
     /// otherwise. Read only by failure messages (a stall below the device tests).
     pub dev_stall: u32,
+    /// The last attempt ended (`NFail::Limit`) while only function tests failed
+    /// (`FN_RUN` iterations in a row or more); transient: such attempts in a row.
+    pub fn_stall: bool,
+    pub fn_fails: u32,
+    /// The transient loop's own attempts (not an OP's pseudo transient, whose points are
+    /// trials) may take the last resort of a transient point.
+    pub fn_tran: bool,
+    /// the OP's last resort (op.rs): function tests do not hold a convergence back; a
+    /// point accepted against one is counted and warned about.
+    pub fn_off: bool,
     /// Iterations of the current attempt whose load limited a device (NONCON > 0), and whether
     /// iteration 1 did. Read by the transient loop's limiting cut (`.options fs_limcut`)
     /// never change the Newton itself.
@@ -236,6 +246,10 @@ impl Cycle {
             xs: vec![0.0; n],
             g13_singular: false,
             dev_stall: 0,
+            fn_stall: false,
+            fn_fails: 0,
+            fn_tran: false,
+            fn_off: false,
             g13_off: false,
             ncut_on: 0,
             ncut_prev: vec![false; n_dec],
@@ -382,8 +396,6 @@ struct G13nHold {
     cyc: Cycle,
     stats: RunStats,
     inexact: bool,
-    /// `Engine::g13n_pre` ran right before the trigger iteration's load (it can be repeated)
-    reeval: bool,
 }
 
 /// Undoes a G13n hold that did not end as a non-root: the engine, `cyc` and `stats` go back to
@@ -407,14 +419,14 @@ fn g13n_undo<E: Engine>(
         iter: h.k,
         lin_check: false,
     };
-    e.g13n_restore(h.reeval.then_some(&ic));
+    e.g13n_restore(&ic);
     *cyc = h.cyc;
     let g = stats.guards.clone();
     *stats = h.stats;
     let gs = &mut stats.guards;
     (gs.g13n_root, gs.g13n_nonroot, gs.g13n_capped) = (g.g13n_root, g.g13n_nonroot, g.g13n_capped);
     gs.g13n_undone = g.g13n_undone + 1;
-    gs.g13n_inexact = g.g13n_inexact + (h.inexact || !h.reeval) as u64;
+    gs.g13n_inexact = g.g13n_inexact + h.inexact as u64;
     g13_linear(e, stats, cyc, h.run, h.s_at);
     if h.g7 {
         stats.guards.g7 += 1;
@@ -557,6 +569,11 @@ fn newton_inner<E: Engine, const OP: bool>(
     cyc.flip_iters = 0;
     // iterations in a row whose node test held while device tests failed unwaived
     let mut dstall = 0u32;
+    // Of those, the iterations in a row where only function tests failed; `fn_carry`: a
+    // failed function test of a load whose solve was repeated at the same x (pivot failure,
+    // reorder): the repeated load has equal inputs and cannot fail, so the failure is kept
+    let (mut fstall, mut fn_carry) = (0u32, false);
+    cyc.fn_stall = false;
     // per-iteration trace (diagnostics only; reads, never changes a result)
     let tr = phase == Phase::Tran && e.ndiag().is_some_and(|d| d.it.is_some());
     if tr {
@@ -600,6 +617,7 @@ fn newton_inner<E: Engine, const OP: bool>(
         k += 1;
         if k > maxiter {
             cyc.dev_stall = dstall;
+            fn_ended(cyc, fstall);
             return Err(NFail::Limit);
         }
         let test = mode == Init::Float && k >= 2;
@@ -656,6 +674,12 @@ fn newton_inner<E: Engine, const OP: bool>(
             }
         };
         reorder = false;
+        if matches!(
+            out,
+            IterOut::PivotFail | IterOut::Repivot { .. } | IterOut::Reorder { .. }
+        ) {
+            fn_carry |= e.fn_failed().0 > 0;
+        }
         match out {
             IterOut::PivotFail => {
                 stats.pivot_failures += 1;
@@ -833,8 +857,26 @@ fn newton_inner<E: Engine, const OP: bool>(
                     }
                     ok
                 };
-                let converged =
-                    test && noncon == 0 && (convfail == 0 || waive_ok) && conv && !ipass;
+                // What only the sources' own functions hold
+                // back, and the last resort that accepts it with a WARNING: the OP's (`fn_off`)
+                // or a transient point whose attempts keep ending this way
+                let (nfn, fn_inst) = if convfail > 0 {
+                    e.fn_failed()
+                } else {
+                    (0, None)
+                };
+                let others_ok = convfail == nfn || waive_ok;
+                let carried = std::mem::take(&mut fn_carry);
+                let node_ok = test && noncon == 0 && conv && !ipass;
+                let fn_only = node_ok && others_ok && ((nfn > 0 && !waive_ok) || carried);
+                fstall = if fn_only { fstall + 1 } else { 0 };
+                let unmet = fn_only
+                    && (cyc.fn_off
+                        || (cyc.fn_tran
+                            && phase == Phase::Tran
+                            && cyc.fn_fails >= FN_FAILS
+                            && fstall >= FN_RUN));
+                let converged = node_ok && others_ok && (!fn_only || unmet);
                 dstall = if test && noncon == 0 && conv && !ipass && convfail > 0 && !waive_ok {
                     dstall + 1
                 } else {
@@ -1007,7 +1049,10 @@ fn newton_inner<E: Engine, const OP: bool>(
                         if n_hold < fs_spec::guards::G13N_HOLD_MAX {
                             if n_hold == 0 {
                                 // C2: save the trigger iterate (undone by `newton_v` unless
-                                // the attempt ends as a non-root)
+                                // the attempt ends as a non-root). Its load can be repeated:
+                                // `g13n_pre` ran before it (S1, whose load 2 comes earlier, is
+                                // a transient lever)
+                                debug_assert_eq!(pre_k, k, "G13n: no saved load inputs");
                                 e.g13n_save();
                                 *hold = Some(Box::new(G13nHold {
                                     k,
@@ -1018,7 +1063,6 @@ fn newton_inner<E: Engine, const OP: bool>(
                                     cyc: cyc.clone(),
                                     stats: stats.clone(),
                                     inexact: false,
-                                    reeval: pre_k == k,
                                 }));
                             }
                             n_hold += 1;
@@ -1050,6 +1094,17 @@ fn newton_inner<E: Engine, const OP: bool>(
                     }
                     if cyc.g9 == 2 {
                         stats.guards.g9_consistent += 1;
+                    }
+                    if unmet {
+                        stats.guards.fn_unmet += 1;
+                        if stats.guards.fn_unmet_first.is_none() {
+                            let name = fn_inst
+                                .and_then(|i| e.plan().circuit.instances.get(i as usize))
+                                .map_or_else(String::new, |i| i.name.to_string());
+                            stats.guards.fn_unmet_first = Some((sc.t, name));
+                        }
+                    } else {
+                        cyc.fn_fails = 0;
                     }
                     return Ok(k);
                 }
@@ -1096,6 +1151,7 @@ fn newton_inner<E: Engine, const OP: bool>(
                     if !contracting {
                         cyc.itl_fired = true;
                         stats.guards.itl_cuts += 1;
+                        fn_ended(cyc, fstall);
                         return Err(NFail::Limit);
                     }
                 }
@@ -1136,6 +1192,7 @@ fn newton_inner<E: Engine, const OP: bool>(
                                     }
                                     if pass {
                                         cyc.at_x = true;
+                                        cyc.fn_fails = 0;
                                         stats.iter1_passes += (k == 1) as u64;
                                         return Ok(k);
                                     }
@@ -1221,6 +1278,21 @@ fn newton_inner<E: Engine, const OP: bool>(
             }
         }
     }
+}
+
+/// last resort in a transient: iterations in a row whose
+/// node test held while only function tests failed that make an ended attempt a function stall
+/// (a source that jumps between two values within the node tolerance alternates every
+/// iteration; a converging one needs one or two), and the function stalls in a row (each one
+/// cuts the step) after which the next such run is accepted with a WARNING.
+const FN_RUN: u32 = 4;
+const FN_FAILS: u32 = 2;
+
+/// An attempt ended at an iteration limit with `fstall` iterations in a row held back by
+/// function tests alone.
+fn fn_ended(cyc: &mut Cycle, fstall: u32) {
+    cyc.fn_stall = fstall >= FN_RUN;
+    cyc.fn_fails = if cyc.fn_stall { cyc.fn_fails + 1 } else { 0 };
 }
 
 /// Trace code of an iteration mode (FLOAT 0, PRED 1, TRAN 2, FIX 4, JCT 5; 3 = S1 load).

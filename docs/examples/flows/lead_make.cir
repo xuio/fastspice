@@ -1,0 +1,15 @@
+* Stand-in for a measurement: supply leads of a power stage as a two-port, 1 MHz to 2 GHz
+* fastspice -b lead_make.cir --snp      writes lead_make.s2p
+* With real hardware this file comes from a network analyzer or a field solver.
+V1 a 0 AC 1 Rser=50
+C1 a 0 3p
+L1 a m 5n Rser=4m
+R1 a m 80
+C2 m 0 5p
+L2 m b 5n Rser=4m
+R2 m b 80
+C3 b 0 3p
+V2 b 0 0 Rser=50
+.net V1 V2
+.ac dec 100 1meg 2g
+.end

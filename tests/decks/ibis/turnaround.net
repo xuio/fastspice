@@ -1,0 +1,14 @@
+* Write, then read, on one 50 ohm line: two IBIS parts that take turns (invented driver of link.ibs)
+* The part that does not drive terminates the line with 50 ohm to half the supply.
+.ibis chip file="link.ibs"
+* a writes 1 0 1 1 from 1 ns on and lets go at 9 ns; b drives from 12 ns to 21 ns and sends 0 1 0 0
+Vena ena 0 PWL(0 1 9n 1 9.05n 0 23n 0 23.05n 1)
+Va a 0 PWL(0 0 1n 0 1.05n 1 3n 1 3.05n 0 5n 0 5.05n 1 9n 1 9.05n 0)
+Venb enb 0 PWL(0 0 12n 0 12.05n 1 21n 1 21.05n 0)
+Vb b 0 PWL(0 0 15n 0 15.05n 1 17n 1 17.05n 0)
+* pins: pad in en rx supply ground (NC = unused); supply=file: the supply of the file
+X1 la a ena rxa NC NC chip pin=1 supply=file
+T1 la 0 lb 0 Z0=50 Td=0.4n
+X2 lb b enb rxb NC NC chip pin=1 supply=file
+.tran 0 26n
+.end

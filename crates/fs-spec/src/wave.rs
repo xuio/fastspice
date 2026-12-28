@@ -165,6 +165,18 @@ fn arg(a: &[f64], k: usize) -> Option<f64> {
     a.get(k).copied()
 }
 
+/// The lazy PWL posting rule of [`Waveform::breakpoints_lazy`] over a plain list of
+/// non-decreasing times (corners of a waveform that is not a source's).
+pub fn times_lazy(
+    times: &[f64],
+    cur: &mut BreakCursor,
+    t: f64,
+    near: f64,
+    sink: &mut dyn FnMut(f64),
+) {
+    post_times_lazy(times.len(), |i| times[i], cur, t, near, sink);
+}
+
 impl Waveform {
     /// PULSE(V1 V2 Td Tr Tf Ton Tper [Ncycles]) with coefficients as written.
     pub fn pulse(a: &[f64], ncycles: Option<f64>) -> Result<Waveform, WaveError> {
@@ -379,17 +391,27 @@ impl Waveform {
         }
     }
 
-    /// Lazy form of `breakpoints(t, 0.0, sink)` (sources post their corners one
+    /// Lazy form of `breakpoints(t, near, sink)` (sources post their corners one
     /// period ahead, not at every accepted point). Called with non-decreasing `t` (one cursor
     /// per source and analysis phase), it posts every time that the eager call at the same `t`
     /// would post **for the first time**, in the same order, and skips the re-posts of times an
     /// earlier call already posted. Window per call (as the eager call): PULSE the current and
-    /// the next period, PWL the points up to the second one after `t`, SIN/EXP their fixed
-    /// times (posted once).
-    pub fn breakpoints_lazy(&self, cur: &mut BreakCursor, t: f64, sink: &mut dyn FnMut(f64)) {
+    /// the next period, PWL the points up to the second one after `t + near`, SIN/EXP their
+    /// fixed times (posted once).
+    ///
+    /// `near`: the caller's table keeps no entry within `near` of `t`. PWL points there
+    /// do not count as the corners ahead: they are dropped as passed, and with only those posted
+    /// the next step could cross a whole pulse behind them.
+    pub fn breakpoints_lazy(
+        &self,
+        cur: &mut BreakCursor,
+        t: f64,
+        near: f64,
+        sink: &mut dyn FnMut(f64),
+    ) {
         match self {
             Waveform::Pulse(p) => p.breakpoints_lazy(cur, t, sink),
-            Waveform::Fra(f) => post_times_lazy(&f.bounds, cur, t, sink),
+            Waveform::Fra(f) => times_lazy(&f.bounds, cur, t, near, sink),
             Waveform::Exp(e) if e.period.is_some() => {
                 // a periodic EXP: each corner series as PULSE's periods (`next_k`, `next_k2`)
                 let p = e.period.unwrap_or(f64::INFINITY);
@@ -399,32 +421,7 @@ impl Waveform {
                     post_series(s2, p, t, 0.0, &mut cur.next_k2, sink);
                 }
             }
-            Waveform::Pwl(w) => {
-                // the eager loop's control flow, from the first point >= t (times are
-                // non-decreasing and t never decreases, so the points before stay < t);
-                // only points at or after the post cursor are new
-                while cur.lo_i < w.pts.len() && !(w.pts[cur.lo_i].0 >= t) {
-                    cur.lo_i += 1;
-                }
-                let mut past = false;
-                let mut i = cur.lo_i;
-                while i < w.pts.len() {
-                    let pt = w.pts[i].0;
-                    if pt >= t {
-                        if i >= cur.next_i {
-                            sink(pt);
-                            cur.next_i = i + 1;
-                        }
-                        if pt > t {
-                            if past {
-                                break;
-                            }
-                            past = true;
-                        }
-                    }
-                    i += 1;
-                }
-            }
+            Waveform::Pwl(w) => post_times_lazy(w.pts.len(), |i| w.pts[i].0, cur, t, near, sink),
             _ => {
                 if !cur.done {
                     self.breakpoints(t, 0.0, sink);
@@ -452,28 +449,33 @@ fn post_times(times: &[f64], t: f64, horizon: f64, sink: &mut dyn FnMut(f64)) {
     }
 }
 
-/// Lazy form of [`post_times`] (the PWL cursor rule of [`Waveform::breakpoints_lazy`]).
-fn post_times_lazy(times: &[f64], cur: &mut BreakCursor, t: f64, sink: &mut dyn FnMut(f64)) {
-    while cur.lo_i < times.len() && !(times[cur.lo_i] >= t) {
+/// Lazy form of [`post_times`] with the horizon `near` over the times `at(0..n)`: the eager
+/// loop's control flow from the first time >= t (times are non-decreasing and t never decreases,
+/// so the ones before stay < t); only times at or after the post cursor are new.
+fn post_times_lazy(
+    n: usize,
+    at: impl Fn(usize) -> f64,
+    cur: &mut BreakCursor,
+    t: f64,
+    near: f64,
+    sink: &mut dyn FnMut(f64),
+) {
+    while cur.lo_i < n && !(at(cur.lo_i) >= t) {
         cur.lo_i += 1;
     }
     let mut past = false;
-    let mut i = cur.lo_i;
-    while i < times.len() {
-        let pt = times[i];
-        if pt >= t {
-            if i >= cur.next_i {
-                sink(pt);
-                cur.next_i = i + 1;
-            }
-            if pt > t {
-                if past {
-                    break;
-                }
-                past = true;
-            }
+    for i in cur.lo_i..n {
+        let pt = at(i);
+        if i >= cur.next_i {
+            sink(pt);
+            cur.next_i = i + 1;
         }
-        i += 1;
+        if pt > t + near {
+            if past {
+                break;
+            }
+            past = true;
+        }
     }
 }
 
@@ -1080,14 +1082,19 @@ mod tests {
                 3 => Waveform::sin(&[0.0, 1.0, 1e5, r() * 1e-5, 0.0, 0.0], Some(3.0)).unwrap(),
                 _ => Waveform::exp(&[0.0, 1.0, r() * 1e-5, 1e-6, 2e-5, 1e-6], 1e-7).unwrap(),
             };
+            // PULSE and periodic EXP ignore `near` (they post whole periods)
+            let near = match &w {
+                Waveform::Pwl(_) => [0.0, 1e-7, 3e-6][case / 8 % 3],
+                _ => 0.0,
+            };
             let mut cur = BreakCursor::default();
             let (mut seen_e, mut seen_l) = (Vec::<u64>::new(), Vec::<u64>::new());
             let mut tt = 0.0;
             for _ in 0..200 {
                 let mut e = vec![];
-                w.breakpoints(tt, 0.0, &mut |b| e.push(b));
+                w.breakpoints(tt, near, &mut |b| e.push(b));
                 let mut l = vec![];
-                w.breakpoints_lazy(&mut cur, tt, &mut |b| l.push(b));
+                w.breakpoints_lazy(&mut cur, tt, near, &mut |b| l.push(b));
                 let first = |v: Vec<f64>, seen: &mut Vec<u64>| -> Vec<u64> {
                     let mut o = vec![];
                     for b in v {

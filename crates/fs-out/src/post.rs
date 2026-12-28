@@ -8,7 +8,9 @@
 //! fixed-size chunks; `.meas` plots (column-major, float32-rounded when `.meas` sees float32)
 //! are built only when the deck has `.meas` specs, and only with the columns the specs can
 //! reference ([`meas_columns`]). [`finish_job`] (borrowed steps, column-major [`Waveforms`])
-//! converts and runs the same path.
+//! converts and runs the same path. The points of a `.step` run whose `.raw` is not written from
+//! the rows afterwards are measured one by one as they end, and their rows freed
+//! ([`PointPlan`]).
 
 use std::path::Path;
 
@@ -111,6 +113,9 @@ pub struct AnalysisData {
     pub waves: Waveforms,
     /// Row-major rows (the CLI's sink); when set, `waves` is ignored.
     pub rows: Option<RowStore>,
+    /// The same rows without the modified-trap smoothing, for `.meas` only (`.options
+    /// fs_meassmooth=0`); `None`: `.meas` reads `rows`.
+    pub meas_rows: Option<RowStore>,
     /// `.tran` tstart (0 otherwise).
     pub tstart: f64,
     /// Terminal nodes of independent voltage sources (their `V()` columns stay unsmoothed).
@@ -194,6 +199,51 @@ fn prepare(
         crate::modtrap::apply_lt_rows(&mut s, &cols, &rows)?;
     }
     Ok(s)
+}
+
+/// The `.fra` analysis of one point on its transient (`data`: every analysis with its final
+/// rows), reading only the columns the devices name.
+fn fra_run<'a>(
+    devs: &[fs_ir::FraDev],
+    mut data: impl Iterator<Item = (&'a AnalysisData, &'a RowStore)>,
+) -> Result<crate::fra::FraRun, String> {
+    let tran = data.find(|(d, _)| d.kind == AnalysisKind::Tran);
+    let t0 = tran.map_or(0.0, |(d, _)| d.tstart);
+    let plot = tran
+        .map(|(d, r)| {
+            let keep = crate::fra::columns_read(devs, r.columns());
+            store_plot(d, r, false, Some(&keep))
+        })
+        .transpose()?;
+    Ok(crate::fra::analyze(devs, plot.as_ref(), t0))
+}
+
+/// Analyse a finished point's `.fra` devices now, if its rows are the final ones (the
+/// output stage would not smooth them any more: the same rows, the same result as
+/// [`finish_job`]'s own analysis); `smooth`: the job smooths transients ([`smooths`]);
+/// `drop_rows`: nothing else reads the rows, free them.
+pub fn analyze_fra(s: &mut StepOutput, smooth: bool, drop_rows: bool) -> Result<(), String> {
+    let last = |d: &AnalysisData| {
+        d.rows.as_ref().is_some_and(|r| {
+            let want = smooth && d.kind == AnalysisKind::Tran;
+            r.keeps_rows() && r.check().is_ok() && r.smoothed() == want
+        })
+    };
+    if s.fras.is_empty() || !s.data.iter().all(last) {
+        return Ok(());
+    }
+    let data = s.data.iter().filter_map(|d| Some((d, d.rows.as_ref()?)));
+    s.fra = Some(fra_run(&s.fras, data)?);
+    if drop_rows {
+        for d in &mut s.data {
+            // only the smoothing reads these, and it is done
+            d.breakpoint_rows = Vec::new();
+            if let Some(r) = &mut d.rows {
+                r.drop_rows();
+            }
+        }
+    }
+    Ok(())
 }
 
 fn axis_name(kind: AnalysisKind) -> &'static str {
@@ -287,15 +337,19 @@ fn store_plot(
 /// re-measures a step with every column when any result is an error (a missing column shows
 /// up as one), so a gap in this argument costs time, not results.
 pub fn meas_columns(specs: &[MeasSpec], envs: &[MeasEnv], columns: &[String]) -> Vec<bool> {
-    meas_keep(&meas_text(specs, envs), columns)
+    meas_keep(&meas_text(specs, envs.iter()), columns)
 }
 
-/// The lower-cased, whitespace-free texts [`meas_columns`] searches, NUL separated.
-fn meas_text(specs: &[MeasSpec], envs: &[MeasEnv]) -> String {
+/// The lower-cased, whitespace-free texts [`meas_columns`] searches, NUL separated, each once
+/// (the steps of a sweep mostly share theirs).
+fn meas_text<'a, 'b: 'a>(specs: &'a [MeasSpec], envs: impl Iterator<Item = &'b MeasEnv>) -> String {
     let mut text = String::new();
-    let mut add = |s: &str| {
-        text.extend(s.to_lowercase().chars().filter(|c| !c.is_whitespace()));
-        text.push('\u{0}');
+    let mut seen = std::collections::HashSet::new();
+    let mut add = |s: &'a str| {
+        if seen.insert(s) {
+            text.extend(s.to_lowercase().chars().filter(|c| !c.is_whitespace()));
+            text.push('\u{0}');
+        }
     };
     for s in specs {
         add(&s.name);
@@ -565,48 +619,81 @@ fn write_raw_rows_file(
     std::io::Write::flush(&mut f)
 }
 
-/// `.meas` per step on the smoothed rows. No plot is built when there are no specs; otherwise
-/// one plot per analysis with the values `.meas` sees (float32-rounded unless double) and only
-/// the [`meas_columns`]. A step with an error result is measured again with every column, so
-/// the column selection cannot change a result.
-fn measure_stores(
-    job: &JobSpec,
-    specs: &[MeasSpec],
-    steps: &[StepOutput],
-    stores: &[Vec<RowStore>],
-    envs: &[MeasEnv],
-) -> Result<MeasOut, String> {
-    let f32 = job.meas_precision == MeasPrecision::Float32;
-    let text = if specs.is_empty() {
-        String::new()
-    } else {
-        meas_text(specs, envs)
-    };
-    // the selection per distinct column list (the same for every step of a sweep)
-    let mut keeps: Vec<(&[String], Vec<bool>)> = Vec::new();
-    for r in stores.iter().flatten() {
-        if !specs.is_empty() && !keeps.iter().any(|(c, _)| *c == r.columns()) {
-            keeps.push((r.columns(), meas_keep(&text, r.columns())));
+/// The `.meas` cards of a job and the columns they can read.
+#[derive(Debug)]
+struct MeasSel {
+    specs: Vec<MeasSpec>,
+    /// [`meas_text`] of the cards and every step's names.
+    text: String,
+    /// The selection per distinct column list (the same for every step of a sweep).
+    keeps: std::sync::Mutex<Vec<(Vec<String>, Keep)>>,
+}
+
+type Keep = std::sync::Arc<[bool]>;
+
+impl MeasSel {
+    fn new<'a>(specs: Vec<MeasSpec>, envs: impl Iterator<Item = &'a MeasEnv>) -> MeasSel {
+        let text = if specs.is_empty() {
+            String::new()
+        } else {
+            meas_text(&specs, envs)
+        };
+        MeasSel {
+            specs,
+            text,
+            keeps: std::sync::Mutex::default(),
         }
     }
-    let keep_of = |r: &RowStore| -> Option<&[bool]> {
-        keeps
-            .iter()
-            .find(|(c, _)| *c == r.columns())
-            .map(|(_, k)| k.as_slice())
-    };
-    let build = |s: &StepOutput, v: &[RowStore], keep: bool| -> Result<Vec<Plot>, String> {
+
+    fn keep(&self, columns: &[String]) -> Keep {
+        let mut keeps = self.keeps.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, k)) = keeps.iter().find(|(c, _)| c == columns) {
+            return Keep::clone(k);
+        }
+        let k: Keep = meas_keep(&self.text, columns).into();
+        keeps.push((columns.to_vec(), Keep::clone(&k)));
+        k
+    }
+}
+
+/// `.meas` of one step on its smoothed rows `v` (on [`AnalysisData::meas_rows`] where given),
+/// and the switch spikes per measurement. No
+/// plot is built when there are no specs; otherwise one plot per analysis with the values
+/// `.meas` sees (float32-rounded unless double) and only the [`meas_columns`]. A step with an
+/// error result is measured again with every column, so the column selection cannot change a
+/// result.
+fn measure_step(
+    job: &JobSpec,
+    sel: &MeasSel,
+    s: &StepOutput,
+    v: &[RowStore],
+) -> Result<(Vec<MeasResult>, Vec<Vec<crate::meas::SwSpike>>), String> {
+    if sel.specs.is_empty() {
+        return Ok((evaluate(&sel.specs, Plots::default(), &s.env), Vec::new()));
+    }
+    let f32 = job.meas_precision == MeasPrecision::Float32;
+    let build = |keep: bool| -> Result<Vec<Plot>, String> {
         s.data
             .iter()
             .zip(v)
             .map(|(d, r)| {
-                let k = if keep { keep_of(r) } else { None };
-                store_plot(d, r, f32, k)
+                let k = keep.then(|| sel.keep(r.columns()));
+                let r = match &d.meas_rows {
+                    Some(m) => {
+                        m.check()?;
+                        if m.columns() != r.columns() || m.len() != r.len() {
+                            return Err("output: the unsmoothed .meas rows do not match".into());
+                        }
+                        m
+                    }
+                    None => r,
+                };
+                store_plot(d, r, f32, k.as_deref())
             })
             .collect()
     };
     // The switch-spike data rides along (the results are `evaluate`'s)
-    let measure = |plots: &[Plot], env: &MeasEnv, s: &StepOutput| {
+    let measure = |plots: &[Plot]| {
         let mut p = Plots::default();
         for pl in plots {
             p.set(pl);
@@ -615,34 +702,160 @@ fn measure_stores(
             flips: &s.sw_flips,
             hj: s.sw_hj,
         };
-        crate::meas::evaluate_spikes(specs, p, env, cx)
+        crate::meas::evaluate_spikes(&sel.specs, p, &s.env, cx)
     };
-    let mut out = Vec::with_capacity(steps.len());
-    let mut spikes = Vec::with_capacity(steps.len());
-    for ((s, v), env) in steps.iter().zip(stores).zip(envs) {
-        if specs.is_empty() {
-            out.push(evaluate(specs, Plots::default(), env));
-            spikes.push(Vec::new());
-            continue;
-        }
-        let (mut r, mut k) = measure(&build(s, v, true)?, env, s);
-        // an error, or a vector missing from the selected columns
-        if r.iter().any(|m| {
-            matches!(
-                m.value,
-                Err(Stop::Error(_)) | Err(Stop::Fail(FailReason::NoVector(_)))
-            )
-        }) {
-            (r, k) = measure(&build(s, v, false)?, env, s);
-        }
-        out.push(r);
-        spikes.push(k);
+    let (r, k) = measure(&build(true)?);
+    // an error, or a vector missing from the selected columns
+    if r.iter().any(|m| {
+        matches!(
+            m.value,
+            Err(Stop::Error(_)) | Err(Stop::Fail(FailReason::NoVector(_)))
+        )
+    }) {
+        return Ok(measure(&build(false)?));
     }
-    Ok((out, spikes))
+    Ok((r, k))
 }
 
-/// [`measure_stores`]'s results per step and the switch spikes per step and measurement.
-type MeasOut = (Vec<Vec<MeasResult>>, Vec<Vec<Vec<crate::meas::SwSpike>>>);
+/// Everything the output stage takes from one step's rows besides the `.raw` and the `.fra`
+/// analysis ([`StepOutput::fra`]): plain results, small against the rows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PointPost {
+    /// One result per `.meas` card.
+    pub results: Vec<MeasResult>,
+    /// The step's own notices: G6 Def Con ([`crate::log::defcon_notice`]) switch
+    /// spikes ([`crate::log::swspike_notice`]).
+    pub notices: Vec<String>,
+    /// The `.four` lines of the log.
+    pub fourier: Vec<String>,
+    /// `.tran tstart > 0`: tstart and the last saved time on the measurement axis.
+    pub saved: Option<(f64, f64)>,
+}
+
+/// [`PointPost`] of step `s` on its final rows `v`.
+fn point_post(
+    job: &JobSpec,
+    sel: &MeasSel,
+    s: &StepOutput,
+    v: &[RowStore],
+) -> Result<PointPost, String> {
+    let (results, spikes) = measure_step(job, sel, s, v)?;
+    // G6 Def Con notice and the switch-spike notice: text only, after the
+    // point's run messages
+    let mut notices: Vec<String> = crate::log::defcon_notice(
+        &s.defcon,
+        s.defcon_count,
+        s.defcon_final,
+        &sel.specs,
+        &results,
+    )
+    .into_iter()
+    .collect();
+    notices.extend(crate::log::swspike_notice(&sel.specs, &spikes, s.sw_hj));
+    let tran = || (s.data.iter().zip(v)).find(|(d, _)| d.kind == AnalysisKind::Tran);
+    // `.four` sees the stored values (float32 unless numdgt > 6), all columns of the transient
+    let fourier = if s.fours.is_empty() {
+        Vec::new()
+    } else {
+        let f32 = job.meas_precision == MeasPrecision::Float32;
+        let plot = tran()
+            .map(|(d, r)| store_plot(d, r, f32, None))
+            .transpose()?;
+        crate::four::log_lines(&s.fours, plot.as_ref())
+    };
+    let saved = tran().and_then(|(d, r)| {
+        let last = *r.scale().last()?;
+        (d.tstart > 0.0).then_some((d.tstart, last - d.tstart))
+    });
+    Ok(PointPost {
+        results,
+        notices,
+        fourier,
+        saved,
+    })
+}
+
+/// The rows of analysis `d` as every consumer reads them: checked, smoothed ([`prepare`]), and
+/// float32 only where every consumer stores or measures float32.
+fn final_rows(job: &JobSpec, d: &AnalysisData, r: Option<RowStore>) -> Result<RowStore, String> {
+    // rows streamed during the run are final: the output stage must not change them (the CLI
+    // streams live only where the smoothing is streamed or none applies)
+    if job.raw_stream.as_ref().is_some_and(|s| s.live) {
+        let want = smooths(d.kind, job.method);
+        if want && !r.as_ref().is_some_and(RowStore::smoothed) {
+            return Err("raw stream: rows went out before the output smoothing".into());
+        }
+    }
+    let p = prepare(d, r, job.method)?;
+    if p.is_f32() && (job.raw_double || job.meas_precision == MeasPrecision::Double) {
+        return Err("output: float32 rows, but the .raw or .meas needs double values".into());
+    }
+    Ok(p)
+}
+
+/// Measures the points of a `.step` run as each is done and frees its rows, so a run
+/// holds the rows of the running points only. The results are those [`finish_job`] gets from the
+/// kept rows: no `.meas`, `.four` or `.fra` card reads across steps, and what the cards of one
+/// step share with the others (the parameters the cards are parsed with, the names that select
+/// columns) is known before the run. Not for a run whose `.raw` is written from the rows
+/// afterwards.
+#[derive(Debug)]
+pub struct PointPlan {
+    job: JobSpec,
+    sel: MeasSel,
+    last: usize,
+}
+
+impl PointPlan {
+    /// The plan of a run of `steps` steps with these settings. `last`: the names of the last
+    /// step (its [`StepOutput::env`]), with which the cards are parsed. The names of the other
+    /// steps differ in their values only, and a value selects no column ([`meas_columns`]).
+    pub fn new(job: JobSpec, last: &MeasEnv, steps: usize) -> PointPlan {
+        let (specs, _, _) = parse_cards(&job.meas, job.default_analysis, last);
+        PointPlan {
+            sel: MeasSel::new(specs, std::iter::once(last)),
+            job,
+            last: steps.saturating_sub(1),
+        }
+    }
+
+    /// Measures step `k` (once: a step measured by a worker process keeps its results) and frees
+    /// what only measuring reads. A failure is reported by [`finish_job`], where the kept rows
+    /// would have reported it.
+    pub fn run(&self, k: usize, s: &mut StepOutput) {
+        if s.post.is_none() {
+            s.post = Some(self.measure(s));
+        }
+        for d in &mut s.data {
+            d.rows = None;
+            d.meas_rows = None;
+            d.waves = Waveforms::default();
+            d.vsource_nodes = Vec::new();
+            d.breakpoint_rows = Vec::new();
+        }
+        s.defcon = Vec::new();
+        s.sw_jumps = Vec::new();
+        s.sw_free = Vec::new();
+        s.sw_flips = Vec::new();
+        // the log's cards are parsed with the last step's names
+        if k != self.last {
+            s.env = MeasEnv::default();
+        }
+    }
+
+    fn measure(&self, s: &mut StepOutput) -> Result<PointPost, String> {
+        let mut v = Vec::with_capacity(s.data.len());
+        for d in &mut s.data {
+            let r = d.rows.take();
+            v.push(final_rows(&self.job, d, r)?);
+        }
+        let post = point_post(&self.job, &self.sel, s, &v)?;
+        if !s.fras.is_empty() && s.fra.is_none() {
+            s.fra = Some(fra_run(&s.fras, s.data.iter().zip(&v))?);
+        }
+        Ok(post)
+    }
+}
 
 /// Write the `.log` file (UTF-16LE like LTspice).
 pub fn write_log_file(
@@ -771,6 +984,12 @@ pub struct StepOutput {
     pub fours: Vec<fs_ir::FourCard>,
     /// `@` FRA devices of a `.fra` analysis (the circuit's `fras`; [`crate::fra`]).
     pub fras: Vec<fs_ir::FraDev>,
+    /// Their analysis when it is done already ([`analyze_fra`], at the end of the point); else
+    /// [`finish_job`] does it.
+    pub fra: Option<crate::fra::FraRun>,
+    /// The step's measurements when they are done already and its rows are gone
+    /// ([`PointPlan::run`]); else [`finish_job`] makes them. `Err`: the failure it reports.
+    pub post: Option<Result<PointPost, String>>,
 }
 
 /// What [`finish_job`] produced.
@@ -784,8 +1003,11 @@ pub struct JobResult {
     /// switch-spike notice ([`crate::log::swspike_notice`]), also in the `.log`, for the
     /// caller's stderr.
     pub notices: Vec<Vec<String>>,
+    /// `fra[k]`: step k's `.fra` analysis (empty without `.fra`).
+    pub fra: Vec<crate::fra::FraRun>,
     /// Seconds spent smoothing the stored rows and evaluating `.meas`, `.four` and `.fra`
-    /// (timing only, never part of an output's bytes except the elapsed line).
+    /// (timing only, never part of an output's bytes except the elapsed line). Points
+    /// measured during the run ([`PointPlan`]) are not in it.
     pub meas_s: f64,
     /// The `.log`'s `Total elapsed time` in seconds: the caller's `elapsed_s` plus this call's
     /// time up to the `.log` write (`elapsed_s` when no `.log` is written).
@@ -914,106 +1136,80 @@ fn finish_impl(
     let mut ph = Phases::new();
     let last_env = steps.last().map(|s| s.env.clone()).unwrap_or_default();
     let (specs, diags, brace_warnings) = parse_cards(&job.meas, job.default_analysis, &last_env);
+    // a point measured during the run has no rows any more ([`PointPlan`])
+    let raw_reads_rows = raw_path.is_some() && !job.raw_stream.as_ref().is_some_and(|s| s.live);
+    if steps.iter().any(|s| s.post.is_some()) && (raw_reads_rows || steps.len() == 1) {
+        return Err(invalid(
+            "output: a point's rows are gone, but the .raw or .log needs them".into(),
+        ));
+    }
     // every analysis checked and smoothed before anything is written (an error leaves no file)
     let mut stores: Vec<Vec<RowStore>> = Vec::with_capacity(steps.len());
     for (s, r) in steps.iter().zip(rows) {
-        let mut v = Vec::with_capacity(s.data.len());
-        for (d, r) in s.data.iter().zip(r) {
-            // rows streamed during the run are final: the output stage must not change them
-            // (the CLI streams live only where the smoothing is streamed or none applies)
-            if job.raw_stream.as_ref().is_some_and(|s| s.live) {
-                let want = smooths(d.kind, job.method);
-                if want && !r.as_ref().is_some_and(RowStore::smoothed) {
-                    return Err(invalid(
-                        "raw stream: rows went out before the output smoothing".into(),
-                    ));
-                }
-            }
-            let p = prepare(d, r, job.method).map_err(invalid)?;
-            // float32 rows only where every consumer stores or measures float32
-            if p.is_f32() && (job.raw_double || job.meas_precision == MeasPrecision::Double) {
-                return Err(invalid(
-                    "output: float32 rows, but the .raw or .meas needs double values".into(),
-                ));
-            }
-            v.push(p);
-        }
-        stores.push(v);
+        let v = match &s.post {
+            Some(Ok(_)) => Ok(Vec::new()),
+            Some(Err(e)) => Err(e.clone()),
+            None => (s.data.iter().zip(r))
+                .map(|(d, r)| final_rows(job, d, r))
+                .collect(),
+        };
+        stores.push(v.map_err(invalid)?);
     }
     ph.mark("prepare");
-    let envs: Vec<MeasEnv> = steps.iter().map(|s| s.env.clone()).collect();
-    let (results, spikes) = measure_stores(job, &specs, steps, &stores, &envs).map_err(invalid)?;
-    // G6 Def Con notice and the switch-spike notice: text only, after the
-    // point's run messages; the `fs_swloc=0` notice once per run (first step with a
-    // capacitive switch closure)
-    let swoff = steps.iter().position(|s| s.sw_capflips > 0);
-    let notices: Vec<Vec<String>> = steps
-        .iter()
-        .zip(&results)
-        .zip(&spikes)
-        .enumerate()
-        .map(|(i, ((s, r), k))| {
-            let mut v: Vec<String> =
-                crate::log::defcon_notice(&s.defcon, s.defcon_count, s.defcon_final, &specs, r)
-                    .into_iter()
-                    .collect();
-            v.extend(crate::log::swspike_notice(&specs, k, s.sw_hj));
-            if swoff == Some(i) {
-                v.push(crate::log::swloc_off_notice(s.sw_capflips));
-            }
-            v
-        })
-        .collect();
+    let sel = MeasSel::new(
+        specs,
+        steps.iter().filter(|s| s.post.is_none()).map(|s| &s.env),
+    );
+    let mut results: Vec<Vec<MeasResult>> = Vec::with_capacity(steps.len());
+    let mut notices: Vec<Vec<String>> = Vec::with_capacity(steps.len());
+    let mut fourier: Vec<Vec<String>> = Vec::with_capacity(steps.len());
+    let mut saved = None;
+    for (k, (s, v)) in steps.iter().zip(&stores).enumerate() {
+        let p = match &s.post {
+            Some(p) => p.clone(),
+            None => point_post(job, &sel, s, v),
+        }
+        .map_err(invalid)?;
+        results.push(p.results);
+        notices.push(p.notices);
+        fourier.push(p.fourier);
+        if k == 0 {
+            saved = p.saved;
+        }
+    }
+    let specs = sel.specs;
+    // the `fs_swloc=0` notice once per run (first step with a capacitive switch closure)
+    if let Some(i) = steps.iter().position(|s| s.sw_capflips > 0) {
+        notices[i].push(crate::log::swloc_off_notice(steps[i].sw_capflips));
+    }
     // switch-peak candidates (output only): `FASTSPICE_SWPEAK_TRACE=<file>` appends one
     // line per candidate (diagnostic counter; nothing else reads them yet)
     if let Some(path) = std::env::var_os("FASTSPICE_SWPEAK_TRACE") {
         swpeak_trace(&path, log_path, steps, &stores, &specs, &results);
     }
     ph.mark("meas");
-    // `.four` sees the stored values (float32 unless numdgt > 6), all columns of the transient
-    let f32 = job.meas_precision == MeasPrecision::Float32;
-    let mut fourier: Vec<Vec<String>> = Vec::with_capacity(steps.len());
-    for (s, v) in steps.iter().zip(&stores) {
-        if s.fours.is_empty() {
-            fourier.push(Vec::new());
-            continue;
+    // `.fra`: the DFT over the doubles of each point's transient, unless the point did it
+    // at its end
+    let mut fra: Vec<crate::fra::FraRun> = Vec::new();
+    if steps.iter().any(|s| !s.fras.is_empty()) {
+        for (s, v) in steps.iter().zip(&stores) {
+            fra.push(match &s.fra {
+                Some(r) => r.clone(),
+                None => fra_run(&s.fras, s.data.iter().zip(v)).map_err(invalid)?,
+            });
         }
-        let tran = s
-            .data
-            .iter()
-            .zip(v)
-            .find(|(d, _)| d.kind == AnalysisKind::Tran)
-            .map(|(d, r)| store_plot(d, r, f32, None))
-            .transpose()
-            .map_err(invalid)?;
-        fourier.push(crate::four::log_lines(&s.fours, tran.as_ref()));
-    }
-    // `.fra`: the DFT over the doubles of the transient (never stepped: declined)
-    let mut fra_head = Vec::new();
-    let mut fra_tail = Vec::new();
-    if let Some((s, v)) = steps
-        .first()
-        .zip(stores.first())
-        .filter(|(s, _)| !s.fras.is_empty())
-    {
-        let tran = s
-            .data
-            .iter()
-            .zip(v)
-            .find(|(d, _)| d.kind == AnalysisKind::Tran);
-        let t0 = tran.map_or(0.0, |(d, _)| d.tstart);
-        let plot = tran
-            .map(|(d, r)| store_plot(d, r, false, None))
-            .transpose()
-            .map_err(invalid)?;
-        fra_head = crate::fra::head_lines(&s.fras);
-        let (outs, tail) = crate::fra::analyze(&s.fras, plot.as_ref(), t0);
-        fra_tail = tail;
+        let runs: Vec<(&[fs_ir::FraDev], &crate::fra::FraRun)> =
+            steps.iter().map(|s| &s.fras[..]).zip(&fra).collect();
+        if steps.len() > 1 {
+            for (n, w) in notices.iter_mut().zip(crate::fra::step_notices(&runs)) {
+                n.extend(w);
+            }
+        }
         // a raw stream's target (`-`, a FIFO) names no file to put the `.fra` raws next to
         // (the live `.raw` file does)
         let raw_stem = raw_path.filter(|_| job.raw_stream.as_ref().is_none_or(|s| s.hub.is_file()));
         if let Some(stem) = raw_stem.or(log_path).map(|p| p.with_extension("")) {
-            crate::fra::write_raws(&stem, &outs, &job.title, &job.date)?;
+            crate::fra::write_raws(&stem, &runs, &job.title, &job.date)?;
         }
     }
     let meas_s = t_in.elapsed().as_secs_f64();
@@ -1100,7 +1296,9 @@ fn finish_impl(
                 .zip(&fourier)
                 .enumerate()
                 .map(|(k, (s, f))| {
-                    let mut messages = s.messages.clone();
+                    let mut messages = crate::fra::head_lines(&s.fras);
+                    messages.extend(s.messages.iter().cloned());
+                    messages.extend(fra.get(k).into_iter().flat_map(|r| r.skipped.clone()));
                     messages.extend(notices[k].iter().cloned());
                     messages.extend(f.iter().cloned());
                     // LTspice ends the last step's Fourier output one blank line earlier
@@ -1114,12 +1312,14 @@ fn finish_impl(
                     }
                 })
                 .collect();
+            let runs: Vec<_> = steps.iter().map(|s| &s.fras[..]).zip(&fra).collect();
+            info.fra_tables = crate::fra::step_tables(&runs, job.meas_digits.0);
         } else if let Some(s) = steps.first() {
-            info.messages.extend(fra_head);
+            info.messages.extend(crate::fra::head_lines(&s.fras));
             info.messages.extend(s.messages.iter().cloned());
             info.messages.extend(notices[0].iter().cloned());
             info.fourier = fourier.first().cloned().unwrap_or_default();
-            info.fra_tail = fra_tail;
+            info.fra_tail = fra.first().map_or_else(Vec::new, |r| r.tail_lines(&s.fras));
             // `.op` decks print the operating point table (the last row, double)
             if let Some(op) = s
                 .data
@@ -1172,11 +1372,6 @@ fn finish_impl(
     // With `.tran ... tstart > 0`, LTspice 17.2.4 measures on `time - tstart` over the
     // saved rows only (probe tests/decks/meas/meaststart: FROM/TO/AT given in absolute time
     // beyond the saved span FAIL), and so does fastspice. Say why on stderr, once per card.
-    let saved = steps.first().zip(stores.first()).and_then(|(s, v)| {
-        let (d, r) = (s.data.iter().zip(v)).find(|(d, _)| d.kind == AnalysisKind::Tran)?;
-        let last = *r.scale().last()?;
-        (d.tstart > 0.0).then_some((d.tstart, last - d.tstart))
-    });
     if let Some((tstart, span)) = saved {
         for (i, spec) in specs.iter().enumerate() {
             let out_of_range = spec.analysis == AnalysisKind::Tran
@@ -1206,6 +1401,7 @@ fn finish_impl(
         results,
         diags,
         notices,
+        fra,
         meas_s,
         log_elapsed_s,
     })
@@ -1243,7 +1439,9 @@ impl Phases {
                 .iter()
                 .map(|(n, s)| format!("{n} {s:.6}"))
                 .collect();
-            eprintln!("fastspice: phases output: {}", parts.join(" "));
+            // in one write: other processes of the run share stderr
+            let line = format!("fastspice: phases output: {}\n", parts.join(" "));
+            let _ = std::io::Write::write_all(&mut std::io::stderr().lock(), line.as_bytes());
         }
     }
 }
@@ -1461,6 +1659,7 @@ mod tests {
                     messages: vec!["Direct Newton iteration for .op point succeeded.".into()],
                     fours: vec![],
                     fras: vec![],
+                    fra: None,
                     ..StepOutput::default()
                 })
                 .collect();
@@ -1494,6 +1693,128 @@ mod tests {
             let rf = crate::raw::read_raw(&std::fs::read(&raw).unwrap()).unwrap();
             assert_eq!(rf.plots.len(), rs.len());
             assert_eq!(rf.header.stepped, stepped);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Points measured as they end ([`PointPlan`]) give the results, notices and log of
+    /// the kept rows, and keep no rows: values, FAILs, an error, parameters that differ per step
+    /// and one only the last step has, a FROM/TO window beyond `tstart`, `.four`.
+    #[test]
+    fn points_measured_as_they_end_equal_kept_rows() {
+        let dir = std::env::temp_dir().join(format!("fs-out-pplan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (precision, method, tstart) in [
+            (MeasPrecision::Float32, None, 0.0),
+            (MeasPrecision::Double, Some(Method::Gear), 1e-4),
+        ] {
+            let job = JobSpec {
+                title: "* plan".into(),
+                meas: cards(&[
+                    ".meas TRAN vend FIND V(out) AT 1m",
+                    ".meas TRAN lim FIND V(out)*{gain} AT {tm}",
+                    ".meas TRAN miss FIND V(nonode) AT 1m",
+                    ".meas TRAN never WHEN V(out)=5 RISE=1",
+                    ".meas TRAN bad PARAM nosuch*2",
+                    ".meas TRAN late AVG V(out) FROM 5m TO 6m",
+                    ".meas TRAN twice PARAM vend*2",
+                ]),
+                default_analysis: AnalysisKind::Tran,
+                method,
+                tnom: 27.0,
+                temp: 27.0,
+                raw_double: precision == MeasPrecision::Double,
+                plotwinsize0: false,
+                date: "Thu Oct 15 23:05:17 2026".into(),
+                program: "fastspice test".into(),
+                option_lines: vec![],
+                meas_precision: precision,
+                cplx_fmt: Default::default(),
+                meas_digits: Default::default(),
+                raw_stream: None,
+            };
+            let steps: Vec<StepOutput> = [500.0, 1e3, 2e3]
+                .iter()
+                .enumerate()
+                .map(|(k, &r)| {
+                    let mut env = MeasEnv::default();
+                    let mut p = |n: &str, d| env.params.push((n.into(), d));
+                    p("gain", ParamDef::Value(1.0 + k as f64));
+                    p("tm", ParamDef::Text("1m*gain/4".into()));
+                    if k == 2 {
+                        p("nosuch", ParamDef::Text("V(in)".into()));
+                    }
+                    StepOutput {
+                        values: vec![("r".into(), r)],
+                        data: vec![AnalysisData {
+                            kind: AnalysisKind::Tran,
+                            waves: rc_waves(r, tstart),
+                            tstart,
+                            ..AnalysisData::default()
+                        }],
+                        env,
+                        messages: vec![format!("step {k}")],
+                        defcon: vec![(0.9e-3, 1.1e-3)],
+                        defcon_count: 1,
+                        defcon_final: 2e-3,
+                        sw_capflips: 2 * (k as u64 % 2),
+                        fours: vec![fs_ir::FourCard {
+                            freq: 1e3,
+                            nharm: 3,
+                            nperiods: 1,
+                            ignored: false,
+                            traces: vec![],
+                            loc: None,
+                        }],
+                        ..StepOutput::default()
+                    }
+                })
+                .collect();
+            let last = &steps[steps.len() - 1].env;
+            let plan = PointPlan::new(job.clone(), last, steps.len());
+            let mut done = steps.clone();
+            // in any order (points run in parallel), and again on a worker's measured point
+            for k in [2, 0, 1, 1] {
+                plan.run(k, &mut done[k]);
+            }
+            for s in &done {
+                assert!(
+                    s.data
+                        .iter()
+                        .all(|d| d.rows.is_none() && d.waves == Waveforms::default())
+                );
+            }
+            let run = |tag: &str, steps: &[StepOutput]| {
+                let log = dir.join(format!("{tag}.log"));
+                let res = finish_job(&job, steps, None, Some(&log), 0.5).unwrap();
+                let text = decode_log(&std::fs::read(&log).unwrap());
+                let text: Vec<String> = (text.lines())
+                    .filter(|l| !l.starts_with("Total elapsed time"))
+                    .map(String::from)
+                    .collect();
+                (res, text)
+            };
+            let (a, la) = run("kept", &steps);
+            let (b, lb) = run("done", &done);
+            assert_eq!(a.results, b.results);
+            assert_eq!(a.diags, b.diags);
+            assert_eq!(a.notices, b.notices);
+            assert_eq!(la, lb);
+            // the cases are there
+            assert!(a.results[0][0].value.is_ok() && a.results[0][1].value.is_ok());
+            assert!(
+                a.results
+                    .iter()
+                    .all(|r| r[2].value.is_err() && r[5].value.is_err())
+            );
+            assert!(a.notices[1].len() > a.notices[0].len(), "{:?}", a.notices);
+            let novec = a.diags.iter().any(|d| d.key == "meas:novector");
+            let late = a.diags.iter().any(|d| d.key == "meas:tstart-axis");
+            assert_eq!((novec, late), (true, tstart > 0.0), "{:?}", a.diags);
+            // no .raw from rows that are gone
+            let raw = dir.join("x.raw");
+            assert!(finish_job(&job, &done, Some(&raw), None, 0.0).is_err());
+            assert!(!raw.exists());
         }
         std::fs::remove_dir_all(&dir).ok();
     }

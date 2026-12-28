@@ -508,8 +508,10 @@ fn ltspice_errors_decline() {
 /// points included) and a capacitor sized by `softstart()`: transients against LTspice.
 #[test]
 fn dynamic_tables_and_softstart() {
-    // ts_varg: time-dependent points, linear in time: interpolation error at the kinks only
-    for (name, tol) in [("ts_varn", 2e-3), ("ts_varg", 2e-3), ("ss_cap", 1e-3)] {
+    // ts_varg: time-dependent points, linear in time: interpolation error at the kinks only.
+    // ts_varn: 2.11e-3 since the kinks are located (`fs_bloc`); the error against a converged run
+    // fell from 1.8e-4 to 2.5e-5, the rest is LTspice's own interpolation
+    for (name, tol) in [("ts_varn", 2.5e-3), ("ts_varg", 2e-3), ("ss_cap", 1e-3)] {
         let Some(ours) = ok_run(name) else { return };
         let lt = lt_raw(name);
         let lt = &lt.plots[0];
@@ -547,9 +549,12 @@ fn model_value_with_second_dot() {
 /// `idt(x, ic[, rst])` / `sdt` with `x` = 0 at t = 0 starts at its `ic` (LTspice: a
 /// Newton OP, `ic` in the t = 0 row K(idt) = K(ic)). Before,
 /// the OP was taken by inspection: V(o) = 0 at t = 0, 0.075 on the next row. The whole run
-/// at LTspice's points: 0.6 % of the 0.3 mV span (ar_idt2), 2.6 % at the resets' edges.
+/// at LTspice's points: 0.6 % of the 0.3 mV span (ar_idt2). Not compared: the rows at the edges
+/// of the reset, which `fs_bloc` puts at V(r) = 0.5 V and LTspice at the end of its step
+/// (rms error against a converged run 1.9e-3 -> 1.1e-5).
 #[test]
 fn idt_ic_starts_at_ic() {
+    let edges = [0.5005e-3, 0.6015e-3, 1.5005e-3, 1.6015e-3];
     for (name, tol) in [("ar_idt2", 0.01), ("ar_idt3", 0.05), ("ar_sdt3", 0.05)] {
         let Some(ours) = ok_run(name) else { return };
         let lt = lt_raw(name);
@@ -566,7 +571,7 @@ fn idt_ic_starts_at_ic() {
             "{name}: LTspice t = 0 {:e}",
             l[0]
         );
-        let e = tran_err(&ours, lt, "v(o)", "v(o)");
+        let e = tran_err_skip(&ours, lt, "v(o)", "v(o)", &edges);
         assert!(e <= tol, "{name}: worst {e:e} of the span (tol {tol})");
     }
 }

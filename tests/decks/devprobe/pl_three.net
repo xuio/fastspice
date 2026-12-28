@@ -1,0 +1,13 @@
+* pl_three: three different conductors P
+P1 a b c 0 d e f 0 m1
+V1 s 0 PULSE(0 1 1n .1n .1n 5n 100n)
+R0 s a 50
+R1 b 0 50
+R2 c 0 50
+R3 d 0 50
+R4 e 0 50
+R5 f 0 50
+.model m1 CPL R=5 0 0 5 0 5 L=350n 70n 10n 320n 60n 300n G=0 0 0 0 0 0 C=120p -9p -1p 130p -8p 140p length=.5
+.options plotwinsize=0
+.tran 0 30n 0 20p
+.end

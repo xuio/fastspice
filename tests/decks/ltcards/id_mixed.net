@@ -1,0 +1,17 @@
+* ideal diodes with junction parameters: these have no effect (LTspice 17.2.4 probe)
+V1 a 0 0
+D0 a 0 D0m
+.model D0m D(Ron=10 Roff=1Meg Vfwd=.6)
+D1 a 0 D1m
+.model D1m D(Ron=10 Roff=1Meg Vfwd=.6 Rs=10 Is=1n N=2 Cjo=1n M=.4 Vj=.7 tt=1u)
+D2 a 0 D2m
+.model D2m D(Ron=10 Roff=1Meg Vfwd=.6 BV=3 IBV=20u)
+D3 a 0 D3m
+.model D3m D(Vfwd=.6 epsilon=.5 Rs=10)
+D4 a 0 D4m
+.model D4m D(Ron=10 Roff=1Meg Vfwd=.6 Vrev=-.2 Rrev=20)
+D5 a 0 D5m
+.model D5m D(Ron=10 Roff=1Meg Vfwd=-.6 Vrev=.2 Rrev=20)
+.dc V1 -5 2 .1
+.options numdgt=15 reltol=1e-7 abstol=1e-15 vntol=1e-9
+.end

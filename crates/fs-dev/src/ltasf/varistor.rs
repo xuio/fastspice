@@ -130,13 +130,13 @@ pub fn resolve(ir: &fs_ir::Circuit, id: InstId) -> Result<(VaLaw, Pins), Decline
         if t.len() < 4 {
             return Err(p.refuse(
                 "table",
-                "a table needs at least two pairs (LTspice: fatal, probe va_err_tab1)",
+                "a table needs at least two pairs (LTspice: fatal)", // probe va_err_tab1
             ));
         }
         if t.len() % 2 != 0 {
             return Err(p.refuse(
                 "table",
-                "a table needs pairs of numbers (LTspice: fatal, probe va_err_tabodd)",
+                "a table needs pairs of numbers (LTspice: fatal)", // probe va_err_tabodd
             ));
         }
         for c in t.chunks(2) {
@@ -146,7 +146,7 @@ pub fn resolve(ir: &fs_ir::Circuit, id: InstId) -> Result<(VaLaw, Pins), Decline
             return Err(p.refuse(
                 "table-order",
                 "table x values must not decrease (LTspice's lookup of unsorted tables is \
-                 position dependent, probe va_unsorted)",
+                 position dependent)", // probe va_unsorted
             ));
         }
     }

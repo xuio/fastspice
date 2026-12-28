@@ -16,7 +16,7 @@
 //! - [`hash_values`]: the whole circuit except the title, file names and source locations. Two
 //!   circuits with equal `hash_values` (and spec version and build) give the same results.
 
-use crate::{Analysis, Circuit, ExprNode, IStr, Options, Param, StepPoint, Value};
+use crate::{Analysis, Circuit, ExprNode, IStr, Options, Param, SnpData, SnpDc, StepPoint, Value};
 
 /// FNV-1a 64.
 fn fnv1a(bytes: &[u8]) -> u64 {
@@ -38,7 +38,8 @@ fn zero_value(v: &mut Value) {
     match v {
         Value::Num(x) => *x = 0.0,
         Value::List(l) => l.iter_mut().for_each(zero_value),
-        Value::Str(_) | Value::Expr(_) => {}
+        // a table is structure: what a device plans depends on its contents
+        Value::Str(_) | Value::Expr(_) | Value::Table(_) => {}
     }
 }
 
@@ -149,6 +150,28 @@ pub fn hash_structure(c: &Circuit) -> u64 {
     s.ic.iter_mut().for_each(|(_, v)| *v = 0.0);
     s.ic_implied.iter_mut().for_each(|(_, v)| *v = 0.0);
     s.nodeset.iter_mut().for_each(|(_, v)| *v = 0.0);
+    for n in &mut s.nets {
+        n.source.clear();
+        n.loc = None;
+        for p in &mut n.ports {
+            p.name.clear();
+            p.z0 = 0.0;
+        }
+    }
+    for n in &mut s.net_saves {
+        n.truncate(n.find('(').unwrap_or(n.len())); // the source's name
+    }
+    for b in &mut s.snps {
+        b.name.clear();
+        b.file.clear();
+        b.data = std::sync::Arc::new(SnpData {
+            z0: vec![0.0; b.data.z0.len()],
+            ..SnpData::default()
+        });
+        if let SnpDc::Values(v) = &mut b.dc {
+            v.iter_mut().for_each(|x| *x = 0.0);
+        }
+    }
     s.temp = 0.0;
     s.meas.clear();
     s.step = StepPoint::default();
@@ -170,6 +193,12 @@ pub fn hash_values(c: &Circuit) -> u64 {
     }
     for m in &mut s.meas {
         m.loc = None;
+    }
+    for n in &mut s.nets {
+        n.loc = None;
+    }
+    for b in &mut s.snps {
+        b.file.clear();
     }
     hash_json(&s)
 }
@@ -248,5 +277,35 @@ mod tests {
         assert_ne!(hash_values(&b), hash_values(&c));
         assert_ne!(hash_structure(&a), hash_structure(&b));
         assert_eq!(hash_structure(&b), hash_structure(&c));
+    }
+
+    /// No `nets` in the JSON of other circuits; the reference impedance is a value.
+    #[test]
+    fn nets_hashes() {
+        let a = rc(1e3, "out");
+        assert!(!serde_json::to_string(&a).unwrap().contains("nets"));
+        let with = |z0: f64| {
+            let mut c = rc(1e3, "out");
+            c.nets.push(crate::NetSpec {
+                source: "v1".into(),
+                ports: vec![crate::NetPort {
+                    name: "v1".into(),
+                    kind: crate::NetPortKind::Nodes,
+                    plus: 1,
+                    minus: 0,
+                    elem: None,
+                    rser: None,
+                    z0,
+                }],
+                noise: false,
+                stab: false,
+                loc: None,
+            });
+            c
+        };
+        let (b, c) = (with(50.0), with(75.0));
+        assert_ne!(hash_structure(&a), hash_structure(&b));
+        assert_eq!(hash_structure(&b), hash_structure(&c));
+        assert_ne!(hash_values(&b), hash_values(&c));
     }
 }

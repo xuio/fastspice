@@ -92,7 +92,7 @@ python -m pip install fastspice
 **[Browser SDK](https://www.npmjs.com/package/@fastspice/browser)** · JavaScript and TypeScript with WebAssembly
 
 ```sh
-npm install @fastspice/browser@1.0.5
+npm install @fastspice/browser@1.1.0
 ```
 
 **[Rust CLI](https://crates.io/crates/fastspice)** · Rust 1.93+ on arm64
@@ -242,6 +242,8 @@ Draw schematics in LTspice and export the netlist for simulation.
 | :--- | :--- |
 | Analyses | Transient, AC, DC sweep, operating point, noise, transfer function, `.meas`, `.four`, `.fra`, `.step` and `.machine` |
 | Models | Passives and parasitics, coupled inductors, sources, diodes, BJTs, JFETs, MOSFETs (levels 1–3, BSIM3, BSIM4, VDMOS), switches, transmission lines, behavioral sources, A-devices and Verilog-A |
+| Networks and links | S-parameters of a circuit (`.net`), Touchstone files as parts and as SPICE subcircuits, lossy coupled lines, IBIS drivers and receivers, eye diagrams |
+| Design studies | Optimizer (`fastspice opt`) and tolerance study (`fastspice tol`), from the command line and Python |
 | Signal analysis | Settling, jitter, stability, distortion, noise, power, FFT and short-time spectra |
 | EMC | CISPR 16 receiver, CISPR 32 conducted limits and immunity test pulses |
 | Execution | Native CLI, Python, WebAssembly, SSH and TLS-pinned workers |
@@ -274,7 +276,7 @@ Simulation errors fail the step. Check design limits separately with the
 
 [Release history](docs/CHANGELOG.md) · [Roadmap](docs/ROADMAP.md) · [Report a circuit issue](https://github.com/xuio/fastspice/issues/new?template=simulation.yml)
 
-[User guide](docs/USER-GUIDE.md) · [Python API](crates/fs-py/) · [Browser API](web/packages/fastspice/) ·
+[User guide](docs/USER-GUIDE.md) · [Coming from ADS](docs/COMING-FROM-ADS.md) · [Python API](crates/fs-py/) · [Browser API](web/packages/fastspice/) ·
 [Examples](examples/) · [Packaging](.github/packaging/) · [Releases](https://github.com/xuio/fastspice/releases)
 
 <details>
@@ -282,7 +284,7 @@ Simulation errors fail the step. Check design limits separately with the
 
 The reference is LTspice 17.2.4 in batch mode. Tests compare measurements and waveforms.
 Cross-platform bitwise equality was verified during 1.0 development on macOS arm64,
-Linux x86-64 and arm64, and Windows x64 and arm64. The v1.0.5 release binaries have
+Linux x86-64 and arm64, and Windows x64 and arm64. The v1.1.0 release binaries have
 not been rechecked for cross-platform bitwise equality.
 
 </details>

@@ -22,16 +22,19 @@ use fs_ir::{Analysis, Circuit, InstKind};
 use fs_out::AnalysisKind;
 use fs_out::meas::{MeasEnv, MeasResult, ParamDef, Stop};
 use fs_out::post::{
-    AnalysisData, JobSpec, MeasDiag, MeasPrecision, StepOutput, ctime_utc, finish_job_owned,
-    to_plot,
+    AnalysisData, JobSpec, MeasDiag, MeasPrecision, PointPlan, StepOutput, ctime_utc,
+    finish_job_owned, to_plot,
 };
 use fs_out::rows::RowStore;
 use fs_out::{Column, Plot};
 use fs_spec::SpecVersion;
 
+use crate::bundle::{fra_outputs_in, is_output_ext};
 use crate::engine::{self, CoreError, Counters, Mode, Partial};
-use crate::notices::Notice;
+use crate::fralist::{FraFile, FraListing};
+use crate::notices::{Notice, StepWarnings};
 use crate::par::{self, MemBudget};
+use crate::points::{self, Points};
 
 #[derive(Clone, Debug)]
 pub struct Opts {
@@ -42,6 +45,8 @@ pub struct Opts {
     /// `--raw-stream PATH|-`: the `.raw` in the stream form to PATH (`-` =
     /// stdout, a FIFO works) instead of the file form next to the deck. None: the default.
     pub raw_stream: Option<PathBuf>,
+    /// `--snp`: the S-parameters as Touchstone files next to the `.raw` ([`crate::snp`]).
+    pub snp: Option<fs_sparam::touchstone::Format>,
     pub lib_dirs: Vec<PathBuf>,
     /// `--dialect`: the main deck's dialect (None: detected by the front end).
     pub dialect: Option<fs_front::library::Dialect>,
@@ -60,6 +65,35 @@ pub struct Opts {
     pub spill_dir: Option<PathBuf>,
     /// This process runs a deck for a multi-machine batch worker host ([`RemoteIo`]).
     pub remote: Option<std::sync::Arc<RemoteIo>>,
+    /// The FRA raw names a batch found at its start ([`crate::fralist`]); `None`, or a
+    /// deck it does not list: the run lists its output folder itself.
+    pub fra_old: Option<std::sync::Arc<FraListing>>,
+    /// Other parts on the board: read by [`open_source`] with a study only.
+    pub swaps: fs_front::Swaps,
+}
+
+impl Default for Opts {
+    /// A run in memory: no files, everything else as the command line's defaults.
+    fn default() -> Self {
+        Opts {
+            mode: Mode::Run,
+            spec: SpecVersion::LATEST,
+            raw_double: false,
+            write_raw: false,
+            raw_stream: None,
+            fra_old: None,
+            snp: None,
+            lib_dirs: Vec::new(),
+            dialect: None,
+            stats: false,
+            meas_precision: None,
+            options: Vec::new(),
+            rows_mem: None,
+            spill_dir: None,
+            remote: None,
+            swaps: Default::default(),
+        }
+    }
 }
 
 /// The deck process of a multi-machine batch worker host (fs-cli `remote`)
@@ -88,7 +122,7 @@ impl RemoteIo {
 /// writes it, not a silently missing remote file.
 fn out_path(deck: &Path, o: &Opts, ext: &str) -> PathBuf {
     assert!(
-        crate::bundle::is_output_ext(ext),
+        is_output_ext(ext),
         "output .{ext} is not a bundle output kind"
     );
     match &o.remote {
@@ -115,19 +149,12 @@ pub fn clear_outputs(deck: &Path, o: &Opts) -> Result<(), JobError> {
     if o.stats {
         exts.push("stats.json".into());
     }
-    let log = out_path(deck, o, "log");
-    if let Some(stem) = log.file_stem() {
-        let dir = match log.parent() {
-            Some(d) if !d.as_os_str().is_empty() => d,
-            _ => Path::new("."),
-        };
-        let fra = crate::bundle::fra_outputs_in(dir, &stem.to_string_lossy());
-        exts.extend(
-            fra.into_iter()
-                .filter(|(_, p)| is_fra_raw(p))
-                .map(|(x, _)| x),
-        );
-    }
+    exts.extend(
+        fra_names(&out_path(deck, o, "log"), o.fra_old.as_deref())
+            .into_iter()
+            .filter(|(_, p)| is_fra_raw(p))
+            .map(|(x, _)| x),
+    );
     for ext in exts {
         let p = out_path(deck, o, &ext);
         if is_deck(&p, deck) {
@@ -166,28 +193,22 @@ pub fn check_deck(deck: &Path) -> Result<(), JobError> {
 }
 
 /// [`JobRequest::raw`]: remove an earlier run's `.raw` at `raw` and its FRA raws (as
-/// [`clear_outputs`]); a path that is the deck is refused (never written over).
-pub fn clear_raw(deck: &Path, raw: &Path) -> Result<(), JobError> {
+/// [`clear_outputs`]); a path that is the deck is refused (never written over). `listed`: the
+/// batch's FRA raw names ([`Opts::fra_old`]).
+pub fn clear_raw(deck: &Path, raw: &Path, listed: Option<&FraListing>) -> Result<(), JobError> {
     let io = |p: &Path, e: std::io::Error| {
         JobError::Io(format!("{}: {e}{}", p.display(), locked_hint(&e)))
     };
     let mut old = vec![raw.to_path_buf()];
-    if let Some(stem) = raw.file_stem() {
-        let dir = match raw.parent() {
-            Some(d) if !d.as_os_str().is_empty() => d,
-            _ => Path::new("."),
-        };
-        let fra = crate::bundle::fra_outputs_in(dir, &stem.to_string_lossy());
-        // Any FRA raw name may be written later, also one whose file is not an FRA raw
-        let fra: Vec<PathBuf> = fra.into_iter().map(|(_, p)| p).collect();
-        if let Some(p) = fra.iter().find(|p| is_deck(p, deck)) {
-            return Err(JobError::Usage(format!(
-                "{}: an FRA raw path is the deck itself",
-                p.display()
-            )));
-        }
-        old.extend(fra.into_iter().filter(|p| is_fra_raw(p)));
+    // Any FRA raw name may be written later, also one whose file is not an FRA raw
+    let fra: Vec<PathBuf> = (fra_names(raw, listed).into_iter().map(|(_, p)| p)).collect();
+    if let Some(p) = fra.iter().find(|p| is_deck(p, deck)) {
+        return Err(JobError::Usage(format!(
+            "{}: an FRA raw path is the deck itself",
+            p.display()
+        )));
     }
+    old.extend(fra.into_iter().filter(|p| is_fra_raw(p)));
     for p in old {
         if is_deck(&p, deck) {
             return Err(JobError::Usage(format!(
@@ -304,7 +325,88 @@ fn file_id(_: &Path) -> Option<(u64, u64)> {
 /// paths; nothing has been written. A worker host's outputs go to its own directory: not
 /// checked.
 pub fn check_outputs(deck: &Path, o: &Opts) -> Result<(), JobError> {
-    check_paths(deck, &output_targets(deck, o))
+    let outs = output_targets(deck, o);
+    check_paths(deck, &outs)?;
+    check_inputs(&[deck], o, &outs)
+}
+
+/// The journal of a study must not be a file its deck reads.
+pub fn check_journal(deck: &Path, o: &Opts, journal: &Path) -> Result<(), JobError> {
+    let out = [("runs".to_string(), journal.to_path_buf())];
+    check_paths(deck, &out)?;
+    check_inputs(&[deck], o, &out)
+}
+
+/// No output may be a file that one of the `decks` reads: an include, a library,
+/// an S-parameter or line table, a Verilog-A source ([`fs_front::files_read`]). The files are
+/// known only from the decks' structure pass, so it runs only when an output exists already and
+/// does not look like an earlier output ([`is_old_output`]): a plain rerun costs nothing. A deck
+/// that cannot be read is left to its own load.
+pub fn check_inputs(decks: &[&Path], o: &Opts, outs: &[(String, PathBuf)]) -> Result<(), JobError> {
+    let there: Vec<_> = (outs.iter())
+        .filter(|(_, p)| p.metadata().is_ok_and(|m| m.is_file()) && !is_old_output(p))
+        .collect();
+    if there.is_empty() || o.remote.is_some() {
+        return Ok(());
+    }
+    #[allow(clippy::needless_update)] // as in `load_front`
+    let fo = FrontOptions {
+        lib_dirs: o.lib_dirs.clone(),
+        dialect: o.dialect,
+        swaps: o.swaps.clone(),
+        ..FrontOptions::default()
+    };
+    for deck in decks {
+        let files = guarded("the front end (fs-front)", || {
+            fs_front::files_read(deck, &fo)
+        })?
+        .unwrap_or_default();
+        for (_, f) in files {
+            for (what, p) in there.iter().filter(|(_, p)| is_deck(p, &f)) {
+                let snp = what == crate::snp::FLAG;
+                if snp && !crate::snp::replaces(p, decks, o) {
+                    continue;
+                }
+                return Err(JobError::Usage(format!(
+                    "output {what} {} is a file the deck {} reads ({}): it would be overwritten \
+                     ({})",
+                    p.display(),
+                    deck.display(),
+                    f.display(),
+                    if snp {
+                        "rename the file or the deck"
+                    } else {
+                        "choose another output"
+                    }
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The file at `p` starts like an output of an earlier run, which no deck reads: a `.raw`
+/// (`Title:`), a raw stream, a `.log` of fastspice or a JSON object (stats, `--jobs-report`).
+fn is_old_output(p: &Path) -> bool {
+    use std::io::Read;
+    let mut head = Vec::new();
+    if !std::fs::File::open(p).is_ok_and(|f| f.take(64).read_to_end(&mut head).is_ok()) {
+        return false;
+    }
+    if head.starts_with(&fs_out::fsrs::MAGIC) {
+        return true;
+    }
+    // the text as ASCII: UTF-16LE (with or without a byte order mark) loses its zero bytes
+    let text: Vec<u8> = head
+        .strip_prefix(&[0xff, 0xfe])
+        .unwrap_or(&head)
+        .iter()
+        .copied()
+        .filter(|&b| b != 0)
+        .collect();
+    [&b"Title:"[..], b"fastspice ", b"{"]
+        .iter()
+        .any(|h| text.starts_with(h))
 }
 
 /// The output targets [`check_outputs`] checks, as `(what, path)`; none on a worker host.
@@ -312,9 +414,9 @@ pub fn output_targets(deck: &Path, o: &Opts) -> Vec<(String, PathBuf)> {
     let mut outs = named_outputs(deck, o);
     if o.remote.is_none() {
         outs.extend(
-            fra_names(&out_path(deck, o, "log"))
+            fra_names(&out_path(deck, o, "log"), o.fra_old.as_deref())
                 .into_iter()
-                .map(|p| ("FRA raw".into(), p)),
+                .map(|(_, p)| ("FRA raw".into(), p)),
         );
     }
     outs
@@ -341,42 +443,94 @@ fn named_outputs(deck: &Path, o: &Opts) -> Vec<(String, PathBuf)> {
 /// [`check_outputs`] for a batch: no output of any deck, and none of `extra` (e.g. the
 /// `--jobs-report` file), is any input deck of the batch (also another deck's file through a
 /// link). One identity lookup per output, so a batch of many decks stays linear; the FRA raw
-/// names (a directory listing each) are checked per deck by [`check_outputs`] when it runs.
+/// names are checked per deck by [`check_outputs`] when it runs.
 pub fn check_batch_outputs(
     decks: &[PathBuf],
     o: &Opts,
     extra: &[(String, PathBuf)],
 ) -> Result<(), JobError> {
-    #[derive(PartialEq, Eq, Hash)]
-    enum Key {
-        Id((u64, u64)),
-        Path(PathBuf),
-    }
-    let key = |p: &Path| {
-        file_id(p)
-            .map(Key::Id)
-            .or_else(|| p.canonicalize().ok().map(Key::Path))
-    };
-    let mut inputs = std::collections::HashMap::new();
+    let inputs = DeckFiles::new(decks);
+    let mut all = extra.to_vec();
     for d in decks {
-        if let Some(k) = key(d) {
-            inputs.entry(k).or_insert(d);
+        all.extend(named_outputs(d, o));
+    }
+    if o.snp.is_some() && o.remote.is_none() {
+        all.extend(crate::snp::targets(decks));
+    }
+    for (what, p) in &all {
+        if let Some(input) = inputs.find(p) {
+            return check_paths(input, &[(what.clone(), p.clone())]);
         }
     }
-    for d in decks {
-        let mut outs = named_outputs(d, o);
-        outs.extend(extra.iter().cloned());
-        for (what, p) in outs {
-            if let Some(input) = key(&p).and_then(|k| inputs.get(&k)) {
-                return check_paths(input, &[(what, p)]);
-            }
-        }
-    }
-    Ok(())
+    // Nor a file that any deck of the batch reads
+    let decks: Vec<&Path> = decks.iter().map(PathBuf::as_path).collect();
+    check_inputs(&decks, o, &all)
 }
 
-/// The existing files named as FRA raws of the output stem of `out` (any content).
-fn fra_names(out: &Path) -> Vec<PathBuf> {
+/// The files of a batch's decks, for one identity lookup per tested path ([`is_deck`] against
+/// every deck at once).
+#[derive(Debug)]
+pub struct DeckFiles<'a> {
+    paths: std::collections::HashMap<&'a Path, &'a PathBuf>,
+    files: std::collections::HashMap<FileKey, &'a PathBuf>,
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+enum FileKey {
+    Id((u64, u64)),
+    Path(PathBuf),
+}
+
+impl FileKey {
+    /// `None`: the file does not exist.
+    fn of(p: &Path) -> Option<FileKey> {
+        file_id(p)
+            .map(FileKey::Id)
+            .or_else(|| p.canonicalize().ok().map(FileKey::Path))
+    }
+}
+
+impl<'a> DeckFiles<'a> {
+    pub fn new(decks: &'a [PathBuf]) -> DeckFiles<'a> {
+        let mut files = std::collections::HashMap::new();
+        for d in decks {
+            if let Some(k) = FileKey::of(d) {
+                files.entry(k).or_insert(d);
+            }
+        }
+        DeckFiles {
+            paths: decks.iter().map(|d| (d.as_path(), d)).collect(),
+            files,
+        }
+    }
+
+    /// The deck that `p` names (the same path, or the same file also through a link).
+    pub fn find(&self, p: &Path) -> Option<&'a PathBuf> {
+        let same = || FileKey::of(p).and_then(|k| self.files.get(&k));
+        self.paths.get(p).or_else(same).copied()
+    }
+}
+
+/// The FRA raws this run is about to write (known once the deck is loaded), checked
+/// against the deck: a link to it that appeared under such a name after [`check_outputs`]
+/// looked (a batch looks once, at its start) would be written through.
+pub(crate) fn check_fra_targets(deck: &Path, out: &Path, c0: &Circuit) -> Result<(), JobError> {
+    let outs: Vec<(String, PathBuf)> = (c0.fras.iter())
+        .map(|f| {
+            let mut p = out.with_extension("").into_os_string();
+            p.push(format!(".{}", fs_out::fra::raw_ext(&f.name)));
+            ("FRA raw".into(), p.into())
+        })
+        .collect();
+    check_paths(deck, &outs)
+}
+
+/// The existing files named as FRA raws of the output stem of `out` (any content): the batch's
+/// names (`listed`), else from a listing of the folder.
+fn fra_names(out: &Path, listed: Option<&FraListing>) -> Vec<FraFile> {
+    if let Some(v) = listed.and_then(|l| l.get(out)) {
+        return v.to_vec();
+    }
     let Some(stem) = out.file_stem() else {
         return Vec::new();
     };
@@ -384,10 +538,13 @@ fn fra_names(out: &Path) -> Vec<PathBuf> {
         Some(d) if !d.as_os_str().is_empty() => d,
         _ => Path::new("."),
     };
-    crate::bundle::fra_outputs_in(dir, &stem.to_string_lossy())
-        .into_iter()
-        .map(|(_, p)| p)
-        .collect()
+    fra_outputs_in(dir, &stem.to_string_lossy())
+}
+
+/// The FRA raw names the decks of a batch start with, one listing per output folder
+/// ([`Opts::fra_old`]).
+pub fn list_fra_old(decks: &[PathBuf], o: &Opts) -> FraListing {
+    FraListing::new(decks.iter().map(|d| out_path(d, o, "log")))
 }
 
 /// [`check_outputs`] for an explicit list of `(what, path)` output targets.
@@ -560,6 +717,35 @@ pub fn render_findings(f: &[Finding]) -> String {
 pub struct Control<'a> {
     pub deadline: Option<Instant>,
     pub cancel: Option<&'a AtomicBool>,
+    /// Ends the run after a number of steps: the same place on every machine, unlike a deadline.
+    pub limit: Option<&'a StepLimit>,
+}
+
+/// A limit on accepted steps (rows of other analyses) plus Newton iterations of a run.
+#[derive(Debug)]
+pub struct StepLimit {
+    max: u64,
+    used: AtomicU64,
+}
+
+impl StepLimit {
+    /// Counts only, without a limit, for `max = u64::MAX`.
+    pub fn new(max: u64) -> StepLimit {
+        StepLimit {
+            max,
+            used: AtomicU64::new(0),
+        }
+    }
+    pub fn used(&self) -> u64 {
+        self.used.load(Ordering::Relaxed)
+    }
+    pub fn exceeded(&self) -> bool {
+        self.used() > self.max
+    }
+    /// One more step; `false`: beyond the limit.
+    fn step(&self) -> bool {
+        self.used.fetch_add(1, Ordering::Relaxed) < self.max
+    }
 }
 
 /// Unwind payload of a [`Control`] stop (or of a failed rows spill, [`spill_failed`]).
@@ -593,7 +779,14 @@ impl Control<'_> {
         self.stop().map_or(Ok(()), |s| Err(stopped_err(s)))
     }
     fn is_active(&self) -> bool {
-        self.deadline.is_some() || self.cancel.is_some()
+        self.deadline.is_some() || self.cancel.is_some() || self.limit.is_some()
+    }
+    /// Counts a step; beyond the limit the run ends as if cancelled (the owner of the limit
+    /// asks [`StepLimit::exceeded`]). Caught by `guarded` around the engine call.
+    fn count(&self) {
+        if self.limit.is_some_and(|l| !l.step()) {
+            resume_unwind(Box::new(Stopped::Cancelled));
+        }
     }
 }
 
@@ -607,7 +800,7 @@ fn stopped_err(s: Stopped) -> JobError {
 
 /// Run `f`, turning a panic into an error (the CLI boundary catches panics), and a
 /// [`Control`] stop into its error.
-fn guarded<T>(what: &str, f: impl FnOnce() -> T) -> Result<T, JobError> {
+pub(crate) fn guarded<T>(what: &str, f: impl FnOnce() -> T) -> Result<T, JobError> {
     catch_unwind(AssertUnwindSafe(f)).map_err(|p| {
         let p = match p.downcast::<Stopped>() {
             Ok(s) => return stopped_err(*s),
@@ -623,6 +816,46 @@ fn guarded<T>(what: &str, f: impl FnOnce() -> T) -> Result<T, JobError> {
         } else {
             JobError::Internal(format!("{what} panicked: {msg}{}", crate::panic_location()))
         }
+    })
+}
+
+/// How often a long fit is asked to stop ([`stoppable`]).
+const FIT_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// `f` with fits (lossy lines, S-parameter files in `.tran`) that end with `ctl`. They run while
+/// the planner works, before the engine and its hook exist, and on threads of their own, so a
+/// second thread watches `ctl` and sets the flag they look at. Without such a part, a deadline or
+/// a cancel flag: just `f`.
+fn stoppable<T>(c: &Circuit, ctl: Control<'_>, f: impl FnOnce() -> T) -> T {
+    use fs_ir::InstKind::{LossyLine, Ltra, SParam};
+    let fits = |i: &fs_ir::Instance| matches!(i.kind, LossyLine | Ltra | SParam);
+    if (ctl.deadline.is_none() && ctl.cancel.is_none()) || !c.instances.iter().any(fits) {
+        return f();
+    }
+    let flag = std::sync::Arc::new(AtomicBool::new(false));
+    let r = std::thread::scope(|s| {
+        // dropped at the end of `f`, however it ends
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        let set = std::sync::Arc::clone(&flag);
+        s.spawn(move || {
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = ended.recv_timeout(FIT_POLL)
+            {
+                if ctl.stop().is_some() {
+                    set.store(true, Ordering::Relaxed);
+                    return;
+                }
+            }
+        });
+        let r = catch_unwind(AssertUnwindSafe(|| fs_sparam::work::with_stop(flag, f)));
+        drop(end);
+        r
+    });
+    r.unwrap_or_else(|p| {
+        if p.is::<fs_sparam::work::Stopped>() {
+            // caught by `guarded`, as a stop inside the engine
+            resume_unwind(Box::new(ctl.stop().unwrap_or(Stopped::Cancelled)));
+        }
+        resume_unwind(p)
     })
 }
 
@@ -666,6 +899,20 @@ fn load_front(
     vfs: Option<std::sync::Arc<fs_front::vfs::Vfs>>,
     crser: Option<bool>,
 ) -> Result<Deck, JobError> {
+    let fo = front_options(deck, lib_dirs, dialect, vfs, crser)?;
+    let d = guarded("the front end (fs-front)", || fs_front::load(deck, &fo))?
+        .map_err(|e| JobError::Io(format!("{}: {e}", deck.display())))?;
+    check_deck_errors(d)
+}
+
+/// The front end's options for `deck`, which must exist.
+fn front_options(
+    deck: &Path,
+    lib_dirs: &[PathBuf],
+    dialect: Option<fs_front::library::Dialect>,
+    vfs: Option<std::sync::Arc<fs_front::vfs::Vfs>>,
+    crser: Option<bool>,
+) -> Result<FrontOptions, JobError> {
     let exists = match &vfs {
         Some(v) => v.has(deck),
         None => deck.exists(),
@@ -674,16 +921,23 @@ fn load_front(
         return Err(JobError::Io(format!("deck not found: {}", deck.display())));
     }
     #[allow(clippy::needless_update)] // fs-front adds options; keep their defaults
-    let fo = FrontOptions {
+    Ok(FrontOptions {
         lib_dirs: lib_dirs.to_vec(),
         dialect,
         vfs,
-        one_shot: ONE_SHOT.load(Ordering::Relaxed),
+        one_shot: one_shot(),
         crser,
         ..FrontOptions::default()
-    };
-    let d = guarded("the front end (fs-front)", || fs_front::load(deck, &fo))?
-        .map_err(|e| JobError::Io(format!("{}: {e}", deck.display())))?;
+    })
+}
+
+/// [`set_one_shot`] was called.
+pub(crate) fn one_shot() -> bool {
+    ONE_SHOT.load(Ordering::Relaxed)
+}
+
+/// The deck, unless it has errors or declines.
+pub(crate) fn check_deck_errors(d: Deck) -> Result<Deck, JobError> {
     if d.has_errors() {
         return Err(JobError::Declined(findings(&d, Severity::Unsupported)));
     }
@@ -703,39 +957,72 @@ fn load_front(
 /// every circuit, through the `.options` card's own setter (a typed key like `reltol` is set as
 /// the card sets it; an unknown key reaches the core's option check and declines there).
 pub fn load_run(deck: &Path, o: &Opts) -> Result<Deck, JobError> {
-    use fs_front::options::{OptErr, OptVal, set_option};
-    // the last `--option fs_crser=N` (the CLI overrides the deck)
-    let crser = o
-        .options
-        .iter()
-        .rev()
-        .find(|(k, _)| k == "fs_crser")
-        .map(|&(_, v)| v != 0.0);
     let mut d = load_front(
         deck,
         &o.lib_dirs,
         o.dialect,
         o.remote.as_ref().map(|r| r.vfs.clone()),
-        crser,
+        crser_option(o),
     )?;
-    for c in &mut d.circuits {
-        for (k, v) in &o.options {
-            // unique here (fresh from the front end): no copy
-            set_option(&mut std::sync::Arc::make_mut(c).options, k, OptVal::Num(*v)).map_err(
-                |e| {
-                    JobError::Usage(match e {
-                        OptErr::Method(m) => {
-                            format!("--option method={m}: LTspice accepts trap and gear")
-                        }
-                        OptErr::NeedsValue | OptErr::NotNumeric => {
-                            format!("--option {k} needs a number")
-                        }
-                    })
-                },
-            )?;
-        }
-    }
+    apply_options(&mut d, o)?;
     Ok(d)
+}
+
+/// The last `--option fs_crser=N` (the CLI overrides the deck).
+fn crser_option(o: &Opts) -> Option<bool> {
+    let mut it = o.options.iter().rev();
+    it.find(|(k, _)| k == "fs_crser").map(|&(_, v)| v != 0.0)
+}
+
+/// A deck read once, its circuits elaborated when needed ([`crate::points`], [`crate::study`]).
+pub(crate) fn open_source(deck: &Path, o: &Opts) -> Result<fs_front::Source, JobError> {
+    let vfs = o.remote.as_ref().map(|r| r.vfs.clone());
+    let mut fo = front_options(deck, &o.lib_dirs, o.dialect, vfs, crser_option(o))?;
+    fo.swaps.clone_from(&o.swaps);
+    guarded("the front end (fs-front)", || {
+        fs_front::Source::open(deck, &fo)
+    })?
+    .map_err(|e| JobError::Io(format!("{}: {e}", deck.display())))
+}
+
+/// The deck of one run of `src` with the values `set`, as [`load_run`] gives it.
+pub(crate) fn source_run(
+    src: &mut fs_front::Source,
+    set: &fs_front::vary::Resolved,
+    point: Option<usize>,
+    o: &Opts,
+) -> Result<(Deck, Vec<fs_front::vary::Applied>), JobError> {
+    let (d, applied) = guarded("the front end (fs-front)", || src.run(set, point))?;
+    let mut d = check_deck_errors(d)?;
+    apply_options(&mut d, o)?;
+    Ok((d, applied))
+}
+
+/// Appends the command-line options to every circuit ([`load_run`]).
+fn apply_options(d: &mut Deck, o: &Opts) -> Result<(), JobError> {
+    for c in d.circuits.iter_mut().filter(|_| !o.options.is_empty()) {
+        // unique here (fresh from the front end): no copy
+        set_options(std::sync::Arc::make_mut(c), o)?;
+    }
+    Ok(())
+}
+
+/// The command-line options on one circuit.
+pub(crate) fn set_options(c: &mut Circuit, o: &Opts) -> Result<(), JobError> {
+    use fs_front::options::{OptErr, OptVal, set_option};
+    for (k, v) in &o.options {
+        set_option(&mut c.options, k, OptVal::Num(*v)).map_err(|e| {
+            JobError::Usage(match e {
+                OptErr::Method(m) => {
+                    format!("--option method={m}: LTspice accepts trap and gear")
+                }
+                OptErr::NeedsValue | OptErr::NotNumeric => {
+                    format!("--option {k} needs a number")
+                }
+            })
+        })?;
+    }
+    Ok(())
 }
 
 fn loc_of(d: &Deck, loc: Option<fs_ir::SrcLoc>) -> Option<String> {
@@ -906,6 +1193,8 @@ struct FromTstart<'a> {
     configured: bool,
     /// The raw stream the store feeds: a failed stream stops the run (checked every 8th row).
     stream: Option<std::sync::Arc<fs_out::fsrs::Hub>>,
+    /// The unsmoothed rows for `.meas` ([`OutputPlan::meas_plain`]).
+    plain: Option<RowStore>,
 }
 
 impl FromTstart<'_> {
@@ -927,9 +1216,27 @@ pub(crate) struct OutputPlan {
     pub(crate) smooth: bool,
     /// float32 storage: the `.raw` and `.meas` (hence `.four`) both see float32.
     pub(crate) f32: bool,
+    /// `.meas` reads the rows before the smoothing (`.options fs_meassmooth=0`): a second
+    /// store keeps them ([`AnalysisData::meas_rows`]).
+    pub(crate) meas_plain: bool,
+    /// `.fra` is the only reader of the rows: a point frees them once it is analysed,
+    /// so a stepped run holds the rows of the running points only. Set by [`OutputPlan::fra`].
+    pub(crate) fra_only: bool,
 }
 
 impl OutputPlan {
+    /// The plan of a run whose rows are read afterwards by the `.raw` or vectors
+    /// (`rows_read`), besides `.meas`, `.four`, `.loopgain` (its log line) and `.fra`.
+    pub(crate) fn fra(self, c0: &Circuit, rows_read: bool) -> Self {
+        OutputPlan {
+            fra_only: !rows_read
+                && c0.meas.is_empty()
+                && c0.fours.is_empty()
+                && c0.loopgains.is_empty(),
+            ..self
+        }
+    }
+
     pub(crate) fn new(c0: &Circuit, o: &Opts) -> Self {
         let (raw_double, meas) = precisions(c0, o);
         let smooth = fs_out::post::smooths(AnalysisKind::Tran, c0.options.method);
@@ -937,6 +1244,8 @@ impl OutputPlan {
             smooth,
             // `.fra` analyses the doubles (fs-out fra)
             f32: !raw_double && c0.fras.is_empty() && meas == MeasPrecision::Float32,
+            meas_plain: smooth && !c0.meas.is_empty() && !fs_core::meas_smooth(c0),
+            fra_only: false,
         }
     }
 }
@@ -944,6 +1253,9 @@ impl OutputPlan {
 impl RowSink for FromTstart<'_> {
     fn begin(&mut self, analysis: &str, columns: &[String]) {
         self.inner.begin(analysis, columns);
+        if let Some(p) = &mut self.plain {
+            p.begin(analysis, columns);
+        }
         self.breakpoint_rows.clear();
         self.configured = false;
     }
@@ -955,6 +1267,7 @@ impl RowSink for FromTstart<'_> {
     }
     fn row_flags(&mut self, scale: f64, values: &[f64], flags: RowFlags) {
         if self.ctl.is_active() {
+            self.ctl.count();
             self.rows = self.rows.wrapping_add(1);
             if self.rows % 8 == 0 {
                 if let Some(s) = self.ctl.stop() {
@@ -978,6 +1291,9 @@ impl RowSink for FromTstart<'_> {
                 // false only if rows exist already (impossible here): then the output stage
                 // smooths in double as before
                 let _ = self.inner.stream_output(smooth, self.out.f32);
+                if let Some(p) = &mut self.plain {
+                    let _ = p.stream_output(None, self.out.f32);
+                }
             }
             let k = self.inner.len();
             if flags.flip && k > 0 && self.breakpoint_rows.last() != Some(&(k - 1)) {
@@ -993,10 +1309,31 @@ impl RowSink for FromTstart<'_> {
                 // caught by `guarded` around the engine call (a field test per row, no call)
                 resume_unwind(Box::new(Stopped::Io(m)));
             }
+            if let Some(p) = &mut self.plain {
+                p.row(scale, values);
+                if let Err(JobError::Io(m)) = spill_failed(p) {
+                    resume_unwind(Box::new(Stopped::Io(m)));
+                }
+            }
         }
+    }
+    /// `.tran ... steady`: the kept window starts at the next row, as if `tstart` lay there. The
+    /// stores start afresh with the columns they have; their spill settings stay.
+    fn restart(&mut self) {
+        let columns = self.inner.columns().to_vec();
+        self.inner.begin("tran", &columns);
+        if let Some(p) = &mut self.plain {
+            p.begin("tran", &columns);
+        }
+        self.breakpoint_rows.clear();
+        self.configured = false;
+        self.tstart = f64::NEG_INFINITY;
     }
     fn end(&mut self) {
         self.inner.end();
+        if let Some(p) = &mut self.plain {
+            p.end();
+        }
     }
 }
 
@@ -1184,8 +1521,20 @@ pub(crate) fn run_point(
 /// A point's output before its run: the swept values, `.four` cards and the names `.meas` sees
 /// (the swept values, the deck's top-level `.param` values and `.func`s at this point, temp).
 pub(crate) fn point_base(c: &Circuit) -> StepOutput {
+    let params = c.params.iter().map(|(_, v)| *v);
+    point_base_of(c, &c.step.values, c.temp, params)
+}
+
+/// [`point_base`] of a point that differs from `c` in its swept values, temperature and
+/// parameter values only.
+pub(crate) fn point_base_of(
+    c: &Circuit,
+    values: &[(String, f64)],
+    temp: f64,
+    params: impl Iterator<Item = f64>,
+) -> StepOutput {
     let mut out = StepOutput {
-        values: c.step.values.clone(),
+        values: values.to_vec(),
         fours: c.fours.clone(),
         fras: c.fras.clone(),
         ..StepOutput::default()
@@ -1196,13 +1545,13 @@ pub(crate) fn point_base(c: &Circuit) -> StepOutput {
     // the circuit temperature first: a later entry of the same name wins, and a deck's
     // `.param temp` (or a stepped temp) shadows it (probe front/parity/shd_temp: `.meas param
     // temp` is the .param's 5, not 27)
-    env.params.push(("temp".into(), ParamDef::Value(c.temp)));
-    for (n, v) in &c.step.values {
+    env.params.push(("temp".into(), ParamDef::Value(temp)));
+    for (n, v) in values {
         env.params.push((n.to_lowercase(), ParamDef::Value(*v)));
     }
-    for (n, v) in &c.params {
-        if !c.step.values.iter().any(|(s, _)| s.eq_ignore_ascii_case(n)) {
-            env.params.push((n.to_lowercase(), ParamDef::Value(*v)));
+    for ((n, _), v) in c.params.iter().zip(params) {
+        if !values.iter().any(|(s, _)| s.eq_ignore_ascii_case(n)) {
+            env.params.push((n.to_lowercase(), ParamDef::Value(v)));
         }
     }
     for f in &c.funcs {
@@ -1232,6 +1581,44 @@ pub fn simulate_point(
     )
 }
 
+/// Measures the points of a `.step` run as each ends, so that its rows are freed there:
+/// `None` when something reads them after the run (`rows_read`: a `.raw` written at the end),
+/// for an unstepped deck, and for a `.dc temp` sweep (a point is one row, joined afterwards).
+/// `live`: the hub the rows went out to during the run. `c0`, `n`, `last`: the first circuit,
+/// the number of points, the names of the last one.
+pub(crate) fn point_plan(
+    c0: &Circuit,
+    n: usize,
+    last: impl FnOnce() -> MeasEnv,
+    o: &Opts,
+    rows_read: bool,
+    live: Option<&std::sync::Arc<fs_out::fsrs::Hub>>,
+) -> Option<PointPlan> {
+    // the diagnostic trace reads the rows of every step at the end
+    let traced = std::env::var_os("FASTSPICE_SWPEAK_TRACE").is_some();
+    if rows_read || traced || n < 2 || dc_temp_points(c0).is_some() {
+        return None;
+    }
+    let mut job = job_spec(c0, o);
+    job.raw_stream = live.map(|hub| fs_out::post::RawStream {
+        hub: std::sync::Arc::clone(hub),
+        live: true,
+    });
+    Some(PointPlan::new(job, &last(), n))
+}
+
+/// Point `i` measured by `plan`, its rows freed; unchanged without a plan.
+pub(crate) fn measure_point(
+    plan: Option<&PointPlan>,
+    i: usize,
+    mut p: Point,
+) -> Result<Point, JobError> {
+    if let Some(plan) = plan {
+        guarded("the output stage (fs-out)", || plan.run(i, &mut p.out))?;
+    }
+    Ok(p)
+}
+
 /// A run's raw stream feed: the hub, the job spec the header
 /// comes from, and whether the points' stores keep their rows (`.meas`/`.four`/`.fra` read
 /// them at the end).
@@ -1249,7 +1636,15 @@ pub(crate) fn rows_live(c0: &Circuit, plan: &OutputPlan) -> bool {
     check_analyses(c0).is_ok_and(|a| {
         let (k, _) = analysis_kind(a);
         let want = fs_out::post::smooths(k, c0.options.method);
-        !want || (k == AnalysisKind::Tran && plan.smooth)
+        // `.tran ... steady` drops the rows before the window it finds
+        let final_rows = !matches!(
+            a,
+            Analysis::Tran {
+                steady: fs_ir::SteadyStop::Window,
+                ..
+            }
+        );
+        final_rows && (!want || (k == AnalysisKind::Tran && plan.smooth))
     })
 }
 
@@ -1436,6 +1831,7 @@ pub(crate) fn simulate_point_warm(
     let stream_hub = feed.map(|(f, _)| std::sync::Arc::clone(&f.hub));
     // the core checks the stop at every Newton iteration (OP, before tstart, between rows)
     let stop = || {
+        ctl.count();
         if let Some(s) = ctl.stop() {
             // caught by `guarded` around the engine call
             resume_unwind(Box::new(s));
@@ -1447,10 +1843,13 @@ pub(crate) fn simulate_point_warm(
     // row), so they spill past the smaller `TAP_KEEP_MEM` instead (same spill file, same bytes)
     let tap_keep = feed.is_some_and(|(f, _)| f.keep);
     let bound = rows_bound(o.rows_mem, tap_keep);
-    if let Some(m) = bound {
-        let dir = o.spill_dir.clone().unwrap_or_else(|| PathBuf::from("."));
-        w.set_spill(&dir, usize::try_from(m).unwrap_or(usize::MAX));
-    }
+    let spill = |w: &mut RowStore, bound: Option<u64>| {
+        if let Some(m) = bound {
+            let dir = o.spill_dir.clone().unwrap_or_else(|| PathBuf::from("."));
+            w.set_spill(&dir, usize::try_from(m).unwrap_or(usize::MAX));
+        }
+    };
+    spill(&mut w, bound);
     // A transient whose rows outgrew the memory bound says so on stderr (never silent)
     let mut spill_note = None;
     // The output blend's alternation watch (streamed modified trap only; its
@@ -1459,6 +1858,12 @@ pub(crate) fn simulate_point_warm(
     let mut blend_alt = None;
     let run = match first {
         Analysis::Tran { tstart, .. } => {
+            // read once, at the end, by `.meas`: the smaller bound, like a tap's kept rows
+            let plain = plan.meas_plain.then(|| {
+                let mut p = RowStore::default();
+                spill(&mut p, rows_bound(o.rows_mem, true));
+                p
+            });
             let mut sink = FromTstart {
                 inner: &mut w,
                 tstart: *tstart,
@@ -1470,20 +1875,30 @@ pub(crate) fn simulate_point_warm(
                 circuit: c,
                 configured: false,
                 stream: stream_hub,
+                plain,
             };
             let r = guarded("the engine (fs-core)", || {
-                engine::run_tran(c, o.mode, o.spec, o.stats, &mut sink, hook, caches)
+                stoppable(c, ctl, || {
+                    engine::run_tran(c, o.mode, o.spec, o.stats, &mut sink, hook, caches)
+                })
             })?;
             let breakpoint_rows = std::mem::take(&mut sink.breakpoint_rows);
             // the core's metadata when it sent it (it always does), else the IR rule
             let vs = sink.vsource_nodes();
+            let mut meas_rows = sink.plain.take();
+            if let Some(p) = &mut meas_rows {
+                p.finish();
+                spill_failed(p)?;
+            }
             spill_failed(&w)?;
             spill_note = spill_notice(&w, bound, tap_keep);
             blend_alt = w.blend_alt();
+            let from = (r.as_ref().ok()).and_then(|r| r.steady.as_ref()?.0);
             out.data.push(AnalysisData {
                 kind,
                 rows: Some(std::mem::take(&mut w)),
-                tstart: *tstart,
+                meas_rows,
+                tstart: from.unwrap_or(*tstart),
                 vsource_nodes: vs,
                 breakpoint_rows,
                 ..AnalysisData::default()
@@ -1568,7 +1983,18 @@ pub(crate) fn simulate_point_warm(
             t.finish();
         }
     }
+    // Each point's `.fra` analysis at its end, on its own rows (a separate run's result)
+    guarded("the .fra analysis (fs-out)", || {
+        fs_out::post::analyze_fra(&mut out, plan.smooth, plan.fra_only)
+    })?
+    .map_err(JobError::Io)?;
     let mut notes: Vec<String> = spill_note.into_iter().collect();
+    if matches!(first, Analysis::Ac { .. }) {
+        out.messages.extend(c.nets.iter().map(net_line));
+    }
+    if let (Analysis::Ac { .. }, Some(d)) = (first, out.data.first()) {
+        out.messages.extend(loopgain_lines(c, d)?);
+    }
     // Block LU path (selection or FASTSPICE_LU_BLOCK): never silent
     if let Some(w) = run.lu_notice {
         notes.push(w.clone());
@@ -1583,6 +2009,11 @@ pub(crate) fn simulate_point_warm(
     if let Some(w) = run.op_skipped {
         notes.push(w.clone());
         out.messages.push(w);
+    }
+    // `.tran ... steady`: where the run ended and why, in the log and on stderr
+    if let Some((_, m)) = run.steady {
+        notes.push(m.clone());
+        out.messages.push(m);
     }
     // every Def Con interval, as LTspice (was the first 16): the kept ones are bounded
     // by G6_NOTICE_KEEP = 2^20 (16 MiB of intervals); a run with more says so (an interval
@@ -1673,6 +2104,11 @@ pub(crate) fn simulate_point_warm(
         crate::notices::eprint(&w);
         out.messages.push(w);
     }
+    // A point a nonlinear source does not agree with is never silent (log and stderr)
+    if let Some(w) = run.fn_unmet {
+        crate::notices::eprint(&w);
+        out.messages.push(w);
+    }
     // G15: an accepted device-test stall is never silent (log and stderr)
     if let Some(w) = run.stall {
         crate::notices::eprint(&w);
@@ -1716,6 +2152,81 @@ pub(crate) fn simulate_point_warm(
         device,
         op_x: run.op_x,
     })
+}
+
+/// The log line of a network-parameter request: what each port number means, and the
+/// reference impedances, which the `.raw` has no place for (`analyze sparam` reads them here).
+fn net_line(n: &fs_ir::NetSpec) -> String {
+    let ports: Vec<String> = (n.ports.iter().enumerate())
+        .map(|(i, p)| format!("{} {} {}", i + 1, p.name, p.z0))
+        .collect();
+    let s = if ports.len() == 1 { "" } else { "s" };
+    format!(
+        ".net {}: {} port{s}: {} ohm",
+        n.source,
+        ports.len(),
+        ports.join(", ")
+    )
+}
+
+/// One log line per `.loopgain` probe of a point, in the style of LTspice's `.fra`
+/// line; the numbers are those of `fastspice analyze stability` on the column.
+fn loopgain_lines(c: &Circuit, d: &AnalysisData) -> Result<Vec<String>, JobError> {
+    let Some(rows) = d.rows.as_ref().filter(|_| !c.loopgains.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let at: Vec<usize> = (c.loopgains.iter())
+        .filter_map(|l| rows.columns().iter().position(|n| *n == l.column))
+        .collect();
+    if at.len() != c.loopgains.len() {
+        return Err(JobError::Io("a .loopgain column is missing".into()));
+    }
+    let re_im: Vec<usize> = at.iter().flat_map(|&k| [2 * k, 2 * k + 1]).collect();
+    let v = rows.columns_mapped(&re_im, |x| x).map_err(JobError::Io)?;
+    let o = fs_analysis::stability::StabilityOptions::default();
+    let lines = c.loopgains.iter().zip(v.chunks_exact(2)).map(|(l, z)| {
+        let run = fs_analysis::stability::AcRun {
+            f: rows.scale().to_vec(),
+            num: z[0].iter().zip(&z[1]).map(|(&r, &i)| [r, i]).collect(),
+            trace: Some(l.column.clone()),
+            ..Default::default()
+        };
+        let set = fs_analysis::stability::AcSet {
+            runs: vec![run],
+            ..Default::default()
+        };
+        let name = l
+            .column
+            .trim_start_matches("loopgain(")
+            .trim_end_matches(')');
+        let rep = fs_analysis::stability::analyze(&set, &o);
+        loopgain_line(name, &rep.runs[0])
+    });
+    Ok(lines.collect())
+}
+
+fn loopgain_line(name: &str, r: &fs_analysis::stability::RunStability) -> String {
+    let hz = fs_out::fra::freq_text;
+    let head = format!("Loop gain {name}:");
+    let Some(l) = &r.loop_ else {
+        let why = r.error.as_deref().unwrap_or("no result");
+        return format!("{head} no margins: {why}");
+    };
+    let (Some(f), Some(pm)) = (l.crossover_freq(), l.phase_margin()) else {
+        return format!("{head} Phase margin not found: {}", l.no_crossover());
+    };
+    let of = match l.gain_crossings.len() {
+        1 => String::new(),
+        n => format!(" (the smallest of {n} crossovers)"),
+    };
+    let gm = match (l.gain_margin(), l.phase_crossover_freq()) {
+        (Some(g), Some(f)) => format!("Gain Margin = {g:.1} dB at {}.", hz(f)),
+        _ => "Gain Margin not found (phase does not cross -180 degrees).".into(),
+    };
+    format!(
+        "{head} F(0dB) = {}, Phase Margin = {pm:.1} degrees{of}, {gm}",
+        hz(f)
+    )
 }
 
 /// The non-zero device diagnostics of one point, one group per (key, message) in first-seen
@@ -1780,6 +2291,7 @@ fn adev_hiz_notice(hits: &[String]) -> String {
     } else {
         String::new()
     };
+    // The vendor models that differ
     format!(
         "NOTICE: adev:isrc:schmitt-hiz:unverified: {names}{tail}: SCHMITT with Isrc/Isink and \
          Rout >= 1G next to other A-devices; the stage matches LTspice alone, but some vendor \
@@ -2106,7 +2618,8 @@ fn stats_json(
 
 /// A job's walls in seconds for `<deck>.stats.json` (timing, never compared): `wall`
 /// the whole job up to the stats write, `load` reading and elaborating the deck, `sim` the
-/// `.step` points' simulation, `meas` smoothing and `.meas`/`.four`/`.fra`, `output` the rest
+/// `.step` points' simulation (with their `.meas`/`.four`/`.fra` when each point is measured as
+/// it ends, [`point_plan`]), `meas` smoothing and `.meas`/`.four`/`.fra`, `output` the rest
 /// (the `.raw` and `.log` writes). A failed job's are `load` and `sim` (the rest 0).
 #[derive(Clone, Copy, Debug, Default)]
 struct Walls {
@@ -2151,6 +2664,14 @@ fn option_lines(c: &Circuit) -> Vec<String> {
     }
     if let Some(x) = o.vntol {
         v.push(format!("volttol = {}", g(x)));
+    }
+    let tran = matches!(c.analyses.first(), Some(Analysis::Tran { .. }));
+    if tran
+        && !c.meas.is_empty()
+        && fs_out::post::uses_modtrap(o.method)
+        && !fs_core::meas_smooth(c)
+    {
+        v.push("fs_meassmooth = 0 (.meas on the unsmoothed values; the .raw is smoothed)".into());
     }
     v
 }
@@ -2330,11 +2851,31 @@ pub struct StepJobs<'a> {
     pub replay: bool,
 }
 
+/// [`run_outputs`], then the Touchstone files of `--snp` (made from the finished `.raw`).
+pub fn run_batch_with(
+    deck: &Path,
+    o: &Opts,
+    jobs: &StepJobs<'_>,
+    err: &mut dyn Write,
+) -> Result<Summary, JobError> {
+    // a multi-machine worker returns the `.raw`; the coordinator makes the files
+    let Some(format) = o.snp.filter(|_| o.remote.is_none()) else {
+        return run_outputs(deck, o, jobs, err);
+    };
+    check_outputs(deck, o)?;
+    let own = [deck.to_path_buf()];
+    check_inputs(&[deck], o, &crate::snp::targets(&own))?;
+    crate::snp::clear(deck)?;
+    let s = run_outputs(deck, o, jobs, err)?;
+    crate::snp::export(deck, format, err)?;
+    Ok(s)
+}
+
 /// [`run_batch`] with `.step` points on `jobs.threads` threads; stderr messages go to `err`
 /// in the serial order. Outputs are those of the serial run for every thread count: the points
 /// are taken in step order (`par::ordered`), the first failing point in step order ends the run
 /// as in the serial loop.
-pub fn run_batch_with(
+fn run_outputs(
     deck: &Path,
     o: &Opts,
     jobs: &StepJobs<'_>,
@@ -2447,27 +2988,43 @@ fn run_batch_run(
     for w in &env_warnings {
         let _ = writeln!(err, "fastspice: {w}");
     }
+    // without a cache its worker processes have no other way to the models fitted here
+    if jobs.threads > 1 && jobs.procs.is_some() {
+        fs_sparam::stored::hand_over();
+    }
     // point workers start while the deck loads when the deck has a `.step` card (they load it
     // themselves); a run that turns out serial kills them
     let pre = jobs
         .procs
         .filter(|_| jobs.threads > 1 && !jobs.deck_lease && crate::steppool::deck_has_step(deck));
+    // every point is elaborated once before the first one runs, so an error in any of them ends
+    // the run here; worker processes elaborate the points they get themselves
+    let on_workers = pre.is_some() && o.raw_stream.is_none();
+    let keep = if on_workers { 0 } else { points::KEEP };
+    let load = || {
+        let threads = if jobs.deck_lease { 1 } else { jobs.threads };
+        Points::load(deck, o, threads, keep)
+    };
     let (d, pre) = match pre {
         Some(t) => std::thread::scope(|s| {
             let h = s.spawn(|| crate::steppool::Pool::prestart(t, jobs.threads));
-            let d = load_run(deck, o);
+            let d = load();
             (d, h.join().ok())
         }),
-        None => (load_run(deck, o), None),
+        None => (load(), None),
     };
-    let d = d?;
+    let pts = d?;
+    let d = &pts.deck;
+    if o.remote.is_none() {
+        check_fra_targets(deck, &out_path(deck, o, "log"), &d.circuits[0])?;
+    }
     engine::phase("load", t0);
     let t_load = t0.elapsed().as_secs_f64();
     let fast_note = run_notes(&d.circuits[0]);
     for w in &fast_note {
         let _ = writeln!(err, "fastspice: {w}");
     }
-    let fe_warnings = findings(&d, Severity::Warning);
+    let fe_warnings = findings(d, Severity::Warning);
     if !fe_warnings.is_empty() {
         let _ = writeln!(
             err,
@@ -2478,19 +3035,19 @@ fn run_batch_run(
     // The front end's warnings also go into the `.log` (and `--stats`), not only stderr
     let fe_lines = warning_lines(&fe_warnings);
     // Its Notes go into the `.log`, its Notices also to stderr
-    let fe_notes = note_lines(&d);
+    let fe_notes = note_lines(d);
     for w in &fe_notes.notices {
         crate::notices::emit(err, "", w);
     }
     let c0 = &d.circuits[0];
-    let n = d.circuits.len();
+    let n = pts.len();
     // the points of a `.dc temp` sweep run in order, each from the previous one's solution
     // ([`dc_temp_sweep`])
     let dct = dc_temp_points(c0);
     // a deck of a parallel batch runs its points serially: it holds a lease already, a point
     // acquiring another could wait for itself (no hold-and-wait)
     let parallel = jobs.threads > 1 && n > 1 && !jobs.deck_lease && dct.is_none() && !jobs.replay;
-    if jobs.replay && (n < 2 || crate::stepsplit::split_points(&d) != n) {
+    if jobs.replay && (n < 2 || crate::stepsplit::splits(c0, n) != n) {
         return Err(JobError::Usage(
             "--step-merge: the deck has no .step points to merge (unstepped or a .dc temp sweep)"
                 .into(),
@@ -2526,6 +3083,7 @@ fn run_batch_run(
     let mut counters = Vec::with_capacity(n);
     let mut device = Vec::with_capacity(n);
     let mut net_warnings = Vec::new();
+    let mut step_warnings = StepWarnings::default();
     let mut failure: Option<JobError> = None;
     let mut fail_at = 0;
     // one set of code caches for the run's `.step` points
@@ -2548,11 +3106,10 @@ fn run_batch_run(
         // temperature, the innermost value)
         let g = dct.unwrap_or(1);
         let labels = if n / g > 1 {
-            d.circuits
-                .iter()
+            (0..n)
                 .step_by(g)
-                .map(|c| {
-                    let v = &c.step.values;
+                .map(|i| {
+                    let v = &pts.step(i).values;
                     match (dct, v.last()) {
                         (Some(_), Some((t, _))) if t == "temp" => step_label(&v[..v.len() - 1]),
                         _ => step_label(v),
@@ -2569,11 +3126,21 @@ fn run_batch_run(
             stepped: n > 1,
             // the consumers reading the rows after the run: `.meas`, `.four`, `.fra`, and the
             // `.log` operating point table of an `.op` (`.tf`: one row, kept alike)
-            keep: !(c0.meas.is_empty() && c0.fours.is_empty() && c0.fras.is_empty())
+            // `.loopgain`: the log line reads its columns
+            keep: !(c0.meas.is_empty()
+                && c0.fours.is_empty()
+                && c0.fras.is_empty()
+                && c0.loopgains.is_empty())
                 || matches!(first_kind, Some(AnalysisKind::Op | AnalysisKind::Tf)),
         }
     });
     let feed = feed.filter(|_| live);
+    // rows that went out live, or no `.raw` at all: nothing but `.fra` may read them
+    let rows_read = o.write_raw && feed.is_none();
+    let plan = plan.fra(c0, rows_read);
+    // each point measured as it ends, its rows freed
+    let last = || pts.base(n - 1).env;
+    let post = point_plan(c0, n, last, o, rows_read, feed.as_ref().map(|f| &f.hub));
     // live feeds run the points in this process (a step pool's worker cannot reach the hub)
     let pre = pre.filter(|_| feed.is_none());
     let procs = jobs.procs.filter(|_| feed.is_none());
@@ -2608,8 +3175,8 @@ fn run_batch_run(
             let ctl = Control {
                 deadline: None,
                 cancel,
+                limit: None,
             };
-            let c = &d.circuits[i];
             // a sweep's first point starts cold, the others from their predecessor
             let start = match dct {
                 Some(g) if i % g != 0 => warm.lock().ok().and_then(|mut w| w.take()),
@@ -2617,25 +3184,25 @@ fn run_batch_run(
             };
             let replayed = jobs
                 .replay
-                .then(|| crate::stepsplit::replay_point(deck, i, c, spill));
-            let mut r =
-                match replayed.or_else(|| pool.as_ref().and_then(|p| p.run(i, c, cancel, spill))) {
-                    Some(r) => r,
-                    None => simulate_point_warm(
-                        c,
-                        o,
-                        ctl,
-                        plan,
-                        &caches,
-                        feed.as_ref().map(|f| (f, i)),
-                        start,
-                    ),
-                };
+                .then(|| crate::stepsplit::replay_point(deck, i, pts.base(i), spill));
+            let pooled = || {
+                let p = pool.as_ref()?;
+                p.run(i, &pts.step(i).values, || pts.base(i), cancel, spill)
+            };
+            let mut r = match replayed.or_else(pooled) {
+                Some(r) => r,
+                None => pts.circuit(i).and_then(|c| {
+                    let feed = feed.as_ref().map(|f| (f, i));
+                    simulate_point_warm(&c, o, ctl, plan, &caches, feed, start)
+                }),
+            };
             if let (Some(_), Ok(p)) = (dct, r.as_mut())
                 && let Ok(mut w) = warm.lock()
             {
                 *w = Some(std::mem::take(&mut p.op_x));
             }
+            // a pool worker measured its point already
+            r = r.and_then(|p| measure_point(post.as_ref(), i, p));
             if let Ok(p) = &r {
                 cur.fetch_max(est.grown(p.lu_peak), std::sync::atomic::Ordering::SeqCst);
             }
@@ -2654,21 +3221,26 @@ fn run_batch_run(
                     }
                     lease = Some(jobs.budget.acquire(want));
                 }
+                // the first point's; what only a later one has comes after the points
+                step_warnings.add(&p.warnings, &p.out.values);
+                if steps.is_empty() {
+                    for w in crate::notices::model_warnings(&p.warnings) {
+                        crate::notices::emit(err, "", w);
+                    }
+                }
                 for w in &p.notes {
                     crate::notices::emit(err, "", w);
                 }
                 if o.stats {
-                    let _ = writeln!(
-                        err,
-                        "fastspice: step {}: {}",
-                        d.circuits[i].step.index, p.summary
-                    );
+                    let _ = writeln!(err, "fastspice: step {}: {}", pts.step(i).index, p.summary);
                 }
                 if steps.is_empty() {
                     net_warnings = p.warnings;
                 }
                 steps.push(p.out);
-                counters.push(p.counters);
+                if o.stats {
+                    counters.push(p.counters);
+                }
                 device.push(p.device);
                 ControlFlow::Continue(())
             }
@@ -2688,7 +3260,7 @@ fn run_batch_run(
                     let _ = writeln!(
                         err,
                         "fastspice: step {}: {}",
-                        d.circuits[i].step.index,
+                        pts.step(i).index,
                         failed_summary(&f.partial)
                     );
                     counters.push(f.partial.counters.clone());
@@ -2711,6 +3283,10 @@ fn run_batch_run(
     // the workers end while the outputs are written
     let step_workers = pool.map(|p| p.report());
     let t_points = t0.elapsed().as_secs_f64();
+    let later = step_warnings.lines();
+    for w in &later {
+        crate::notices::emit(err, "", w);
+    }
     if let Some(e) = failure {
         // A run that failed after it started writes its `.log` (the lines so far and
         // the failure line); the exit code stays the failure's
@@ -2721,7 +3297,7 @@ fn run_batch_run(
             job.option_lines.extend(env_warnings);
             job.option_lines.extend(fast_note);
             let p = out_path(deck, o, "log");
-            let failing = (n > 1).then(|| d.circuits[fail_at].step.values.as_slice());
+            let failing = (n > 1).then(|| pts.step(fail_at).values.as_slice());
             if let Err(w) = write_failed_log(&p, deck, &job, &steps, failing, f) {
                 let _ = writeln!(err, "fastspice: {}: {w}", p.display());
             }
@@ -2742,6 +3318,7 @@ fn run_batch_run(
     job.option_lines.extend(env_warnings);
     job.option_lines.extend(fast_note);
     job.option_lines.extend(net_warnings);
+    job.option_lines.extend(later);
     place_device_lines(&mut job, &mut steps, &device);
     if let Some(g) = dct {
         steps = join_dc_temp(steps, g)?;
@@ -2843,6 +3420,9 @@ pub struct JobRequest {
     /// it), as `fastspice -b` writes it except for the `Date:` line. An earlier run's `.raw` and
     /// FRA raws there go first, so a failed run leaves none. None: no file.
     pub raw: Option<PathBuf>,
+    /// The FRA raw names a batch found next to its `.raw` targets at its start
+    /// ([`Opts::fra_old`]); `None`: this job lists the folder.
+    pub fra_old: Option<std::sync::Arc<FraListing>>,
 }
 
 /// A vector as the `.raw` stores it: the axis (column 0) and every column of a double raw as
@@ -2870,6 +3450,20 @@ pub struct StepResult {
     pub missing: Vec<String>,
     /// Run messages of the point (OP status, Def Con lines), as in the `.log`.
     pub messages: Vec<String>,
+    /// The `.fra` result of every `@` device, in card order (empty without `.fra`).
+    pub fra: Vec<FraResult>,
+}
+
+/// One `@` device's `.fra` result in one [`StepResult`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct FraResult {
+    /// Device name without the `@`.
+    pub name: String,
+    /// Impedance mode (`zm`); else the loop gain.
+    pub zm: bool,
+    /// The internal reference node, if any.
+    pub intnode: Option<String>,
+    pub out: fs_out::fra::FraOut,
 }
 
 /// In-memory result of [`run_job`].
@@ -2930,13 +3524,14 @@ fn column_data(p: &Plot, i: usize, raw_double: bool, abs_axis: Option<&[f64]>) -
 }
 
 /// The deck-wide lines of a job's notices: the run-level notes, the plan's netlist
-/// warnings (the first point's, as in the log) and what a point only tells stderr (its rows
+/// warnings (the first point's and [`later_warnings`], as in the log) and what a point only tells stderr (its rows
 /// spill). The device lines of a stepped run follow ([`place_device_lines`]).
 fn deck_lines(env_warnings: &[String], fast_note: &[String], points: &[Point]) -> Vec<String> {
     let mut v = [env_warnings, fast_note].concat();
     if let Some(p) = points.first() {
         v.extend_from_slice(&p.warnings);
     }
+    v.extend(later_warnings(points));
     for p in points {
         v.extend(
             p.notes
@@ -2946,6 +3541,15 @@ fn deck_lines(env_warnings: &[String], fast_note: &[String], points: &[Point]) -
         );
     }
     v
+}
+
+/// The model warnings that only a later point has ([`StepWarnings`]).
+fn later_warnings(points: &[Point]) -> Vec<String> {
+    let mut s = StepWarnings::default();
+    points
+        .iter()
+        .for_each(|p| s.add(&p.warnings, &p.out.values));
+    s.lines()
 }
 
 /// The `.meas` diagnostics that are notices about how a card was measured, as
@@ -2982,6 +3586,50 @@ fn failed_notices(
     crate::notices::collect(&deck, steps.iter().enumerate().map(|(k, m)| (k, &m[..])))
 }
 
+/// The requested vectors of a step, and the requested names it does not have.
+type StepVectors = (Vec<(String, VecData)>, Vec<String>);
+
+/// The vectors `want` of step `s`: `to_plot` smooths a copy of its rows exactly as fs-out does for
+/// the `.raw` (no copy without vectors).
+fn step_vectors(
+    s: &StepOutput,
+    want: &VectorSel,
+    method: Option<fs_ir::Method>,
+    raw_double: bool,
+) -> Result<StepVectors, String> {
+    let (mut vectors, mut missing) = StepVectors::default();
+    let (false, Some(a)) = (*want == VectorSel::None, s.data.first()) else {
+        return Ok((vectors, missing));
+    };
+    let plot = to_plot(a, method)?;
+    // the `.raw` stores `time - tstart`; vectors keep the core's absolute time
+    let abs: Option<Vec<f64>> = (a.tstart != 0.0)
+        .then(|| a.rows.as_ref().map(|r| r.scale().to_vec()))
+        .flatten();
+    let col = |i| column_data(&plot, i, raw_double, abs.as_deref());
+    match want {
+        VectorSel::None => {}
+        VectorSel::All => {
+            for (i, n) in plot.names.iter().enumerate() {
+                vectors.push((n.clone(), col(i)));
+            }
+        }
+        VectorSel::Names(names) => {
+            for want in names {
+                // the name as written, else LTspice's spelling of a flattened subcircuit node
+                // (`V(xu1.n007)` -> `V(u1:n007)`)
+                let lt = fs_out::meas::eval::lt_probe(&want.to_lowercase());
+                let at = |w: &str| plot.names.iter().position(|n| n.eq_ignore_ascii_case(w));
+                match at(want).or_else(|| at(&lt)) {
+                    Some(i) => vectors.push((want.clone(), col(i))),
+                    None => missing.push(want.clone()),
+                }
+            }
+        }
+    }
+    Ok((vectors, missing))
+}
+
 /// [`run_batch`] in memory for library callers: same load, simulation, smoothing and `.meas`;
 /// no files (except the temporary `.log` with `req.log`), no printing, cancellable by `ctl`.
 pub fn run_job(
@@ -2997,26 +3645,51 @@ pub fn run_job(
         eprintln!("fastspice: {w}");
     }
     if let Some(p) = &req.raw {
-        clear_raw(deck, p)?;
+        let old = req.fra_old.as_deref();
+        let mut outs = vec![("raw".to_string(), p.clone())];
+        outs.extend((fra_names(p, old).into_iter()).map(|(_, f)| ("FRA raw".into(), f)));
+        check_inputs(&[deck], o, &outs)?;
+        clear_raw(deck, p, old)?;
     }
     let d = load_run(deck, o)?;
+    if let Some(p) = &req.raw {
+        check_fra_targets(deck, p, &d.circuits[0])?;
+    }
+    let caches = engine::Caches::default();
+    let _jitstats = engine::JitStatsOnDrop(&caches);
+    run_deck(deck, &d, o, req, ctl, &caches, env_warnings, false, t0)
+}
+
+/// [`run_job`] on a loaded deck. `quiet`: nothing on stderr (the notices are in the result).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_deck(
+    deck: &Path,
+    d: &Deck,
+    o: &Opts,
+    req: &JobRequest,
+    ctl: Control<'_>,
+    caches: &engine::Caches,
+    env_warnings: Vec<String>,
+    quiet: bool,
+    t0: Instant,
+) -> Result<JobOutput, JobError> {
+    let say = |w: &str| {
+        if !quiet {
+            crate::notices::eprint(w);
+        }
+    };
     let fast_note = run_notes(&d.circuits[0]);
-    for w in &fast_note {
+    for w in fast_note.iter().filter(|_| !quiet) {
         eprintln!("fastspice: {w}");
     }
-    let warnings = findings(&d, Severity::Warning);
-    let fe_notes = note_lines(&d);
-    for w in &fe_notes.notices {
-        crate::notices::eprint(w);
-    }
+    let warnings = findings(d, Severity::Warning);
+    let fe_notes = note_lines(d);
+    fe_notes.notices.iter().for_each(|w| say(w));
     // the deck-wide lines before the points' own (`Result.notices`)
     let head = [&fast_note[..], &fe_notes.notices[..]].concat();
     let mut points = Vec::with_capacity(d.circuits.len());
     let c0 = &d.circuits[0];
-    let plan = OutputPlan::new(c0, o);
-    // one set of code caches for the job's `.step` points
-    let caches = engine::Caches::default();
-    let _jitstats = engine::JitStatsOnDrop(&caches);
+    let plan = OutputPlan::new(c0, o).fra(c0, req.raw.is_some() || req.vectors != VectorSel::None);
     // a `.dc temp` sweep's points run each from the previous one's solution
     let dct = dc_temp_points(c0);
     let mut warm: Option<Vec<f64>> = None;
@@ -3027,15 +3700,30 @@ pub fn run_job(
         stats: true,
         ..o.clone()
     };
+    // each point measured as it ends and its rows freed, once the requested vectors are taken
+    // from them
+    let n = d.circuits.len();
+    let last = || point_base(&d.circuits[n - 1]).env;
+    let post = point_plan(c0, n, last, o, req.raw.is_some(), None);
+    let (raw_double, _) = precisions(c0, o);
+    let io = |e: String| JobError::Io(format!("outputs of {}: {e}", deck.display()));
+    let vectors = |s: &StepOutput| {
+        guarded("the output stage (fs-out)", || {
+            step_vectors(s, &req.vectors, c0.options.method, raw_double)
+        })?
+        .map_err(io)
+    };
+    let mut taken: Vec<StepVectors> = Vec::new();
     for (i, c) in d.circuits.iter().enumerate() {
         ctl.check()?;
         let start = match dct {
             Some(g) if i % g != 0 => warm.take(),
             _ => None,
         };
-        let mut p = simulate_point_warm(c, &counted, ctl, plan, &caches, None, start).map_err(
+        let mut p = simulate_point_warm(c, &counted, ctl, plan, caches, None, start).map_err(
             |e| match e {
                 JobError::Failed(mut f) => {
+                    later_warnings(&points).iter().for_each(|w| say(w));
                     let lines = deck_lines(&env_warnings, &head, &points);
                     f.notices = failed_notices(lines, &points, &f.partial, dct);
                     JobError::Failed(f)
@@ -3046,11 +3734,18 @@ pub fn run_job(
         if dct.is_some() {
             warm = Some(std::mem::take(&mut p.op_x));
         }
-        for w in &p.notes {
-            crate::notices::eprint(w);
+        if points.is_empty() {
+            crate::notices::model_warnings(&p.warnings).for_each(|w| say(w));
+        }
+        p.notes.iter().for_each(|w| say(w));
+        if post.is_some() {
+            taken.push(vectors(&p.out)?);
+            p = measure_point(post.as_ref(), i, p)?;
         }
         points.push(p);
     }
+    let later = later_warnings(&points);
+    later.iter().for_each(|w| say(w));
     let mut deck_notices = deck_lines(&env_warnings, &head, &points);
     let mut job = job_spec(c0, o);
     // front-end warnings in the `.log` too (they are also in `JobOutput::warnings`)
@@ -3061,6 +3756,7 @@ pub fn run_job(
     if let Some(p) = points.first_mut() {
         job.option_lines.append(&mut p.warnings);
     }
+    job.option_lines.extend(later);
     let mut steps: Vec<StepOutput> = points
         .iter_mut()
         .map(|p| std::mem::take(&mut p.out))
@@ -3085,51 +3781,26 @@ pub fn run_job(
         .and_then(|s| s.data.first())
         .filter(|a| a.kind == AnalysisKind::Tran)
         .map_or(0.0, |a| a.tstart);
-    let io = |e: String| JobError::Io(format!("outputs of {}: {e}", deck.display()));
-    // vectors first: `to_plot` smooths a copy of the point's rows exactly as fs-out does for
-    // the `.raw`; `finish_job_owned` then consumes the rows (no copy without vectors)
+    // vectors first; `finish_job_owned` then consumes the rows
+    if post.is_none() {
+        for s in &steps {
+            taken.push(vectors(s)?);
+        }
+    }
     let mut out = Vec::with_capacity(steps.len());
-    for (s, (counters, summary)) in steps.iter().zip(runs) {
-        let mut v = StepResult {
+    for ((s, (counters, summary)), (vectors, missing)) in steps.iter().zip(runs).zip(taken) {
+        out.push(StepResult {
             values: s.values.clone(),
             counters,
             summary,
             messages: s.messages.clone(),
+            vectors,
+            missing,
             ..StepResult::default()
-        };
-        if let (false, Some(a)) = (req.vectors == VectorSel::None, s.data.first()) {
-            let plot =
-                guarded("the output stage (fs-out)", || to_plot(a, job.method))?.map_err(io)?;
-            // the `.raw` stores `time - tstart`; vectors keep the core's absolute time
-            let abs: Option<Vec<f64>> = (a.tstart != 0.0)
-                .then(|| a.rows.as_ref().map(|r| r.scale().to_vec()))
-                .flatten();
-            let col = |i| column_data(&plot, i, job.raw_double, abs.as_deref());
-            match &req.vectors {
-                VectorSel::None => {}
-                VectorSel::All => {
-                    for (i, n) in plot.names.iter().enumerate() {
-                        v.vectors.push((n.clone(), col(i)));
-                    }
-                }
-                VectorSel::Names(names) => {
-                    for want in names {
-                        // the name as written, else LTspice's spelling of a flattened
-                        // subcircuit node (`V(xu1.n007)` -> `V(u1:n007)`)
-                        let lt = fs_out::meas::eval::lt_probe(&want.to_lowercase());
-                        let at =
-                            |w: &str| plot.names.iter().position(|n| n.eq_ignore_ascii_case(w));
-                        match at(want).or_else(|| at(&lt)) {
-                            Some(i) => v.vectors.push((want.clone(), col(i))),
-                            None => v.missing.push(want.clone()),
-                        }
-                    }
-                }
-            }
-        }
-        out.push(v);
+        });
     }
     let (raw_double, meas_precision) = (job.raw_double, job.meas_precision);
+    let fra_devs: Vec<Vec<fs_ir::FraDev>> = steps.iter().map(|s| s.fras.clone()).collect();
     let elapsed = t0.elapsed().as_secs_f64();
     let finish = |log: Option<&Path>| {
         guarded("the output stage (fs-out)", || {
@@ -3150,6 +3821,16 @@ pub fn run_job(
     let Some(res) = res else {
         return Err(JobError::Internal("fs-out returned no result".into()));
     };
+    for (s, (devs, r)) in out.iter_mut().zip(fra_devs.iter().zip(res.fra)) {
+        s.fra = (devs.iter().zip(r.outs))
+            .map(|(d, out)| FraResult {
+                name: d.name.clone(),
+                zm: d.zm,
+                intnode: d.intnode.clone(),
+                out,
+            })
+            .collect();
+    }
     for ((s, r), w) in out.iter_mut().zip(res.results).zip(res.notices) {
         s.meas = r;
         s.messages.extend(w);
@@ -3198,6 +3879,11 @@ pub struct PlanReport {
 /// job layer's analysis check and fs-core's `plan` (S1). The CLI reports the front-end findings,
 /// or the first point's decline it reaches (it simulates point k before planning point k+1).
 pub fn plan_deck(deck: &Path, o: &Opts) -> Result<PlanReport, JobError> {
+    plan_deck_under(deck, o, Control::default())
+}
+
+/// [`plan_deck`] that ends with `ctl` (between points and in long fits).
+pub fn plan_deck_under(deck: &Path, o: &Opts, ctl: Control<'_>) -> Result<PlanReport, JobError> {
     let d = match load_run(deck, o) {
         Ok(d) => d,
         Err(JobError::Declined(f)) => {
@@ -3211,8 +3897,10 @@ pub fn plan_deck(deck: &Path, o: &Opts) -> Result<PlanReport, JobError> {
     };
     let mut points = Vec::with_capacity(d.circuits.len());
     for c in &d.circuits {
+        ctl.check()?;
         let checked = check_analyses(c).map(|_| ()).and_then(|()| {
-            guarded("the planner (fs-core)", || engine::check_plan(c, o.spec))?.map_err(core_err)
+            let plan = || engine::check_plan(c, o.spec);
+            guarded("the planner (fs-core)", || stoppable(c, ctl, plan))?.map_err(core_err)
         });
         let decline = match checked {
             Ok(()) => None,
@@ -3288,6 +3976,9 @@ mod tests {
             rows_mem: None,
             spill_dir: None,
             remote: None,
+            swaps: Default::default(),
+            fra_old: None,
+            snp: None,
         }
     }
 
@@ -3561,6 +4252,7 @@ mod tests {
         let ctl = Control {
             deadline: None,
             cancel: Some(&c),
+            limit: None,
         };
         assert!(ctl.check().is_ok());
         c.store(true, Ordering::Relaxed);
@@ -3568,6 +4260,7 @@ mod tests {
         let past = Control {
             deadline: Some(Instant::now()),
             cancel: None,
+            limit: None,
         };
         assert!(matches!(past.check(), Err(JobError::Timeout(_))));
         // a stop unwinding out of `guarded` is an error, not a panic
@@ -3695,6 +4388,7 @@ mod tests {
         let ctl = Control {
             deadline: Some(Instant::now() + std::time::Duration::from_millis(30)),
             cancel: None,
+            limit: None,
         };
         let r = run_job(&long, &o, &JobRequest::default(), ctl);
         assert!(matches!(r, Err(JobError::Timeout(_))), "{:?}", r.err());
@@ -3707,6 +4401,7 @@ mod tests {
             Control {
                 deadline: None,
                 cancel: Some(&flag),
+                limit: None,
             },
         );
         assert!(matches!(r, Err(JobError::Cancelled)));
@@ -3722,12 +4417,14 @@ mod tests {
             vectors: VectorSel::All,
             log: false,
             raw: None,
+            fra_old: None,
         };
         let plain = run_job(&short, &o, &req, Control::default()).unwrap();
         let never = AtomicBool::new(false);
         let armed = Control {
             deadline: Some(Instant::now() + std::time::Duration::from_secs(3600)),
             cancel: Some(&never),
+            limit: None,
         };
         let hooked = run_job(&short, &o, &req, armed).unwrap();
         assert_eq!(plain.steps[0].vectors, hooked.steps[0].vectors);
@@ -3744,6 +4441,54 @@ mod tests {
             det(&hooked.steps[0].counters)
         );
         assert!(!plain.steps[0].vectors.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A deadline ends the fit of a lossy line's model, which runs in the planner, before the
+    /// engine has its hook. Eight conductors: tens of seconds of work.
+    #[cfg(feature = "fs-core-api")]
+    #[test]
+    fn control_stops_a_long_fit() {
+        let dir = std::env::temp_dir().join(format!("fs-cli-fit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let deck = dir.join("bus.net");
+        let n = 8;
+        let lower = |f: &dyn Fn(usize, usize) -> f64| -> String {
+            let v = (0..n).flat_map(|i| (0..=i).map(move |j| (i, j)));
+            v.map(|(i, j)| format!(" {:e}", f(i, i - j))).collect()
+        };
+        let nodes = |c: char| (0..n).map(|i| format!("{c}{i} ")).collect::<String>();
+        let loads: String = (0..n)
+            .map(|i| format!("Ra{i} a{i} 0 50\nRb{i} b{i} 0 50\n"))
+            .collect();
+        let falls = |a: f64, b: f64, d: usize| a * (1..d).map(|_| b).product::<f64>();
+        let text = format!(
+            "* bus\nV1 s 0 PULSE(0 1 0.1n 100p 100p 3n)\nRs s a0 50\n{loads}\
+             W1 {}0 {}0 N={n} L=0.2 RLGCMODEL=m\n.model m W MODELTYPE=RLGC N={n} Lo={} Co={} Ro={}\n\
+             .tran 0 5n\n.end\n",
+            nodes('a'),
+            nodes('b'),
+            lower(&|i, d| if d == 0 {
+                3.5e-7 * (1.0 + 0.01 * i as f64)
+            } else {
+                falls(7e-8, 0.35, d)
+            }),
+            lower(&|_, d| if d == 0 {
+                1.25e-10
+            } else {
+                -falls(1e-11, 0.1, d)
+            }),
+            lower(&|_, d| if d == 0 { 5.5 } else { 0.5 }),
+        );
+        std::fs::write(&deck, text).unwrap();
+        let t0 = Instant::now();
+        let ctl = Control {
+            deadline: Some(t0 + std::time::Duration::from_millis(500)),
+            ..Control::default()
+        };
+        let r = run_job(&deck, &opts(), &JobRequest::default(), ctl);
+        assert!(matches!(r, Err(JobError::Timeout(_))), "{:?}", r.err());
+        assert!(t0.elapsed().as_secs_f64() < 5.0, "{:?}", t0.elapsed());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

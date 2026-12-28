@@ -266,6 +266,10 @@ impl Group for TLineGroup {
     fn ac_support(&self) -> crate::api::AcSupport {
         crate::api::AcSupport::Frequency
     }
+    /// Lossless, so noiseless (LTspice probe `tests/decks/noise/nz_lap`).
+    fn noise_support(&self) -> bool {
+        true
+    }
     fn ac_load(
         &mut self,
         _cx: &crate::api::AcCx,

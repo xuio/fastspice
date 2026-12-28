@@ -1,0 +1,9 @@
+* noise: PHASEDET with a resistor load; Q= capacitor with Rser= and Rpar=
+V1 in 0 AC 1
+R1 in a 1k
+A1 a a 0 0 0 0 o 0 PHASEDET Iout=1m
+R2 o 0 1k
+C1 a 0 Q=1u*x Rser=1k Rpar=1k
+B1 out 0 V=V(o)+V(a)
+.noise V(out) V1 dec 1 1 1k
+.end

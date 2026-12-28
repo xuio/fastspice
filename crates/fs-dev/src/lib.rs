@@ -18,6 +18,7 @@ pub mod ctlswitch;
 pub mod devlanes; // Lane trait + group driver for BJT/JFET/MOS2/3
 pub mod diode;
 pub mod fluxind;
+pub mod ibis;
 pub mod idealdiode;
 pub mod jfet;
 pub mod lanes;
@@ -30,13 +31,20 @@ pub mod modelwarn;
 pub mod mos1;
 pub mod mos23;
 pub mod mosprobe;
+pub mod nport;
 pub mod ota;
 pub mod params;
+pub mod poles;
 pub mod registry;
 pub mod resistor;
+pub mod rlgc;
+pub mod smodel;
+pub mod snp;
+pub mod snptran;
 pub mod source;
 pub mod switch;
 pub mod testkit;
+mod timetable;
 pub mod tline;
 pub mod va; // Verilog-A modules (fs-va)
 pub mod vdmos;

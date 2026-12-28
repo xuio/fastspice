@@ -66,11 +66,14 @@ use std::path::PathBuf;
 use fs_cli::bundle;
 use fs_cli::cli;
 use fs_cli::engine::Mode;
+use fs_cli::fralist::{FRA_OLD_FLAG, FraListing};
 use fs_cli::job::{self, JobError, Opts};
+use fs_cli::model_cache;
 use fs_cli::par::MemBudget;
 use fs_cli::pool::{self, JobsSpec};
 use fs_cli::steppool;
 use fs_cli::stepsplit;
+use fs_cli::study;
 use fs_spec::SpecVersion;
 
 mod usage;
@@ -91,18 +94,24 @@ enum Cmd {
     Listen(fs_cli::tcp::ListenCfg),
     /// `fastspice id`: this machine's TLS fingerprint.
     Id,
+    /// `fastspice tol NAME.toml`: the tolerance study (fs-cli `tol`).
+    Tol(Vec<String>),
     /// `fastspice emi RUN.raw TRACE...`: the EMI receiver on a raw (fs-cli `emi`).
     Emi(Vec<String>),
     /// `fastspice analyze KIND SOURCE...`: post-processing analyses (fs-cli `analyze`).
     Analyze(Vec<String>),
+    /// `fastspice opt STUDY.toml`: the optimizer (fs-cli `opt`).
+    Opt(Vec<String>),
     /// `fastspice fft RUN.raw TRACE...`: amplitude spectra of a raw's traces (fs-cli `fft`).
     Fft(Vec<String>),
     /// `fastspice pulses list|write ...`: the test-pulse library (fs-cli `pulses`).
     Pulses(Vec<String>),
-    /// `--help`, `help [CMD]`: a command's help (None: the overview).
+    /// `fastspice ibis list|check FILE`: IBIS buffer models (fs-cli `ibis`).
+    Ibis(Vec<String>),
+    /// `fastspice snp FILE.sNp -o OUT`: the `.tran` model of a file (fs-cli `snp_model`).
+    Snp(Vec<String>),
+    /// `--help`, `help [CMD]`: a command's help (None: the overview, also without arguments).
     Help(Option<&'static cli::Help>),
-    /// `fastspice` without arguments: the overview on stderr, exit 2.
-    NoArgs,
     /// `fastspice completions SHELL`: the completion script.
     Completions(String),
     Version,
@@ -118,6 +127,9 @@ struct JobsArg {
     worker: bool,
     /// The hidden `--jobs-step-worker`: a point worker of one deck (fs-cli `steppool`).
     step_worker: bool,
+    /// The hidden `--jobs-run-worker`: a run worker of one deck (fs-cli `study`); `step_worker`
+    /// is set too.
+    run_worker: bool,
     /// The hidden split-run flags (fs-cli `stepsplit`): `--step-count`, `--step-only I`,
     /// `--step-merge`.
     step_split: StepSplit,
@@ -280,8 +292,9 @@ fn parse_worker(args: &[String]) -> Result<Cmd, JobError> {
 }
 
 fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
+    // The same as `--help`, exit 0 (package checks start the program without arguments)
     if args.is_empty() {
-        return Ok(Cmd::NoArgs);
+        return Ok(Cmd::Help(None));
     }
     if args[0] == "help" {
         return match &args[1..] {
@@ -307,17 +320,29 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
             _ => Err(JobError::Usage("give one shell: zsh or bash".into())),
         };
     }
+    if args.first().is_some_and(|a| a == "tol") {
+        return Ok(Cmd::Tol(args[1..].to_vec()));
+    }
     if args.first().is_some_and(|a| a == "emi") {
         return Ok(Cmd::Emi(args[1..].to_vec()));
     }
     if args.first().is_some_and(|a| a == "analyze") {
         return Ok(Cmd::Analyze(args[1..].to_vec()));
     }
+    if args.first().is_some_and(|a| a == "opt") {
+        return Ok(Cmd::Opt(args[1..].to_vec()));
+    }
     if args.first().is_some_and(|a| a == "fft") {
         return Ok(Cmd::Fft(args[1..].to_vec()));
     }
     if args.first().is_some_and(|a| a == "pulses") {
         return Ok(Cmd::Pulses(args[1..].to_vec()));
+    }
+    if args.first().is_some_and(|a| a == "ibis") {
+        return Ok(Cmd::Ibis(args[1..].to_vec()));
+    }
+    if args.first().is_some_and(|a| a == "snp") {
+        return Ok(Cmd::Snp(args[1..].to_vec()));
     }
     if args.first().is_some_and(|a| a == "worker") {
         return parse_worker(&args[1..]);
@@ -350,6 +375,7 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
         raw_double: false,
         write_raw: true,
         raw_stream: None,
+        snp: None,
         lib_dirs: vec![],
         dialect: None,
         stats: false,
@@ -358,14 +384,18 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
         rows_mem: None,
         spill_dir: None,
         remote: None,
+        swaps: Default::default(),
+        fra_old: None,
     };
     let mut decks: Vec<PathBuf> = vec![];
+    let mut fra_old = None;
     let mut jobs = JobsArg {
         spec: JobsSpec::N(1),
         mem: job::DEFAULT_JOBS_MEM,
         report: None,
         worker: false,
         step_worker: false,
+        run_worker: false,
         step_split: StepSplit::None,
         explicit: false,
         hosts: vec![],
@@ -396,6 +426,7 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
                 | "--jobs-report"
                 | pool::WORKER_FLAG
                 | steppool::STEP_WORKER_FLAG
+                | study::RUN_WORKER_FLAG
                 | stepsplit::STEP_COUNT_FLAG
                 | stepsplit::STEP_ONLY_FLAG
                 | stepsplit::STEP_MERGE_FLAG
@@ -406,7 +437,8 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
                 // the coordinator alone writes the stream (a worker's stdout is a protocol)
                 | "--raw-stream"
         ) || a == bundle::RUN_FLAG
-            || a == fs_cli::pyres::PY_JOB_FLAG;
+            || a == fs_cli::pyres::PY_JOB_FLAG
+            || a == FRA_OLD_FLAG;
         match a.as_str() {
             "-h" | "--help" => {
                 return Ok(Cmd::Help(match form {
@@ -450,7 +482,25 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
             }
             "--jobs-report" => jobs.report = Some(PathBuf::from(value(&mut it, "--jobs-report")?)),
             s if s == pool::WORKER_FLAG => jobs.worker = true,
+            s if s == FRA_OLD_FLAG => fra_old = Some(value(&mut it, FRA_OLD_FLAG)?),
             s if s == steppool::STEP_WORKER_FLAG => jobs.step_worker = true,
+            s if s == study::RUN_WORKER_FLAG => {
+                (jobs.step_worker, jobs.run_worker) = (true, true);
+            }
+            s if s == study::SWAP_FLAG => {
+                let v = value(&mut it, s)?;
+                let (elem, model) = v
+                    .split_once('=')
+                    .ok_or_else(|| JobError::Usage(format!("{s} {v}: need PART=MODEL")))?;
+                o.swaps.parts.push(fs_front::Swap {
+                    elem: elem.into(),
+                    model: model.into(),
+                });
+            }
+            s if s == study::VALUE_FLAG => o.swaps.values.push(value(&mut it, s)?),
+            s if s == study::SWAP_FILE_FLAG => {
+                o.swaps.files.push(PathBuf::from(value(&mut it, s)?))
+            }
             s if s == stepsplit::STEP_COUNT_FLAG
                 || s == stepsplit::STEP_ONLY_FLAG
                 || s == stepsplit::STEP_MERGE_FLAG =>
@@ -522,8 +572,17 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
                 };
             }
             "--no-raw" => o.write_raw = false,
+            "--snp" => o.snp = Some(fs_sparam::touchstone::Format::Ri),
+            s if s.starts_with("--snp=") => {
+                let v = &s["--snp=".len()..];
+                o.snp = Some(fs_cli::snp::format(v).ok_or_else(|| {
+                    JobError::Usage(format!("--snp= needs ri, ma or db, got {v:?}"))
+                })?);
+            }
             "--raw-stream" => o.raw_stream = Some(PathBuf::from(value(&mut it, "--raw-stream")?)),
             "--stats" => o.stats = true,
+            // read at the start of the program (`model_cache::option`), also for opt and tol
+            model_cache::FLAG => drop(value(&mut it, model_cache::FLAG)?),
             "--notices" => {
                 let v = value(&mut it, "--notices")?;
                 jobs.notices_summary = fs_cli::notices::parse_mode(&v).ok_or_else(|| {
@@ -602,6 +661,14 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
             args[0], args[0]
         )));
     }
+    if o.swaps != fs_front::Swaps::default() && !jobs.run_worker {
+        // no other run looks at them
+        return Err(JobError::Usage(format!(
+            "{} belongs to {}",
+            study::SWAP_FLAG,
+            study::RUN_WORKER_FLAG
+        )));
+    }
     if ltspice_lib {
         o.lib_dirs = fs_front::FrontOptions {
             lib_dirs: std::mem::take(&mut o.lib_dirs),
@@ -612,6 +679,24 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
     }
     if ir {
         return Ok(Cmd::Ir(decks.remove(0), o.lib_dirs, o.dialect));
+    }
+    // Several workers: every one of them fits its S-parameter files alone. One deck is fitted before
+    // its points go to workers, so the fit gets their threads.
+    let workers = pool::profile(jobs.spec).workers;
+    let threads = if jobs.worker || jobs.step_worker || workers > 1 && decks.len() > 1 {
+        1
+    } else if workers > 1 {
+        workers.min(8)
+    } else {
+        8
+    };
+    let slots = pool::env_cpu_limit(|k| std::env::var(k).ok());
+    fs_sparam::linalg::limit_threads(slots.map_or(threads, |(n, _)| threads.min(n)));
+    if !jobs.step_worker {
+        fs_sparam::work::set_live(fs_cli::notices::live);
+        if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+            fs_sparam::work::set_progress(|line| eprintln!("fastspice: {line}"));
+        }
     }
     if jobs.py.is_some() && !jobs.worker {
         return Err(JobError::Usage(format!(
@@ -657,6 +742,26 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
             }
         )));
     }
+    if o.snp.is_some()
+        && (!o.write_raw
+            || o.raw_stream.is_some()
+            || matches!(jobs.step_split, StepSplit::Count | StepSplit::Only(_))
+            || (!jobs.hosts.is_empty() && jobs.raw != bundle::RawMode::Fetch))
+    {
+        return Err(JobError::Usage(
+            "--snp is made from the .raw file: not with --no-raw, --raw-stream, --step-count, \
+             --step-only or --remote-raw keep|drop"
+                .into(),
+        ));
+    }
+    // a batch worker's deck: the FRA raw names its parent found
+    if let Some(v) = fra_old {
+        let l = (jobs.worker && o.remote.is_none())
+            .then(|| FraListing::from_arg(&decks[0], &v))
+            .flatten()
+            .ok_or_else(|| JobError::Usage(format!("{FRA_OLD_FLAG}: not from a batch: {v:?}")))?;
+        o.fra_old = Some(std::sync::Arc::new(l));
+    }
     // one stream target holds one deck's raw; the worker modes write their own outputs
     if o.raw_stream.is_some()
         && (decks.len() != 1 || !o.write_raw || !jobs.hosts.is_empty() || o.remote.is_some())
@@ -687,6 +792,45 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
         .collect();
     job::check_batch_outputs(&decks, &o, &report)?;
     Ok(Cmd::Batch(decks, o, jobs, pass))
+}
+
+/// The options of `fastspice run` on the command line of a study (`tol`): engine, libraries,
+/// dialect and `--jobs`, for its deck.
+fn study_engine(
+    args: &[String],
+    deck: &std::path::Path,
+) -> Result<fs_cli::tol::cmd::Engine, fs_cli::tol::run::Failure> {
+    let failed = |e: JobError| fs_cli::tol::run::Failure::new(e.exit_code(), e.message());
+    let mut all = args.to_vec();
+    all.push(deck.to_string_lossy().into_owned());
+    let Cmd::Batch(decks, opts, jobs, pass) = parse_args(&all).map_err(failed)? else {
+        return Err(failed(JobError::Usage("not an option of a study".into())));
+    };
+    if decks.len() != 1 {
+        return Err(failed(JobError::Usage(format!(
+            "unexpected argument '{}'",
+            decks[0].display()
+        ))));
+    }
+    if jobs.worker
+        || jobs.step_worker
+        || jobs.step_split != StepSplit::None
+        || !jobs.hosts.is_empty()
+        || jobs.report.is_some()
+        || opts.raw_stream.is_some()
+    {
+        return Err(failed(JobError::Usage(
+            "a study does not take --hosts, --jobs-report or --raw-stream".into(),
+        )));
+    }
+    let workers = pool::profile(jobs.spec).workers;
+    fs_dev::behavioral::set_expr_jit_background(workers <= 1 && fs_core::requested_threads() <= 1);
+    Ok(fs_cli::tol::cmd::Engine {
+        opts,
+        jobs: workers,
+        mem: jobs.mem,
+        pass,
+    })
 }
 
 /// The outputs' common path of a deck (`<dir>/<stem>`, lowercased: case-insensitive file
@@ -744,10 +888,6 @@ fn real_main(args: &[String]) -> i32 {
             print!("{}", h.map_or_else(|| usage::overview(w), |h| h.render(w)));
             return 0;
         }
-        Cmd::NoArgs => {
-            eprint!("{}", usage::overview(80));
-            return 2;
-        }
         Cmd::Completions(sh) => {
             print!("{}", usage::completions(&sh).unwrap_or_default());
             return 0;
@@ -770,10 +910,28 @@ fn real_main(args: &[String]) -> i32 {
             println!("commit {}", fs_cli::GIT_COMMIT);
             return 0;
         }
+        Cmd::Tol(a) => {
+            let (mut out, mut err) = (String::new(), String::new());
+            let exe = std::env::current_exe().ok();
+            let code = fs_cli::tol::cmd::main(&a, &study_engine, exe, &mut out, &mut err);
+            print!("{out}");
+            cli::eprint(&err);
+            return code;
+        }
         Cmd::Emi(a) => return fs_cli::emi::main(&a),
         Cmd::Analyze(a) => return fs_cli::analyze::main(&a),
+        #[cfg(not(target_family = "wasm"))]
+        Cmd::Opt(a) => return fs_cli::opt::main(&a),
+        #[cfg(target_family = "wasm")]
+        Cmd::Opt(a) => {
+            drop(a);
+            eprintln!("fastspice opt: not available in this build");
+            return 6;
+        }
         Cmd::Fft(a) => return fs_cli::fft::main(&a),
         Cmd::Pulses(a) => return fs_cli::pulses::main(&a),
+        Cmd::Ibis(a) => return fs_cli::ibis::main(&a),
+        Cmd::Snp(a) => return fs_cli::snp_model::main(&a),
         Cmd::Ir(deck, libs, dialect) => {
             job::dump_ir(&deck, &libs, dialect).map(|j| println!("{j}"))
         }
@@ -810,7 +968,11 @@ fn real_main(args: &[String]) -> i32 {
             };
         }
         Cmd::Batch(decks, o, jobs, _) if jobs.step_worker => {
-            return steppool::worker_main(&decks[0], &o);
+            return if jobs.run_worker {
+                study::worker_main(&decks[0], &o)
+            } else {
+                steppool::worker_main(&decks[0], &o)
+            };
         }
         Cmd::Batch(decks, o, jobs, _) if jobs.worker => {
             return run_worker(&decks[0], &o, jobs.py.as_ref());
@@ -839,6 +1001,7 @@ fn real_main(args: &[String]) -> i32 {
                 .map(|exe| steppool::Local {
                     exe,
                     args: pass,
+                    flag: steppool::STEP_WORKER_FLAG,
                     deck: decks[0].clone(),
                 });
             let sj = job::StepJobs {
@@ -952,6 +1115,8 @@ fn done_line(s: &job::Summary) -> String {
 /// it finished (an error line names the deck); the exit code is the first failing deck's (in
 /// deck order), 0 when all succeeded.
 fn run_decks(decks: &[PathBuf], o: &Opts, jobs: &JobsArg, pass: &[String]) -> i32 {
+    // one listing per output folder, not one per deck
+    let o = &with_fra_old(decks, o);
     let profile = pool::profile(jobs.spec);
     let threads = profile.workers;
     if threads > 1
@@ -964,6 +1129,7 @@ fn run_decks(decks: &[PathBuf], o: &Opts, jobs: &JobsArg, pass: &[String]) -> i3
             mem: jobs.mem,
             exe: &exe,
             report: jobs.report.as_deref(),
+            fra_old: o.fra_old.as_deref(),
         };
         if let Ok(code) = pool::run(&b) {
             return code;
@@ -972,8 +1138,17 @@ fn run_decks(decks: &[PathBuf], o: &Opts, jobs: &JobsArg, pass: &[String]) -> i3
     run_decks_in_process(decks, o, jobs.mem, threads, None)
 }
 
+/// `o` with the FRA raw names of a batch's decks ([`Opts::fra_old`]).
+fn with_fra_old(decks: &[PathBuf], o: &Opts) -> Opts {
+    Opts {
+        fra_old: Some(std::sync::Arc::new(job::list_fra_old(decks, o))),
+        ..o.clone()
+    }
+}
+
 /// A multi-machine batch (`--hosts`, fs-cli `dist`).
 fn run_hosts(decks: &[PathBuf], o: &Opts, jobs: JobsArg, pass: &[String]) -> i32 {
+    let o = &with_fra_old(decks, o);
     let exe = match std::env::current_exe() {
         Ok(e) => e,
         Err(e) => {
@@ -1013,12 +1188,14 @@ fn run_hosts(decks: &[PathBuf], o: &Opts, jobs: JobsArg, pass: &[String]) -> i32
     // the outputs of an earlier run go before any deck runs: a deck that fails on a
     // host installs no `.log`/`.raw`, so an old one would read as this run's
     for d in decks {
-        if let Err(e) = job::clear_outputs(d, o) {
+        let old = job::clear_outputs(d, o);
+        let old = old.and_then(|()| o.snp.map_or(Ok(()), |_| fs_cli::snp::clear(d)));
+        if let Err(e) = old {
             eprintln!("fastspice: {}", e.message());
             return e.exit_code();
         }
     }
-    fs_cli::dist::run(&fs_cli::dist::Dist {
+    let code = fs_cli::dist::run(&fs_cli::dist::Dist {
         decks,
         args: pass,
         lib_dirs: &o.lib_dirs,
@@ -1031,7 +1208,18 @@ fn run_hosts(decks: &[PathBuf], o: &Opts, jobs: JobsArg, pass: &[String]) -> i32
         local: &local,
         sink: None,
         estimates: None,
-    })
+    });
+    // `--snp`: from the `.raw` files that came back (a failed deck has none)
+    let mut snp_code = 0;
+    if let Some(format) = o.snp {
+        for d in decks.iter().filter(|d| d.with_extension("raw").exists()) {
+            if let Err(e) = fs_cli::snp::export(d, format, &mut std::io::stderr()) {
+                eprintln!("fastspice: {}: {}", d.display(), e.message());
+                snp_code = e.exit_code();
+            }
+        }
+    }
+    if code == 0 { snp_code } else { code }
 }
 
 /// The parent's lines to a worker process ([`watch_parent`]): the admission answers.
@@ -1197,6 +1385,7 @@ fn main() -> std::process::ExitCode {
 fn entry() -> std::process::ExitCode {
     fs_cli::qos::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    model_cache::install(model_cache::option(&args));
     let code = real_main(&args);
     // `--notices summary`: one line per counted notice kind (nothing in the default mode)
     fs_cli::notices::flush(&mut std::io::stderr());
@@ -1420,8 +1609,8 @@ mod tests {
             }
         }
         assert!(matches!(parse_args(&a("help")), Ok(Cmd::Help(None))));
-        assert!(matches!(parse_args(&[]), Ok(Cmd::NoArgs)));
-        assert_eq!(real_main(&[]), 2);
+        assert!(matches!(parse_args(&[]), Ok(Cmd::Help(None))));
+        assert_eq!(real_main(&[]), 0);
         assert!(matches!(
             parse_args(&a("completions zsh")),
             Ok(Cmd::Completions(_))

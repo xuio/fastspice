@@ -167,6 +167,8 @@ struct MoLin {
 
 pub struct MoGroup {
     lanes: Vec<Lane>,
+    /// Per lane, the function test of the last load failed.
+    cf: Vec<bool>,
     /// Current columns I8/I7/I6 (`common::TermProbes`) and, per probe, the cells of an
     /// output pin's current (`AcProbe::Cells`; empty for I8).
     probes: super::common::TermProbes,
@@ -262,6 +264,18 @@ impl Group for MoGroup {
         }
     }
 
+    fn fn_test(&self) -> bool {
+        true
+    }
+
+    fn convfail_insts(&self, sink: &mut dyn FnMut(InstId)) {
+        for (l, &cf) in self.lanes.iter().zip(&self.cf) {
+            if cf {
+                sink(l.inst);
+            }
+        }
+    }
+
     fn eval_iter(
         &mut self,
         _tier: Tier,
@@ -274,7 +288,7 @@ impl Group for MoGroup {
         let op = matches!(cx.mode.phase, Phase::DcOp | Phase::TranOp);
         self.last_op = op;
         let mut status = IterStatus::default();
-        for l in &mut self.lanes {
+        for (l, cf) in self.lanes.iter_mut().zip(&mut self.cf) {
             let (raw, cross) = l.en_bit(x);
             if let Some((dc, dg)) = l.d_en {
                 dec.bits[dc as usize] = raw;
@@ -326,6 +340,19 @@ impl Group for MoGroup {
                     });
                 status.lin_fail += u32::from(!pass);
             }
+            // The same residual as the convergence test (an enable change is NONCON)
+            *cf = cx.fn_test()
+                && l.lin.is_some_and(|p| {
+                    p.en == en
+                        && l.outs.iter().any(|o| {
+                            let k = o.which;
+                            let hat = p.v[k] + p.gu[k] * (u - p.u) + p.ga[k] * (a - p.a);
+                            !((v[k] - hat).abs()
+                                <= cx.step.run.reltol * fs_spec::fmax(v[k].abs(), p.v[k].abs())
+                                    + cx.step.run.vntol)
+                        })
+                });
+            status.convfail += u32::from(*cf);
             l.lin = (!op).then_some(MoLin {
                 v,
                 gu: gus,
@@ -515,6 +542,7 @@ impl DeviceKind for Modulator {
                 lin: None,
             });
         }
+        let cf = vec![false; lanes.len()];
         Ok(Some(Box::new(MoGroup {
             lanes,
             probes,
@@ -522,6 +550,7 @@ impl DeviceKind for Modulator {
             s1: cx.run().s1_lanes >= 1,
             last_op: true,
             counters: HoldCounters::default(),
+            cf,
         })))
     }
 }

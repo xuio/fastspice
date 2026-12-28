@@ -85,8 +85,6 @@ const DECLINED: &[(&str, &str)] = &[
     ("dl_inline_nosp", "syntax:expr"),
     // .nodeset in a .lib file: not probed
     ("lb_d_nodeset", "lt:lib:dot:nodeset"),
-    // .net adds two-port S/Z/Y/H parameter vectors to the AC plot
-    ("an_net", "lt:dot:net"),
 ];
 
 /// Decks LTspice stops on that we run (none since `.lib file section` is

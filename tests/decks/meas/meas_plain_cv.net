@@ -1,0 +1,9 @@
+* INTEG of the current of a source across a capacitor (it rings from step to step under
+* the trapezoidal rule). Exact: -C1*(V(a) at the end - V(a) at the start) = -1u.
+V1 a 0 SINE(0 1 1k)
+C1 a 0 1u
+R1 a 0 1e12
+.tran 0 0.25m 0 {ms}
+.param ms=10u
+.meas tran q INTEG I(V1)
+.end

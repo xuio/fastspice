@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fs_ir::Circuit;
+use fs_out::post::StepOutput;
 
 use crate::engine;
 use crate::job::{self, Control, JobError, Opts, Point};
@@ -31,8 +32,12 @@ pub fn point_file(deck: &Path, i: usize) -> PathBuf {
 /// The number of points a deck splits into: its `.step` points; 1 when it is not stepped or
 /// is a `.dc temp` sweep (its points warm-start from each other and are joined).
 pub fn split_points(d: &fs_front::Deck) -> usize {
-    let n = d.circuits.len();
-    if n < 2 || job::dc_temp_points(&d.circuits[0]).is_some() {
+    splits(&d.circuits[0], d.circuits.len())
+}
+
+/// [`split_points`] of a deck with `n` circuits, the first being `c0`.
+pub(crate) fn splits(c0: &Circuit, n: usize) -> usize {
+    if n < 2 || job::dc_temp_points(c0).is_some() {
         1
     } else {
         n
@@ -144,12 +149,12 @@ pub fn step_only_main(deck: &Path, o: &Opts, i: usize) -> i32 {
 pub(crate) fn replay_point(
     deck: &Path,
     i: usize,
-    c: &Circuit,
+    base: StepOutput,
     spill: Option<(&Path, usize)>,
 ) -> Result<Point, JobError> {
     let p = point_file(deck, i);
     let bytes = std::fs::read(&p)
         .map_err(|e| JobError::Io(format!("{STEP_MERGE_FLAG}: {}: {e}", p.display())))?;
-    decode_result(&bytes, job::point_base(c), spill)
+    decode_result(&bytes, base, spill)
         .map_err(|e| JobError::Internal(format!("{STEP_MERGE_FLAG}: {}: {e}", p.display())))?
 }

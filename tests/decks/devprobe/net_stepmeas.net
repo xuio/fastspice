@@ -1,0 +1,21 @@
+* .net against LTspice 17.2.4: stepmeas
+.subckt dut a b g
+R1 a m 30
+R2 m b 70
+R3 m g 200
+C3 m g 1n
+G1 b g a g 0.01
+R4 b g 300
+.ends
+.param rl=50
+.step param rl list 50 75
+V1 i1 0 AC 1 Rser={rl}
+X1 i1 o1 0 dut
+Rl1 o1 0 {rl}
+.net I(Rl1) V1
+.meas ac s21m find mag(S21(v1)) at 2meg
+.meas ac s21d find S21(v1) at 2meg
+.meas ac zi find re(Zin(v1)) at 2meg
+.meas ac mx max mag(S11(V1))
+.ac dec 2 1meg 10meg
+.end

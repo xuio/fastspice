@@ -1,0 +1,13 @@
+* G6 Newton-limited crawl: a NoJacob loop of 2 S on 1 fF, on for 0.5 ns.
+* Its fixed-point iteration converges only at steps near C/g = 5e-16 s, far below the floor
+* (1e-13 s), so 50,000 points cover less than a tenth of the window. A Def Con raise after 64
+* Newton failures steps past it. V(a) = 0.5 V in the window, then it decays with R1*C1 = 1 us.
+* The window starts at a pulse edge, so that no step passes it whatever locates jumps (fs_bloc).
+Vs s 0 0.5
+Ven en 0 PULSE(0 1 1u 1p 1p 10n)
+B1 0 a I=2*(V(s)-V(a))*V(en)*if(time<1u+0.5n,1,0) NoJacob
+C1 a 0 1f
+R1 a 0 1G
+.ic V(a)=0.2
+.tran 0 1.2u 0 10n uic
+.end

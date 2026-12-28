@@ -1,0 +1,10 @@
+* (rule): saw.net with NoJacob on B18. The source is a sum of comparisons (derivative
+* zero), so the circuit and its stamps are the same (LTspice 17.2.4: identical raw data); NoJacob
+* only takes it out of the function test, which repeats the iteration that lands back
+* inside the band, so that saw.net no longer ends a point there.
+C6 g 0 1u
+B18 0 g I=(((V(T)<.9)*4.88u)+(((V(T)>0.1)&(V(g)>100u))*(-1m))) ic=0 rpar=1G NoJacob
+A27 g 0 0 0 0 0 T 0 SCHMITT vt=0.5 vh=.48 Trise=1p Tfall=1p
+.tran 1
+.options plotwinsize=0
+.end

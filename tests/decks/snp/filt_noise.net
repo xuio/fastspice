@@ -1,0 +1,9 @@
+* thermal noise of a passive S-parameter file, node pairs, Xyce's form
+V1 s 0 AC 1
+R1 s in 10
+YLIN X1 in 0 out 0 FILT
+.model FILT LIN TSTONEFILE=filt.s2p
+R2 out 0 1k
+.temp 60
+.noise V(out) V1 dec 20 50meg 4g
+.end

@@ -1,0 +1,13 @@
+* Fifth-order LC low-pass between 50 ohm: flat to 1 MHz, blocks from 2.2 MHz
+V1 s 0 AC 1
+Rs s a 50
+C1 a 0 5.1n
+L2 a b 10u Rser=0.2
+C3 b 0 8.2n
+L4 b c 10u Rser=0.2
+C5 c 0 5.1n
+Rl c 0 50
+.ac dec 40 10k 10meg
+.meas ac pass min mag(V(c)) from 10k to 1meg
+.meas ac stop max mag(V(c)) from 2.2meg to 10meg
+.end

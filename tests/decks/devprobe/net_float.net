@@ -1,0 +1,21 @@
+* .net against LTspice 17.2.4: float
+.subckt dut a b g
+R1 a m 30
+R2 m b 70
+R3 m g 200
+C3 m g 1n
+G1 b g a g 0.01
+R4 b g 300
+.ends
+V1 a c AC 1 Rser=50
+X1 a b c dut
+Rt c 0 1k
+.net V(b,c) V1 Rout=50
+V2 d e AC 1 Rser=50
+X2 d f 0 dut
+Re e 0 20
+Rl2 f g 50
+Rg g 0 10
+.net I(Rl2) V2
+.ac dec 2 1meg 10meg
+.end

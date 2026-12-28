@@ -1,0 +1,52 @@
+* A small average of a fast-switching signal, .meas against integrators inside the circuit
+* An emitter-coupled multivibrator drives a Gilbert-cell phase detector (the VCO and the detector of
+* tl_pll_bjt.net without the loop). G1/G2 integrate the two outputs in the circuit:
+* V(int) = INTEG V(pdp)-V(pdn) / 1 s. Own circuit and models (fastspice project).
+VCC vcc 0 5
+VCC2 vcc2 0 9
+VRP refp vr SINE(0 0.2 126k)
+VRN refn vr SINE(0 -0.2 126k)
+VRB vr 0 2.5
+VB vb 0 1.86
+RC1 vcc c1 1.5k
+RC2 vcc c2 1.52k
+DC1 vcc c1 dclamp
+DC2 vcc c2 dclamp
+Q1 c1 e4 x1 npn1
+Q2 c2 e3 x2 npn1
+Q3 vcc c1 e3 npn1
+Q4 vcc c2 e4 npn1
+RE3 e3 0 8.2k
+RE4 e4 0 8.2k
+CT x1 x2 1.8n
+Q5 x1 vb s5 npn1
+Q6 x2 vb s6 npn1
+RS5 s5 0 2.2k
+RS6 s6 0 2.2k
+RL1 vcc2 pdp 10k
+RL2 vcc2 pdn 10k
+Q9 pdp e3 m1 npn1
+Q10 pdn e4 m1 npn1
+Q11 pdp e4 m2 npn1
+Q12 pdn e3 m2 npn1
+Q7 m1 refp g7 npn1
+Q8 m2 refn g8 npn1
+RG7 g7 tl 1k
+RG8 g8 tl 1k
+Q13 tl bt st npn1
+RT st 0 1.5k
+RBT1 vcc2 bt 68k
+RBT2 bt 0 10k
+G1 0 int pdp pdn 1u
+CI int 0 1u
+RI int 0 1e12
+.ic V(int)=0
+.model npn1 NPN(Is=2f Bf=150 Vaf=80 Br=3 Ikf=50m Rb=50 Re=1 Rc=20 Cje=0.6p Vje=0.75 Mje=0.33
++ Cjc=0.4p Vjc=0.75 Mjc=0.33 Tf=0.3n Tr=20n Cjs=1p Xti=3 Eg=1.11)
+.model dclamp D(Is=5f N=1.05 Rs=10 Cjo=1p Tt=5n)
+.tran 0 2m 0
+.meas tran i1 FIND V(int) AT 0.5m
+.meas tran i2 FIND V(int) AT 2m
+.meas tran pdd_circuit PARAM (i2-i1)/1.5m
+.meas tran pdd_avg AVG V(pdp)-V(pdn) FROM 0.5m TO 2m
+.end

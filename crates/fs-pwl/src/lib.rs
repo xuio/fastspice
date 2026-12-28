@@ -263,6 +263,17 @@ fn classify_inst(cx: &Cx, idx: usize, i: &Instance) -> InstClass {
         | InstKind::TLine => (Class::Exact, 0, vec![]),
         // explicit (evaluated at accepted points): not classified yet
         InstKind::Va => (Class::Nonlinear, 0, reason("dev:va", "Verilog-A module")),
+        InstKind::LossyLine | InstKind::Ltra => (
+            Class::Nonlinear,
+            0,
+            reason("dev:lossy-line", "frequency-dependent line"),
+        ),
+        InstKind::SParam => (
+            Class::Nonlinear,
+            0,
+            reason("dev:sparam", "S-parameter file"),
+        ),
+        InstKind::Ibis => (Class::Nonlinear, 0, reason("dev:ibis", "IBIS buffer")),
         InstKind::LtMachine => (
             Class::Nonlinear,
             0,

@@ -11,6 +11,12 @@
 //! Pins: exit 0; the rising `v(t)` edges (crossing 0.5 V) match LTspice's in number and each
 //! within [`TOL_EDGE`] s (period ~0.198 s); the `v(g)` swing matches within [`TOL_V`]; the
 //! diagnostic `lt:adev:stamp-commit` is reported (the rule engaged).
+//!
+//! Two decks: `saw.net`, and `saw_nojac.net` with `NoJacob` on the B source (same circuit, same
+//! stamps; LTspice's raw data is identical). Since the B source of `saw.net` must agree with
+//! its own function at the accepted point, so the iterate that lands back inside the band is
+//! repeated and the point is taken elsewhere: right edges, but the rule is not needed. The
+//! `NoJacob` source is exempt from that test: there the rule engages.
 
 mod common;
 use std::path::PathBuf;
@@ -53,12 +59,23 @@ fn measure(p: &Plot) -> (Vec<f64>, f64, f64) {
 
 #[test]
 fn implicit_schmitt_commits_its_stamped_state() {
-    let src = root().join("tests/decks/ltadev/commit_stamped/saw.net");
-    let Some(text) = fs_spec::read_test_input(&src) else {
-        return;
-    };
-    let run = common::try_run_text("commit_stamped_saw", &text, &[])
-        .unwrap_or_else(|e| panic!("saw.net must run to completion: {e}"));
+    if let Some(run) = sawtooth("saw_nojac") {
+        let key = "lt:adev:stamp-commit";
+        assert!(
+            run.log.contains(key) || run.stderr.contains(key),
+            "diagnostic {key} not reported:\n{}",
+            run.stderr
+        );
+    }
+    sawtooth("saw");
+}
+
+/// Run `<deck>.net` and compare its edges and swing with LTspice's; None: the deck is missing.
+fn sawtooth(deck: &str) -> Option<common::Run> {
+    let src = root().join(format!("tests/decks/ltadev/commit_stamped/{deck}.net"));
+    let text = fs_spec::read_test_input(&src)?;
+    let run = common::try_run_text(&format!("commit_stamped_{deck}"), &text, &[])
+        .unwrap_or_else(|e| panic!("{deck}.net must run to completion: {e}"));
     let fx = root().join("tests/fixtures/ltspice/ltadev/commit_stamped/saw.raw");
     let lt = read_raw(&std::fs::read(&fx).unwrap_or_else(|_| panic!("{}", fx.display())))
         .expect("LTspice raw");
@@ -76,10 +93,5 @@ fn implicit_schmitt_commits_its_stamped_state() {
         (lo - lo_lt).abs() <= TOL_V && (hi - hi_lt).abs() <= TOL_V,
         "v(g) {lo:.4} .. {hi:.4} V, LTspice {lo_lt:.4} .. {hi_lt:.4} V"
     );
-    let key = "lt:adev:stamp-commit";
-    assert!(
-        run.log.contains(key) || run.stderr.contains(key),
-        "diagnostic {key} not reported:\n{}",
-        run.stderr
-    );
+    Some(run)
 }

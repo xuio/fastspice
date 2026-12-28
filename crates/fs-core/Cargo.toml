@@ -15,6 +15,7 @@ fs-expr.workspace = true
 fs-dev.workspace = true
 fs-lu.workspace = true
 fs-jit.workspace = true
+fs-sparam.workspace = true
 
 [lints]
 workspace = true

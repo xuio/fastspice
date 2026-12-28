@@ -239,6 +239,28 @@ pub struct StepCx {
 }
 
 impl StepCx {
+    /// The span after `t` in which the core keeps no breakpoint: the table drops entries
+    /// within `minbreak`, the step control those within its minimum step; twice that also covers
+    /// the rounding of the two tests. `near` of `fs_spec::wave::Waveform::breakpoints_lazy`.
+    pub fn bk_near(&self) -> f64 {
+        use fs_spec::{fmax, guards};
+        2.0 * fmax(
+            self.minbreak,
+            fmax(guards::G6_HMIN, guards::G6_HMIN_REL * self.t),
+        )
+    }
+
+    /// A bound that no step of the transient reaches: twice the run's largest step, which is
+    /// `1e10 minbreak` (-3). A [`Group::max_step`] above it changes nothing, so a
+    /// device need not look farther ahead. +inf without a transient.
+    pub fn out_of_reach(&self) -> f64 {
+        if self.minbreak > 0.0 {
+            2e10 * self.minbreak
+        } else {
+            f64::INFINITY
+        }
+    }
+
     /// The source-stepping factor of the controlled-source outputs (B/E/F/G/H): 1, or
     /// `src_fact` with LTspice's scaling (`src_lt`).
     #[inline]
@@ -266,6 +288,15 @@ pub struct IterCx<'a> {
     /// rules of [`Group::consistency`], evaluated inside the load). Always false in FSSPEC-1;
     /// it must not change anything else of the load.
     pub lin_check: bool,
+}
+
+impl IterCx<'_> {
+    /// This load runs the function test: every FLOAT load after the first
+    /// load of the Newton attempt (the first one has no linearization of this attempt).
+    #[inline]
+    pub fn fn_test(&self) -> bool {
+        self.mode.init == Init::Float && self.iter >= 2
+    }
 }
 
 /// State vectors: s0 is the current point (written), hist[k] = state k+1 (read-only).
@@ -390,6 +421,11 @@ pub trait PlanCx {
     /// with its own probation setting (`.options fs_g4probeb`, G4).
     fn behavioral_decision(&mut self, inst: InstId) -> DecisionId {
         self.decision(inst)
+    }
+    /// Mark decision `d` as one whose flips `.options fs_bloc` locates: its
+    /// crossing value is a continuous control and the device can jump there. Default: ignored.
+    fn locate(&mut self, d: DecisionId) {
+        let _ = d;
     }
     /// Declare the sharp-knee decision of an ideal diode (idealdiode SPEC 3, epsilon = 0):
     /// an ordinary [`PlanCx::decision`] for G4 that the G4 rate rule holds without probation
@@ -554,6 +590,8 @@ pub const RUN_DECLINE: &[&str] = &[
     "lt:adev:EXTOSC:ic",
     // PWMLATCH ic=1 without an operating point (uic)
     "lt:adev:PWMLATCH:ic",
+    // IBIS: more running edges than the element keeps
+    "ibis:edges",
 ];
 
 /// The first diagnostic in `diags` that declines the run ([`RUN_DECLINE`]).
@@ -689,6 +727,13 @@ pub trait Group: Send {
     /// Every tier MUST report the same instances. Default: none, which means a group with a
     /// CONVFAIL never gets the waiver (the core compares the count with `convfail`).
     fn convfail_insts(&self, _sink: &mut dyn FnMut(InstId)) {}
+    /// This group's CONVFAIL is the function
+    /// test of a nonlinear source ([`IterCx::fn_test`]): the value at this load's x against the
+    /// value the previous load's linearization gives there (which is the value x was solved
+    /// with). Read by the core only for a group that reported a CONVFAIL.
+    fn fn_test(&self) -> bool {
+        false
+    }
     /// (diagnostic only.) `(evaluated, total)` lanes of the last
     /// [`Group::eval_iter`]: `total - evaluated` lanes reused their exact-skip record. Read by
     /// the hidden Newton diagnostic after the fast tier's loads; never changes a result.
@@ -1067,6 +1112,21 @@ pub trait Group: Send {
         _sink: &mut dyn FnMut(u32, UnknownId, UnknownId, noise::Psd),
     ) {
     }
+    /// Correlated or frequency-dependent noise ([`AcSupport::Frequency`] groups), per frequency
+    /// after [`Group::ac_freq`] at the same frequency. `z[p]` are the adjoint solutions of one or
+    /// several outputs (by unknown, ground = 0). `sink(k, c)` adds the densities (V^2/Hz) of all of
+    /// a column's sources together, `c_pq = z_p^T <e e^H> z_q^*` with their one-sided correlation
+    /// matrix: the correlation `<V_p conj(V_q)>` of the outputs. `c` is the lower triangle row by
+    /// row ([`noise::tri`]: `c_00, c_10, c_11, ..`), its diagonal real and >= 0. `k` indexes
+    /// [`Group::noise_names`]. Added after the sources of [`Group::ac_noise`]. Default: none.
+    /// (several outputs.)
+    fn ac_noise_freq(
+        &mut self,
+        _cx: &AcCx,
+        _z: &[&[fs_sparam::C64]],
+        _sink: &mut dyn FnMut(u32, &[fs_sparam::C64]),
+    ) {
+    }
 }
 
 /// Noise constants: Boltzmann's constant and the elementary
@@ -1076,6 +1136,10 @@ pub mod noise {
     // literal (a path into the diode module would make every kind depend on it for
     // gate selection); `tests::noise_constants_match_the_diode_model` keeps them equal
     pub const BOLTZ: f64 = 1.3806503e-23;
+    /// Place of `(p, q)`, `q <= p`, in a lower triangle stored row by row.
+    pub const fn tri(p: usize, q: usize) -> usize {
+        p * (p + 1) / 2 + q
+    }
     pub const CHARGE: f64 = 1.602176462e-19;
     pub const CTOK: f64 = 273.15;
 

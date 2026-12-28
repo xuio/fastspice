@@ -115,7 +115,7 @@ fn strip_comment(s: &str) -> &str {
 
 /// Physical lines of `text`, borrowed: a line ends at `\r\n`, a lone `\r` or a lone `\n`
 /// (leftmost first), and the text after the last break is a line too (possibly empty).
-fn physical_lines(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn physical_lines(text: &str) -> impl Iterator<Item = &str> {
     let mut rest = Some(text);
     std::iter::from_fn(move || {
         let r = rest?;

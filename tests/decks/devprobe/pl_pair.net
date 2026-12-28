@@ -1,0 +1,11 @@
+* pl_pair: coupled pair P
+P1 in in2 0 out out2 0 m1
+R3 in2 0 50
+R4 out2 0 50
+V1 s 0 PULSE(0 1 1n .1n .1n 5n 100n) AC 1
+Rs s in 50
+Rl out 0 75
+.model m1 CPL R=5 0 5 L=350n 70n 350n G=0 0 0 C=120p -9p 120p length=.5
+.options plotwinsize=0
+.tran 0 30n 0 20p
+.end

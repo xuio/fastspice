@@ -78,6 +78,8 @@ pub struct LogInfo {
     pub elapsed_s: f64,
     /// `.fra` end-of-run lines (crate::fra), after the measurements.
     pub fra_tail: Vec<String>,
+    /// The margin tables of a stepped `.fra` ([`crate::fra::step_tables`]), there too.
+    pub fra_tables: Vec<String>,
     /// `.options meascplxfmt`: how `.ac` results print.
     pub cplx_fmt: CplxFmt,
     /// `.options measdgt`: the `.meas` lines' and tables' significant digits.
@@ -157,6 +159,7 @@ impl Default for LogInfo {
             meas_digits: MeasDigits::default(),
             elapsed_s: 0.0,
             fra_tail: vec![],
+            fra_tables: vec![],
         }
     }
 }
@@ -619,6 +622,10 @@ pub fn log_text(info: &LogInfo, specs: &[MeasSpec], results: &[Vec<MeasResult>])
         s.push_str(l);
         s.push('\n');
     }
+    for t in &info.fra_tables {
+        s.push_str(t);
+        s.push('\n');
+    }
     s.push_str(&format!(
         "Total elapsed time: {:.3} seconds.\n\n",
         info.elapsed_s
@@ -713,21 +720,22 @@ fn head_text(info: &LogInfo, specs: &[MeasSpec], results: &[Vec<MeasResult>]) ->
         }
     }
     for st in &info.steps {
-        // LTspice: `.step` card order (the first card varies fastest; the IR lists the
-        // outermost first) and 15 significant digits (`.step r=2.15443469003188 s=1 t=0`,
-        // fixture front/step_rules.log); gate harnesses match steps by these values
-        let vals: Vec<String> = st
-            .values
-            .iter()
-            .rev()
-            .map(|(n, v)| format!("{}={}", n.to_lowercase(), crate::fmt::c_g(*v, 15)))
-            .collect();
-        push(&format!(".step {}", vals.join(" ")));
+        push(&step_line(&st.values));
         for m in &st.messages {
             push(m);
         }
     }
     s
+}
+
+/// A point's `.step` line. LTspice: `.step` card order (the first card varies fastest; the IR
+/// lists the outermost first) and 15 significant digits (`.step r=2.15443469003188 s=1 t=0`,
+/// fixture front/step_rules.log); gate harnesses match steps by these values.
+pub fn step_line(values: &[(String, f64)]) -> String {
+    let vals: Vec<String> = (values.iter().rev())
+        .map(|(n, v)| format!("{}={}", n.to_lowercase(), crate::fmt::c_g(*v, 15)))
+        .collect();
+    format!(".step {}", vals.join(" "))
 }
 
 /// UTF-16LE bytes without BOM, as LTspice writes logs.

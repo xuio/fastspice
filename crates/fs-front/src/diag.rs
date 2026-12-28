@@ -10,7 +10,7 @@ use crate::{Diagnostic, Severity};
 
 type SeenKey = (String, Option<(u32, u32)>, String);
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Diags {
     pub list: Vec<Diagnostic>,
     seen: HashSet<SeenKey>,
@@ -51,6 +51,24 @@ impl Diags {
             None => {
                 self.features.insert(key.into(), 1);
             }
+        }
+    }
+
+    /// Adds the messages and counts of `other` as if they had been reported here: the messages
+    /// of circuits elaborated one by one join to those of elaborating them in a row.
+    pub fn absorb(&mut self, other: Diags) {
+        // `push` counts the messages it keeps, so only the plain counts are added here
+        let mut plain = other.features;
+        for d in other.list {
+            if d.severity >= Severity::Warning
+                && let Some(n) = plain.get_mut(&d.key)
+            {
+                *n -= 1;
+            }
+            self.push(d.severity, d.key, d.loc, d.message);
+        }
+        for (k, n) in plain.into_iter().filter(|(_, n)| *n > 0) {
+            *self.features.entry(k).or_insert(0) += n;
         }
     }
 

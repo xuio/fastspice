@@ -1,4 +1,4 @@
-* .net: two-port network parameters of an RC divider (LTspice runs it; declined: lt:dot:net)
+* .net: two-port network parameters of an RC divider (as LTspice)
 V1 in 0 AC 1 Rser=50
 R1 in out 100
 C1 out 0 1n

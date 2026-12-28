@@ -511,7 +511,7 @@ pub fn interp_error(x: &[f64], y: &[f64], t: f64) -> f64 {
 
 /// Ideal edge indices of clock edges (0, 1, 2, ...) or data edges on a UI grid (module docs);
 /// Err when two data edges fall into one UI.
-fn data_indices(t: &[f64], ui: f64) -> Result<Vec<f64>, String> {
+pub(crate) fn data_indices(t: &[f64], ui: f64) -> Result<Vec<f64>, String> {
     let mut k = Vec::with_capacity(t.len());
     let mut kk = 0.0f64;
     k.push(0.0);
@@ -532,7 +532,7 @@ fn data_indices(t: &[f64], ui: f64) -> Result<Vec<f64>, String> {
 }
 
 /// Least-squares line u = a + s k (or a fixed `s`): (a, s). `u` relative to the first edge.
-fn fit_line(k: &[f64], u: &[f64], fixed: Option<f64>) -> (f64, f64) {
+pub(crate) fn fit_line(k: &[f64], u: &[f64], fixed: Option<f64>) -> (f64, f64) {
     let n = k.len() as f64;
     let km = k.iter().sum::<f64>() / n;
     let um = u.iter().sum::<f64>() / n;
@@ -581,7 +581,7 @@ fn fit_two_phases(k: &[f64], u: &[f64], g: &[bool], fixed: Option<f64>) -> (f64,
 
 /// Default crossing level / hysteresis over the last half of [lo, hi]: None for a constant
 /// signal.
-fn default_level(x: &[f64], y: &[f64], lo: f64, hi: f64) -> Option<(f64, f64)> {
+pub(crate) fn default_level(x: &[f64], y: &[f64], lo: f64, hi: f64) -> Option<(f64, f64)> {
     let mid = lo + 0.5 * (hi - lo);
     let a = x.partition_point(|&v| v < mid);
     let b = x.partition_point(|&v| v <= hi);
@@ -602,8 +602,51 @@ fn default_level(x: &[f64], y: &[f64], lo: f64, hi: f64) -> Option<(f64, f64)> {
     }
 }
 
+/// The settle time of `sig` in the window (the settle criterion of `so`, cycles from the
+/// signal's own rising crossings through `level_hyst`), or why it has none.
+pub(crate) fn settle_start(
+    run: &Run,
+    sig: &Signal,
+    so: &SettleOptions,
+    level_hyst: (Option<f64>, Option<f64>),
+    (lo, hi): (f64, f64),
+) -> Result<f64, String> {
+    let mut so = so.clone();
+    so.signals = vec![sig.name.clone()];
+    so.period_signal = None;
+    so.period = PeriodSource::Crossings {
+        level: level_hyst.0,
+        hyst: level_hyst.1,
+    };
+    so.from = Some(lo);
+    so.to = Some(hi);
+    so.window_cycles = None;
+    let one = RunSet {
+        source: String::new(),
+        runs: vec![Run {
+            step: run.step,
+            label: None,
+            x: run.x.clone(),
+            signals: vec![sig.clone()],
+        }],
+    };
+    let rep = settle::analyze(&one, &so);
+    let rs = &rep.runs[0];
+    rs.settle_time().ok_or_else(|| {
+        rs.error
+            .clone()
+            .or_else(|| rs.signals.first().and_then(|s| s.error.clone()))
+            .unwrap_or_else(|| {
+                format!(
+                    "fewer than {} cycles meet the settle criterion",
+                    so.min_cycles
+                )
+            })
+    })
+}
+
 /// Analyses one signal of a run; notices go to `notices`.
-fn analyze_signal(
+pub(crate) fn analyze_signal(
     run: &Run,
     sig: &Signal,
     o: &JitterOptions,
@@ -629,45 +672,14 @@ fn analyze_signal(
     };
     // the settle time of this signal (the start-up is skipped)
     if let Some(so) = &o.settle {
-        let mut so = so.clone();
-        so.signals = vec![sig.name.clone()];
-        so.period_signal = None;
-        so.period = PeriodSource::Crossings {
-            level: o.level,
-            hyst: o.hyst,
-        };
-        so.from = Some(lo);
-        so.to = Some(hi);
-        so.window_cycles = None;
-        let one = RunSet {
-            source: String::new(),
-            runs: vec![Run {
-                step: run.step,
-                label: None,
-                x: x.clone(),
-                signals: vec![sig.clone()],
-            }],
-        };
-        let rep = settle::analyze(&one, &so);
-        let rs = &rep.runs[0];
-        match rs.settle_time() {
-            Some(t) => {
+        match settle_start(run, sig, so, (o.level, o.hyst), (lo, hi)) {
+            Ok(t) => {
                 r.settle_time = Some(t);
                 if t > lo {
                     lo = t;
                 }
             }
-            None => {
-                let why = rs
-                    .error
-                    .clone()
-                    .or_else(|| rs.signals.first().and_then(|s| s.error.clone()))
-                    .unwrap_or_else(|| {
-                        format!(
-                            "fewer than {} cycles meet the settle criterion",
-                            so.min_cycles
-                        )
-                    });
+            Err(why) => {
                 return fail(
                     r,
                     format!(

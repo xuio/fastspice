@@ -11,8 +11,9 @@ export interface AnaField {
   key: string;
   label: string;
   title: string;
-  /** num: a SPICE number; int: a positive integer; text: free text; one of `choices`. */
-  type: "num" | "int" | "text" | "choice";
+  /** num: a SPICE number; int: a positive integer; text: free text; lines: several lines of it;
+   * one of `choices`. */
+  type: "num" | "int" | "text" | "lines" | "choice";
   choices?: [string, string][];
   placeholder?: string;
 }
@@ -96,6 +97,26 @@ export const ANA_KINDS: AnaKind[] = [
       { key: "edges", label: "Edges", title: "Edges analysed (default rising for a clock, both for data)", type: "choice", choices: [["", "Default"], ["rising", "Rising"], ["falling", "Falling"], ["both", "Both"]] },
       { key: "data", label: "Signal", title: "Clock, or data edges on a UI grid of 1/f (needs f): TIE and DCD only", type: "choice", choices: [["", "Clock"], ["data", "Data"]] },
       { key: "settle", label: "From settle", title: "Start the window at the trace's settle time (settle criterion)", type: "choice", choices: [["", "No"], ["yes", "Yes"]] },
+    ],
+  },
+  {
+    id: "eye",
+    label: "Eye",
+    title: "Eye diagram of a two-level data trace: levels, height, width, jitter, Q, opening, mask test; optionally behind a CTLE and DFE with your numbers",
+    families: ["time"],
+    window: true,
+    fields: [
+      { key: "signal", label: "Signal", title: "The data signals, separated by spaces: a trace or a difference, e.g. V(p)-V(n) or V(p,n). Empty: the traces shown", type: "text", placeholder: "V(p)-V(n)" },
+      { key: "freq", label: "Bit rate", title: "Bits per second, e.g. 5g (unit interval = 1 / bit rate). Default: measured from the edges", type: "num", placeholder: "auto" },
+      { key: "clock", label: "Clock", title: "Trigger on the rising edges of this trace, one per bit, instead of a bit rate", type: "text", placeholder: "none" },
+      { key: "level", label: "Level", title: "Decision threshold (default the middle of the signal's range)", type: "num", placeholder: "auto" },
+      { key: "sample", label: "Sample at", title: "Sampling point in UI after the crossing (default 0.5, the eye centre); the DFE decides there", type: "num", placeholder: "0.5" },
+      { key: "ctlePoles", label: "CTLE poles", title: "Your equaliser, not a vendor's receiver: the two poles of a CTLE in Hz, f1,f2 (with a zero or a peaking). Empty: no CTLE", type: "text", placeholder: "off" },
+      { key: "ctleZero", label: "zero", title: "The zero of the CTLE in Hz (or give the peaking)", type: "num" },
+      { key: "ctlePeaking", label: "or peaking dB", title: "The largest gain of the CTLE above its gain at DC, in dB (instead of the zero)", type: "num" },
+      { key: "ctleGain", label: "DC gain dB", title: "Gain of the CTLE at DC in dB (default 0)", type: "num", placeholder: "0" },
+      { key: "dfe", label: "DFE taps", title: "Your equaliser, not a vendor's receiver: d1,d2,... in the signal's unit; d1 x (last bit as +1 or -1) and so on is subtracted. A tap is half the post-cursor of a single 1. Empty: no DFE", type: "text", placeholder: "off" },
+      { key: "mask", label: "Mask", title: "Mask test, one statement per line: x ui|s, y volt|norm, margin P, top L, bottom L, polygon X,Y X,Y X,Y ... (User guide 5.7). No standard's mask is shipped", type: "lines", placeholder: "polygon 0.3,0 0.5,0.2 0.7,0 0.5,-0.2" },
     ],
   },
   {
@@ -222,12 +243,40 @@ export function buildOptions(
       opts = { ...base, freq: n("freq", "f"), edges: v("edges") || undefined, data: v("data") === "data" || undefined, settle: v("settle") === "yes" || undefined };
       if (opts.data && opts.freq == null) errs.push("Data needs f (the bit rate)");
       break;
+    case "eye": {
+      // "V(p) - V(n)" is one signal
+      const signals = v("signal").replace(/\s*([-,])\s*/g, "$1").split(/\s+/).filter(Boolean);
+      const nums = (k: string, label: string): number[] =>
+        list(k).map((s) => {
+          const x = num(s);
+          if (x == null || !Number.isFinite(x)) errs.push(`${label}: "${s}" is not a number`);
+          return x ?? 0;
+        });
+      const poles = nums("ctlePoles", "CTLE poles");
+      const zero = n("ctleZero", "CTLE zero");
+      const peaking = n("ctlePeaking", "CTLE peaking");
+      const gain = n("ctleGain", "CTLE DC gain");
+      const dfe = nums("dfe", "DFE taps");
+      let ctle: AnalysisOptionsOf["eye"]["ctle"];
+      if (poles.length || zero != null || peaking != null || gain != null) {
+        if (poles.length !== 2 || (zero == null) === (peaking == null)) errs.push("A CTLE needs two poles f1,f2 and either a zero or a peaking");
+        else ctle = { poles: [poles[0], poles[1]], gain, ...(zero != null ? { zero } : { peaking: peaking ?? 0 }) };
+      }
+      const clock = v("clock") || undefined;
+      const freq = n("freq", "Bit rate");
+      if (clock && freq != null) errs.push("Give a bit rate or a clock, not both");
+      opts = { ...base, signals: signals.length ? signals : base.signals, freq, clock, level: n("level", "Level"), sample: n("sample", "Sample at"), ctle, dfe: dfe.length ? dfe : undefined, mask: v("mask") || undefined };
+      break;
+    }
     case "stft":
       opts = { ...base, frame: n("frame", "Frame"), fmax: n("fmax", "f max"), window: v("window") || undefined, decimate: true };
       break;
-    case "stability":
-      opts = { signals: traces.slice(0, 1), steps, input: v("input") || undefined, denom: v("denom") || undefined, negate: v("negate") === "neg" || undefined, minPm: n("minPm", "Min PM") };
+    case "stability": {
+      // a `.loopgain` probe's column is the loop gain; a ratio starts from the first trace
+      const probe = v("denom") || v("input") ? undefined : traces.find((t) => /^loopgain\(/i.test(t));
+      opts = { signals: probe ? [probe] : traces.slice(0, 1), steps, input: v("input") || undefined, denom: v("denom") || undefined, negate: v("negate") === "neg" || undefined, minPm: n("minPm", "Min PM") };
       break;
+    }
     case "stats": {
       const metric = list("metric");
       const bad = metric.filter((m) => !["max", "min", "pp", "mean", "rms", "final"].includes(m));
@@ -338,7 +387,9 @@ export function reportSections(rep: AnalysisReports[AnalysisKind]): AnaSection[]
   const r = rep as unknown as Record<string, unknown>;
   const out: AnaSection[] = [];
   const summary = isObj(r.summary) ? flat(r.summary) : null;
-  const topNotices = [...(Array.isArray(r.notices) ? (r.notices as string[]) : []), ...(isObj(r.summary) && Array.isArray(r.summary.notices) ? (r.summary.notices as string[]) : [])];
+  // the engine's words on the user's equaliser go with every eye behind one
+  const eq = r.kind === "eye" && isObj(r.options) && isObj(r.options.equalizer) ? [String(r.options.equalizer.settings), String(r.options.equalizer.note)] : [];
+  const topNotices = [...eq, ...(Array.isArray(r.notices) ? (r.notices as string[]) : []), ...(isObj(r.summary) && Array.isArray(r.summary.notices) ? (r.summary.notices as string[]) : [])];
   const head: AnaSection = { title: "Summary", status: null, error: null, notices: topNotices, tables: [] };
   if (summary?.scalars.length) head.tables.push({ caption: "", head: ["", ""], byField: true, rows: summary.scalars.map(([k, c]) => ({ name: k, cells: [c] })) });
   // stats: the quantities are the result (the runs hold the raw per-run values)
@@ -367,11 +418,13 @@ export function reportSections(rep: AnalysisReports[AnalysisKind]): AnaSection[]
 
 /** Display unit of a field by its name (the reports are SI: s, Hz, dB, degrees). */
 export function unitOf(key: string): string {
+  // a distance from the decision level, not a phase margin
+  if (key === "dfe.min_margin") return "";
   const k = key.toLowerCase().split(".").pop() ?? "";
   if (/(^|_)(db|dbc|dbfs)$|_db$|^db_|gain_margin|^sinad|^snr|^sfdr|^thd_n_db|peak_db|ref_db/.test(k)) return "dB";
   if (/phase|^phi1$|margin$/.test(k)) return "°";
   if (/freq|^f_(min|max)$|^f\d?$|^bw|^df$|^fmin$|^fmax$|_hz$/.test(k)) return "Hz";
-  if (/(^|_)(t0|t1|time|period|from|to|frame|hop)$|^t$|^ui$|_s$|jitter|tie|dcd|^c2c/.test(k)) return "s";
+  if (/(^|_)(t0|t1|time|period|from|to|frame|hop)$|^t$|^ui$|_s$|width$|_time\.mean$|^interp_err$|^start$|^first_weak$|jitter|tie|dcd|^c2c/.test(k)) return "s";
   return "";
 }
 
@@ -380,7 +433,7 @@ export function cellText(c: Cell, key: string, eng: (v: number, unit: string) =>
   if (c === null) return "—";
   if (typeof c === "boolean") return c ? "yes" : "no";
   if (typeof c === "number") {
-    if (/^(runs|count|cycles|settled_cycles|points|frames|bins|failed_runs|ok_runs|settled_runs|quantities|valid|failed|step|harmonics|edges|segments|n)$/.test(key.split(".").pop() ?? "")) return String(c);
+    if (/^(runs|count|cycles|settled_cycles|points|frames|bins|failed_runs|ok_runs|settled_runs|quantities|valid|failed|step|harmonics|edges|segments|n|bits|ones|zeros|rising|falling|hits|mask_hits|skipped|lead_in_bits|changed_decisions|weak_decisions)$/.test(key.split(".").pop() ?? "")) return String(c);
     return eng(c, unitOf(key));
   }
   if (typeof c === "string") return numbersIn(c, eng);
@@ -428,6 +481,13 @@ export function verdictOf(rep: AnalysisReports[AnalysisKind]): { ok: boolean | n
       if (s.all_pass === true) return { ok: true, text: "All within limits" };
       if (s.all_pass === false) return { ok: false, text: "Limits violated" };
       return s.all_valid === false ? { ok: false, text: `${s.invalid_values} invalid values` } : { ok: null, text: "" };
+    case "eye": {
+      if (failed) return { ok: false, text: fail };
+      const own = isObj((rep as AnalysisReports["eye"]).options?.equalizer) ? " (behind your equaliser)" : "";
+      if (s.mask_pass === false) return { ok: false, text: `Mask: ${s.mask_hits} bit(s) hit${own}` };
+      if (!s.all_open) return { ok: false, text: `Eye closed${own}` };
+      return { ok: true, text: `${s.mask_pass === true ? "Mask: pass" : "Eye open"}${own}` };
+    }
     default:
       return failed ? { ok: false, text: fail } : { ok: null, text: "" };
   }

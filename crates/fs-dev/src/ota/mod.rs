@@ -232,6 +232,8 @@ pub struct OtaGroup {
     lin_d: Vec<[f64; 6]>,
     lin_v: Vec<[f64; 6]>,
     lin_ok: Vec<bool>,
+    /// The function test of the last load failed.
+    cf: Vec<bool>,
     /// `RunCx::s1_lanes` (`.options fs_s1lanes=1`): the S1 rule is on.
     s1: bool,
     phase: Phase,
@@ -277,6 +279,7 @@ impl OtaGroup {
             lin_d: vec![[0.0; 6]; n],
             lin_v: vec![[0.0; 6]; n],
             lin_ok: vec![false; n],
+            cf: vec![false; n],
             s1: cx.run().s1_lanes >= 1,
             phase: Phase::DcOp,
             op_row: false,
@@ -507,19 +510,28 @@ impl Group for OtaGroup {
             // `reltol max(|i7|, |i7_0|) + abstol`; a changed selection reports NONCON above, a
             // held selection fails (its stamp is not the law at x1). The Cout charge current is
             // linear in vo (exact). Anything else fails.
-            if cx.lin_check && self.s1 {
+            // The same residual is the convergence test of every FLOAT load after the
+            // attempt's first, in every phase (`IterCx::fn_test`; `o` is the law as stamped, a
+            // held selection included)
+            self.cf[k] = false;
+            if (cx.lin_check && self.s1) || cx.fn_test() {
                 let lin = self.lin_d[k]
                     .iter()
                     .zip(v.iter().zip(&self.lin_v[k]))
                     .fold(self.lin_i7[k], |a, (g, (v1, v0))| a + g * (v1 - v0));
                 let tol = cx.step.run.reltol * fs_spec::fmax(o.i7.abs(), self.lin_i7[k].abs())
                     + cx.step.run.abstol;
-                let pass = self.phase == Phase::Tran
-                    && cx.mode.init == Init::Float
-                    && self.lin_ok[k]
-                    && self.held[k].is_none()
-                    && (o.i7 - lin).abs() <= tol;
-                status.lin_fail += !pass as u32;
+                let fits = (o.i7 - lin).abs() <= tol;
+                if cx.lin_check && self.s1 {
+                    let pass = self.phase == Phase::Tran
+                        && cx.mode.init == Init::Float
+                        && self.lin_ok[k]
+                        && self.held[k].is_none()
+                        && fits;
+                    status.lin_fail += !pass as u32;
+                }
+                self.cf[k] = cx.fn_test() && self.lin_ok[k] && !fits;
+                status.convfail += self.cf[k] as u32;
             }
             self.lin_i7[k] = o.i7;
             self.lin_d[k] = o.d;
@@ -601,6 +613,18 @@ impl Group for OtaGroup {
     }
 
     /// `I8`, `I7` per instance; an output tied to com has `I8` only, 0 (as LTspice saves it).
+    fn fn_test(&self) -> bool {
+        true
+    }
+
+    fn convfail_insts(&self, sink: &mut dyn FnMut(InstId)) {
+        for (&i, &cf) in self.inst.iter().zip(&self.cf) {
+            if cf {
+                sink(i);
+            }
+        }
+    }
+
     fn current_probes(&self, sink: &mut dyn FnMut(InstId, &'static str)) {
         for k in 0..self.n {
             sink(self.inst[k], "I8");

@@ -204,13 +204,13 @@ pub fn resolve(ir: &fs_ir::Circuit, i: InstId, gmin: f64) -> Result<IdealParams,
     let mp = params::model_params(ir, inst);
     for p in mp {
         let k = p.key.as_str();
-        if !IDEAL.contains(&k) && !META.contains(&k) {
+        // the parameters of the junction diode have no effect on an ideal diode, neither on its
+        // current nor as a capacitance (probes ltcards/id_mixed*)
+        if !IDEAL.contains(&k) && !META.contains(&k) && !crate::diode::KNOWN.contains(&k) {
             return Err(Decline::new(
                 format!("lt:model:D:ideal-mixed:{k}"),
                 Some(i),
-                format!(
-                    "junction parameter `{k}` on an ideal-diode model (LTspice semantics not probed)"
-                ),
+                format!("unknown parameter `{k}` on an ideal-diode model"),
             ));
         }
     }
@@ -249,8 +249,8 @@ pub fn resolve(ir: &fs_ir::Circuit, i: InstId, gmin: f64) -> Result<IdealParams,
         return Err(bad("Ilimit and Revilimit must be finite"));
     }
     if let Some(vr) = vrev {
-        if !(vr.is_finite() && -vr <= vfwd) {
-            return Err(bad("Vrev must be finite with -Vrev <= Vfwd"));
+        if !vr.is_finite() {
+            return Err(bad("Vrev must be finite"));
         }
     }
     let (gon, goff, grev) = (1.0 / ron, 1.0 / roff, 1.0 / rrev);

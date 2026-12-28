@@ -10,10 +10,10 @@ publish.workspace = true
 [dependencies]
 fs-dsp.workspace = true
 fs-libm.workspace = true
+fs-spec.workspace = true
 
 [dev-dependencies]
 fs-libm.workspace = true
-fs-spec.workspace = true
 serde_json.workspace = true
 
 [lints]

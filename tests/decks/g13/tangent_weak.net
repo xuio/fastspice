@@ -1,0 +1,12 @@
+* G13: a tangent root at the transient OP that Newton accepts while it still converges linearly.
+* The current leaving n is -1u*(v-1)^2 + v/1e15: two roots 3.2e-5 V either side of 1 V; from v = 0
+* Newton halves the distance every iteration (ratio 0.5). 1 mV from 1 V the source's error against
+* its tangent is 1 pA = abstol: node test and function test pass long before the roots
+* separate. With 1 A/V^2 (tangent_op.net) the function test alone leads Newton to a root.
+B1 n 0 I=-1u*(V(n)-1)*(V(n)-1)
+R1 n 0 1e15
+* a source elsewhere: without one the OP is "found by inspection" (all zero, as LTspice)
+V1 m 0 1
+R2 m 0 1k
+.tran 0 1n
+.end

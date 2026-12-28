@@ -215,6 +215,7 @@ fn deck_circuit(text: &str) -> Circuit {
         tmax: Some(d.tmax),
         uic: false,
         startup: false,
+        steady: Default::default(),
     });
     c
 }

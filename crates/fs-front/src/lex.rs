@@ -65,7 +65,7 @@ fn starts_kv(s: &str) -> bool {
         return false;
     }
     let mut i = 1;
-    while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+    while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'_' | b'#')) {
         i += 1;
     }
     while i < b.len() && matches!(b[i], b' ' | b'\t') {
@@ -121,7 +121,8 @@ pub fn kv(tok: &str) -> Option<(&str, &str)> {
     if !(first.is_ascii_alphabetic() || first == '_') {
         return None;
     }
-    if !ch.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+    // `#`: `.param R#1=1k` (names of LTspice's own model files)
+    if !ch.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '#')) {
         return None;
     }
     Some((name, &tok[eq + 1..]))

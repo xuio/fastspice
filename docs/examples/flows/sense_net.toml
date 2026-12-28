@@ -1,0 +1,21 @@
+# fastspice tol sense_net.toml
+# A resistor network instead (matched parts), a supply between 2.4 and 3.6 V, and a better amplifier to choose.
+deck = "sense.cir"
+
+[tolerance]
+RSH = "1%"
+VOS = "0.2m"
+
+[group.network]              # each within 0.5 %, but only 0.02 % against each other
+parts = ["R1", "R2", "R3", "R4"]
+tol   = "0.5%"
+ratio = "0.02%"
+
+[condition]
+VCC = { min = 2.4, max = 3.6 }   # a range is searched for the worst place
+
+[alternative.VOS]
+"zero drift" = { value = 0, tol = "10u" }
+
+[goal]
+vout = { min = 2.45, max = 2.55 }

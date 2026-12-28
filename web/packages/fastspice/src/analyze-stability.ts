@@ -4,7 +4,8 @@
 import type { AnalysisOptions } from "./analyze.js";
 
 /** Options of `stability` (defaults as `fastspice analyze stability --help`). `signals` holds ONE
- * trace, or a ratio `"V(x)/V(y)"` (a leading `-` negates it); `from` / `to` are in Hz. */
+ * trace, or a ratio `"V(x)/V(y)"` (a leading `-` negates it), or none (`[]`): every `loopgain(...)`
+ * column of the deck's `.loopgain` probes, one run entry per step and probe. `from` / `to` are in Hz. */
 export interface StabilityOptions extends AnalysisOptions {
   /** Denominator trace: the ratio signals[0] / denom. */
   denom?: string;

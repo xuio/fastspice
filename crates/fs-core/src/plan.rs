@@ -482,6 +482,8 @@ pub struct Plan {
     pub(crate) dec_behav: Vec<bool>,
     /// Per decision: an ideal diode's sharp knee (`PlanCx::knee_decision`).
     pub(crate) dec_knee: Vec<bool>,
+    /// The decisions whose flips `.options fs_bloc` locates (`PlanCx::locate`), ascending.
+    pub(crate) dec_loc: Vec<u32>,
     pub(crate) caps: LinCaps,
     pub(crate) inds: LinInds,
     pub(crate) cagg: Vec<Agg>,
@@ -534,6 +536,9 @@ pub struct Plan {
     /// LTspice's log lines for the floating components ("WARNING: Node Y is floating."),
     /// then one NOTICE per instance with a NaN port current.
     pub(crate) floating_warnings: Vec<String>,
+    /// NOTICE / WARNING lines of the lossy lines, the S-parameter files and the
+    /// IBIS parts (`notices` of `rlgc`, `snp` and `ibis` in fs-dev), for every analysis.
+    pub(crate) line_notices: Vec<String>,
     /// B sources holding quantised state (`held_state_notices`).
     pub(crate) held_notices: Vec<String>,
     /// `cshunt` capacitors added (one per voltage unknown).
@@ -674,6 +679,11 @@ impl Plan {
     /// one NOTICE per X instance whose port current is written as NaN.
     pub fn floating_warnings(&self) -> &[String] {
         &self.floating_warnings
+    }
+    /// What the data of the lossy lines, the S-parameter files and the IBIS parts need said, in every
+    /// analysis: the small-signal runs, which print no floating-node lines, print these.
+    pub fn line_notices(&self) -> &[String] {
+        &self.line_notices
     }
     /// Static NOTICE lines: B sources whose round()/floor()/ceil()/int() reads their own node
     /// voltage (held discrete state whose flips no step rule locates).
@@ -963,6 +973,8 @@ struct Planner<'c> {
     dec_behav: Vec<bool>,
     /// Per decision: an ideal diode's sharp knee.
     dec_knee: Vec<bool>,
+    /// The located decisions (`PlanCx::locate`).
+    dec_loc: Vec<u32>,
     err: Option<Decline>,
 }
 
@@ -1158,6 +1170,9 @@ impl PlanCx for Planner<'_> {
             *b = true;
         }
         d
+    }
+    fn locate(&mut self, d: DecisionId) {
+        self.dec_loc.push(d);
     }
     fn knee_decision(&mut self, inst: InstId) -> DecisionId {
         let d = self.decision(inst);
@@ -1468,6 +1483,7 @@ fn plan_inner(
         dec_inst: Vec::new(),
         dec_behav: Vec::new(),
         dec_knee: Vec::new(),
+        dec_loc: Vec::new(),
         err: None,
     };
     for (gi, r) in recipes.iter_mut().enumerate() {
@@ -1522,11 +1538,15 @@ fn plan_inner(
                     "this device kind has no small-signal (AC) stamp",
                 ));
             }
-            if ss.noise.is_some() && !r.noise {
+            if c.wants_noise() && !r.noise {
                 return Err(Decline::new(
                     format!("core:noise:{}", r.kind.key()),
                     r.insts.first().copied(),
-                    "this device kind has no noise sources (.noise)",
+                    if ss.noise.is_some() {
+                        "this device kind has no noise sources (.noise)"
+                    } else {
+                        "this device kind has no noise sources (noise parameters of a network)"
+                    },
                 ));
             }
         }
@@ -1821,6 +1841,7 @@ fn finish(
             }
         }
     }
+    crate::net::pattern(c, &mut entries);
     let pattern = fs_lu::Pattern {
         n,
         entries,
@@ -2092,8 +2113,12 @@ fn finish(
                 wanted.insert(OutKey::V(*u));
             }
             SaveItem::I(i) => {
-                let kind = c.instances[*i as usize].kind;
-                let kinds = fs_ir::term_currents(kind);
+                let inst = &c.instances[*i as usize];
+                let kind = inst.kind;
+                let mut kinds = fs_ir::term_currents(kind);
+                if matches!(kind, InstKind::LossyLine | InstKind::SParam) {
+                    kinds = &kinds[..kinds.len().min(inst.terminals.len())];
+                }
                 if kinds.is_empty() {
                     wanted.insert(OutKey::I(*i));
                 }
@@ -2101,7 +2126,13 @@ fn finish(
                 // devprobe/of3_one_i_m1, _i_q1, _i_j1)
                 for k in kinds {
                     let key = OutKey::Term(*i, k.to_string());
-                    if kind == InstKind::LtADevice {
+                    if matches!(
+                        kind,
+                        InstKind::LtADevice
+                            | InstKind::LossyLine
+                            | InstKind::SParam
+                            | InstKind::Ibis
+                    ) {
                         wanted_written.insert(key);
                     } else {
                         wanted.insert(key);
@@ -2129,7 +2160,7 @@ fn finish(
     // saved currents no device reports (written as NaN, named in a NOTICE)
     let mut nan_currents: Vec<String> = Vec::new();
     for cand in cands {
-        let take = if c.saves.is_empty() {
+        let take = if c.saves.is_empty() && c.net_saves.is_empty() {
             cand.default
         } else {
             // I(*) takes the A-device pin columns I8/I7/I6 like any default terminal current
@@ -2352,6 +2383,7 @@ fn finish(
         dec_inst: std::mem::take(&mut pl.dec_inst),
         dec_behav: std::mem::take(&mut pl.dec_behav),
         dec_knee: std::mem::take(&mut pl.dec_knee),
+        dec_loc: std::mem::take(&mut pl.dec_loc),
         caps,
         inds,
         cagg,
@@ -2393,6 +2425,10 @@ fn finish(
             // LTspice's model-parameter limits: after the node warnings, as LTspice
             .chain(fs_dev::modelwarn::model_param_warnings(c))
             .chain(fs_dev::linear::coupling_warnings(c))
+            .collect(),
+        line_notices: (fs_dev::rlgc::notices(c).into_iter())
+            .chain(fs_dev::snp::notices(c))
+            .chain(fs_dev::ibis::notices(c))
             .collect(),
         held_notices: held_state_notices(c),
         n_cshunt,
@@ -2489,6 +2525,8 @@ fn dc_groups(inst: &fs_ir::Instance) -> Vec<Vec<UnknownId>> {
             }
             g
         }
+        // pad and supplies conduct (at least gmin), `rx` is a source to ground, `in` and `en` sense
+        InstKind::Ibis if t.len() == 6 => vec![vec![t[0], t[4], t[5]], vec![t[3], fs_ir::GROUND]],
         _ => vec![t.to_vec()],
     }
 }
@@ -2536,7 +2574,12 @@ fn floating_components(c: &Circuit) -> Vec<Floating> {
     let n = c.unknowns.len();
     let mut d = Dsu::new(n);
     for inst in &c.instances {
-        for g in dc_groups(inst) {
+        let groups = match inst.kind {
+            InstKind::LossyLine | InstKind::Ltra => fs_dev::rlgc::dc_groups(c, inst),
+            InstKind::SParam => fs_dev::snp::dc_groups(c, inst),
+            _ => dc_groups(inst),
+        };
+        for g in groups {
             for w in g.windows(2) {
                 d.join(w[0], w[1]);
             }
@@ -2671,7 +2714,7 @@ fn lt_type_rank(inst: &fs_ir::Instance) -> u8 {
         K::Jfet => 15,
         K::Resistor => 16,
         K::LtSwitch | K::PSwitch => 17,
-        K::TLine => 18,
+        K::TLine | K::Ltra | K::LossyLine | K::SParam => 18,
         K::Vccs => 19,
         K::Vcvs => 20,
         // a Laplace source sits in its letter's slot (G or E)
@@ -2680,7 +2723,7 @@ fn lt_type_rank(inst: &fs_ir::Instance) -> u8 {
             if leaf.starts_with('g') { 19 } else { 20 }
         }
         K::Vsource => 21,
-        K::LtADevice | K::LtMachine => 22,
+        K::LtADevice | K::LtMachine | K::Ibis => 22,
         // Verilog-A instances have no current columns yet
         K::Va => 23,
         K::Mutual => 23,
@@ -2690,7 +2733,9 @@ fn lt_type_rank(inst: &fs_ir::Instance) -> u8 {
 /// LTspice's spelling of an element in a column name (probes devprobe/of3_case_op, of3_xs_*):
 /// the subcircuit path segments without their `X`, lower case, `:`-joined, then the element
 /// name with its first letter upper case and the rest lower case (`xab.mq` -> `ab:Mq`,
-/// `rx1` -> `Rx1`).
+/// `rx1` -> `Rx1`). The `<letter>§` the schematic editor puts before a name that does not start
+/// with the element's letter is left out (`r§foo` -> `Foo`, probe ltcards/sec_names; a path
+/// segment keeps its `§`).
 pub(crate) fn lt_elem_name(name: &str) -> String {
     let mut segs: Vec<&str> = name.split('.').collect();
     let leaf = segs.pop().unwrap_or("");
@@ -2699,6 +2744,11 @@ pub(crate) fn lt_elem_name(name: &str) -> String {
         out.push_str(&s.strip_prefix('x').unwrap_or(s).to_lowercase());
         out.push(':');
     }
+    let leaf = leaf
+        .strip_prefix(|c: char| c.is_ascii_alphabetic())
+        .and_then(|s| s.strip_prefix('§'))
+        .filter(|s| !s.is_empty())
+        .unwrap_or(leaf);
     let mut ch = leaf.chars();
     if let Some(f) = ch.next() {
         out.extend(f.to_uppercase());
@@ -2997,7 +3047,11 @@ fn output_candidates(
             // a terminal current the device does not report: a BJT without substrate junction
             // has Is = 0 (LTspice writes 0, probe of3_one_i_q1); any other is NaN (a NOTICE
             // names it, never a silent value)
-            for &n in kinds {
+            for &n in kinds.iter().take(match inst.kind {
+                InstKind::LossyLine => inst.terminals.len(),
+                InstKind::SParam => inst.terminals.len() / 2,
+                _ => kinds.len(),
+            }) {
                 let p = inst_probes[i]
                     .iter()
                     .copied()
@@ -3074,6 +3128,7 @@ fn carries(inst: &fs_ir::Instance, t: usize) -> bool {
             t == 7 || (t >= 5 && inst.terminals[t] != inst.terminals[7])
         }
         InstKind::Vcvs | InstKind::Vccs | InstKind::LtSwitch | InstKind::PSwitch => t < 2,
+        InstKind::Ibis => !matches!(t, 1 | 2),
         _ => true,
     }
 }
@@ -3096,6 +3151,21 @@ fn term_col(
         InstKind::Vdmos | InstKind::Jfet => &["Id", "Ig", "Is"],
         InstKind::Bjt => &["Ic", "Ib", "Ie", "Is"],
         InstKind::TLine => return None,
+        InstKind::Ltra => &["Ia", "Ic", "Ib", "Id"],
+        // the reference nodes have no column (written as NaN with the NOTICE)
+        InstKind::LossyLine => {
+            return (cur_of.get(&OutKey::Term(i, fs_ir::line_currents().get(t)?.to_string())))
+                .filter(|s| !matches!(s, SaveCol::Nan))
+                .map(|s| (s.clone(), 1.0));
+        }
+        // out of the `-` node of a port what goes into its `+` node
+        InstKind::SParam => {
+            let name = fs_ir::line_currents().get(t / 2)?.to_string();
+            return (cur_of.get(&OutKey::Term(i, name)))
+                .filter(|s| !matches!(s, SaveCol::Nan))
+                .map(|s| (s.clone(), if t % 2 == 0 { 1.0 } else { -1.0 }));
+        }
+        InstKind::Ibis => &["I1", "I2", "I3", "I4", "I5", "I6"],
         // The A-device's own pin currents, into com / n7 / n6; inputs carry
         // none ([`carries`]), an output on com writes no column (lookup fails: NaN)
         InstKind::LtADevice if inst.terminals.len() == 8 => {
@@ -3703,6 +3773,8 @@ mod port_name_tests {
         assert_eq!(lt_elem_name("rx1"), "Rx1");
         assert_eq!(lt_elem_name("my3"), "My3");
         assert_eq!(lt_elem_name("xab.mq"), "ab:Mq");
+        assert_eq!(lt_elem_name("r§foo"), "Foo");
+        assert_eq!(lt_elem_name("x§u1.m§q1"), "§u1:Q1");
         assert_eq!(lt_elem_name("xu1.x2.rq"), "u1:2:Rq");
         let paths: HashSet<&str> = ["xu1", "xu1.x2", "x1"].into_iter().collect();
         let n = |s| super::lt_node_name(s, &paths);

@@ -42,6 +42,8 @@ pub struct Opts {
     /// schedule (op.rs 8., levels 1/N, then +10/N; default `SRC_LT_N` = 33). `itl6=1` turns
     /// source stepping off as in LTspice 17.2.4 (here: `srcsteps = 0`).
     pub itl6: u32,
+    /// LTspice's `sstol` (`fs_spec::steady`): the tolerance of `.tran ... steady`.
+    pub sstol: f64,
     /// `fs_srclt` (study): the OP's source stepping (method 3) with
     /// LTspice's fixed levels: 0 = the adaptive ramp (default), 1 = LTspice's levels after the
     /// sources-off solve, 2 = LTspice's levels from x = 0 without it.
@@ -320,6 +322,11 @@ pub struct Opts {
     /// (`.options fs_swlocj=k`, 1..=9, default 1; k >= 2 resolves sub-ps switch
     /// transients LTspice never shows).
     pub swlocj: u8,
+    /// Location of the jumps of behavioral sources (`.options fs_bloc=0|1`)
+    /// a candidate across which a comparison of a B/E/G/F/H expression flipped and
+    /// switched the expression retries to end just before the located crossing; a short step
+    /// then crosses it. On by default; 0 = off, bit for bit the steps without the rule.
+    pub bloc: bool,
     /// OP envelope check (`.options fs_openv`, op.rs `op_checked`): on by default; 0
     /// accepts a direct Newton OP beyond the envelope without the second opinion.
     pub openv: bool,
@@ -346,11 +353,13 @@ pub struct TranSpec {
     /// `startup`: DC-only independent sources ramp from 0 over 20 us (the source kind reads
     /// the flag from the IR analysis).
     pub startup: bool,
+    /// `steady` (crate::steady).
+    pub steady: fs_ir::SteadyStop,
 }
 
 /// LTspice options in fs-ir `Options::other` that the core reads (`itl6`;
 /// `itl2`).
-const LT_OPTIONS: &[&str] = &["itl2", "itl6"];
+const LT_OPTIONS: &[&str] = &["itl2", "itl6", "sstol"];
 
 /// Largest `itl2` accepted; larger values decline (`lt:option:itl2:invalid`).
 const ITL2_MAX: u32 = 1_000_000;
@@ -447,9 +456,18 @@ pub const OPTIONS: &[&str] = &[
     "fs_xhbe",
     "fs_swloc",
     "fs_swlocj",
+    "fs_bloc",
     "fs_openv",
     "fs_latent",
+    // read by the output stage ([`meas_smooth`])
+    "fs_meassmooth",
 ];
+
+/// `.options fs_meassmooth`: `.meas` reads the modified-trap smoothed
+/// values, as LTspice does (default), or with `0` the values the solver computed.
+pub fn meas_smooth(c: &Circuit) -> bool {
+    fs_flag_on(c, "fs_meassmooth")
+}
 
 /// `fs_g17repivot`: the last setting wins; 0 (off) or a pivot threshold in (0, 1].
 fn g17_repivot(c: &Circuit) -> Result<f64, Decline> {
@@ -699,6 +717,21 @@ const LIMCUT_DEFAULT: u32 = 1;
 /// Largest `itl6` accepted (levels of 1e-6; the ramp's firing bound `SRC0_MAX_STEPS` ends
 /// longer schedules anyway); larger values decline (`lt:option:itl6:invalid`).
 const ITL6_MAX: u32 = 1_000_000;
+
+/// LTspice's `sstol`: a relative tolerance above 0 and at most 0.1 (else a loud decline).
+fn sstol(c: &Circuit) -> Result<f64, Decline> {
+    match c.options.other.iter().rev().find(|p| p.key == "sstol") {
+        None => Ok(fs_spec::steady::SSTOL),
+        Some(p) => match p.value {
+            fs_ir::Value::Num(v) if v > 0.0 && v <= 0.1 => Ok(v),
+            _ => Err(Decline::new(
+                "lt:option:sstol:invalid",
+                None,
+                "option sstol must be above 0 and at most 0.1",
+            )),
+        },
+    }
+}
 
 /// An integer fastspice option in `lo..=hi` (the last setting wins; absent = `def`); anything
 /// else declines (`lt:option:<key>:invalid`).
@@ -962,6 +995,7 @@ impl Opts {
                 o.srcsteps.unwrap_or(1)
             },
             itl6,
+            sstol: sstol(c)?,
             srclt: int_opt(c, "fs_srclt", 0, 2, 0)?,
             srcscale: int_opt(c, "fs_srcscale", 0, 1, 0)?,
             tnom: o.tnom.unwrap_or(d::TNOM),
@@ -1070,6 +1104,7 @@ impl Opts {
             xhbe: int_opt(c, "fs_xhbe", 0, 1, 1)? == 1,
             swloc: int_opt(c, "fs_swloc", 0, 1, 1)? == 1,
             swlocj: int_opt(c, "fs_swlocj", 1, 9, 1)? as u8,
+            bloc: int_opt(c, "fs_bloc", 0, 1, 1)? == 1,
             openv: fs_flag_on(c, "fs_openv"),
             latent_bsim3: latent_bsim3(c)?,
             itl,
@@ -1165,6 +1200,7 @@ pub fn analyses(c: &Circuit) -> Result<(Option<TranSpec>, bool), Decline> {
                 tmax,
                 uic,
                 startup,
+                steady,
             } => {
                 if tran.is_some() {
                     return Err(Decline::new(
@@ -1193,6 +1229,7 @@ pub fn analyses(c: &Circuit) -> Result<(Option<TranSpec>, bool), Decline> {
                     tmax: *tmax,
                     uic: *uic,
                     startup: *startup,
+                    steady: *steady,
                 });
             }
             Analysis::Op => op = true,

@@ -8,6 +8,7 @@ from typing import Any, Iterable, Optional, Sequence, Union
 
 from . import _native
 from ._errors import FastspiceError, classify
+from ._sparam import SParams, only, step_sparams
 
 try:  # numpy is optional: vectors are numpy arrays when it is importable, else lists
     import numpy as _np
@@ -38,8 +39,58 @@ def _array(dtype: str, buf: bytes):
     return values
 
 
+class _Counters:
+    """`stats` built on request (`Step`, `Result`): a run has about 180 counters, most sweeps
+    read none of them, and as dicts they were most of a result's memory. The result keeps the
+    native `(names, values)`; the first access makes the dict, an ordinary attribute from then
+    on. `extra` counters go last."""
+
+    def _set_counters(self, packed: tuple, **extra: int) -> None:
+        self.__dict__.pop("stats", None)
+        self.__dict__["_counters"] = (packed, extra)
+
+    def __getattr__(self, name: str):
+        # only called for a name that is not there: `stats` before its first use
+        packed = self.__dict__.get("_counters") if name == "stats" else None
+        if packed is None:
+            if name == "stats" and "stats" in self.__dict__:  # another thread made it just now
+                return self.__dict__["stats"]
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+        (names, values), extra = packed
+        d = dict(zip(names, memoryview(values).cast("Q")))
+        d.update(extra)
+        # one step for all threads: the first dict made is the attribute
+        d = self.__dict__.setdefault("stats", d)
+        self.__dict__.pop("_counters", None)
+        return d
+
+
 @dataclass
-class Step:
+class Fra:
+    """`.fra` result of one `@` device in one run or `.step` point."""
+
+    #: device name without the `@` ("1" for `@1`)
+    device: str
+    #: True for an impedance device (`zm`): `response` is Z, there are no margins
+    impedance: bool = False
+    #: frequencies in Hz, ascending
+    frequency: object = None
+    #: complex gain V(out)/V(in) (as LTspice: the negated loop gain, -T), or the impedance
+    response: object = None
+    #: peak-to-peak stimulus per frequency
+    stimulus: object = None
+    #: complex gain at the internal node (`intnode=`), else None
+    internal: object = None
+    #: where |gain| falls through 0 dB, Hz (None: it does not), and the phase margin there, deg
+    crossover_freq: Optional[float] = None
+    phase_margin: Optional[float] = None
+    #: gain margin in dB and its frequency (None: the loop phase does not cross -180 deg)
+    gain_margin: Optional[float] = None
+    gain_margin_freq: Optional[float] = None
+
+
+@dataclass
+class Step(_Counters):
     """One `.step` point (the only one when the deck is not stepped)."""
 
     index: int
@@ -60,10 +111,23 @@ class Step:
     summary: str = ""
     #: run messages (OP status, Def Con lines), as in the `.log`
     messages: list = field(default_factory=list)
+    #: `.fra` decks: device name -> `Fra` (this point's margins and response)
+    fra: dict = field(default_factory=dict)
+
+    @property
+    def sparams(self) -> "dict[str, SParams]":
+        """The networks of this point (`.net`, `.lin`, `.sp`), by the name in the vectors
+        (`v1` of `S21(v1)`). Needs their S vectors: run with `vectors="all"`."""
+        return step_sparams(self.messages, self.vectors)
+
+    @property
+    def sparam(self) -> SParams:
+        """The only network of `sparams`; ValueError if there is none or more than one."""
+        return only(self.sparams)
 
 
 @dataclass
-class Result:
+class Result(_Counters):
     """Outcome of one deck. Failed decks (`ok=False`) carry the error fields and are only
     returned with `raise_on_error=False` (`run_many` default); otherwise the exception holds
     the result in `.result`."""
@@ -86,6 +150,8 @@ class Result:
     #: unstepped: name -> array; stepped: name -> [array per step]
     vectors: dict = field(default_factory=dict)
     missing_vectors: list = field(default_factory=list)
+    #: `.fra` decks: unstepped: device name -> `Fra`; stepped: device name -> [`Fra` per step]
+    fra: dict = field(default_factory=dict)
     #: counters summed over the steps (the CLI's `deck.stats.json` totals) and `nsteps`
     stats: dict = field(default_factory=dict)
     steps: list = field(default_factory=list)
@@ -130,6 +196,18 @@ class Result:
         cls, _, _ = classify(self._info)
         return cls(self.message or self.failure or "failed", self, self._info)
 
+    @property
+    def sparams(self) -> "dict[str, SParams]":
+        """The networks of an unstepped deck, `Step.sparams`; stepped: use `steps[i].sparams`."""
+        if self.stepped:
+            raise ValueError("a stepped deck has networks per point: use result.steps[i].sparams")
+        return self.steps[0].sparams if self.steps else {}
+
+    @property
+    def sparam(self) -> SParams:
+        """The only network of `sparams`; ValueError if there is none or more than one."""
+        return only(self.sparams)
+
     def raise_for_error(self) -> "Result":
         """Raise the matching exception if the deck failed; return self otherwise."""
         e = self.exception()
@@ -162,9 +240,10 @@ def _finding_keys(findings: list) -> list:
 
 
 def _step(index: int, s: dict) -> Step:
-    st = Step(index=index, params=dict(s["params"]), stats=dict(s["counters"]),
+    st = Step(index=index, params=dict(s["params"]),
               summary=s["summary"], messages=list(s["messages"]),
               missing_vectors=list(s["missing"]))
+    st._set_counters(s["counters"])
     for name, status, value in s["meas"]:
         if status == "ok":
             st.meas[name] = value
@@ -173,6 +252,10 @@ def _step(index: int, s: dict) -> Step:
             st.meas_errors[name] = f"{status}: {value}"
     for name, dtype, buf in s["vectors"]:
         st.vectors[name] = _array(dtype, buf)
+    for r in s["fra"]:
+        kw = {k: v for k, v in r.items() if k != "vectors"}
+        kw.update({name: _array(dtype, buf) for name, dtype, buf in r["vectors"]})
+        st.fra[r["device"]] = Fra(**kw)
     return st
 
 
@@ -203,9 +286,7 @@ def _result0(deck: str, d: dict, mode: str, spec: Optional[str]) -> Result:
                meas_precision=d["meas_precision"], tstart=d["tstart"], log=d["log"] or "",
                wall_s=d["wall_s"], _info={"exit_code": 0})
     # totals as the CLI's deck.stats.json has them (computed by fs-cli), then nsteps
-    totals = dict(d["totals"])
-    totals["nsteps"] = len(steps)
-    r.stats = totals
+    r._set_counters(d["totals"], nsteps=len(steps))
     names: list = []
     for st in steps:
         for n in list(st.meas) + st.failed_meas:
@@ -218,9 +299,12 @@ def _result0(deck: str, d: dict, mode: str, spec: Optional[str]) -> Result:
     if stepped:
         r.meas = {n: [st.meas.get(n) for st in steps] for n in names}
         r.vectors = {n: [st.vectors.get(n) for st in steps] for n in steps[0].vectors}
+        devs = dict.fromkeys(n for st in steps for n in st.fra)
+        r.fra = {n: [st.fra.get(n) for st in steps] for n in devs}
     else:
         r.meas = dict(steps[0].meas) if steps else {}
         r.vectors = dict(steps[0].vectors) if steps else {}
+        r.fra = dict(steps[0].fra) if steps else {}
     r.missing_vectors = list(steps[0].missing_vectors) if steps else []
     return r
 
@@ -245,7 +329,9 @@ def _run(paths: Sequence, jobs: Optional[int], mode: str, spec: Optional[str], v
         lib_dirs=[os.fspath(p) for p in lib_dirs], meas_precision=meas_precision,
         raw_double=bool(raw_double), log=bool(log), notices=str(notices),
         raw_dir=None if raw_dir is None else os.fspath(raw_dir), **hosts)
-    return [_result(deck, d, mode, spec) for deck, d in zip(decks, raw)]
+    # each native dict goes as soon as its result is made
+    raw.reverse()
+    return [_result(deck, raw.pop(), mode, spec) for deck in decks]
 
 
 def _host_args(decks: list, hosts, ssh_cmd, exe, estimates, progress, cancel) -> dict:

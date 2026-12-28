@@ -1,0 +1,17 @@
+# fastspice opt pdn.toml
+# Decoupling capacitors: values and counts that keep the supply impedance below the target with few parts.
+# Afterwards: fastspice analyze impedance pdn.best.raw V(chip)/I(I1) --target 10k:8m,20meg:8m,100meg:40m
+deck = "pdn.cir"
+seed = 1
+
+[param]
+Nb = { min = 1, max = 6, integer = true }
+Cb = { min = "47u", max = "470u", series = "E6" }
+Nm = { min = 1, max = 20, integer = true }
+Cm = { min = "1u", max = "22u", series = "E6" }
+Ns = { min = 1, max = 30, integer = true }
+Cs = { min = "10n", max = "470n", series = "E6" }
+
+[goal]
+worst = { max = 0.9 }       # |Z| / target: 10 % margin
+parts = "minimize"          # a bulk capacitor costs three small ones

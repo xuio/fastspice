@@ -9,6 +9,9 @@ from pathlib import Path
 
 import pytest
 
+# before the first import of fastspice: no test reads or writes the model cache of the user
+os.environ["FASTSPICE_MODEL_CACHE"] = "off"
+
 # FS_REPO_ROOT / FS_BIN_EXE_fastspice: the relocatable-test convention of fs_spec::manifest_dir!
 # and bin_exe! (test bundles run outside the checkout).
 ROOT = Path(os.environ.get("FS_REPO_ROOT") or Path(__file__).resolve().parents[3])
@@ -91,7 +94,7 @@ def run_cli(cli: Path, deck: Path, tmp: Path, *args: str) -> CliRun:
 def g16_deck(tmp_path) -> Path:
     """A deck whose guard G16 fires on many points: newton_jump_counter_nofault.net with
     its A-device chain as behavioural sources and without the rescues that run before G16
-    (fs_itlrej, fs_btrip), as fs-cli's e2e_njump.rs builds it."""
+    (fs_itlrej, fs_btrip) and the jump location (fs_bloc), as fs-cli's e2e_njump.rs builds it."""
     out = []
     for ln in (DECKS / "guards" / "newton_jump_counter_nofault.net").read_text().splitlines():
         if ln.startswith("A"):
@@ -104,7 +107,7 @@ def g16_deck(tmp_path) -> Path:
                 prev = f"s{k}"
             out.append(f"Bk clkb 0 V=if(V({prev})>2.5,0,5)")
         if ln == ".end":
-            out.append(".options fs_itlrej=0 fs_btrip=0")
+            out.append(".options fs_itlrej=0 fs_btrip=0 fs_bloc=0")
         out.append(ln)
     p = tmp_path / "g16.net"
     p.write_text("\n".join(out) + "\n")

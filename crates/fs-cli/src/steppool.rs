@@ -9,12 +9,15 @@
 //! every point's result is (a point depends only on its circuit; the code caches a
 //! worker keeps across its points hit only on full structural equality).
 //!
-//! A worker (`fastspice <options> --jobs-step-worker deck.net`) loads the deck once, answers
-//! `fs-step-ready <points>` and then simulates the points it is sent, one at a time, with one set
-//! of code caches. Protocol (transport-agnostic: any byte pipe pair, [`Transport`]):
+//! A worker (`fastspice <options> --jobs-step-worker deck.net`) reads the deck once, elaborates
+//! its first point, answers `fs-step-ready <points>` and then elaborates and simulates the points
+//! it is sent, one at a time ([`points::Reader`]), with one set of code caches. Protocol (transport-agnostic: any byte pipe pair, [`Transport`]):
 //! - parent -> worker: `pt <i> <threads> <bits of the point's swept values, hex>\n`; `quit\n` (or
 //!   the end of its input) ends it. `threads` is the point's MT-1 thread maximum
 //!   (`fs_core::set_max_threads`; 0: `FASTSPICE_MT_THREADS` as in a serial run);
+//! - before a point also `model <key, hex> <0|1: out of the cache> <bytes, hex>\n` for every fitted model the
+//!   parent has and this worker does not (`fs_sparam::stored::Handed`): no worker fits again what the parent
+//!   fitted, also with `--model-cache off`. One that is missing or damaged costs a fit, never a result;
 //! - worker -> parent: `fs-step-ready <n>\n` once, then per point `fs-pt <i>\n` and the point's
 //!   `Result<Point, JobError>` ([`encode_result`]) as blocks: a `u64` length (little-endian, at
 //!   most 1 MiB) and that many bytes each, ended by the length 0; the length `u64::MAX` voids the
@@ -47,13 +50,14 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use fs_front::Severity;
-use fs_ir::Circuit;
 use fs_out::AnalysisKind;
 use fs_out::post::{AnalysisData, StepOutput};
 use fs_out::rows::RowStore;
 
 use crate::engine::{self, Counters, Partial, PartialLog};
 use crate::job::{self, Control, DeviceGroup, Failure, Finding, JobError, Opts, Point};
+use crate::points;
+use fs_sparam::stored::{self, Handed};
 
 /// The hidden flag that makes `fastspice` a point worker of one deck.
 pub const STEP_WORKER_FLAG: &str = "--jobs-step-worker";
@@ -226,7 +230,9 @@ fn encode_to(r: &mut Result<Point, JobError>, w: &mut dyn Write) -> Result<(), S
             for a in &mut p.out.data {
                 let kind = KINDS.iter().position(|k| *k == a.kind).expect("kind");
                 e.u(kind as u64);
-                if !a.waves.columns.is_empty() || a.rows.is_none() {
+                // no rows: a point measured by its worker (`PointPlan`)
+                let measured = p.out.post.is_some() && a.rows.is_none();
+                if !a.waves.columns.is_empty() || (a.rows.is_none() && !measured) {
                     return Err("point result: column-major waveforms cannot be sent".into());
                 }
                 e.f(a.tstart);
@@ -245,8 +251,12 @@ fn encode_to(r: &mut Result<Point, JobError>, w: &mut dyn Write) -> Result<(), S
                 e.b(a.reverse);
                 e.strs(&a.raw_extra);
                 e.pairs(&a.var_types);
-                let rows = a.rows.as_mut().expect("rows");
-                rows.write_wire(e.0).map_err(|x| x.to_string())?;
+                for rows in [&mut a.rows, &mut a.meas_rows] {
+                    e.b(rows.is_some());
+                    if let Some(rows) = rows {
+                        rows.write_wire(e.0).map_err(|x| x.to_string())?;
+                    }
+                }
             }
             e.strs(&p.out.messages);
             e.f(p.out.defcon_final);
@@ -271,6 +281,26 @@ fn encode_to(r: &mut Result<Point, JobError>, w: &mut dyn Write) -> Result<(), S
             }
             e.f(p.out.sw_hj);
             e.u(p.out.sw_capflips);
+            e.b(p.out.fra.is_some());
+            if let Some(r) = &p.out.fra {
+                let v = r.encode();
+                e.u(v.len() as u64);
+                v.iter().for_each(|&x| e.f(x));
+                e.strs(&r.skipped);
+            }
+            match &p.out.post {
+                None => e.u(0),
+                Some(Ok(r)) => {
+                    e.u(1);
+                    let b = crate::pyres::post_bytes(r);
+                    e.u(b.len() as u64);
+                    let _ = e.0.write_all(&b);
+                }
+                Some(Err(m)) => {
+                    e.u(2);
+                    e.s(m);
+                }
+            }
             e.counters(&p.counters);
             e.s(&p.summary);
             e.strs(&p.warnings);
@@ -375,10 +405,18 @@ fn decode_from(
                 let (axis_log, axis_linear, reverse) = (d.b()?, d.b()?, d.b()?);
                 let raw_extra = d.strs()?;
                 let var_types = d.pairs()?;
-                let rows = RowStore::read_wire(d.0, spill).map_err(|e| e.to_string())?;
+                let mut store = || -> DResult<Option<RowStore>> {
+                    Ok(if d.b()? {
+                        Some(RowStore::read_wire(d.0, spill).map_err(|e| e.to_string())?)
+                    } else {
+                        None
+                    })
+                };
+                let (rows, meas_rows) = (store()?, store()?);
                 out.data.push(AnalysisData {
                     kind,
-                    rows: Some(rows),
+                    rows,
+                    meas_rows,
                     tstart,
                     vsource_nodes,
                     breakpoint_rows,
@@ -406,6 +444,28 @@ fn decode_from(
                 .collect::<DResult<Vec<_>>>()?;
             out.sw_hj = d.f()?;
             out.sw_capflips = d.u()?;
+            if d.b()? {
+                let v = (0..d.len()?).map(|_| d.f()).collect::<DResult<Vec<_>>>()?;
+                let r = fs_out::fra::FraRun::decode(&v, d.strs()?);
+                out.fra = Some(r.ok_or("point result: bad .fra analysis")?);
+            }
+            out.post = match d.u()? {
+                0 => None,
+                1 => {
+                    let n = d.len()?;
+                    let mut b = Vec::new();
+                    let got = (&mut d.0).take(n as u64).read_to_end(&mut b);
+                    if !got.is_ok_and(|k| k == n) {
+                        return Err("point result truncated".into());
+                    }
+                    Some(Ok(crate::pyres::post_from(&b).map_err(|e| e.to_string())?))
+                }
+                2 => Some(Err(d.s()?)),
+                _ => return Err("point result: bad measurement tag".into()),
+            };
+            if out.post.is_none() && out.data.iter().any(|a| a.rows.is_none()) {
+                return Err("point result: neither rows nor measurements".into());
+            }
             let counters = d.counters()?;
             let summary = d.s()?;
             let warnings = d.strs()?;
@@ -690,15 +750,48 @@ impl Read for BlockReader<'_> {
     }
 }
 
-/// The request line for point `i` of `c` (its swept values as bit patterns), run with at most
+/// The request line for point `i` (its swept `values` as bit patterns), run with at most
 /// `threads` MT-1 threads (0: the environment's).
-fn request(i: usize, threads: usize, c: &Circuit) -> String {
+fn request(i: usize, threads: usize, values: &[(String, f64)]) -> String {
     let mut s = format!("pt {i} {threads}");
-    for (_, v) in &c.step.values {
+    for (_, v) in values {
         s.push_str(&format!(" {:x}", v.to_bits()));
     }
     s.push('\n');
     s
+}
+
+/// A fitted model as a line for a worker.
+fn model_line(h: &Handed) -> String {
+    let mut s = String::with_capacity(2 * (h.key.len() + h.bytes.len()) + 16);
+    let hex = |s: &mut String, b: &[u8]| {
+        for x in b {
+            for d in [x >> 4, x & 15] {
+                s.push(char::from(b"0123456789abcdef"[usize::from(d)]));
+            }
+        }
+    };
+    s.push_str("model ");
+    hex(&mut s, &h.key);
+    s.push_str(if h.cached { " 1 " } else { " 0 " });
+    hex(&mut s, &h.bytes);
+    s.push('\n');
+    s
+}
+
+/// The model of a line without its first word.
+fn model_from(line: &str) -> Option<Handed> {
+    let hex = |t: &str| -> Option<Vec<u8>> {
+        let digit = |c: u8| char::from(c).to_digit(16);
+        let one = |p: &[u8]| Some((digit(p[0])? * 16 + digit(*p.get(1)?)?) as u8);
+        t.as_bytes().chunks(2).map(one).collect()
+    };
+    let mut it = line.split_ascii_whitespace();
+    Some(Handed {
+        key: hex(it.next()?)?.try_into().ok()?,
+        cached: it.next()? == "1",
+        bytes: hex(it.next()?)?.into(),
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -708,7 +801,7 @@ fn request(i: usize, threads: usize, c: &Circuit) -> String {
 /// ended; 70 when the parent went away or a request was malformed.
 pub fn worker_main(deck: &Path, o: &Opts) -> i32 {
     let o = job::with_spill_dir(deck, o);
-    let d = match job::load_run(deck, &o) {
+    let mut d = match points::Reader::open(deck, &o) {
         Ok(d) => d,
         // silent: the parent loads the same deck and reports its error once. A worker
         // printing it too would add one copy per worker that got this far before the parent
@@ -717,10 +810,13 @@ pub fn worker_main(deck: &Path, o: &Opts) -> i32 {
         // output ends) and its points run in-process with the same result.
         Err(e) => return e.exit_code(),
     };
-    let n = d.circuits.len();
+    let n = d.len();
     let caches = engine::Caches::default();
     let _jitstats = engine::JitStatsOnDrop(&caches);
-    let plan = job::OutputPlan::new(&d.circuits[0], &o);
+    let c0 = std::sync::Arc::clone(d.first());
+    let plan = job::OutputPlan::new(&c0, &o).fra(&c0, o.write_raw);
+    // made for the first point: it takes the names of the last one
+    let mut post = None;
     let mut out = std::io::stdout().lock();
     if writeln!(out, "fs-step-ready {n}")
         .and_then(|()| out.flush())
@@ -733,6 +829,12 @@ pub fn worker_main(deck: &Path, o: &Opts) -> i32 {
         let Ok(line) = line else { return 70 };
         if line.trim() == "quit" {
             break;
+        }
+        if let Some(m) = line.strip_prefix("model ") {
+            if let Some(h) = model_from(m) {
+                stored::take_over(h);
+            }
+            continue;
         }
         if !lines.start_point() {
             // the input ended after this request: nobody is left to read its result
@@ -747,11 +849,30 @@ pub fn worker_main(deck: &Path, o: &Opts) -> i32 {
             eprintln!("fastspice: internal error: bad point request {line:?}");
             return 70;
         };
-        let mut r = match d.circuits.get(i) {
-            Some(c) if request(i, threads, c).trim_end() == line.trim_end() => {
+        let mut r = match d.step(i) {
+            Some(s) if request(i, threads, &s.values).trim_end() == line.trim_end() => {
                 // performance only: a point's result is the same for every thread count
                 fs_core::set_max_threads(threads);
-                job::simulate_point_as(c, &o, Control::default(), plan, &caches, None)
+                d.circuit(i).and_then(|c| {
+                    if post.is_none() {
+                        let mut bad = None;
+                        let last = || match d.circuit(n - 1) {
+                            Ok(c) => job::point_base(&c).env,
+                            Err(e) => {
+                                bad = Some(e);
+                                Default::default()
+                            }
+                        };
+                        let plan = job::point_plan(&c0, n, last, &o, o.write_raw, None);
+                        if let Some(e) = bad {
+                            return Err(e);
+                        }
+                        post = Some(plan);
+                    }
+                    let p =
+                        job::simulate_point_as(&c, &o, Control::default(), plan, &caches, None)?;
+                    job::measure_point(post.as_ref().and_then(Option::as_ref), i, p)
+                })
             }
             _ => Err(JobError::Internal(format!(
                 "point worker: step point {i} differs from the worker's parse of the deck"
@@ -763,10 +884,11 @@ pub fn worker_main(deck: &Path, o: &Opts) -> i32 {
         };
         lines.end_point();
         if crate::engine::phases_on() {
-            eprintln!(
-                "fastspice: phases worker step {i}: encode+write {:.6} bytes {bytes}",
+            crate::engine::phase_line(format_args!(
+                "fastspice: phases worker step {i}: encode+write {:.6} bytes {bytes} fits {}",
                 t_enc.elapsed().as_secs_f64(),
-            );
+                stored::made(),
+            ));
         }
     }
     0
@@ -792,7 +914,7 @@ struct WatchState {
 }
 
 /// The process's own input under [`ParentWatch`]; an orphaned worker exits with code 70.
-fn parent_watch() -> ParentWatch {
+pub(crate) fn parent_watch() -> ParentWatch {
     ParentWatch::new(std::io::stdin(), || std::process::exit(70))
 }
 
@@ -881,6 +1003,8 @@ pub struct Local {
     pub exe: PathBuf,
     /// The run's options (no decks, no `--jobs*`).
     pub args: Vec<String>,
+    /// What kind of worker ([`STEP_WORKER_FLAG`], `study::RUN_WORKER_FLAG`).
+    pub flag: &'static str,
     pub deck: PathBuf,
 }
 
@@ -888,7 +1012,7 @@ impl Transport for Local {
     fn start(&self) -> std::io::Result<Conn> {
         let mut child = Command::new(&self.exe)
             .args(&self.args)
-            .arg(STEP_WORKER_FLAG)
+            .arg(self.flag)
             .arg(&self.deck)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -935,6 +1059,8 @@ struct Worker {
     spawned: Instant,
     /// It answered `fs-step-ready` with the run's point count.
     ready: bool,
+    /// So many of the parent's models it has.
+    models: usize,
 }
 
 /// Reads a worker's output: frames to the channel, stray lines to stdout.
@@ -1127,6 +1253,7 @@ impl<'a> Pool<'a> {
             wait: c.wait,
             spawned: t,
             ready: false,
+            models: 0,
         })
     }
 
@@ -1158,13 +1285,14 @@ impl<'a> Pool<'a> {
         }
     }
 
-    /// Point `i` (circuit `c`) on a worker. `None`: no worker can be started (the caller runs
+    /// Point `i` (swept `values`, output before its run `base`) on a worker. `None`: no worker can be started (the caller runs
     /// the point in-process, with the same result). A worker that fails mid-point fails the
     /// point (internal error); `cancel` kills the worker and gives `Cancelled`.
     pub fn run(
         &self,
         i: usize,
-        c: &Circuit,
+        values: &[(String, f64)],
+        base: impl Fn() -> StepOutput,
         cancel: Option<&AtomicBool>,
         spill: Option<(&Path, usize)>,
     ) -> Option<Result<Point, JobError>> {
@@ -1189,18 +1317,20 @@ impl<'a> Pool<'a> {
         };
         self.note(|r| r.on_workers += 1);
         let threads = self.claim();
-        let r = self.run_on(w, i, threads, c, cancel, spill);
+        let r = self.run_on(w, i, threads, values, base, cancel, spill);
         self.release(threads);
         r
     }
 
     /// [`Pool::run`] on the worker `w` with at most `threads` MT-1 threads.
+    #[allow(clippy::too_many_arguments)]
     fn run_on(
         &self,
         mut w: Worker,
         i: usize,
         threads: usize,
-        c: &Circuit,
+        values: &[(String, f64)],
+        base: impl Fn() -> StepOutput,
         cancel: Option<&AtomicBool>,
         spill: Option<(&Path, usize)>,
     ) -> Option<Result<Point, JobError>> {
@@ -1212,9 +1342,12 @@ impl<'a> Pool<'a> {
             ))))
         };
         let t_req = Instant::now();
-        if let Err(e) =
-            w.to.write_all(request(i, threads, c).as_bytes())
-                .and_then(|()| w.to.flush())
+        let models = stored::handed(w.models);
+        w.models += models.len();
+        let sent = (models.iter()).try_for_each(|h| w.to.write_all(model_line(h).as_bytes()));
+        if let Err(e) = sent
+            .and_then(|()| w.to.write_all(request(i, threads, values).as_bytes()))
+            .and_then(|()| w.to.flush())
         {
             (w.kill)();
             return lost(e.to_string());
@@ -1224,7 +1357,7 @@ impl<'a> Pool<'a> {
                 Ok(Msg::Begin(j)) if j == i => {
                     let t_got = Instant::now();
                     let mut rd = BlockReader::new(&w.rx, cancel);
-                    let r = decode_from(&mut rd, job::point_base(c), spill);
+                    let r = decode_from(&mut rd, base(), spill);
                     let r = match r {
                         Ok(r) if rd.finish() => Ok(r),
                         Ok(_) => Err("point result: trailing bytes".to_string()),
@@ -1245,12 +1378,12 @@ impl<'a> Pool<'a> {
                         }
                         (None, Ok(r)) => {
                             if crate::engine::phases_on() {
-                                eprintln!(
+                                crate::engine::phase_line(format_args!(
                                     "fastspice: phases pool step {i}: request-to-result {:.6} \
                                      decode {:.6}",
                                     t_got.duration_since(t_req).as_secs_f64(),
                                     t_got.elapsed().as_secs_f64()
-                                );
+                                ));
                             }
                             self.idle.lock().unwrap_or_else(|e| e.into_inner()).push(w);
                             return Some(r);
@@ -1325,6 +1458,39 @@ mod tests {
     }
 
     /// A point with one transient analysis of `rows` rows and `ncols` columns.
+    /// An `.fra` result with every shape the codec has.
+    fn fra_run() -> fs_out::fra::FraRun {
+        use fs_out::fra::{FraOut, FraRun};
+        use fs_spec::fra::Margins;
+        let found = |gm| {
+            Some(Margins::Found {
+                f0db: 9e4,
+                pm: 66.2,
+                gm,
+            })
+        };
+        let out = |margins, points| FraOut {
+            points,
+            margins,
+            end: 1e-3,
+        };
+        FraRun {
+            outs: vec![
+                FraOut::default(),
+                out(Some(Margins::NoCrossover), vec![]),
+                out(found(None), vec![(1e3, (1.0, -2.0), 0.01, None)]),
+                out(
+                    found(Some((12.7, 3e4))),
+                    vec![
+                        (1e3, (1.0, -2.0), 0.01, Some((0.5, f64::NAN))),
+                        (2e3, (-0.0, 2.0), 0.01, None),
+                    ],
+                ),
+            ],
+            skipped: vec!["FRA Instance @1: skipped".into()],
+        }
+    }
+
     fn rows_point(rows: usize, ncols: usize) -> Point {
         let mut st = RowStore::new();
         let cols: Vec<String> = (0..ncols).map(|c| format!("V(n{c})")).collect();
@@ -1352,6 +1518,7 @@ mod tests {
                 sw_flips: vec![[2e-9, 3e-9, 1e-9]],
                 sw_hj: 1e-8,
                 sw_capflips: 3,
+                fra: Some(fra_run()),
                 ..StepOutput::default()
             },
             summary: "summary".into(),
@@ -1389,7 +1556,7 @@ mod tests {
         let tr = Canned(b);
         let pool = Pool::new(&tr, 1);
         let r = pool
-            .run(0, &Circuit::default(), None, None)
+            .run(0, &[], StepOutput::default, None, None)
             .expect("on a worker");
         (r, pool.report())
     }
@@ -1405,11 +1572,40 @@ mod tests {
     /// encoding is compared): an empty point, a point with no rows, one block, many blocks.
     #[test]
     fn blocks_round_trip() {
+        // A point whose rows were freed after its `.fra` analysis
+        let mut dropped = rows_point(100_000, 3);
+        dropped.out.data[0].rows.as_mut().unwrap().drop_rows();
+        // Points measured on the worker, without rows
+        let measured = |post| {
+            let mut p = rows_point(100_000, 3);
+            p.out.data[0].rows = None;
+            p.out.post = Some(post);
+            p
+        };
+        let post = fs_out::post::PointPost {
+            results: vec![fs_out::meas::MeasResult {
+                name: "vmax".into(),
+                value: Ok(fs_out::meas::Num::R(0.1 + 0.2)),
+                at: Some(1e-3),
+                from: None,
+                to: Some(-0.0),
+                decided: vec![1e-3],
+            }],
+            notices: vec!["notice".into()],
+            fourier: vec!["f".into(), String::new()],
+            saved: Some((1e-4, 2e-3)),
+        };
+        let good = measured(Ok(post.clone()));
+        let (back, _) = on_worker(&frame(0, Ok(good.clone())));
+        assert_eq!(back.unwrap().out.post, Some(Ok(post)));
         for (p, blocks) in [
             (Point::default(), 1),
             (rows_point(0, 3), 1),
             (rows_point(10, 3), 1),
             (rows_point(100_000, 3), 4),
+            (dropped, 1),
+            (good, 1),
+            (measured(Err("rows".into())), 1),
         ] {
             let want = encode_result(&mut Ok(p.clone())).unwrap();
             let f = frame(0, Ok(p));
@@ -1520,6 +1716,29 @@ mod tests {
             let _ = otx.send(());
         });
         (tx, w, orx)
+    }
+
+    #[test]
+    fn a_model_line_comes_back() {
+        let bytes: Vec<u8> = (0..=255).collect();
+        let h = Handed {
+            key: std::array::from_fn(|k| (7 * k) as u8),
+            cached: true,
+            bytes: bytes.into(),
+        };
+        let line = model_line(&h);
+        let m = line.strip_prefix("model ").and_then(model_from).unwrap();
+        assert!(m.key == h.key && m.cached && m.bytes == h.bytes);
+        for bad in [
+            "",
+            "00",
+            "00 1 00",
+            &line[6..70],
+            &line[6..line.len() - 2],
+            &line[7..],
+        ] {
+            assert!(model_from(bad).is_none(), "{bad}");
+        }
     }
 
     /// The end of input during a point is an orphaned worker; at rest or after `quit` it

@@ -1,0 +1,19 @@
+# fastspice opt buck_filter.toml
+# Four limits and the cheapest parts that meet them, at full and at light load.
+deck = "buck_filter.cir"
+seed = 1
+
+[param]
+Lx = { min = "0.47u", max = "47u", start = "4.7u", series = "E12" }
+Cx = { min = "10u", max = "470u", start = "100u", series = "E12" }
+N  = { min = 1, max = 6, start = 3, integer = true }
+
+[condition]
+Rl = [3.3, 33]
+
+[goal]
+droop = { max = 0.1 }
+over  = { max = 0.1 }
+rip   = { max = "10m" }
+dil   = { max = 1.5 }
+cost  = "minimize"

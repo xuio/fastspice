@@ -1,0 +1,2 @@
+* A generic Schottky diode, 1 A
+.model schottky D(IS=2u N=1.05 RS=0.08)

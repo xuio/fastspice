@@ -1,0 +1,10 @@
+* Divider: 1.24 V from 5 V with standard values, at most 50 uA and 30 kohm source resistance
+.param Ra=100k Rb=33k
+V1 in 0 5
+R1 in out {Ra}
+R2 out 0 {Rb}
+.dc V1 5 5 1
+.meas dc vout find V(out) at 5
+.meas dc isup find -I(V1) at 5
+.meas dc rout param Ra*Rb/(Ra+Rb)
+.end

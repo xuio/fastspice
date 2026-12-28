@@ -1,0 +1,20 @@
+* JFET ionization current in saturation, forward (J0-J2, J5) and inverse (J3, J4) (LTspice 17.2.4 probe)
+Vd d 0 0
+Vg g 0 0
+Ep dp 0 d 0 -1
+Eg gp 0 g 0 -1
+J0 d g 0 J0m
+.model J0m NJF(beta=1e-3 vto=-2 lambda=.01 is=1e-15 )
+J1 d g 0 J1m
+.model J1m NJF(beta=1e-3 vto=-2 lambda=.01 is=1e-15 alpha=1e-3 vk=10)
+J2 d g 0 J2m
+.model J2m NJF(beta=1e-3 vto=-2 lambda=.01 is=1e-15 alpha=2e-3)
+J3 0 g d J3m
+.model J3m NJF(beta=1e-3 vto=-2 lambda=.01 is=1e-15 alpha=1e-3 vk=10)
+J4 0 g d J4m
+.model J4m NJF(beta=1e-3 vto=-2 lambda=.01 is=1e-15 )
+J5 dp gp 0 J5m
+.model J5m PJF(beta=1e-3 vto=-2 lambda=.01 is=1e-15 alpha=1e-3 vk=20)
+.dc Vd 2.5 20 .5 Vg -1.5 0 .5
+.options numdgt=15 reltol=1e-7 abstol=1e-15 vntol=1e-9
+.end

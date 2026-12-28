@@ -150,6 +150,28 @@ fn exponential_settle_time_matches_closed_form() {
     assert!((sig.settle_time.unwrap() - 6.9e-3).abs() < 0.2e-3);
 }
 
+/// A slow part (300 cycles) below the tolerance per cycle and over the record, but not to its end:
+/// settled by the criterion, with a notice; without the slow part no notice.
+#[test]
+fn a_slow_part_of_a_settled_signal_is_a_notice() {
+    for (b, want) in [(0.0, false), (5e-3, true)] {
+        let x = grid(60.0, 3000);
+        let y = (x.iter())
+            .map(|&t| 1.0 + 0.1 * sin(PI2 * t) + b * exp(-t / 300.0))
+            .collect();
+        let set = run(x, vec![("V(a)", y)]);
+        let o = SettleOptions {
+            signals: vec!["V(a)".into()],
+            period: PeriodSource::Freq(1.0),
+            ..Default::default()
+        };
+        let rep = analyze(&set, &o);
+        assert!(rep.runs[0].signals[0].settled, "{:?}", rep.notices());
+        let has = (rep.notices().iter()).any(|n| n.contains("still drifts"));
+        assert_eq!(has, want, "{:?}", rep.notices());
+    }
+}
+
 /// A slow drift whose single cycle-to-cycle steps (0.04 %) all pass tol = 0.1 % but which
 /// keeps drifting: the band rule must call it not settled.
 #[test]

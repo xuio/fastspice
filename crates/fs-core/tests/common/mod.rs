@@ -643,6 +643,7 @@ impl B {
             tmax,
             uic,
             startup: false,
+            steady: Default::default(),
         });
     }
     pub fn op(&mut self) {

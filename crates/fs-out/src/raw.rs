@@ -162,7 +162,10 @@ pub fn var_type(name: &str) -> &'static str {
     } else if l.starts_with("i(") || is_terminal_current(&l) {
         "device_current"
     } else {
-        "voltage"
+        // `S21(v1)`: a network parameter
+        l.split_once('(')
+            .and_then(|(w, _)| fs_ir::output::net_type(w))
+            .unwrap_or("voltage")
     }
 }
 
@@ -830,8 +833,14 @@ fn read_body(
         // a .dc sweep may run downwards (`.dc V1 5 1 -1`): its steps restart where the axis
         // rises (W5; LTspice 17.2.4 fixture tests/fixtures/ltspice/meas/dc_rev)
         let down = kind == AnalysisKind::Dc && xs[1] < xs[0];
+        let fra = plotname.eq_ignore_ascii_case(crate::fra::PLOTNAME);
         for k in 1..npts {
-            if (!down && xs[k] < xs[k - 1]) || (down && xs[k] > xs[k - 1]) {
+            // an FRA run's frequencies rise strictly, so an equal one starts the next step
+            // too (runs of one frequency each)
+            if (!down && xs[k] < xs[k - 1])
+                || (down && xs[k] > xs[k - 1])
+                || (fra && xs[k] == xs[k - 1])
+            {
                 starts.push(k);
             }
         }

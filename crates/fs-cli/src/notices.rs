@@ -129,6 +129,10 @@ const LINE_STEMS: &[(&str, &str)] = &[
     ("Diode model ", "core:model:param-limit"),
     ("BJT model ", "core:model:param-limit"),
     ("JFET model ", "core:model:param-limit"),
+    // fs-dev `rlgc/mod.rs`
+    ("lossy line ", "line:data"),
+    // fs-dev `snp.rs`
+    ("S-parameter file ", "snp:file"),
 ];
 
 /// What directly follows the count of events in a text (first match; one unit test per row).
@@ -338,9 +342,126 @@ static COUNTS: Mutex<Counts> = Mutex::new(Counts(Vec::new()));
 /// that depends on the time step is never reduced to a count).
 const LOUD: &[&str] = &["core:meas:switch-spike", "core:tran:swloc-off"];
 
+/// Lines shown while the run was going on ([`live`]).
+static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Shows a line on stderr at once, whatever the mode: it says why nothing happens for a while.
+/// The same line among the notices at the end of the run is then only in the log.
+pub fn live(msg: &str) {
+    eprintln!("fastspice: {msg}");
+    let mut shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if !shown.iter().any(|s| s == msg) {
+        shown.push(msg.to_string());
+    }
+}
+
+/// The WARNING lines about the model or the data of an S-parameter file or a lossy line among a
+/// point's netlist warnings: they go to stderr too, once per deck. The others (a floating node,
+/// LTspice's own lines) stay in the log, as in LTspice, and so do the NOTICE lines.
+pub fn model_warnings(lines: &[String]) -> impl Iterator<Item = &String> {
+    const HEADS: [&str; 2] = ["WARNING: S-parameter file ", "WARNING: lossy line "];
+    (lines.iter()).filter(|l| HEADS.iter().any(|h| l.starts_with(h)))
+}
+
+/// The [`model_warnings`] of a run's `.step` points, added in step order. The first
+/// point's lines are printed as they are; [`StepWarnings::lines`] are those that only a later
+/// point has, each different text once, with the first point that has it.
+#[derive(Default)]
+pub struct StepWarnings {
+    points: usize,
+    first: Vec<String>,
+    later: Vec<Later>,
+    index: std::collections::HashMap<String, usize>,
+}
+
+struct Later {
+    text: String,
+    /// `.step len=0.4`, as in the log.
+    at: String,
+    points: usize,
+}
+
+/// Texts that differ only in their numbers (a stepped length gives another error at every
+/// point): so many are listed, one more line counts the others.
+const STEP_LIKE_MAX: usize = 10;
+
+impl StepWarnings {
+    pub fn add(&mut self, warnings: &[String], values: &[(String, f64)]) {
+        self.points += 1;
+        let mut own: Vec<&String> = Vec::new();
+        for w in model_warnings(warnings) {
+            if !own.contains(&w) && !self.first.contains(w) {
+                own.push(w);
+            }
+        }
+        if self.points == 1 {
+            self.first = own.into_iter().cloned().collect();
+            return;
+        }
+        for w in own {
+            if let Some(&k) = self.index.get(w) {
+                self.later[k].points += 1;
+                continue;
+            }
+            self.index.insert(w.clone(), self.later.len());
+            let at = match values {
+                [] => format!("point {}", self.points),
+                _ => fs_out::log::step_line(values),
+            };
+            self.later.push(Later {
+                text: w.clone(),
+                at,
+                points: 1,
+            });
+        }
+    }
+
+    pub fn lines(&self) -> Vec<String> {
+        // `WARNING: lossy line w1: ` and the words of the rest without a digit
+        let split = |t: &str| {
+            let k = t.match_indices(": ").nth(1).map_or(0, |(i, m)| i + m.len());
+            (
+                t[..k].to_string(),
+                shape(&t[k..]).collect::<Vec<_>>().join(" "),
+            )
+        };
+        let mut out = Vec::new();
+        let mut like: Vec<((String, String), Vec<&Later>)> = Vec::new();
+        for l in &self.later {
+            let key = split(&l.text);
+            let k = like.iter().position(|(k, _)| *k == key).unwrap_or_else(|| {
+                like.push((key, Vec::new()));
+                like.len() - 1
+            });
+            like[k].1.push(l);
+        }
+        for ((head, _), all) in &like {
+            for l in all.iter().take(STEP_LIKE_MAX) {
+                out.push(format!(
+                    "{} ({}; {} of {} points)",
+                    l.text, l.at, l.points, self.points
+                ));
+            }
+            if let Some(last) = all.get(STEP_LIKE_MAX..).and_then(<[_]>::last) {
+                out.push(format!(
+                    "{head}{} more .step points have a warning like the one before with other \
+                     numbers, the last at {}",
+                    all.len() - STEP_LIKE_MAX,
+                    last.at
+                ));
+            }
+        }
+        out
+    }
+}
+
 /// Whether `msg` is printed now; in summary mode a notice is counted instead (a [`LOUD`] kind
-/// is always printed).
+/// is always printed). A line that was shown before ([`live`]) is not.
 pub fn pass(msg: &str) -> bool {
+    let shown = |s: &Vec<String>| s.iter().any(|s| s == msg);
+    if shown(&SHOWN.lock().unwrap_or_else(|e| e.into_inner())) {
+        return false;
+    }
     !SUMMARY.load(Ordering::Relaxed)
         || kind(msg).is_some_and(|k| LOUD.contains(&k.as_str()))
         || !COUNTS.lock().unwrap_or_else(|e| e.into_inner()).count(msg)
@@ -424,6 +545,68 @@ mod tests {
         let m = fs_out::log::swloc_off_notice(4);
         assert_eq!(kind(&m).as_deref(), Some("core:tran:swloc-off"));
         assert!(LOUD.contains(&"core:tran:swloc-off"));
+    }
+
+    #[test]
+    fn model_warnings_only() {
+        let lines = [
+            "WARNING: Node n003 is floating.",
+            "NOTICE: S-parameter file a.s2p: model for .tran: order 8",
+            "WARNING: S-parameter file a.s2p: model for .tran: misses the file by 2 %",
+            "NOTICE: lossy line o1: R0 = 1",
+            "WARNING: lossy line o1: the table has no row at 0 Hz",
+        ]
+        .map(String::from);
+        let got: Vec<&String> = model_warnings(&lines).collect();
+        assert_eq!(got, [&lines[2], &lines[4]]);
+        // never counted away by `--notices summary`
+        assert!(got.iter().all(|l| kind(l).is_none()));
+    }
+
+    #[test]
+    fn warnings_of_later_points() {
+        let w = |t: &str| format!("WARNING: lossy line {t}");
+        let run = |points: &[&[String]]| {
+            let mut s = StepWarnings::default();
+            for (k, p) in points.iter().enumerate() {
+                s.add(p, &[("r".into(), 5.0), ("Len".into(), 0.5 * k as f64)]);
+            }
+            s.lines()
+        };
+        let (a, b) = (w("w1: edge too fast"), w("w1: error 1.2 %"));
+        let other = "WARNING: Node n003 is floating.".to_string();
+        let one = std::slice::from_ref::<String>;
+        // the same everywhere, and what the first point has: nothing to add
+        assert!(run(&[one(&a), one(&a)]).is_empty());
+        assert!(run(&[&[a.clone(), b.clone()], one(&a)]).is_empty());
+        assert_eq!(
+            run(&[
+                one(&a),
+                &[a.clone(), b.clone(), b.clone(), other],
+                &[],
+                one(&b)
+            ]),
+            [format!("{b} (.step len=0.5 r=5; 2 of 4 points)")]
+        );
+        // many alike, for each line
+        let many: Vec<Vec<String>> = (0..14)
+            .map(|k| {
+                vec![
+                    w(&format!("w1: error {k} %")),
+                    w(&format!("w2: error {k} %")),
+                ]
+            })
+            .collect();
+        let many: Vec<&[String]> = many.iter().map(|p| &p[..]).collect();
+        let l = run(&many);
+        assert_eq!(l.len(), 2 * (STEP_LIKE_MAX + 1));
+        assert_eq!(
+            l[STEP_LIKE_MAX],
+            w(
+                "w1: 3 more .step points have a warning like the one before with other numbers, \
+               the last at .step len=6.5 r=5"
+            )
+        );
     }
 
     #[test]
@@ -834,6 +1017,21 @@ mod tests {
             (
                 "WARNING: BJT model qm: Early voltage VAF=-1 is negative; ignored",
                 "core:model:param-limit",
+                true,
+                None,
+                1,
+            ),
+            (
+                "WARNING: S-parameter file a.s2p: ends at 1 GHz, the analysis goes to 2 GHz: the \
+                 last value is kept",
+                "snp:file",
+                true,
+                None,
+                1,
+            ),
+            (
+                "WARNING: lossy line w1: the table has no row at 0 Hz; used at DC: R = 5 ohm/m",
+                "line:data",
                 true,
                 None,
                 1,

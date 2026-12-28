@@ -230,6 +230,20 @@ impl RowStore {
         self.keep
     }
 
+    /// Free the stored rows (nothing reads them any more): the store then is one that kept none
+    /// ([`RowStore::set_tap`] with `keep` = false). The spill file goes too.
+    pub fn drop_rows(&mut self) {
+        self.finish();
+        self.scale_base = self.len();
+        self.scale = Vec::new();
+        self.keep = false;
+        self.blocks = match self.blocks {
+            Blocks::F64(_) => Blocks::F64(Vec::new()),
+            Blocks::F32(_) => Blocks::F32(Vec::new()),
+        };
+        self.spill = None;
+    }
+
     /// Spill full blocks to a temporary file in `dir` once the stored values exceed
     /// `mem_bytes` (at least one block stays in memory). Applies from the next stored block on;
     /// kept across analyses. See the module doc.
@@ -795,7 +809,8 @@ impl RowStore {
             | u64::from(self.ragged) << 1
             | u64::from(self.smoothed) << 2
             | u64::from(self.is_f32()) << 3
-            | u64::from(self.spill_error.is_some()) << 4;
+            | u64::from(self.spill_error.is_some()) << 4
+            | u64::from(!self.keep) << 5;
         u(w, flags)?;
         if let Some(e) = &self.spill_error {
             s(w, e)?;
@@ -806,6 +821,9 @@ impl RowStore {
             buf.extend_from_slice(&x.to_le_bytes());
         }
         w.write_all(&buf)?;
+        if !self.keep {
+            return Ok(());
+        }
         let mut err = None;
         let mut buf = Vec::new();
         self.for_each_row(|r| {
@@ -858,12 +876,14 @@ impl RowStore {
         let block_values = n(r)?;
         let stored = n(r)?;
         let flags = u(r)?;
-        if rows_per_block == 0 || block_values == 0 || flags >> 5 != 0 {
+        if rows_per_block == 0 || block_values == 0 || flags >> 6 != 0 {
             return Err(bad("rows wire: bad header"));
         }
         let spill_error = if flags & 16 != 0 { Some(s(r)?) } else { None };
         let ns = n(r)?;
-        if stored > ns {
+        // a store without rows ([`RowStore::drop_rows`]): the last few scale entries at most
+        let keep = flags & 32 == 0;
+        if stored > ns && keep {
             return Err(bad("rows wire: more stored rows than scale entries"));
         }
         let mut st = RowStore::with_block_values(block_values);
@@ -875,6 +895,8 @@ impl RowStore {
         st.smoothed = flags & 4 != 0;
         st.rows_per_block = rows_per_block;
         st.spill_error = spill_error;
+        st.keep = keep;
+        st.scale_base = if keep { 0 } else { stored.saturating_sub(ns) };
         st.spill_cfg = spill.map(|(d, m)| (d.to_path_buf(), m));
         let mut b8 = [0u8; 8];
         st.scale.reserve_exact(ns);
@@ -888,7 +910,7 @@ impl RowStore {
         } else {
             Blocks::F64(Vec::new())
         };
-        if ncols > 0 {
+        if ncols > 0 && keep {
             let width = if f32 { 4 } else { 8 };
             let mut left = stored
                 .checked_mul(ncols)

@@ -50,6 +50,16 @@ test("options: power pairs (typed or from the shown V and I), noise bands, two t
   assert.deepEqual((st.opts as { limits: unknown }).limits, [{ name: "vout", lo: 4.9, hi: 5.1 }, { name: "gain", lo: undefined, hi: 10 }]);
   const stab = buildOptions("stability", { negate: "neg" }, ["V(a)", "V(b)"], [1, 2], undefined, spiceNum);
   assert.deepEqual(stab, { kind: "stability", opts: { signals: ["V(a)"], negate: true } });
+  // a .loopgain column is taken before the other shown traces, unless a ratio or a response is asked for
+  const shown = ["V(a)", "loopgain(vp)"];
+  const sig = (vals: Record<string, string>) => {
+    const p = buildOptions("stability", vals, shown, null, undefined, spiceNum);
+    assert.ok("opts" in p);
+    return p.opts.signals;
+  };
+  assert.deepEqual(sig({}), ["loopgain(vp)"]);
+  assert.deepEqual(sig({ denom: "V(b)" }), ["V(a)"]);
+  assert.deepEqual(sig({ input: "response" }), ["V(a)"]);
 });
 
 const settle = (settled: boolean[], status: ("ok" | "failed")[] = settled.map(() => "ok" as const)) => ({

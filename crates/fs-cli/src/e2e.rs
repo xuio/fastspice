@@ -63,6 +63,7 @@ fn rc() -> Circuit {
         tmax: Some(3e-6),
         uic: true,
         startup: false,
+        steady: Default::default(),
     });
     c
 }
@@ -173,6 +174,7 @@ fn breakpoint_rows_unsmoothed_like_ltspice() {
         raw_double: true,
         write_raw: false,
         raw_stream: None,
+        snp: None,
         lib_dirs: vec![],
         dialect: None,
         stats: false,
@@ -181,6 +183,8 @@ fn breakpoint_rows_unsmoothed_like_ltspice() {
         rows_mem: None,
         spill_dir: None,
         remote: None,
+        swaps: Default::default(),
+        fra_old: None,
     };
     // the CLI's path smooths while streaming; the unsmoothed rows (batch smoothing below)
     let streamed = crate::job::run_point(c, c, &o, &Default::default())
@@ -191,6 +195,8 @@ fn breakpoint_rows_unsmoothed_like_ltspice() {
     let unsmoothed = crate::job::OutputPlan {
         smooth: false,
         f32: false,
+        meas_plain: false,
+        fra_only: false,
     };
     let d = crate::job::simulate_point_as(
         c,
@@ -282,6 +288,7 @@ fn batch(name: &str, text: &str, mode: Mode) -> (String, String, Vec<u8>) {
         raw_double: false,
         write_raw: true,
         raw_stream: None,
+        snp: None,
         lib_dirs: vec![],
         dialect: None,
         stats: true,
@@ -290,6 +297,8 @@ fn batch(name: &str, text: &str, mode: Mode) -> (String, String, Vec<u8>) {
         rows_mem: None,
         spill_dir: None,
         remote: None,
+        swaps: Default::default(),
+        fra_old: None,
     };
     if let Err(e) = crate::job::run_batch(&deck, &o) {
         panic!("{name}: {}", e.message());
@@ -332,6 +341,7 @@ fn frontend_warnings_in_log_and_stats() {
         raw_double: false,
         write_raw: false,
         raw_stream: None,
+        snp: None,
         lib_dirs: vec![],
         dialect: None,
         stats: false,
@@ -340,6 +350,8 @@ fn frontend_warnings_in_log_and_stats() {
         rows_mem: None,
         spill_dir: None,
         remote: None,
+        swaps: Default::default(),
+        fra_old: None,
     };
     let req = crate::job::JobRequest {
         log: true,
@@ -370,6 +382,7 @@ fn failed_run_writes_partial_stats() {
         raw_double: false,
         write_raw: false,
         raw_stream: None,
+        snp: None,
         lib_dirs: vec![],
         dialect: None,
         stats: true,
@@ -378,6 +391,8 @@ fn failed_run_writes_partial_stats() {
         rows_mem: None,
         spill_dir: None,
         remote: None,
+        swaps: Default::default(),
+        fra_old: None,
     };
     let Err(e) = crate::job::run_batch(&deck, &o) else {
         panic!("the OP must fail");
@@ -412,6 +427,7 @@ fn skipped_transient_op_warns_on_stderr() {
         raw_double: false,
         write_raw: false,
         raw_stream: None,
+        snp: None,
         lib_dirs: vec![],
         dialect: None,
         stats: true,
@@ -420,6 +436,8 @@ fn skipped_transient_op_warns_on_stderr() {
         rows_mem: None,
         spill_dir: None,
         remote: None,
+        swaps: Default::default(),
+        fra_old: None,
     };
     let budget = crate::par::MemBudget::new(crate::job::DEFAULT_JOBS_MEM);
     let jobs = crate::job::StepJobs {

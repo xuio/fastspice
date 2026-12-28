@@ -1,0 +1,35 @@
+* all
+V1 1 0 1
+Vg g 0 3
+R§Foo 1 0 1k
+R§rbar 1 0 2k
+C§cc 1 0 1n
+L§LL 1 a 1m
+Ra a 0 1k
+D§Z1 1 d D
+Rd d 0 1k
+.model D D
+M§Tr m g 0 0 MM
+Rm 1 m 100
+.model MM NMOS(kp=1m)
+Q§T2 q b 0 QQ
+Rb 1 b 100k
+Rq 1 q 1k
+.model QQ NPN
+B§bb o 0 V=2*I(foo)
+Ro o 0 1k
+V§Vx y 0 1
+Ry y 0 1k
+X§U1 1 0 s
+X2 1 0 s
+.subckt s p q
+R§in p q 1k
+Rn p q 3k
+.ends
+.meas tran a1 avg I(foo)
+.meas tran a2 avg I(R§foo)
+.meas tran a3 avg Id(tr)
+.meas tran a4 avg Id(M§tr)
+.meas tran a5 avg I(rbar)
+.tran 1u
+.end

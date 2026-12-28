@@ -33,7 +33,7 @@ use fs_ir::output::{RowFlags, RowSink};
 use fs_ir::{Analysis, Circuit, Method, Sweep};
 use fs_lu::{C64, Scalar};
 
-use crate::engine::{Engine, IterOut};
+use crate::engine::{AcSys, Engine, IterOut};
 use crate::newton::Cycle;
 use crate::op::op_checked;
 use crate::plan::{Plan, SaveCol, Target};
@@ -45,6 +45,108 @@ pub(crate) struct AcSpec {
     pub freqs: Vec<f64>,
     /// `dec`/`oct` (the raw file's `log` flag).
     pub log: bool,
+    /// `.loopgain` probes, in card order (one more output column each).
+    pub loops: Vec<LoopSpec>,
+}
+
+/// A `.loopgain` probe: the V source(s) as unknowns.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LoopSpec {
+    pub mode: fs_ir::LoopGainMode,
+    /// Per source: its first node A and its branch current (A through the source to B).
+    pub at: Vec<(u32, u32)>,
+    /// The (first) source instance, for messages.
+    pub inst: u32,
+    pub column: String,
+}
+
+impl LoopSpec {
+    fn resolve(c: &Circuit, l: &fs_ir::LoopGain) -> Result<LoopSpec, Decline> {
+        let pair = l.mode != fs_ir::LoopGainMode::Single;
+        let at: Option<Vec<(u32, u32)>> = (l.sources.iter())
+            .map(|&i| {
+                let v = c.instances.get(i as usize)?;
+                Some((*v.terminals.first().filter(|&&a| a != 0)?, v.branch?))
+            })
+            .collect();
+        match at {
+            Some(at) if at.len() == 1 + usize::from(pair) => Ok(LoopSpec {
+                mode: l.mode,
+                at,
+                inst: l.sources[0],
+                column: l.column.clone(),
+            }),
+            _ => Err(bad(
+                "core:loopgain:internal",
+                format!("{}: not a V source between two nodes", l.column),
+            )),
+        }
+    }
+
+    /// The two right-hand sides (unknown u at index u - 1). E: 1 V in the source, no current
+    /// injected; J: the source at 0 V, 1 A into its node A. A pair splits them: `dm` +-0.5 V
+    /// and +-1 A, `cm` 1 V and 0.5 A each.
+    fn rhs(&self, n: usize) -> [Vec<C64>; 2] {
+        use fs_ir::LoopGainMode::*;
+        let (e, j): (&[f64], &[f64]) = match self.mode {
+            Single => (&[1.0], &[1.0]),
+            Dm => (&[0.5, -0.5], &[1.0, -1.0]),
+            Cm => (&[1.0, 1.0], &[0.5, 0.5]),
+        };
+        let mut r = [vec![C64::ZERO; n], vec![C64::ZERO; n]];
+        for (k, &(a, br)) in self.at.iter().enumerate() {
+            r[0][br as usize - 1].re += e[k];
+            r[1][a as usize - 1].re += j[k];
+        }
+        r
+    }
+
+    /// Voltage of side A and probe current in one of the two solutions (`dm`: difference of
+    /// the voltages, half the difference of the currents; `cm`: mean voltage, summed current).
+    fn read(&self, x: &[C64]) -> (C64, C64) {
+        use fs_ir::LoopGainMode::*;
+        let at = |k: usize| {
+            let (a, br) = self.at[k];
+            (x[a as usize - 1], x[br as usize - 1])
+        };
+        let (v, i) = at(0);
+        if self.mode == Single {
+            return (v, i);
+        }
+        let (v2, i2) = at(1);
+        let half = |z: C64| C64::new(0.5 * z.re, 0.5 * z.im);
+        let sum = |a: C64, b: C64| C64::new(a.re + b.re, a.im + b.im);
+        match self.mode {
+            Dm => (v.sub(v2), half(i.sub(i2))),
+            _ => (half(sum(v, v2)), sum(i, i2)),
+        }
+    }
+}
+
+/// The loop gain at a probe from its two injection solutions (Tian et al.,
+/// "Striving for Small-Signal Stability", IEEE Circuits & Devices 17(1), 2001: the bilateral
+/// loop gain, in terms of the two-port seen from the probe
+/// `T = (yab + yba) / (yaa + ybb)`): run E gives `p = V(A)`, `i1 = I`, run J `v2 = V(A)`,
+/// `q = I`; `d = i1 v2 - p q`, `D = (p + q) + 2 d`, `T = D / (1 - D)`. Positive at DC for
+/// negative feedback, critical point -1. Products and quotient as written (no fused
+/// multiply-add; the quotient by Smith's rule). `None`: `1 - D` is exactly 0.
+fn loop_gain((p, i1): (C64, C64), (v2, q): (C64, C64)) -> Option<C64> {
+    let mul = |a: C64, b: C64| C64::new(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re);
+    let d = mul(i1, v2).sub(mul(p, q));
+    let n = C64::new((p.re + q.re) + 2.0 * d.re, (p.im + q.im) + 2.0 * d.im);
+    let m = C64::new(1.0 - n.re, -n.im);
+    if m.re == 0.0 && m.im == 0.0 {
+        return None;
+    }
+    Some(if m.re.abs() >= m.im.abs() {
+        let r = m.im / m.re;
+        let s = m.re + m.im * r;
+        C64::new((n.re + n.im * r) / s, (n.im - n.re * r) / s)
+    } else {
+        let r = m.re / m.im;
+        let s = m.re * r + m.im;
+        C64::new((n.re * r + n.im) / s, (n.im * r - n.re) / s)
+    })
 }
 
 /// What `.dc` sweeps (one level).
@@ -189,6 +291,9 @@ impl SmallSignal {
                     s.ac = Some(AcSpec {
                         freqs: freq_list(*sweep, *points, *fstart, *fstop, list)?,
                         log: matches!(sweep, Sweep::Dec | Sweep::Oct),
+                        loops: (c.loopgains.iter())
+                            .map(|l| LoopSpec::resolve(c, l))
+                            .collect::<Result<_, _>>()?,
                     });
                 }
                 // a single `.dc temp` level: every point is a circuit of its own (front end) that
@@ -607,6 +712,44 @@ pub(crate) fn fold_slots(p: &Plan, cells: [&[f64]; 3], out: &mut [f64]) {
     }
 }
 
+/// [`fold_slots`] for many calls: the cells of a slot in one list, slots without a cell left out.
+pub(crate) struct Fold {
+    /// Slot and the end of its cells.
+    slots: Vec<(u32, u32)>,
+    /// Class and cell.
+    cells: Vec<(u32, u32)>,
+}
+
+impl Fold {
+    pub(crate) fn new(p: &Plan, n_slots: usize) -> Fold {
+        let (mut slots, mut cells) = (Vec::new(), Vec::new());
+        for s in 0..n_slots {
+            let before = cells.len();
+            for (cls, csr) in p.sched.mat.iter().enumerate() {
+                let own = &csr.cell[csr.range(s)];
+                cells.extend(own.iter().map(|&c| (cls as u32, c)));
+            }
+            if cells.len() > before {
+                slots.push((s as u32, cells.len() as u32));
+            }
+        }
+        Fold { slots, cells }
+    }
+
+    /// `out` of the slots without a cell stays 0.
+    pub(crate) fn run(&self, v: [&[f64]; 3], out: &mut [f64]) {
+        let mut from = 0;
+        for &(s, end) in &self.slots {
+            let mut acc = 0.0;
+            for &(cls, c) in &self.cells[from..end as usize] {
+                acc += v[cls as usize][c as usize];
+            }
+            out[s as usize] = acc;
+            from = end as usize;
+        }
+    }
+}
+
 /// Fold per-class cell arrays over the RHS rows.
 pub(crate) fn fold_rows(p: &Plan, cells: [&[f64]; 3], out: &mut [f64]) {
     for (r, o) in out.iter_mut().enumerate() {
@@ -677,9 +820,12 @@ pub(crate) fn run_ac<E: Engine>(
     // screen terms by its id)
     let gc = fs_lu::GcSys::new(g, c);
     let (g, c) = (gc.g(), gc.c());
+    // network parameters: their own systems, their columns put into the rows
+    let sink = &mut crate::net::NetRun::new(p, e, sink)?;
     let cols = ac_columns(p);
     ac_nan_notices(p, &cols, &mut stats.diagnostics);
     let (mut fre, mut fim) = (vec![0.0; n_slots], vec![0.0; n_slots]);
+    let fold = Fold::new(p, if freq_dep { n_slots } else { 0 });
     // consecutive frequencies are solved in lanes (T1: in lockstep, `Engine::ac_solve_lanes`);
     // frequency-dependent groups keep one frequency at a time (their `ac_freq` state is read
     // by the output columns)
@@ -697,9 +843,28 @@ pub(crate) fn run_ac<E: Engine>(
     let b0: Vec<C64> = (1..p.n_unk).map(|r| C64::new(bre[r], bim[r])).collect();
     let mut bl = vec![vec![C64::ZERO; p.n]; lanes];
     let mut x = vec![C64::ZERO; p.n_unk];
-    let mut row = vec![0.0; 2 * p.saves.len()];
-    sink.begin("ac", &p.columns);
+    // `.loopgain`: two more right-hand sides per probe on the factors of the deck's own
+    // solve; its columns follow the deck's. Without a card the calls are those of today.
+    let loops = &spec.loops;
+    let extra: Vec<Vec<C64>> = loops.iter().flat_map(|l| l.rhs(p.n)).collect();
+    let mut fwd: Vec<&[C64]> = vec![&b0];
+    fwd.extend(extra.iter().map(Vec::as_slice));
+    let rhs = fs_lu::MultiRhs {
+        fwd: &fwd,
+        adj: &[],
+    };
+    let mut el = vec![vec![C64::ZERO; p.n]; extra.len() * lanes];
+    let mut undefined = vec![0u64; loops.len()];
+    let mut row = vec![0.0; 2 * (p.saves.len() + loops.len())];
     let mut meta = p.meta.clone();
+    if loops.is_empty() {
+        sink.begin("ac", &p.columns);
+    } else {
+        let mut names = p.columns.clone();
+        names.extend(loops.iter().map(|l| l.column.clone()));
+        sink.begin("ac", &names);
+        meta.plain_columns.resize(names.len(), false);
+    }
     meta.axis_log = spec.log;
     sink.meta(&meta);
     for chunk in spec.freqs.chunks(lanes) {
@@ -720,8 +885,8 @@ pub(crate) fn run_ac<E: Engine>(
             }
             e.ac_freq(w);
             let a = e.ac_bufs();
-            fold_slots(p, [&a.fre[0], &a.fre[1], &a.fre[2]], &mut fre);
-            fold_slots(p, [&a.fim[0], &a.fim[1], &a.fim[2]], &mut fim);
+            fold.run([&a.fre[0], &a.fre[1], &a.fre[2]], &mut fre);
+            fold.run([&a.fim[0], &a.fim[1], &a.fim[2]], &mut fim);
             let y = &mut ys[l];
             let mut fin = true;
             for s in 0..n_slots {
@@ -741,22 +906,43 @@ pub(crate) fn run_ac<E: Engine>(
                     b.copy_from_slice(&b0);
                 }
                 let yr: Vec<&[C64]> = ys[..m].iter().map(Vec::as_slice).collect();
-                e.ac_solve_lanes(&yr, &mut br)
+                if loops.is_empty() {
+                    e.ac_solve_lanes(&yr, &mut br)
+                } else {
+                    br.extend(el[..extra.len() * m].iter_mut().map(Vec::as_mut_slice));
+                    e.ac_multi_lanes(AcSys::Circuit, &yr, &rhs, &mut br, &mut [])
+                }
+            } else if !loops.is_empty() {
+                br.extend(el[..extra.len() * m].iter_mut().map(Vec::as_mut_slice));
+                e.ac_multi_gc_lanes(AcSys::Circuit, &gc, &ws[..m], &rhs, &mut br, &mut [])
             } else {
                 e.ac_solve_gc_lanes(&gc, &ws[..m], &b0, &mut br)
             }
         };
-        let done = match &r {
+        let mut done = match &r {
             Ok(()) => m,
             Err((l, _)) => *l,
         };
-        for (&f, b) in chunk.iter().zip(&bl).take(done) {
+        let net = sink.solve(
+            p,
+            e,
+            &chunk[..done],
+            freq_dep.then_some((&fre[..], &fim[..])),
+        );
+        if let Err((l, _)) = &net {
+            done = *l;
+        }
+        for (l, (&f, b)) in chunk.iter().zip(&bl).enumerate().take(done) {
             let w = 2.0 * std::f64::consts::PI * f;
             x[0] = C64::ZERO;
             let mut fin = true;
             for (xs, bs) in x[1..].iter_mut().zip(b) {
                 fin &= bs.re.is_finite() & bs.im.is_finite();
                 *xs = *bs;
+            }
+            for q in 0..extra.len() {
+                let s = &el[q * m + l];
+                fin &= s.iter().all(|v| v.re.is_finite() & v.im.is_finite());
             }
             if !fin {
                 return Err(SimError::OpFailed {
@@ -769,6 +955,15 @@ pub(crate) fn run_ac<E: Engine>(
                 row[2 * k] = v.re;
                 row[2 * k + 1] = v.im;
             }
+            for (k, lp) in loops.iter().enumerate() {
+                let (e, j) = (&el[2 * k * m + l], &el[(2 * k + 1) * m + l]);
+                let t = loop_gain(lp.read(e), lp.read(j)).unwrap_or_else(|| {
+                    undefined[k] += 1;
+                    C64::new(fs_spec::NAN, fs_spec::NAN)
+                });
+                let c = cols.len() + k;
+                (row[2 * c], row[2 * c + 1]) = (t.re, t.im);
+            }
             sink.row_flags(
                 f,
                 &row,
@@ -778,6 +973,9 @@ pub(crate) fn run_ac<E: Engine>(
                 },
             );
             stats.rows += 1;
+        }
+        if let Err((_, err)) = net {
+            return Err(err);
         }
         if let Err((l, err)) = r {
             let f = chunk[l];
@@ -797,6 +995,15 @@ pub(crate) fn run_ac<E: Engine>(
         }
     }
     sink.end();
+    for (l, &count) in loops.iter().zip(&undefined).filter(|(_, n)| **n > 0) {
+        stats.diagnostics.push(fs_dev::api::Diagnostic {
+            inst: l.inst,
+            key: "core:ac:loopgain_nan",
+            count,
+            message: "loop gain of .loopgain infinite at some frequencies, written as NaN",
+        });
+    }
+    sink.diagnostics(&mut stats.diagnostics);
     (stats.loads, stats.solves, stats.lu_fallbacks) = e.work();
     (stats.lu_branch_moved, stats.lu_branch_risk) = e.lu_branch();
     e.diagnostics(&mut stats.diagnostics);
@@ -875,5 +1082,213 @@ mod tests {
             bad.len(),
             bad.join("\n")
         );
+    }
+
+    /// `loop_gain` on the two injection solutions of a chosen two-port (closed form from its
+    /// y-parameters): the bilateral loop gain, the same with the probe reversed; T = 0,
+    /// |T| = 1e9 and an infinite T.
+    #[test]
+    fn loop_gain_of_y_parameters() {
+        let add = |a: C64, b: C64| C64::new(a.re + b.re, a.im + b.im);
+        let div = |a: C64, b: C64| a.mul(b.recip());
+        let run = |y: [C64; 4]| {
+            // run E: V(A) - V(B) = 1, run J: V(A) = V(B) with 1 A into A
+            let [aa, ab, ba, bb] = y;
+            let sum = add(add(aa, ab), add(ba, bb));
+            let p = div(add(ab, bb), sum);
+            let one = C64::new(1.0, 0.0);
+            let i1 = add(ba.mul(p), bb.mul(p.sub(one)));
+            let v2 = div(one, sum);
+            loop_gain((p, i1), (v2, add(ba, bb).mul(v2)))
+        };
+        let z = |re: f64, im: f64| C64::new(re, im);
+        let cases = [
+            // forward and reverse transmission, complex
+            [z(1e-3, 2e-4), z(4e-2, -1e-3), z(-3e-3, 5e-3), z(2e-4, 7e-4)],
+            [z(1.0, 0.0), z(1e9, 0.0), z(0.0, 0.0), z(1e-3, 0.0)],
+            [z(2.0, 1.0), z(-1.5, 0.0), z(0.0, 0.0), z(1.0, 0.0)],
+        ];
+        for y in cases {
+            let want = div(add(y[1], y[2]), add(y[0], y[3]));
+            for y in [y, [y[3], y[2], y[1], y[0]]] {
+                let t = run(y).unwrap();
+                let e = t.sub(want).mag() / want.mag();
+                assert!(e < 1e-6, "{y:?}: {t:?}, want {want:?}");
+            }
+        }
+        // no transmission: exactly 0, not a division by zero
+        let o = C64::ZERO;
+        assert_eq!(run([z(0.5, 0.0), o, o, z(0.5, 0.0)]), Some(o));
+        // yaa + ybb = 0: infinite
+        let one = z(1.0, 0.0);
+        assert_eq!(loop_gain((one, o), (o, o)), None);
+    }
+
+    /// `Engine::ac_multi_gc_lanes` / `ac_multi_lanes` (several right-hand sides per
+    /// factorization) on both tiers and in check mode: the bits of one `ac_solve` /
+    /// `ac_solve_t` per right-hand side at every frequency, over a sweep whose pivot order must
+    /// change (a weak pivot decades above the first frequency), with a second matrix solved in
+    /// between that must not disturb the first.
+    #[test]
+    fn multi_rhs_matches_single_solves() {
+        use crate::check::Lockstep;
+        use crate::engine::{AcSys, Rt, ac_y};
+        use crate::t0::T0;
+        use crate::t1::T1;
+        use fs_lu::{AC_LANES, GcSys, MultiRhs};
+        type Out = (Vec<Vec<C64>>, u64);
+        let dir = std::env::temp_dir().join(format!("fs-core-multi-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let net = dir.join("multi.net");
+        let mut deck = String::from("* multi\nV1 n0 0 AC 1\n");
+        for k in 0..12 {
+            deck += &format!("R{k} n{k} n{} {}\n", k + 1, 10.0 + k as f64);
+            deck += &format!("C{k} n{} 0 {}n\n", k + 1, 1 + k);
+            deck += &format!("L{k} n{} m{k} {}u\nRl{k} m{k} 0 1k\n", k + 1, 1 + k);
+        }
+        // nodes between inductors only (no diagonal): a unit pivot next to `w L`, good at 1 Hz
+        // and weak decades later
+        deck += "V2 p0 0 0\n";
+        for k in 0..4 {
+            deck += &format!("Ls{k} p{k} p{} {} Rser=0\n", k + 1, 1 + k);
+        }
+        deck += "Rs p4 0 1\nGs p4 0 n2 0 1m\n";
+        deck += "G1 n3 0 n9 0 1m\n.ac dec 20 1 1g\n.end\n";
+        std::fs::write(&net, deck).unwrap();
+        let d = fs_front::load(&net, &fs_front::FrontOptions::default()).expect("deck loads");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!d.has_errors(), "{}", d.render_diagnostics());
+        let c = d.circuits.into_iter().next().expect("one circuit");
+        let p = crate::plan(&c, &crate::PlanOptions::default()).unwrap_or_else(|d| panic!("{d:?}"));
+        let freqs = &p.ss.ac.as_ref().unwrap().freqs;
+        let unit = |k: usize, v: C64| {
+            let mut b = vec![C64::ZERO; p.n];
+            b[k % p.n] = v;
+            b
+        };
+        let fwd = [
+            unit(0, C64::new(1.0, 0.0)),
+            unit(5, C64::new(0.3, -2.0)),
+            unit(p.n - 1, C64::new(1.0, 0.0)),
+        ];
+        let adj = [unit(3, C64::new(1.0, 0.0)), unit(7, C64::new(0.0, 1.0))];
+        let (nf, na) = (fwd.len(), adj.len());
+
+        /// `mode` 0: single solves, 1: gc lanes, 2: given matrices, each with a reference
+        /// matrix in between; per frequency the solutions of `fwd`, then `adj`.
+        fn sweep<E: Engine>(
+            p: &Plan,
+            e: &mut E,
+            mode: u8,
+            freqs: &[f64],
+            fwd: &[Vec<C64>],
+            adj: &[Vec<C64>],
+        ) -> Out {
+            let sc = dc_step(p);
+            e.s2(Phase::DcOp).unwrap();
+            let mut st = RunStats::default();
+            let mut cyc = Cycle::new(p.n_unk, p.n_decisions);
+            op_checked(e, &sc, Phase::DcOp, &mut st, &mut cyc).unwrap();
+            let ic = fs_dev::api::IterCx {
+                step: &sc,
+                mode: Mode {
+                    phase: Phase::DcOp,
+                    init: Init::Float,
+                },
+                iter: 1,
+                lin_check: false,
+            };
+            assert!(e.ac_load(&ic).is_ok());
+            e.ac_sweep(freqs.len());
+            let ns = p.sym.n_slots();
+            let (mut g, mut c) = (vec![0.0; ns], vec![0.0; ns]);
+            let a = e.ac_bufs();
+            fold_slots(p, [&a.g[0], &a.g[1], &a.g[2]], &mut g);
+            fold_slots(p, [&a.c[0], &a.c[1], &a.c[2]], &mut c);
+            let refg: Vec<f64> = g.iter().map(|v| v * 1.5).collect();
+            let gr = GcSys::new(refg, c.clone());
+            let gc = GcSys::new(g, c);
+            let before = e.work().1;
+            let mut out = Vec::new();
+            for chunk in freqs.chunks(AC_LANES) {
+                let m = chunk.len();
+                let ws: Vec<f64> = chunk.iter().map(|f| f * std::f64::consts::TAU).collect();
+                if mode == 0 {
+                    for &w in &ws {
+                        let y = ac_y(gc.g(), gc.c(), w);
+                        for b in fwd {
+                            let mut x = b.clone();
+                            assert!(e.ac_solve(&y, &mut x).is_ok());
+                            out.push(x);
+                        }
+                        for b in adj {
+                            let mut z = b.clone();
+                            assert!(e.ac_solve_t(&mut z).is_ok());
+                            out.push(z);
+                        }
+                    }
+                    continue;
+                }
+                let f: Vec<&[C64]> = fwd.iter().map(Vec::as_slice).collect();
+                let t: Vec<&[C64]> = adj.iter().map(Vec::as_slice).collect();
+                let rhs = MultiRhs { fwd: &f, adj: &t };
+                let ys: Vec<Vec<C64>> = ws.iter().map(|&w| ac_y(gc.g(), gc.c(), w)).collect();
+                let yr: Vec<&[C64]> = ys.iter().map(Vec::as_slice).collect();
+                let buf = |e: &mut E, sys: AcSys, gs: &GcSys| {
+                    let mut x = vec![vec![C64::ZERO; p.n]; fwd.len() * m];
+                    let mut z = vec![vec![C64::ZERO; p.n]; adj.len() * m];
+                    let mut xr: Vec<&mut [C64]> = x.iter_mut().map(Vec::as_mut_slice).collect();
+                    let mut zr: Vec<&mut [C64]> = z.iter_mut().map(Vec::as_mut_slice).collect();
+                    let r = if mode == 1 || sys == AcSys::Reference {
+                        e.ac_multi_gc_lanes(sys, gs, &ws, &rhs, &mut xr, &mut zr)
+                    } else {
+                        e.ac_multi_lanes(sys, &yr, &rhs, &mut xr, &mut zr)
+                    };
+                    assert!(r.is_ok());
+                    (x, z)
+                };
+                let (x, z) = buf(e, AcSys::Circuit, &gc);
+                buf(e, AcSys::Reference, &gr);
+                for l in 0..m {
+                    out.extend((0..fwd.len()).map(|q| x[q * m + l].clone()));
+                    out.extend((0..adj.len()).map(|k| z[k * m + l].clone()));
+                }
+            }
+            (out, e.work().1 - before)
+        }
+
+        let caches = fs_dev::api::DevCaches::default();
+        let bits = |o: &Out| -> Vec<(u64, u64)> {
+            let it = o.0.iter().flatten();
+            it.map(|v| (v.re.to_bits(), v.im.to_bits())).collect()
+        };
+        let run0 = |mode| {
+            let mut e = Rt::<T0>::new(&p, &caches).unwrap();
+            sweep(&p, &mut e, mode, freqs, &fwd, &adj)
+        };
+        let want = run0(0);
+        assert_eq!(want.0.len(), freqs.len() * (nf + na));
+        assert!(
+            want.0
+                .iter()
+                .flatten()
+                .all(|v| v.re.is_finite() && v.im.is_finite())
+        );
+        for mode in [1, 2] {
+            let r0 = run0(mode);
+            let mut e1 = Rt::<T1>::new(&p, &caches).unwrap();
+            let r1 = sweep(&p, &mut e1, mode, freqs, &fwd, &adj);
+            // the sweep needs more than its first pivot order (else the fallback is untested)
+            let reorders = e1.ac.as_deref().unwrap().lu.lu.counts().0;
+            assert!(reorders > 1, "{reorders} reorder(s)");
+            let mut ec = Lockstep::new(&p, &caches).unwrap();
+            let rc = sweep(&p, &mut ec, mode, freqs, &fwd, &adj);
+            assert!(ec.take_mismatch().is_none());
+            for (name, r) in [("T0", &r0), ("T1", &r1), ("check", &rc)] {
+                assert!(bits(r) == bits(&want), "mode {mode} {name}");
+                // both matrices count their solves
+                assert_eq!(r.1, 2 * want.1, "mode {mode} {name}: solves");
+            }
+        }
     }
 }

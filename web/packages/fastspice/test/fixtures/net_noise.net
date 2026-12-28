@@ -1,0 +1,17 @@
+* noise of two networks, one with unequal impedances
+V1 a 0 AC 1 Rser=50
+R1 a b 30
+C1 a 0 1n
+R3 b 0 200
+L1 b c 3u
+R2 c 0 50
+V3 d 0 Rser=75
+L2 d e 1u
+R5 e f 12
+R6 e 0 300
+C2 f 0 40p
+R4 f 0 60
+.net I(R2) V1 noise=1
+.net I(R4) V3 noise=1
+.ac dec 25 10k 1g
+.end

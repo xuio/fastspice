@@ -186,6 +186,18 @@
 .fsv-ana-error { color: #b42318; }
 .fsv-ana-fig { margin: 4px 0 10px; }
 .fsv-ana-spec { width: min(100%, 720px); height: 220px; image-rendering: pixelated; display: block; border: 1px solid var(--line, #d9dce1); }
+/* eye diagram (eyeview.ts) */
+.fsv-ana-head textarea { font: inherit; vertical-align: middle; }
+.fsv-eye { display: grid; grid-template: 260px auto / auto minmax(0, 660px); gap: 2px 6px; font-size: 11px; color: var(--muted, #646a73); }
+.fsv-eye-plot { position: relative; border: 1px solid var(--line, #d9dce1); }
+.fsv-eye-plot > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+.fsv-eye-plot canvas { image-rendering: pixelated; }
+.fsv-eye-y { display: flex; flex-direction: column; justify-content: space-between; text-align: right; }
+.fsv-eye-x { grid-column: 2; display: flex; justify-content: space-between; }
+.fsv-eye-mask { fill: rgba(58, 154, 82, 0.25); stroke: #3a9a52; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.fsv-eye-hit { fill: rgba(217, 45, 32, 0.3); stroke: #d92d20; }
+.fsv-eye-line { stroke: var(--muted, #646a73); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; pointer-events: none; }
+.fsv-ana-fig .fsv-eye-own { color: var(--fg, #1d1f23); }
 .fsv-ana-fig figcaption { color: var(--muted, #646a73); font-size: 11px; }
 .fsv-badge-ok { color: #1a6b2e; border-color: #3a9a52; background: rgba(58, 154, 82, 0.1); }
 button.fsv-settled { cursor: pointer; font: inherit; font-size: 11px; }

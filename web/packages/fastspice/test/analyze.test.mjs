@@ -78,3 +78,64 @@ test("analyzeArgs / analyzeInThread: jitter of the ideal 10 kHz source clock", a
     (e) => e instanceof AnalysisError && e.exitCode === 2,
   );
 });
+
+test("analyzeInThread: eye of the differential link with a mask, grid as f32", async () => {
+  const dir = join(here, "../../../../crates/fs-cli/tests/eye");
+  const mask = readFileSync(join(dir, "example.mask"), "utf8");
+  const run = await runInThread(module, readFileSync(join(dir, "link.net"), "utf8"));
+  assert.equal(run.exitCode, 0, run.stderr);
+  const raw = run.files["deck.raw"];
+  const opts = { signals: ["V(op)-V(on)"], freq: 1e9, from: 4e-9, bins: [50, 40], mask };
+  const rep = await analyzeInThread(module, raw, "eye", opts);
+  assert.equal(rep.kind, "eye");
+  assert.equal(rep.summary.all_open, true);
+  const s = rep.runs[0].signals[0];
+  assert.equal(s.mask.pass, true);
+  assert.equal(s.grid.values.length, 50 * 40);
+  const column = s.grid.values.subarray(25 * 40, 26 * 40).reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(column - 1) < 1e-5, `column ${column}`);
+  if (native) {
+    const tmp = mkdtempSync(join(tmpdir(), "fs-web-eye-"));
+    const p = join(tmp, "run.raw");
+    writeFileSync(p, raw);
+    // analyzeArgs names the worker's mask file; the native run reads the same text from tmp
+    const argv = analyzeArgs("eye", p, opts);
+    const m = join(tmp, "eye.mask");
+    writeFileSync(m, mask);
+    argv[argv.indexOf("--mask") + 1] = m;
+    argv.splice(-1, 0, "--bin", join(tmp, "eye.bin"));
+    const n = spawnSync(native, argv, { encoding: "utf8" });
+    assert.equal(n.status, 0, n.stderr);
+    const nj = JSON.parse(n.stdout);
+    nj.source = rep.source;
+    nj.options.mask = rep.options.mask;
+    const bytes = readFileSync(join(tmp, "eye.bin"));
+    const strip = (r) => r.runs.forEach((x) => x.signals.forEach((y) => delete y.grid.values));
+    const all = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+    assert.deepEqual(rep.runs[1].signals[0].grid.values, all.slice(50 * 40));
+    strip(rep);
+    assert.deepEqual(nj, rep);
+  }
+});
+
+test("analyzeInThread: eye behind the user's CTLE and DFE, the same as native", async () => {
+  const dir = join(here, "../../../../crates/fs-cli/tests/eye");
+  const run = await runInThread(module, readFileSync(join(dir, "link.net"), "utf8"));
+  const raw = run.files["deck.raw"];
+  const opts = { signals: ["V(op)-V(on)"], freq: 1e9, from: 4e-9, grid: false, ctle: { poles: [2e9, 8e9], peaking: 4, gain: -1 }, dfe: [0.02, -0.005] };
+  const rep = await analyzeInThread(module, raw, "eye", opts);
+  const eq = rep.options.equalizer;
+  assert.match(eq.note, /not the vendor's receiver/);
+  assert.equal(eq.ctle.peaking_db, 4);
+  assert.deepEqual(eq.dfe.taps, [0.02, -0.005]);
+  assert.ok(rep.runs[0].signals[0].dfe.min_margin > 0);
+  if (native) {
+    const p = join(mkdtempSync(join(tmpdir(), "fs-web-eq-")), "run.raw");
+    writeFileSync(p, raw);
+    const n = spawnSync(native, analyzeArgs("eye", p, opts), { encoding: "utf8" });
+    assert.equal(n.status, 0, n.stderr);
+    const nj = JSON.parse(n.stdout);
+    nj.source = rep.source;
+    assert.deepEqual(nj, rep);
+  }
+});

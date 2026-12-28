@@ -1,0 +1,11 @@
+* I(name) of a section-sign element inside a subcircuit (LTspice: fatal) (LTspice 17.2.4 probe)
+X1 1 o t
+V1 1 0 1
+Rl o 0 1
+.subckt t a o
+R§foo a 0 1k
+B1 o 0 V=1000*I(foo)
+.ends
+.op
+.options numdgt=15 reltol=1e-7 abstol=1e-15 vntol=1e-9
+.end

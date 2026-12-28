@@ -1,0 +1,21 @@
+* Kull quasi-saturation with QUASIMOD at 100 C (LTspice 17.2.4 probe)
+Vc c 0 0
+Vb b 0 .72
+Ep cp 0 c 0 -1
+Eb bp 0 b 0 -1
+Q0 c b 0 0 Q0m
+.model Q0m NPN(IS=2.7E-17 BF=179 BR=5 VAF=218 RB=0 RE=0 RC=0 EG=1.18 )
+Q1 c b 0 0 Q1m
+.model Q1m NPN(IS=2.7E-17 BF=179 BR=5 VAF=218 RB=0 RE=0 RC=0 EG=1.18 RCO=4500 VO=25 GAMMA=1.7e-8)
+Q2 c b 0 0 Q2m
+.model Q2m NPN(IS=2.7E-17 BF=179 BR=5 VAF=218 RB=0 RE=0 RC=0 EG=1.18 RCO=4500 VO=25 GAMMA=1.7e-8 D=2.2 VG=1.1)
+Q3 c b 0 0 Q3m
+.model Q3m NPN(IS=2.7E-17 BF=179 BR=5 VAF=218 RB=0 RE=0 RC=0 EG=1.18 RCO=4500 VO=25 GAMMA=1.7e-8 QUASIMOD=1)
+Q4 c b 0 0 Q4m
+.model Q4m NPN(IS=2.7E-17 BF=179 BR=5 VAF=218 RB=0 RE=0 RC=0 EG=1.18 RCO=4500 VO=25 GAMMA=1.7e-8 QUASIMOD=1 CN=2 D=1.5 VG=1.1)
+Q5 cp bp 0 0 Q5m
+.model Q5m PNP(IS=2.7E-17 BF=179 BR=5 VAF=218 RB=0 RE=0 RC=0 EG=1.18 RCO=4500 VO=25 GAMMA=1.7e-8 QUASIMOD=1)
+.temp 100
+.dc Vc 0 6 .2 Vb .6 .75 .05
+.options numdgt=15 reltol=1e-7 abstol=1e-15 vntol=1e-9
+.end

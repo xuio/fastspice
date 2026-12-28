@@ -1,0 +1,20 @@
+* COUNTER div1clk: n7 follows the clock level with cycles=1 (LTspice 17.2.4 probe)
+Vs s 0 PULSE(0 1 1u 10n 10n 2u 7u)
+Vr r 0 PULSE(0 1 2.2u 10n 10n 3u 9u)
+Vn n 0 1
+Vm m 0 3
+A0 s 0 0 0 0 0 q0 0 COUNTER cycles=4 div1clk
+R0 q0 0 100k
+A1 s 0 0 0 0 0 q1 0 COUNTER cycles=4
+R1 q1 0 100k
+A2 s 0 0 0 0 0 q2 0 COUNTER cycles=1 div1clk
+R2 q2 0 100k
+A3 s 0 0 0 0 0 q3 0 COUNTER cycles=1
+R3 q3 0 100k
+A4 s 0 0 0 0 0 q4 0 COUNTER cycles={V(n)} div1clk
+R4 q4 0 100k
+A5 s 0 0 0 0 0 q5 0 COUNTER cycles={V(m)} div1clk
+R5 q5 0 100k
+.tran 60u
+.options numdgt=15
+.end

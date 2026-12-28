@@ -100,9 +100,12 @@ const COMMON: &[Opt] = &[
 pub static HELP: Help = Help {
     name: "analyze stability",
     summary: "Loop / AC stability: phase and gain margin, bandwidth",
-    usage: &["analyze stability RUN.raw|DECK SIGNAL [OPTIONS]"],
+    usage: &["analyze stability RUN.raw|DECK [SIGNAL] [OPTIONS]"],
     about: "Loop / AC stability metrics of the AC sweep of a .raw, per .step run. A deck is \
-            simulated first, as for 'fastspice analyze'; it needs no extra command.\n\n\
+            simulated first, as for 'fastspice analyze'; it needs no extra command. Without a \
+            SIGNAL every loopgain(...) column of the .loopgain probes in the deck is analysed. \
+            Of a .fra run, gain_<n> is the measured gain of the device @<n>: it is -T, so use \
+            -gain_<n>.\n\n\
             Crossings are interpolated linearly in log10 f. The phase is unwrapped from the \
             first point in (-180, 180]; PM is wrapped into (-180, 180]; the -180 deg \
             crossings are those of -180 + 360 k.",
@@ -141,6 +144,10 @@ pub static HELP: Help = Help {
             "analyze stability amp.raw V(out) --input response --json",
             "Bandwidth and peaking of a closed-loop response, as JSON",
         ),
+        (
+            "analyze stability buck.net -gain_1 --min-pm 45",
+            "Margins of the .fra device @1 (LTspice's gain is -T), per .step run",
+        ),
     ],
     exit_codes: &[
         ("0", "ok (a failed verdict too, unless --fail)"),
@@ -166,6 +173,8 @@ struct Args {
     json: bool,
     fail: bool,
     ltspice_lib: bool,
+    /// No signal given: every `.loopgain` column.
+    probes: bool,
     o: StabilityOptions,
 }
 
@@ -180,6 +189,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
         json: false,
         fail: false,
         ltspice_lib: true,
+        probes: false,
         o: StabilityOptions::default(),
     };
     let mut source = None;
@@ -236,7 +246,14 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
     }
     a.source = source.ok_or_else(|| usage("no .raw file or deck given"))?;
     match signals.len() {
-        0 => return Err(usage("no signal given (the loop gain, e.g. V(x)/V(y))")),
+        // every `loopgain(...)` column (`load`)
+        0 if a.o.denom.is_some() => return Err(usage("--denom needs a signal")),
+        0 => {
+            a.probes = true;
+            a.o.signal = "loopgain(*)".into();
+            a.o.validate().map_err(usage)?;
+            return Ok(Some(a));
+        }
         1 => {}
         _ => {
             return Err(usage(format!(
@@ -301,6 +318,12 @@ fn resolve(names: &[String], o: &mut StabilityOptions) -> Result<(usize, Option<
     Ok((n, d))
 }
 
+/// The columns of the `.loopgain` probes, in deck order.
+fn loopgain_columns(names: &[String]) -> Vec<usize> {
+    let is = |n: &str| n.to_ascii_lowercase().starts_with("loopgain(");
+    (0..names.len()).filter(|&i| is(&names[i])).collect()
+}
+
 fn complex(c: &fs_out::Column) -> Vec<[f64; 2]> {
     match c {
         fs_out::Column::Real(v) => v.iter().map(|&x| [x, 0.0]).collect(),
@@ -308,34 +331,117 @@ fn complex(c: &fs_out::Column) -> Vec<[f64; 2]> {
     }
 }
 
-/// Reads the AC runs of `raw` with the selected trace(s).
-fn load(a: &mut Args, raw: &Path, err: &mut String) -> Result<AcSet, i32> {
-    let bytes = std::fs::read(raw).map_err(|e| {
+fn read(raw: &Path, err: &mut String) -> Result<fs_out::raw::RawFile, i32> {
+    let r = std::fs::read(raw).and_then(|b| fs_out::raw::read_raw(&b));
+    r.map_err(|e| {
         let _ = writeln!(err, "fastspice analyze: {}: {e}", raw.display());
         4
-    })?;
-    let rf = fs_out::raw::read_raw(&bytes).map_err(|e| {
-        let _ = writeln!(err, "fastspice analyze: {}: {e}", raw.display());
-        4
-    })?;
-    let plots: Vec<&fs_out::Plot> = rf
-        .plots
-        .iter()
-        .filter(|p| p.kind == fs_out::AnalysisKind::Ac && p.npoints() > 1)
+    })
+}
+
+/// The AC runs of a raw file; none unless one of them is a sweep.
+fn ac_plots(rf: &fs_out::raw::RawFile) -> Vec<&fs_out::Plot> {
+    let v: Vec<&fs_out::Plot> = (rf.plots.iter())
+        .filter(|p| p.kind == fs_out::AnalysisKind::Ac)
         .collect();
+    if v.iter().any(|p| p.npoints() > 1) {
+        v
+    } else {
+        Vec::new()
+    }
+}
+
+/// The FRA raws `<stem>.fra_<n>.raw` next to a transient `raw`, the ones whose traces
+/// include `signal` first.
+fn fra_raws(raw: &Path, signal: &str) -> Vec<(bool, PathBuf)> {
+    let dir = raw.parent().filter(|p| !p.as_os_str().is_empty());
+    let stem = raw.file_stem().map(|s| s.to_string_lossy().into_owned());
+    let found =
+        crate::bundle::fra_outputs_in(dir.unwrap_or(Path::new(".")), &stem.unwrap_or_default());
+    let mut v: Vec<(bool, PathBuf)> = found
+        .into_iter()
+        .filter_map(|(_, p)| {
+            let rf = read(&p, &mut String::new()).ok()?;
+            let names: Vec<String> = rf.header.vars.iter().map(|v| v.0.clone()).collect();
+            let mut o = StabilityOptions {
+                signal: signal.into(),
+                ..StabilityOptions::default()
+            };
+            Some((resolve(&names, &mut o).is_ok(), p))
+        })
+        .collect();
+    v.sort_by_key(|(hit, _)| !hit);
+    v
+}
+
+/// Reads the AC runs of `raw` with the selected trace(s); of a `.fra` run's transient raw, those
+/// of the FRA raw next to it that has the trace.
+fn load(a: &mut Args, raw: &Path, err: &mut String) -> Result<AcSet, i32> {
+    let mut raw = raw.to_path_buf();
+    let mut rf = read(&raw, err)?;
+    if ac_plots(&rf).is_empty() {
+        let fra = fra_raws(&raw, &a.o.signal);
+        if let Some((true, p)) = fra.first() {
+            raw = p.clone();
+            rf = read(&raw, err)?;
+        } else if !fra.is_empty() {
+            let l: Vec<String> = fra.iter().map(|(_, p)| p.display().to_string()).collect();
+            let what = if a.probes {
+                "no signal given and no loopgain(...) column".to_string()
+            } else {
+                format!("no trace {}", a.o.signal)
+            };
+            let _ = writeln!(
+                err,
+                "fastspice analyze: {what} in the FRA results of {} ({}); the gain of device @1 \
+                 is gain_1 (LTspice's sign: -T, so give -gain_1)",
+                raw.display(),
+                l.join(", ")
+            );
+            return Err(2);
+        }
+    }
+    let raw = raw.as_path();
+    let plots = ac_plots(&rf);
     if plots.is_empty() {
         let _ = writeln!(
             err,
-            "fastspice analyze: {}: no AC sweep in the raw (stability needs a .ac)",
+            "fastspice analyze: {}: no AC sweep in the raw (stability needs a .ac or .fra)",
             raw.display()
         );
         return Err(4);
     }
-    let (ni, di) = match resolve(&plots[0].names, &mut a.o) {
-        Ok(c) => c,
-        Err(m) => {
-            let _ = writeln!(err, "fastspice analyze: {m} in {}", raw.display());
+    if let Some(n) = crate::rawsel::logged_steps(raw).filter(|&n| n != plots.len()) {
+        let _ = writeln!(
+            err,
+            "fastspice analyze: {}: {} run(s) in the raw, but its .log lists {n} .step points: \
+             the runs are numbered as found, without labels",
+            raw.display(),
+            plots.len()
+        );
+    }
+    // the traces: every `.loopgain` column, or the one named
+    let traces = if a.probes {
+        let v = loopgain_columns(&plots[0].names);
+        if v.is_empty() {
+            let _ = writeln!(
+                err,
+                "fastspice analyze: no signal given and no loopgain(...) column in {}: name the \
+                 loop gain, e.g. V(x)/V(y), or put a .loopgain probe into the deck",
+                raw.display()
+            );
             return Err(2);
+        }
+        let names: Vec<&str> = v.iter().map(|&i| plots[0].names[i].as_str()).collect();
+        a.o.signal = names.join(" ");
+        v.into_iter().map(|i| (i, None)).collect()
+    } else {
+        match resolve(&plots[0].names, &mut a.o) {
+            Ok(c) => vec![c],
+            Err(m) => {
+                let _ = writeln!(err, "fastspice analyze: {m} in {}", raw.display());
+                return Err(2);
+            }
         }
     };
     let selected = match crate::rawsel::select_steps(a.steps.as_deref(), plots.len()) {
@@ -348,7 +454,8 @@ fn load(a: &mut Args, raw: &Path, err: &mut String) -> Result<AcSet, i32> {
     let labels = crate::rawsel::labels_if_stepped(raw, plots.len());
     let runs = selected
         .iter()
-        .map(|&si| {
+        .flat_map(|&si| traces.iter().map(move |&t| (si, t)))
+        .map(|(si, (ni, di))| {
             let p = plots[si];
             AcRun {
                 step: si + 1,
@@ -356,6 +463,7 @@ fn load(a: &mut Args, raw: &Path, err: &mut String) -> Result<AcSet, i32> {
                 f: p.x().to_vec(),
                 num: complex(&p.cols[ni]),
                 den: di.map(|j| complex(&p.cols[j])),
+                trace: a.probes.then(|| p.names[ni].clone()),
             }
         })
         .collect();
@@ -437,8 +545,10 @@ mod tests {
         assert_eq!(d.o.denom.as_deref(), Some("V(y)"));
         assert!(d.o.negate);
         assert!(parse(&a("--help")).unwrap().is_none());
+        let p = parse(&a("r.raw --min-pm 45")).unwrap().unwrap();
+        assert!(p.probes && p.o.min_pm == 45.0 && !d.probes);
         for bad in [
-            "r.raw",
+            "r.raw --denom V(y)",
             "",
             "r.raw V(a) V(b)",
             "r.raw V(a) --input bode",

@@ -53,7 +53,7 @@ temporary file that fs-out produces and fs-cli reads back and removes).
 
 `Result` fields: `deck`, `ok`, `error` (class), `failure` (label), `exit_code` (what `fastspice
 -b` exits with), `message` (the CLI's error text), `meas`, `failed_meas`, `vectors`,
-`missing_vectors`, `stats`, `steps`, `stepped`, `mode`, `spec_version`, `decline_keys`,
+`missing_vectors`, `fra`, `stats`, `steps`, `stepped`, `mode`, `spec_version`, `decline_keys`,
 `declines`, `warnings`, `notices`, `meas_diags`, `raw_double`, `meas_precision`, `tstart`, `log`,
 `wall_s`;
 methods `exception()`, `raise_for_error()`, `to_dict()`, `bool(r) == r.ok`.
@@ -70,6 +70,20 @@ methods `exception()`, `raise_for_error()`, `to_dict()`, `bool(r) == r.ok`.
   it complex with imaginary part 0), every other column complex128. Exception: with `tstart > 0` the `.raw` stores
   `time - tstart` (and an `Offset:` header); vectors hold the absolute time. Unstepped:
   `vectors[name] -> array`; stepped: `vectors[name] -> [array per step]`; `steps[k].vectors`.
+- **`.fra`:** `steps[k].fra[device]` is a `Fra` (`"1"` for `@1`): `frequency`, `response` (complex
+  gain, LTspice's sign: -T; the impedance of a `zm` device, then `impedance` is true), `stimulus`,
+  `internal` (`intnode=`), and LTspice's margins `crossover_freq`, `phase_margin`, `gain_margin`,
+  `gain_margin_freq` (`None`: no crossing). `Result.fra`: unstepped `fra[device] -> Fra`, stepped
+  `fra[device] -> [Fra per step]`; the swept values are in `steps[k].params`.
+- **S-parameters:** `result.sparam` (`steps[k].sparam` of a stepped deck) is the network of a deck with
+  ports (`.net`, `.lin`, `.sp`), `sparams` the dict of all by source name. Run with `vectors="all"`.
+  An `SParams` has `f`, `s`, `z`, `y`, `h` (shape frequencies x ports x ports; `s[k, i-1, j-1]` is Sij), `z0`,
+  `ports`, `write(path, format="ri")` for a Touchstone file, and `SParams.read(path)`;
+  `SParams(f, s, z0)` makes one from own data. With noise (`.net V1 V2 noise=1`, or a file with a
+  noise block): `nf`, `nfmin` (dB), `rn` (ohm), `gopt` over `noise_f`; otherwise these are None.
+  Tools (User guide 5.7, `sparam`), each change gives a new object: `deembed`, `embed`, `cascade`, `flip`,
+  `renormalize`, `mixed`, `single_ended`, `select`, `window`; `quantities(gs, gl)` (return loss, delay,
+  stability, gains, circles by name), `noise(gs, circles)` and `check()`.
 - **Notices:** `notices` lists what the engine reported while it ran (the `NOTICE` and `WARNING`
   lines of stderr and the `.log`), whatever `notices=` prints. `warnings` holds the findings on
   the netlist; they are not repeated in `notices`. A value or card that was read differently than
@@ -93,7 +107,8 @@ methods `exception()`, `raise_for_error()`, `to_dict()`, `bool(r) == r.ok`.
   `rows`, `rejected`, `rejected_newton`, `rejected_lte`, `iterations`, `op_iterations`, `loads`,
   `solves`, `reorders`, `pivot_failures`, `lu_fallbacks`, `newton_failures`, the guard counters
   `g1` ... `g8_excluded`, `lu_iterations`, `lu_t2_iterations`, `lu_jit_compiles`,
-  `lu_jit_errors`) plus `nsteps`; `steps[k].stats` per point and `steps[k].summary` (the
+  `lu_jit_errors`) plus `nsteps`; the dict is built when `stats` is first read, so large sweeps
+  that do not read it stay small; `steps[k].stats` per point and `steps[k].summary` (the
   `--stats` line: spec, tier, LU tier, libm shim). `fastspice.NONDETERMINISTIC_STATS` lists the
   counters that may differ between runs of the same deck in one process (the T2 code cache is
   shared, background compiles attach at a nondeterministic step); results never do. The
@@ -147,6 +162,32 @@ given: then the hosts return each `.raw` as the CLI fetches it. `run_many(raw_di
 deck processes at a lower priority (nice 10 / 19, macOS QoS utility / background, Windows below
 normal / idle; results do not change).
 
+### `Study(deck, *, jobs=None, mode="run", spec=None, lib_dirs=(), max_steps=None, goals=None)`
+
+A deck opened once, to run it many times with changed values. The workers (threads)
+keep the parsed deck and the compiled code between batches.
+
+- `run_batch(runs, *, point=None) -> list[RunResult]`: `runs` is a list of `{name: value}`, a value
+  being a number (set), a text such as `"4.7k"` (set), `scale(factor)` or `add(amount)`. Results in
+  the order of `runs`; a failed run does not stop the others. Unknown names, names with two
+  meanings and values that cannot be changed raise `ValueError` before anything runs. `point`: only
+  this `.step` point of the deck, from 0. Ctrl-C cancels.
+- `values(*patterns) -> {name: value}`: what the names or patterns (`"R*"`) reach, with the values
+  of the deck (`None`: no number there that a factor could change).
+- `goals={"gain": (9.5, 10.5), "ripple": (None, 0.02), "z": (40, None, "mag")}`: limits of `.meas`
+  results; the third entry says how a complex `.ac` value is read (default `"db"`).
+- `max_steps`: ends a run after that many accepted steps plus Newton iterations, at the same place
+  on every machine.
+
+| `RunResult` | |
+|---|---|
+| `index`, `ok` | place in `runs`; status is `"ok"` |
+| `status`, `reason` | `ok`, `limit` (goal missed), `missing` (a goal's `.meas` has no value), `failed` (simulation), `stopped` (`max_steps`), `internal` (a crash); and why |
+| `values`, `missing` | `.meas` name -> value; name -> why there is none (first point of a stepped deck) |
+| `points` | per `.step` point `{"step", "values", "missing"}` |
+| `applied` | the changed values with 15 digits: typed into the deck they give the same run |
+| `steps`, `notices` | accepted steps plus Newton iterations; notices of the run |
+
 ### `plan(path, *, spec=None, lib_dirs=()) -> Plan`
 
 Front end plus fs-core's planner per `.step` point, no simulation. `Plan.ok`,
@@ -162,8 +203,48 @@ a `hosts=` bundle carries), `content_hash`: sha256 over the files' contents in l
 include is not in it (the plan is a parse error); both `None` when a file of the closure cannot
 be read (a missing deck, a read error, a non-UTF-8 path).
 
+### `analyze(kind, source, signals=None, **options) -> dict`
+
+The post-processing analyses of `fastspice analyze` (User guide 5.7) on a `.raw`, a deck
+(simulated first) or a `Result` with a `raw_path`; the CLI's JSON document as a dict. Options are
+the CLI's flags with `_` for `-`; tuples become comma lists. The eye diagram of a data signal
+with a mask test:
+
+```python
+rep = fastspice.analyze("eye", "link.raw", ["V(p)-V(n)"], freq=1e9, mask="rx.mask", bins=(200, 100))
+eye = rep["runs"][0]["signals"][0]
+eye["height"], eye["jitter_rms"], eye["mask"]["pass"], eye["grid"]["density"]   # [time][level]
+# behind a CTLE and a DFE with your numbers (not a vendor's receiver: no DDR5 pass or fail)
+rep = fastspice.analyze("eye", "link.raw", ["V(rx)"], freq=5e9, ctle_poles=(2.5e9, 10e9), ctle_peaking=6, dfe=(0.03, 0.01))
+```
+
+The supply impedance (PDN) against a target, one per pin if needed:
+
+```python
+z = fastspice.analyze("impedance", "board.raw", ["Z11", "Z22"],
+                      target={"Z11": {"vdd": 0.9, "ripple": 0.03, "step": 10}, "Z22": [(1e4, 1e-2), (1e8, 1.0)]})
+pin = z["runs"][0]["impedances"][0]
+pin["verdict"], pin["margin"]["db"], pin["peaks"], pin["data"]["ohm"]    # "pass", "fail" or "undecided"
+```
+
+A negative result (closed eye, mask hit, not settled) is in the dict, never an exception; a usage
+or I/O error raises `AnalysisError` (`exit_code`).
+
 Also: `fastspice.SPEC_VERSION`, `SPEC_VERSIONS`, `__version__`.
 
+### `ibis.load(path) -> File`
+
+IBIS buffer model files (USER-GUIDE 5.9). A deck uses such a file through its `.ibis` card; this
+module shows what is in it:
+
+```python
+f = fastspice.ibis.load("dram.ibs")
+f.pins("CHIP"), f.selectors, f.models
+e = f.model("DQ_34").edges("min")        # e["rising"]["t"], ["ku"], ["kd"]; also "falling"
+f.check("DQ_34")["findings"]             # contradictions inside the file, as `ibis check`
+```
+
+The dicts are the `--json` documents of `fastspice ibis`. Errors: `fastspice.ibis.IbisError`.
 
 ## Invariants
 

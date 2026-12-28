@@ -37,7 +37,7 @@ pub(crate) fn holds(c: &Circuit, tran: bool) -> bool {
     }
     c.instances.iter().all(|i| match i.kind {
         // a Verilog-A module may contribute at x = 0 (its own sources)
-        InstKind::LtADevice | InstKind::LtMachine | InstKind::Va => false,
+        InstKind::LtADevice | InstKind::LtMachine | InstKind::Va | InstKind::Ibis => false,
         // an initial condition (C, L, also C `Q=` / L `Flux=`; other kinds' `ic=` unprobed)
         _ if param(i, "ic").is_some_and(|v| const_value(c, v) != Some(0.0)) => false,
         InstKind::Vsource | InstKind::Isource => source_t0(i, tran, startup) == Some(0.0),

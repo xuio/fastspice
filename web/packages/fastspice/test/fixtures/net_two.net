@@ -1,0 +1,12 @@
+* two networks
+V1 a 0 AC 1 Rser=50
+R1 a b 30
+C1 b 0 1n
+R2 b 0 50
+V3 c 0 Rser=75
+L1 c d 1u
+R4 d 0 75
+.net I(R2) V1
+.net I(R4) V3
+.ac dec 2 10k 1g
+.end

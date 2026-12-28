@@ -1,0 +1,9 @@
+* thermal attributes on a VDMOS element card (LTspice 17.2.4 probe)
+V1 1 0 1
+V2 2 0 5
+M1 1 2 0 0 mm Tambient=55 RthetaJA=35 Cheatsink=0 Imult=9 C6=1u R6=4m
+M2 1 2 0 0 mm
+.model mm VDMOS(vto=2 kp=5 rds=1meg)
+.op
+.options numdgt=15 reltol=1e-7 abstol=1e-15 vntol=1e-9
+.end

@@ -32,7 +32,9 @@ manifest-path = "Cargo.toml"
 # pyo3's `extension-module` and `abi3-py39` are always on (Cargo.toml): one wheel per platform
 # for CPython >= 3.9.
 profile = "release"
-strip = true
+# Not `strip = true`: on macOS it can make a library that does not load (build.rs, which
+# leaves the symbols out at the link there). Linux: CARGO_PROFILE_RELEASE_STRIP=symbols.
+strip = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

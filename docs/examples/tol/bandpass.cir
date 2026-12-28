@@ -1,0 +1,11 @@
+* Band-pass 1 kHz, Q = 10 (multiple feedback, ideal amplifier)
+V1 in 0 AC 1
+R1 in a 159.15k
+R2 a 0 799.77
+R3 out m 318.31k
+C1 a out 10n
+C2 a m 10n
+E1 out 0 0 m 1e9
+.ac lin 1 1k 1k
+.meas ac gain find V(out) at 1k
+.end

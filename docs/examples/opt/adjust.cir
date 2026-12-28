@@ -1,0 +1,11 @@
+* Adjustable regulator, 3.3 V: the bias current of the ADJ pin flows through Ra
+Vref ref 0 1.25
+E1 out 0 ref adj 100k
+Ra out adj 5.1k
+Rb adj 0 3k
+Ib adj 0 1u
+Rl out 0 330
+.op
+.meas op vout max V(out)
+.meas op idiv max I(Ra)
+.end

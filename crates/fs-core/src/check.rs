@@ -10,7 +10,7 @@ use fs_dev::api::{IterCx, Phase, StepCx};
 use fs_spec::breakpoints::BreakTable;
 
 use crate::coeffs::LteStep;
-use crate::engine::{Engine, Fnv, IterOut, Rt};
+use crate::engine::{AcSys, Engine, Fnv, IterOut, Rt};
 use crate::plan::{Plan, Target};
 use crate::t0::T0;
 use crate::t1::T1;
@@ -192,6 +192,26 @@ impl<'p> Lockstep<'p> {
     }
 }
 
+/// Same bits of every right-hand side in the solved lanes of a multi right-hand-side call of
+/// `m` lanes (`Engine::ac_multi_lanes`: vector `q * m + l` is lane l).
+fn multi_same(
+    m: usize,
+    r: &Result<(), (usize, IterOut)>,
+    u: &[&mut [fs_lu::C64]],
+    v: &[Vec<fs_lu::C64>],
+) -> bool {
+    let done = match r {
+        Ok(()) => m,
+        Err((l, _)) => *l,
+    };
+    u.iter().zip(v).enumerate().all(|(i, (x, y))| {
+        i % m >= done
+            || x.iter()
+                .zip(y)
+                .all(|(p, q)| p.re.to_bits() == q.re.to_bits() && p.im.to_bits() == q.im.to_bits())
+    })
+}
+
 impl<'p> Engine for Lockstep<'p> {
     fn nonfinite_where(&self) -> String {
         // both tiers agreed on the S3 result (else `Mismatch`): T0's buffers
@@ -260,6 +280,14 @@ impl<'p> Engine for Lockstep<'p> {
             ]));
             if self.r0.b.dec_bits != self.r1.b.dec_bits {
                 d.push("decision bits differ".into());
+            }
+            // `fs_bloc` steps by these crossing values
+            let (c0, c1) = (&self.r0.b.dec_cross, &self.r1.b.dec_cross);
+            if let Some(&k) = (self.r0.p.dec_loc.iter()).find(|&&k| {
+                let (a, b) = (c0[k as usize], c1[k as usize]);
+                a.to_bits() != b.to_bits() && !(a.is_nan() && b.is_nan())
+            }) {
+                d.push(format!("crossing value of decision {k} differs"));
             }
         }
         if !d.is_empty() {
@@ -378,6 +406,10 @@ impl<'p> Engine for Lockstep<'p> {
         self.r1.commit();
     }
 
+    fn fn_failed(&self) -> (u32, Option<fs_ir::InstId>) {
+        self.r0.fn_failed()
+    }
+
     fn kcl_resid(&self) -> f64 {
         self.r0.kcl_resid()
     }
@@ -407,6 +439,10 @@ impl<'p> Engine for Lockstep<'p> {
 
     fn decisions(&self) -> &[bool] {
         self.r0.decisions()
+    }
+
+    fn dec_cross(&self) -> &[f64] {
+        self.r0.dec_cross()
     }
 
     fn zero(&mut self) {
@@ -462,7 +498,7 @@ impl<'p> Engine for Lockstep<'p> {
         self.r1.g13n_pre();
     }
 
-    fn g13n_restore(&mut self, ic: Option<&IterCx>) {
+    fn g13n_restore(&mut self, ic: &IterCx) {
         self.r0.g13n_restore(ic);
         self.r1.g13n_restore(ic);
         self.trace = self.g13n_trace;
@@ -1141,6 +1177,68 @@ impl<'p> Engine for Lockstep<'p> {
         r0
     }
 
+    fn ac_multi_lanes(
+        &mut self,
+        sys: AcSys,
+        ys: &[&[fs_lu::C64]],
+        rhs: &fs_lu::MultiRhs,
+        xs: &mut [&mut [fs_lu::C64]],
+        zs: &mut [&mut [fs_lu::C64]],
+    ) -> Result<(), (usize, IterOut)> {
+        // T0 one lane at a time against the T1 lanes: same verdict, same bits of every
+        // right-hand side in every solved lane
+        let mut x1: Vec<Vec<fs_lu::C64>> = xs.iter().map(|x| x.to_vec()).collect();
+        let mut z1: Vec<Vec<fs_lu::C64>> = zs.iter().map(|z| z.to_vec()).collect();
+        let r0 = self.r0.ac_multi_lanes(sys, ys, rhs, xs, zs);
+        let r1 = {
+            let mut xr1: Vec<&mut [fs_lu::C64]> = x1.iter_mut().map(|x| x.as_mut_slice()).collect();
+            let mut zr1: Vec<&mut [fs_lu::C64]> = z1.iter_mut().map(|z| z.as_mut_slice()).collect();
+            self.r1.ac_multi_lanes(sys, ys, rhs, &mut xr1, &mut zr1)
+        };
+        if !(r0 == r1 && multi_same(ys.len(), &r0, xs, &x1) && multi_same(ys.len(), &r0, zs, &z1)) {
+            self.report(
+                "ac_multi",
+                String::new(),
+                0,
+                vec!["complex or adjoint solutions differ (several right-hand sides)".into()],
+            );
+            return Err((0, IterOut::Mismatch));
+        }
+        r0
+    }
+
+    fn ac_multi_gc_lanes(
+        &mut self,
+        sys: AcSys,
+        gc: &fs_lu::GcSys,
+        ws: &[f64],
+        rhs: &fs_lu::MultiRhs,
+        xs: &mut [&mut [fs_lu::C64]],
+        zs: &mut [&mut [fs_lu::C64]],
+    ) -> Result<(), (usize, IterOut)> {
+        // T0 one lane at a time against the T1 lanes: same verdict, same bits of every
+        // right-hand side in every solved lane
+        let mut x1: Vec<Vec<fs_lu::C64>> = xs.iter().map(|x| x.to_vec()).collect();
+        let mut z1: Vec<Vec<fs_lu::C64>> = zs.iter().map(|z| z.to_vec()).collect();
+        let r0 = self.r0.ac_multi_gc_lanes(sys, gc, ws, rhs, xs, zs);
+        let r1 = {
+            let mut xr1: Vec<&mut [fs_lu::C64]> = x1.iter_mut().map(|x| x.as_mut_slice()).collect();
+            let mut zr1: Vec<&mut [fs_lu::C64]> = z1.iter_mut().map(|z| z.as_mut_slice()).collect();
+            self.r1
+                .ac_multi_gc_lanes(sys, gc, ws, rhs, &mut xr1, &mut zr1)
+        };
+        if !(r0 == r1 && multi_same(ws.len(), &r0, xs, &x1) && multi_same(ws.len(), &r0, zs, &z1)) {
+            self.report(
+                "ac_multi",
+                String::new(),
+                0,
+                vec!["complex or adjoint solutions differ (several right-hand sides)".into()],
+            );
+            return Err((0, IterOut::Mismatch));
+        }
+        r0
+    }
+
     fn ac_noise(&mut self, sink: &mut dyn FnMut(usize, u32, u32, u32, fs_dev::api::noise::Psd)) {
         // both tiers list their sources; any difference (count, order, bits) is a mismatch
         let mut l0: Vec<(usize, u32, u32, u32, fs_dev::api::noise::Psd)> = Vec::new();
@@ -1173,6 +1271,37 @@ impl<'p> Engine for Lockstep<'p> {
         }
         for (g, k, a, b, p) in l0 {
             sink(g, k, a, b, p);
+        }
+    }
+
+    fn ac_noise_freq(
+        &mut self,
+        z: &[&[fs_lu::C64]],
+        sink: &mut dyn FnMut(usize, u32, &[fs_lu::C64]),
+    ) {
+        let (mut l0, mut l1) = (Vec::new(), Vec::new());
+        self.r0
+            .ac_noise_freq(z, &mut |g, k, c| l0.push((g, k, c.to_vec())));
+        self.r1
+            .ac_noise_freq(z, &mut |g, k, c| l1.push((g, k, c.to_vec())));
+        let bits = |c: &[fs_lu::C64]| -> Vec<(u64, u64)> {
+            c.iter().map(|v| (v.re.to_bits(), v.im.to_bits())).collect()
+        };
+        let same = l0.len() == l1.len()
+            && l0
+                .iter()
+                .zip(&l1)
+                .all(|(x, y)| (x.0, x.1) == (y.0, y.1) && bits(&x.2) == bits(&y.2));
+        if !same {
+            self.report(
+                "ac_noise_freq",
+                String::new(),
+                0,
+                vec![format!("noise densities differ: T0 {l0:?} T1 {l1:?}")],
+            );
+        }
+        for (g, k, c) in l0 {
+            sink(g, k, &c);
         }
     }
 }

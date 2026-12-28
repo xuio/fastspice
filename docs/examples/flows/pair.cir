@@ -1,0 +1,20 @@
+* Two coupled traces, 12 cm, 50 ohm drivers: delay, reflection, crosstalk
+* Trace 1 switches, trace 2 is quiet. Rt = 50 ends both traces in 50 ohm, Rt = 1meg leaves the far ends open.
+.param Rt=50
+.step param Rt list 50 1meg
+V1 s1 0 PULSE(0 1 1n 0.1n 0.1n 5n 20n)
+Rs1 s1 a1 50
+Rs2 0 a2 50
+W1 a1 a2 0 b1 b2 0 N=2 L=0.12 RLGCMODEL=pair fmax=10g
+R1 b1 0 {Rt}
+R2 b2 0 {Rt}
+.model pair W MODELTYPE=RLGC N=2
++ Lo=350n 70n 350n  Co=120p -9p 120p
++ Ro=5 0.5 5  Rs=6e-4 6e-5 6e-4  Gd=1.5e-11 -1e-12 1.5e-11
+.tran 0 10n 0 20p
+.meas tran delay  TRIG V(a1) VAL=0.2 RISE=1 TARG V(b1) VAL=0.2 RISE=1
+.meas tran vfar   MAX V(b1)
+.meas tran near   MAX V(a2)
+.meas tran farmin MIN V(b2)
+.meas tran farmax MAX V(b2)
+.end

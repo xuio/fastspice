@@ -735,12 +735,211 @@ impl Canon {
             .collect()
     }
 
+    /// Per decision: a flip at which the expression can jump and whose crossing value is a
+    /// continuous control: a comparison, `u`, `stp`, `buf` or `inv`, or an `if` whose condition
+    /// is no truth value itself (`if(V(a), ..)`). The `if` over a comparison is none (its
+    /// crossing value jumps with the comparison, which stands for it), nor are the kinks of
+    /// `limit`, `min`, `max` and `abs`, nor a comparison that only makes such a kink
+    /// (`if(x>0, k*x, 0)`, [`Canon::kinks`]), nor what a `hold` decides
+    /// (`fs_bloc`).
+    pub fn locatable(&self) -> Vec<bool> {
+        let truth = |n: u32| {
+            matches!(
+                &self.nodes[n as usize],
+                CNode::Op(
+                    Op::Eq
+                        | Op::Ne
+                        | Op::Lt
+                        | Op::Le
+                        | Op::Gt
+                        | Op::Ge
+                        | Op::Buf
+                        | Op::Inv
+                        | Op::U
+                        | Op::Stp
+                        | Op::Not
+                        | Op::And
+                        | Op::Or
+                        | Op::Xor,
+                    _
+                )
+            )
+        };
+        // held conditions (`hold`): their value changes when a point is accepted, not where a
+        // control crosses; `held` = the call and the condition behind it
+        let mut held = vec![false; self.nodes.len()];
+        for c in self.calls.iter().filter(|c| c.kind == CallKind::Hold) {
+            held[c.node as usize] = true;
+            for &r in &c.roots {
+                held[self.roots[r as usize] as usize] = true;
+            }
+        }
+        // users follow their operands
+        for i in (0..self.nodes.len()).rev() {
+            if let CNode::Op(Op::Not | Op::And | Op::Or | Op::Xor, a) = &self.nodes[i] {
+                if held[i] {
+                    a.iter().for_each(|&x| held[x as usize] = true);
+                }
+            }
+        }
+        let kink = self.kinks();
+        self.decisions
+            .iter()
+            .map(|d| match &self.nodes[d.node as usize] {
+                _ if held[d.node as usize] || kink[d.node as usize] => false,
+                CNode::Op(Op::If, a) => !truth(a[0]) && !held[a[0] as usize],
+                CNode::Op(
+                    Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Buf | Op::Inv | Op::U | Op::Stp,
+                    a,
+                ) => !a.iter().any(|&x| truth(x)),
+                _ => false,
+            })
+            .collect()
+    }
+
+    /// Per node: a comparison (`<`, `<=`, `>`, `>=`) at whose crossing the expression does not
+    /// jump: every use of it is the condition of an `if` whose two branches are the same
+    /// where the two sides are equal, as in `if(x>0, k*x, 0)`, which is `k*max(x,0)`. None in an
+    /// expression with a `ddt`, whose value can jump at a kink.
+    fn kinks(&self) -> Vec<bool> {
+        let n = self.nodes.len();
+        if self.calls.iter().any(|c| c.kind == CallKind::Ddt) {
+            return vec![false; n];
+        }
+        let (mut used, mut jump) = (vec![false; n], vec![false; n]);
+        self.roots.iter().for_each(|&r| jump[r as usize] = true);
+        for node in &self.nodes {
+            let args: &[u32] = match node {
+                CNode::Op(Op::If, a) => {
+                    let c = a[0] as usize;
+                    used[c] = true;
+                    jump[c] = jump[c] || !self.kink(a);
+                    &a[1..]
+                }
+                CNode::Op(_, a) => a,
+                CNode::PowInt(a, b, _) => &[*a, *b],
+                CNode::Pseudo { value, .. } => &[*value],
+                CNode::Var(_) | CNode::Par(_) | CNode::Const(_) | CNode::SPar(_) => &[],
+            };
+            args.iter().for_each(|&x| jump[x as usize] = true);
+        }
+        used.iter().zip(jump).map(|(&u, j)| u && !j).collect()
+    }
+
+    /// The `if` with the operands `a` has a comparison as its condition, and its branches are the
+    /// same where the two sides of that are equal. They are compared with one side replaced by
+    /// the other, at fixed values of the leaves, and must be rational in the leaves (`+ - * /`,
+    /// integer powers): two different ones differ there. Anything else counts as a jump.
+    fn kink(&self, a: &[u32]) -> bool {
+        let CNode::Op(Op::Lt | Op::Le | Op::Gt | Op::Ge, side) = &self.nodes[a[0] as usize] else {
+            return false;
+        };
+        let same = |from: u32, to: u32| {
+            !matches!(self.nodes[from as usize], CNode::Const(_))
+                && (0..KINK_PROBES).all(|p| {
+                    let mut left = KINK_NODES;
+                    let Some((to, _)) = self.rational(to, p, None, &mut left) else {
+                        return false;
+                    };
+                    let mut v = |b| self.rational(b, p, Some((from, to)), &mut left);
+                    // equal to rounding: `mx`, `my` bound the terms the values are made of
+                    matches!((v(a[1]), v(a[2])), (Some((x, mx)), Some((y, my)))
+                        if (x - y).abs() <= 16.0 * f64::EPSILON * (mx + my))
+                })
+        };
+        same(side[0], side[1]) || same(side[1], side[0])
+    }
+
+    /// Value of node `n` and the sum of the magnitudes of its terms, at probe `p` of the leaves
+    /// and with the value `sub.1` for every node equal to `sub.0`; None: not rational, or more
+    /// than `left` nodes.
+    fn rational(
+        &self,
+        n: u32,
+        p: u32,
+        sub: Option<(u32, f64)>,
+        left: &mut u32,
+    ) -> Option<(f64, f64)> {
+        *left = left.checked_sub(1)?;
+        if let Some((from, to)) = sub {
+            if self.same_node(n, from, left) {
+                return Some((to, to.abs()));
+            }
+        }
+        // distinct values in 1..2 without a simple relation to each other
+        let leaf = |k: usize| {
+            let x = (k as f64 + 1.0) * (0.618_033_988_749_894_9 + 0.137_035_999 * f64::from(p));
+            let v = 1.0 + (x - x.floor());
+            Some((v, v))
+        };
+        match &self.nodes[n as usize] {
+            CNode::Var(k) => leaf(*k as usize),
+            CNode::Par(k) => leaf(self.vars.len() + *k as usize),
+            CNode::SPar(k) => leaf(self.vars.len() + self.pars.len() + *k as usize),
+            CNode::Const(s) => {
+                let v = self.consts[*s as usize];
+                Some((v, v.abs()))
+            }
+            CNode::PowInt(a, b, _) => {
+                let ((a, ma), (b, _)) = (
+                    self.rational(*a, p, sub, left)?,
+                    self.rational(*b, p, sub, left)?,
+                );
+                let v = prim::pow_int(a, b);
+                Some((v, fmax(v.abs(), prim::pow_int(ma, b)) * fmax(b.abs(), 1.0)))
+            }
+            CNode::Pseudo { .. } => None,
+            CNode::Op(Op::Neg, a) => self.rational(a[0], p, sub, left).map(|(v, m)| (-v, m)),
+            CNode::Op(op @ (Op::Add | Op::Sub | Op::Mul | Op::Div), a) => {
+                let ((x, mx), (y, my)) = (
+                    self.rational(a[0], p, sub, left)?,
+                    self.rational(a[1], p, sub, left)?,
+                );
+                let v = prim::eval(*op, &[x, y]);
+                let m = match op {
+                    Op::Add | Op::Sub => mx + my,
+                    Op::Mul => mx * my,
+                    _ => (mx / y.abs()) * (my / y.abs()),
+                };
+                (v.is_finite() && m.is_finite()).then_some((v, m))
+            }
+            CNode::Op(..) => None,
+        }
+    }
+
+    /// The same expression (constants by value: a slot per use).
+    fn same_node(&self, a: u32, b: u32, left: &mut u32) -> bool {
+        if a == b || *left == 0 {
+            return a == b;
+        }
+        *left -= 1;
+        match (&self.nodes[a as usize], &self.nodes[b as usize]) {
+            (CNode::Const(x), CNode::Const(y)) => {
+                self.consts[*x as usize] == self.consts[*y as usize]
+            }
+            (CNode::Op(p, x), CNode::Op(q, y)) => {
+                p == q
+                    && x.len() == y.len()
+                    && x.iter().zip(y).all(|(&x, &y)| self.same_node(x, y, left))
+            }
+            (CNode::PowInt(a, b, _), CNode::PowInt(x, y, _)) => {
+                self.same_node(*a, *x, left) && self.same_node(*b, *y, left)
+            }
+            (x, y) => x == y,
+        }
+    }
+
     pub fn has_dep(&self, node: u32, var: usize) -> bool {
         self.deps[node as usize]
             .binary_search(&(var as u16))
             .is_ok()
     }
 }
+
+/// Probe points of [`Canon::kink`], and the nodes it looks at for each at most (a larger `if`
+/// counts as a jump).
+const KINK_PROBES: u32 = 3;
+const KINK_NODES: u32 = 1000;
 
 fn op_code(op: Op) -> u64 {
     // stable within a build; only used for equality of shapes

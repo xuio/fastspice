@@ -7,6 +7,7 @@ import { type CoreInput, type CoreOutput, runCore, WORKDIR } from "./core.js";
 import { memoryLimits } from "./threads.js";
 import { type StatsOptions, type StatsReport, statsArgs } from "./analyze-stats.js";
 import { type JitterOptions, type JitterReport, jitterArgs } from "./analyze-jitter.js";
+import { type EyeOptions, type EyeReport, eyeArgs } from "./analyze-eye.js";
 import { type StabilityOptions, type StabilityReport, stabilityArgs } from "./analyze-stability.js";
 import {
   type DistortionOptions,
@@ -19,7 +20,7 @@ import {
 import { type PowerOptions, type PowerReport, powerArgs } from "./analyze-power.js";
 
 /** The analyses the engine knows (`fastspice analyze --help`). */
-export type AnalysisKind = "settle" | "stats" | "jitter" | "stability" | "stft" | "distortion" | "noise" | "power";
+export type AnalysisKind = "settle" | "stats" | "jitter" | "eye" | "stability" | "stft" | "distortion" | "noise" | "power";
 
 /** Options shared by every analysis. */
 export interface AnalysisOptions {
@@ -183,6 +184,7 @@ export interface AnalysisReports {
   settle: SettleReport;
   stats: StatsReport;
   jitter: JitterReport;
+  eye: EyeReport;
   stability: StabilityReport;
   stft: StftReport;
   distortion: DistortionReport;
@@ -193,6 +195,7 @@ export interface AnalysisOptionsOf {
   settle: SettleOptions;
   stats: StatsOptions;
   jitter: JitterOptions;
+  eye: EyeOptions;
   stability: StabilityOptions;
   stft: StftOptions;
   distortion: DistortionOptions;
@@ -202,6 +205,9 @@ export interface AnalysisOptionsOf {
 
 /** The binary the package has `analyze stft` write its grid to (inside WORKDIR). */
 const STFT_BIN = "stft.bin";
+/** The binary of the `eye` density grids, and the mask text as a file. */
+const EYE_BIN = "eye.bin";
+const EYE_MASK = "eye.mask";
 
 /** Command-line arguments of `fastspice analyze` for these options (raw at `rawPath`). */
 export function analyzeArgs<K extends AnalysisKind>(kind: K, rawPath: string, o: AnalysisOptionsOf[K]): string[] {
@@ -225,6 +231,7 @@ export function analyzeArgs<K extends AnalysisKind>(kind: K, rawPath: string, o:
   }
   if (kind === "stats") a.push(...statsArgs(o as StatsOptions));
   if (kind === "jitter") jitterArgs(a, o as JitterOptions);
+  if (kind === "eye") eyeArgs(a, o as EyeOptions, `${WORKDIR}/${EYE_MASK}`);
   if (kind === "stability") stabilityArgs(a, o as StabilityOptions);
   if (kind === "stft") {
     const s = o as StftOptions;
@@ -267,6 +274,11 @@ export function analyzeInput<K extends AnalysisKind>(
   const input: CoreInput = { deckName: "analyze.net", netlist: "", files, argv: analyzeArgs(kind, `${WORKDIR}/run.raw`, opts) };
   // the stft grid travels as f32 (compact), not as JSON numbers
   if (kind === "stft") input.argv?.splice(-1, 0, "--bin", `${WORKDIR}/${STFT_BIN}`);
+  if (kind === "eye") {
+    const e = opts as EyeOptions;
+    if (e.mask != null) files[EYE_MASK] = new TextEncoder().encode(e.mask);
+    if (e.grid !== false) input.argv?.splice(-1, 0, "--bin", `${WORKDIR}/${EYE_BIN}`);
+  }
   // the threads build imports its shared memory (one engine thread: the analyses are serial)
   const memory = memoryLimits(module);
   if (memory) {
@@ -284,15 +296,30 @@ export function analyzeReport<K extends AnalysisKind>(out: CoreOutput): Analysis
   }
   const rep = JSON.parse(out.stdout) as AnalysisReports[K];
   if ((rep as { kind: string }).kind === "stft") attachGrids(rep as StftReport, out.files[STFT_BIN]);
+  if ((rep as { kind: string }).kind === "eye") attachDensity(rep as EyeReport, out.files[EYE_BIN]);
   return rep;
+}
+
+/** The little-endian f32 values of an engine binary (wasm is little-endian; copied when the bytes
+ * are not 4-aligned). */
+function f32(b: Uint8Array | undefined): Float32Array | null {
+  const buf = b && (b.byteOffset % 4 === 0 ? b : b.slice());
+  return buf ? new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4) : null;
+}
+
+/** Points each `eye` grid's `values` at its part of the f32 binary (null when absent). */
+function attachDensity(rep: EyeReport, b: Uint8Array | undefined): void {
+  const all = f32(b);
+  for (const s of rep.runs.flatMap((r) => r.signals)) {
+    const g = s.grid;
+    if (g) g.values = all && g.offset != null ? all.subarray(g.offset, g.offset + g.time_bins * g.level_bins) : null;
+  }
 }
 
 /** Points each `stft` signal's `grid` at its values in the f32 binary (null when absent). */
 function attachGrids(rep: StftReport, b: Uint8Array | undefined): void {
   const bins = rep.options.bins ?? 0;
-  // little-endian f32 (wasm is little-endian; copy when the bytes are not 4-aligned)
-  const buf = b && (b.byteOffset % 4 === 0 ? b : b.slice());
-  const all = buf ? new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4) : null;
+  const all = f32(b);
   for (const run of rep.runs) {
     for (const s of run.signals) {
       const n = (run.frames ?? 0) * bins;

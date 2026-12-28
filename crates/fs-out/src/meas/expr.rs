@@ -58,6 +58,30 @@ pub(crate) fn is_terminal_probe(f: &str) -> bool {
     )
 }
 
+/// `S21(v1)`, `Zin(v1)`: a network parameter of an `.ac`, as `(probe, end)`, with the
+/// word `lw` read and the bracket at `s[j..]`. Only a plain name in the brackets: anything else
+/// is a call of a deck's own function of that name.
+fn net_probe(lw: &str, s: &str, j: usize) -> Option<(String, usize)> {
+    fs_ir::output::net_type(lw)?;
+    let rest = s[j..].strip_prefix('(')?;
+    let close = rest.find(')')?;
+    let name = rest[..close].trim();
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '$' | '#' | ':');
+    (!name.is_empty() && name.chars().all(plain)).then(|| (format!("{lw}({name})"), j + close + 2))
+}
+
+/// `loopgain(<names>)` with one to three plain names (the `.loopgain` columns of an
+/// `.ac`): a probe. Anything else in the brackets is an expression, i.e. a call of a deck's own
+/// `.func loopgain`.
+fn is_loopgain_args(inner: &str) -> bool {
+    let name = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '$' | '#' | ':'))
+    };
+    inner.split(',').count() <= 3 && inner.split(',').all(name)
+}
+
 fn is_ident_start(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_'
 }
@@ -127,7 +151,13 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
                 j += 1;
             }
             let lw = word.to_ascii_lowercase();
-            if PROBES.contains(&lw.as_str()) && s[j..].starts_with('(') {
+            if let Some((probe, end)) = net_probe(&lw, s, j) {
+                toks.push(Tok::Probe(probe));
+                i = end;
+                continue;
+            }
+            let loopgain = lw == "loopgain";
+            if (loopgain || PROBES.contains(&lw.as_str())) && s[j..].starts_with('(') {
                 let mut depth = 0i32;
                 let mut close = None;
                 for (off, ch) in s[j..].char_indices() {
@@ -148,9 +178,11 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
                     .chars()
                     .filter(|c| !c.is_whitespace())
                     .collect();
-                toks.push(Tok::Probe(format!("{lw}({inner})")));
-                i = close + 1;
-                continue;
+                if !loopgain || is_loopgain_args(&inner) {
+                    toks.push(Tok::Probe(format!("{lw}({inner})")));
+                    i = close + 1;
+                    continue;
+                }
             }
             toks.push(Tok::Id(word.to_string()));
             i += wlen;
@@ -351,6 +383,20 @@ mod tests {
     }
     fn n(x: f64) -> Node {
         Node::Num(x)
+    }
+
+    /// `.loopgain` columns are probes; a call of a deck's own `.func loopgain` stays a call.
+    #[test]
+    fn loopgain_probe() {
+        for (e, p) in [
+            ("LoopGain(Vp)", "loopgain(Vp)"),
+            ("loopgain( v1, v2 ,dm )", "loopgain(v1,v2,dm)"),
+            ("loopgain(x1.v3)", "loopgain(x1.v3)"),
+        ] {
+            assert_eq!(parse(e).unwrap(), Node::Probe(p.into()), "{e}");
+        }
+        assert!(matches!(parse("loopgain(V(a))").unwrap(), Node::Call(..)));
+        assert_eq!(parse("loopgain").unwrap(), Node::Name("loopgain".into()));
     }
 
     #[test]

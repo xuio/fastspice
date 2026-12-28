@@ -11,12 +11,17 @@
 //! with s = max |y| over the final cycle, and at least `min_cycles` cycles (j..=L) qualify.
 //! The settle time is the start of cycle j. A record that never satisfies this is reported
 //! "not settled" (with the worst metric of the last failing cycle), never with a settle time.
+//!
+//! Both rules look at what has changed, not at what is still to come. A settled signal is
+//! therefore also given to the stop rule of `.tran ... steady` ([`fs_spec::steady`]): a drift
+//! whose end may lie outside the tolerance is a notice.
 
 use crate::cycles::{
-    CycleError, CycleMetrics, Cycles, METRICS, PeriodOptions, PeriodSource, Window,
+    CycleError, CycleMetrics, Cycles, METRICS, PeriodOptions, PeriodSource, Window, value_at,
 };
 use crate::input::{RunSet, first_non_finite};
 use crate::json::{self, Obj};
+use fs_spec::steady::Detector;
 use std::fmt::Write as _;
 
 /// Options of the `settle` analysis.
@@ -217,6 +222,30 @@ fn judge(
     (l - j + 1, j, worst)
 }
 
+/// The slow part a settled signal may still hold: its largest distance from the steady state over
+/// the tolerance, when above 1 (None also with too few cycles to tell).
+fn slow_part(x: &[f64], y: &[f64], bounds: &[f64], tol: f64, abstol: f64) -> Option<f64> {
+    let (&t0, rest) = bounds.split_first()?;
+    let floor = vec![if abstol > 0.0 {
+        abstol
+    } else {
+        f64::MIN_POSITIVE
+    }];
+    let mut d = Detector::new(tol, floor, t0, &[value_at(x, y, t0)]);
+    let mut i = x.partition_point(|&t| t <= t0);
+    for &b in rest {
+        while i < x.len() && x[i] < b {
+            d.advance(x[i], &[y[i]]);
+            i += 1;
+        }
+        d.advance(b, &[value_at(x, y, b)]);
+        d.end_period();
+    }
+    d.last()
+        .filter(|v| v.rule > 1 && !v.steady())
+        .map(|v| v.ratio)
+}
+
 /// Runs the `settle` analysis on every run of `set`. The options must have passed
 /// [`SettleOptions::validate`].
 pub fn analyze(set: &RunSet, o: &SettleOptions) -> SettleReport {
@@ -335,6 +364,13 @@ pub fn analyze(set: &RunSet, o: &SettleOptions) -> SettleReport {
                 let t = cycles.bounds[j];
                 s.settle_time = Some(t);
                 s.window = cycles.window(Some(t), o.to, o.window_cycles);
+                if let Some(k) = slow_part(&run.x, &sig.y, &cycles.bounds, o.tol, o.abstol) {
+                    r.notices.push(format!(
+                        "{}: settled, but it still drifts: a slow part may end up to {k:.1} times \
+                         the tolerance away (simulate longer)",
+                        s.name
+                    ));
+                }
                 if j == 0 {
                     r.notices.push(format!(
                         "{}: settled from the first whole cycle of the window ({t:e} s): the true \

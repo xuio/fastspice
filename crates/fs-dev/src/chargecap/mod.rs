@@ -114,6 +114,11 @@ impl Group for CGroup {
     fn ac_support(&self) -> crate::api::AcSupport {
         crate::api::AcSupport::Static
     }
+    /// Noiseless; LTspice ignores `Rser=` and `Rpar=` of such a capacitor in `.noise` too (probes
+    /// `tests/decks/noise/nz_qcap`, `nz_pdet`).
+    fn noise_support(&self) -> bool {
+        true
+    }
     fn ac_load(
         &mut self,
         cx: &crate::api::AcCx,
@@ -222,6 +227,7 @@ impl Group for CGroup {
                     self.temp,
                     skip,
                 );
+                let mut status = IterStatus::default();
                 for lane in self.ex.lanes_mut() {
                     if lane.bad() {
                         return Err(EvalError {
@@ -236,10 +242,29 @@ impl Group for CGroup {
                             what: "Q= capacitor stamp not finite",
                         });
                     }
+                    let run = &cx.step.run;
+                    let (k, i) = (
+                        cx.step.ag[0] * lane.dev.m,
+                        st.s0[(lane.dev.st + 1) as usize],
+                    );
+                    status.convfail +=
+                        u32::from(lane.fn_check(cx.fn_test(), k, i, run.reltol, run.abstol));
                     write(lane, out);
                     lane.write_dec(dec);
                 }
-                Ok(IterStatus::default())
+                Ok(status)
+            }
+        }
+    }
+
+    fn fn_test(&self) -> bool {
+        true
+    }
+
+    fn convfail_insts(&self, sink: &mut dyn FnMut(InstId)) {
+        for l in self.ex.lanes() {
+            if l.cf {
+                sink(l.inst);
             }
         }
     }

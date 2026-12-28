@@ -77,6 +77,7 @@ const NUMERIC: &[&str] = &[
     "rb",
     "cjo",
     "cgs",
+    "cgso",
     "cgdmin",
     "cgdmax",
     "a",
@@ -129,6 +130,28 @@ const THERMAL: &[&str] = &[
     "c5",
     "c6",
 ];
+/// Thermal attributes on the element card: LTspice 17.2.4 ignores them (probe
+/// ltcards/vd_thermal: the operating point is the one without them).
+const THERMAL_KEYS: &[&str] = &[
+    "tambient",
+    "rthetaja",
+    "cheatsink",
+    "imult",
+    "iexponent",
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "c5",
+    "c6",
+    "r1",
+    "r2",
+    "r3",
+    "r4",
+    "r5",
+    "r6",
+];
+
 /// Channel-type flags.
 const FLAGS: &[&str] = &["nchan", "pchan", "oneway"];
 
@@ -375,7 +398,7 @@ pub fn resolve(
             "VDMOS `noiseless` with a value",
         ));
     }
-    params::check_known(inst, i, &[], "lt:inst:M")?;
+    params::check_known(inst, i, THERMAL_KEYS, "lt:inst:M")?;
     let g = |k: &str, d: f64| params::num(mp, k).unwrap_or(d);
     let t = inst.temp.unwrap_or(temp_c);
     let tnom = g("tnom", tnom_c);
@@ -573,7 +596,19 @@ pub fn resolve(
         grds,
         // a given W (in metres) multiplies Cgs; without W, Cgs is as written (W's 100u default
         // is a Kp default only); L, Cgdmax/Cgdmin and Cjo do not scale (probe vd_wcap)
-        cgs: g("cgs", 0.0) * params::num(mp, "w").unwrap_or(1.0) * m,
+        // CGSO is another name of CGS: the last one written wins, W scales both
+        // (probe ltcards/vd_cgso)
+        cgs: mp
+            .iter()
+            .rev()
+            .filter(|p| p.key == "cgs" || p.key == "cgso")
+            .find_map(|p| match &p.value {
+                Value::Num(v) => Some(*v),
+                _ => None,
+            })
+            .unwrap_or(0.0)
+            * params::num(mp, "w").unwrap_or(1.0)
+            * m,
         cgd_s,
         cgd_y: cgdmax - cgd_s,
         a,

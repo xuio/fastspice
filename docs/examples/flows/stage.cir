@@ -1,0 +1,24 @@
+* Step-down stage, 12 V in, 500 kHz: how much ringing do the supply leads cause?
+* Run lead_make.cir first, it writes the file of the leads.
+* k=1 ideal wiring, k=2 with the leads, k=3 with the leads and a ceramic capacitor at the stage
+.param k=1
+.step param k list 1 2 3
+Vin in 0 12
+.snp LEAD "lead_make.s2p" dc=thru
+X1 in sup LEAD
+Rw in sup {if(k<1.5, 1u, 1g)}
+Cin sup 0 {if(k>2.5, 22u, 1p)} Rser=5m
+Vg gate 0 PULSE(0 5 0.2u 5n 5n 0.8u 2u)
+S1 sup sw gate 0 HIGH
+D1 0 sw FAST
+L1 sw out 10u Rser=20m
+C1 out 0 22u Rser=5m IC=3.7
+Rload out 0 2.5
+.model HIGH SW(Ron=50m Roff=10meg Vt=2.5 Vh=-1.5)
+.model FAST D(Is=1n N=1.1 Rs=30m Cjo=300p M=0.4 Vj=0.5)
+.tran 0 20u 0 5n
+* tighter than the default 1e-3: the peaks of the ringing need it
+.options reltol=1e-4
+.meas tran peak MAX V(sw)  FROM 10u
+.meas tran low  MIN V(sup) FROM 10u
+.end

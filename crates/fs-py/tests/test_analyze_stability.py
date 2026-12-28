@@ -77,3 +77,18 @@ def test_same_json_as_the_cli(raw, cli):
     assert p.returncode == 0, p.stderr
     assert json.loads(p.stdout) == fastspice.analyze("stability", raw, ["V(out)"], denom="V(fb)",
                                                       negate=True, bw_drop=6.0)
+
+
+def test_loopgain_probe_needs_no_signal(tmp_path):
+    # the same loop with a .loopgain probe: Vinj sits at an ideal output
+    deck = tmp_path / "probe.net"
+    deck.write_text(DECK.replace("Vinj fb out 0 AC 1", "E3 b 0 out 0 1\nVp b fb 0\nRf fb 0 1k")
+                    .replace("E1 n1 0 0 fb", "V1 in 0 0 AC 1\nE1 n1 0 in fb")
+                    .replace(".end", ".loopgain Vp\n.end"))
+    r = fastspice.run(str(deck), raw_dir=tmp_path)
+    rep = fastspice.analyze("stability", r)
+    fc, pm = closed_form()
+    assert [x["signal"] for x in rep["runs"]] == ["loopgain(vp)"]
+    lp = rep["runs"][0]["loop"]
+    assert abs(lp["crossover_freq"] / fc - 1) < 1e-3
+    assert abs(lp["phase_margin"] - pm) < 0.05

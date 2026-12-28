@@ -1,0 +1,13 @@
+[package]
+name = "fs-ibis"
+description = "IBIS buffer models: reader for .ibs / .pkg files (bytes in), consistency checks, extraction of the switching tables ku(t), kd(t), and the summing rule for overlapping edges"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

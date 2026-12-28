@@ -223,6 +223,10 @@ struct Generic {
     inbuf: Vec<f64>,
     last_in: Vec<f64>,
     have_last: bool,
+    /// function test: what the previous linearization gives at the last evaluation's
+    /// inputs, and whether the last load's test failed.
+    lin: f64,
+    cf: bool,
     err: bool,
     /// Last linearization: value, tangents (for `current` and `consistency`).
     f0: f64,
@@ -310,7 +314,14 @@ impl Lane {
                 .zip(&g.inbuf)
                 .all(|(a, b)| a.to_bits() == b.to_bits());
         if same {
+            g.lin = g.f0;
             return;
+        }
+        g.lin = g.f0;
+        if g.have_last && g.last_in.len() == g.inbuf.len() {
+            for (j, d) in g.d0.iter().enumerate() {
+                g.lin += d * (g.inbuf[j] - g.last_in[j]);
+            }
         }
         g.last_in.clone_from(&g.inbuf);
         g.have_last = true;
@@ -419,6 +430,10 @@ impl Group for LapGroup {
             crate::api::AcSupport::Static
         }
     }
+    /// A controlled source without noise of its own (LTspice probe `tests/decks/noise/nz_lap`).
+    fn noise_support(&self) -> bool {
+        true
+    }
     fn ac_freq(&mut self, _cx: &crate::api::AcCx, omega: f64, out: &mut crate::api::AcFreq) {
         let k = crate::api::class_index(Class::Const);
         for l in &self.lanes {
@@ -467,6 +482,7 @@ impl Group for LapGroup {
     ) -> Result<IterStatus, EvalError> {
         let skip = tier == Tier::Fast && cx.mode.init == Init::Float;
         let temp = self.temp;
+        let mut status = IterStatus::default();
         for l in &mut self.lanes {
             if l.inp.is_none() {
                 continue;
@@ -478,7 +494,12 @@ impl Group for LapGroup {
                 &mut self.eo,
                 skip,
             );
-            let g = l.inp.as_ref().expect("generic lane");
+            let g = l.inp.as_mut().expect("generic lane");
+            // The input expression against its previous linearization at this x
+            let tol =
+                cx.step.run.reltol * fs_spec::fmax(g.f0.abs(), g.lin.abs()) + cx.step.run.vntol;
+            g.cf = cx.fn_test() && !((g.f0 - g.lin).abs() <= tol);
+            status.convfail += u32::from(g.cf);
             if g.err {
                 return Err(EvalError {
                     inst: l.inst,
@@ -489,7 +510,19 @@ impl Group for LapGroup {
                 out[c as usize] = v;
             }
         }
-        Ok(IterStatus::default())
+        Ok(status)
+    }
+
+    fn fn_test(&self) -> bool {
+        true
+    }
+
+    fn convfail_insts(&self, sink: &mut dyn FnMut(InstId)) {
+        for l in self.lanes.iter() {
+            if l.inp.as_ref().is_some_and(|g| g.cf) {
+                sink(l.inst);
+            }
+        }
     }
 
     fn consistency(&mut self, cx: &IterCx, x: &[f64], _st: &mut States) -> Option<bool> {
@@ -831,6 +864,8 @@ impl DeviceKind for Laplace {
                     inbuf: Vec::new(),
                     last_in: Vec::new(),
                     have_last: false,
+                    lin: 0.0,
+                    cf: false,
                     err: false,
                     f0: 0.0,
                     d0: Vec::with_capacity(nv),

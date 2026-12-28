@@ -6,9 +6,9 @@
 //!   (`gen/gen_62`);
 //! - G6 Def Con stall: `gen/gen_25` and `gen/gen_62` end in the stall net;
 //! - G13 singular limit: a linear (ratio 0.5) OP convergence at a tangent root is accepted and
-//!   counted (`g13/tangent_op_count`, `fs_g13n=0`); the NoJacob exemption
+//!   counted (`g13/tangent_weak_count`, `fs_g13n=0`); the NoJacob exemption
 //!   (`canary/dc_nojacob_rpar`);
-//! - G13 non-root verification: the tangent root is held and confirmed (`g13/tangent_op`),
+//! - G13 non-root verification: the tangent root is held and confirmed (`g13/tangent_weak`),
 //!   and the confirmed hold is undone: the raw is bit-identical to `fs_g13n=0` (C2);
 //!   the creeping (`g13/nonroot_n520`) and the Jacobian-jump (`g13/nonroot_n498`) non-roots at a
 //!   VDMOS threshold kink fail the attempt (`NonRoot`) and never pass as an OP;
@@ -185,14 +185,16 @@ fn g6_defcon_stall_ends_stuck_decks() {
 /// G13 (a) with the non-root verification off (`fs_g13n=0`): a linear OP convergence at a
 /// tangent root (Newton halves the distance to the double root every iteration) is accepted and
 /// counted; the value is the root within the node tolerance.
+/// The parabola is weak (1 uA/V^2): with 1 A/V^2 (`g13/tangent_op_count`, used before) the function
+/// test leads Newton into the superlinear range (`a_tangent_root_is_solved_exactly`).
 #[test]
 fn g13_counts_a_linear_convergence() {
-    let Some(r) = run("g13/tangent_op_count") else {
+    let Some(r) = run("g13/tangent_weak_count") else {
         return;
     };
     assert_eq!(r.code, 0, "{}", r.stderr);
     let n = counter(&r.stats, "g13_singular");
-    println!("tangent_op: g13_singular {n}; stderr {}", r.stderr);
+    println!("tangent_weak: g13_singular {n}; stderr {}", r.stderr);
     assert!(n >= 1, "{}", r.stats);
     assert_eq!(counter(&r.stats, "g13_saturated"), 0);
 }
@@ -202,7 +204,7 @@ fn g13_counts_a_linear_convergence() {
 /// (a root, not a non-root).
 #[test]
 fn g13n_confirms_a_tangent_root() {
-    let Some(r) = run("g13/tangent_op") else {
+    let Some(r) = run("g13/tangent_weak") else {
         return;
     };
     assert_eq!(r.code, 0, "{}", r.stderr);
@@ -212,20 +214,39 @@ fn g13n_confirms_a_tangent_root() {
     assert_eq!(counter(&r.stats, "g13n_nonroot"), 0, "{}", r.stats);
 }
 
+/// `g13/tangent_op` (1 A/V^2) ends on one of its two roots, 1 V +- 31.62 uV (exact:
+/// (v-1)^2 = v/1G), with and without the non-root verification and without a hold. Before, the
+/// linear convergence was accepted 977 uV from 1 V.
+#[test]
+fn a_tangent_root_is_solved_exactly() {
+    for deck in ["tangent_op", "tangent_op_count"] {
+        let src = root().join(format!("tests/decks/g13/{deck}.net"));
+        let Some(text) = fs_spec::read_test_input(&src) else {
+            return;
+        };
+        let r = common::try_run_text(deck, &text, &["--stats", "--raw-double"])
+            .unwrap_or_else(|e| panic!("{e}"));
+        let v = common::real(&r.plots[0], "v(n)")[0];
+        let off = ((v - 1.0).abs() - 3.1623e-5).abs();
+        assert!(off < 1e-6, "{deck}: V(n) = 1 {:+e}", v - 1.0);
+        assert_eq!(counter(&r.stats, "g13_singular"), 0, "{deck}: {}", r.stats);
+    }
+}
+
 /// G13n save-and-undo (C2): a hold that ends as a root (a false trigger) leaves the solve
 /// bit-identical to the unguarded one. The tangent root triggers a creep hold that is confirmed
 /// (`g13n_root`) and undone (`g13n_undone`); the raw (its `Date:` line masked) equals the raw
 /// with `--option fs_g13n=0`, byte for byte.
 #[test]
 fn g13n_false_trigger_is_bit_identical() {
-    let src = root().join("tests/decks/g13/tangent_op.net");
+    let src = root().join("tests/decks/g13/tangent_weak.net");
     if !fs_spec::test_input(&src) {
         return;
     }
     let raw_of = |tag: &str, args: &[&str]| -> (Vec<u8>, String) {
         let dir = std::env::temp_dir().join(format!("fs-e2e-gc-g13n-{tag}-{}", common::tmp_tag()));
         std::fs::create_dir_all(&dir).unwrap();
-        let deck = dir.join("tangent_op.net");
+        let deck = dir.join("tangent_weak.net");
         std::fs::copy(&src, &deck).unwrap();
         let out = Command::new(fs_spec::bin_exe!("fastspice"))
             .arg("-b")

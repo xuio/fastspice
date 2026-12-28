@@ -3,7 +3,7 @@ import { isRawName, rawResult } from "./openraw";
 import { closeMenuOnPick } from "./toolmenu";
 import { warmUp } from "./warmup";
 import { startupAction } from "./autorun";
-import { CancelledError, createFastspice, type Fastspice, measDetails, type RawPlot, type RunResult } from "fastspice";
+import { CancelledError, createFastspice, decodeText, type Fastspice, measDetails, type RawPlot, type RunResult, touchstoneFiles } from "fastspice";
 import "uplot/dist/uPlot.min.css";
 import "./style.css";
 import "./workspace.css";
@@ -675,7 +675,8 @@ function fmtBytes(n: number): string {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1048576).toFixed(1)} MiB`;
 }
 
-/** Download links of the run's .raw / .log: the Blob is made on click, not per run
+/** Download links of the run's .raw / .log and, for a deck with ports (.net), its S-parameters as
+ * Touchstone files (.s2p ...; of a stepped run the first ones only): the Blob is made on click, not per run
  * (copying a 1M-point .raw on every run was a 320 ms long task). */
 function renderDownloads(r: RunResult | null): void {
   ui.downloads.replaceChildren();
@@ -689,6 +690,20 @@ function renderDownloads(r: RunResult | null): void {
     a.addEventListener("click", (e) => {
       e.preventDefault();
       download(file, new Blob([data as BlobPart], { type: "application/octet-stream" }));
+    });
+    ui.downloads.append(a);
+  }
+  const MAX_LINKS = 12;
+  const log = Object.entries(r?.files ?? {}).find(([name]) => /\.log$/i.test(name))?.[1];
+  const snp = r && log ? touchstoneFiles(r.waveform, decodeText(log), stem()) : [];
+  for (const f of snp.slice(0, MAX_LINKS)) {
+    const a = document.createElement("a");
+    a.href = "#";
+    a.textContent = f.name;
+    a.title = `Download ${f.name} (S-parameters, Touchstone)`;
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      download(f.name, new Blob([f.text()], { type: "text/plain" }));
     });
     ui.downloads.append(a);
   }

@@ -3,8 +3,8 @@
 //! applied by the `commit_*` functions only when the point is accepted. All inputs come from
 //! the engine (x, states, decision bits), so every tier decides identically.
 
-use fs_spec::fmax;
 use fs_spec::guards as gc;
+use fs_spec::{fmax, fmin};
 
 use crate::coeffs::LteStep;
 use crate::plan::Plan;
@@ -1476,6 +1476,46 @@ impl Guards {
         self.g4_flips(bits).0
     }
 
+    /// `fs_bloc`: the earliest crossing, as a fraction of the step,
+    /// of the located decisions `loc` (`PlanCx::locate`) that flipped since the last accepted
+    /// point, their crossing values linear between `c0` (there) and `c1` (the candidate). A
+    /// condition-only comparison counts only when an `if` of the same source changed its branch
+    /// too (else the source's value did not jump). `None` when none flipped, or when the values
+    /// show no crossing.
+    pub fn loc_cross(
+        &self,
+        bits: &[bool],
+        loc: &[u32],
+        inst: &[fs_ir::InstId],
+        c0: &[f64],
+        c1: &[f64],
+    ) -> Option<f64> {
+        let mut best: Option<f64> = None;
+        for &d in loc {
+            let d = d as usize;
+            if bits[d] == self.last_bits[d] {
+                continue;
+            }
+            let f = c0[d] / (c0[d] - c1[d]);
+            // false for a NaN and for two values on one side
+            if !(0.0..=1.0).contains(&f) {
+                continue;
+            }
+            if !self.g4_mask[d] {
+                // a source's decisions are declared one after the other
+                let on = |k: &usize| inst[*k] == inst[d];
+                let jumps = |k: usize| self.g4_mask[k] && bits[k] != self.last_bits[k];
+                if !((0..d).rev().take_while(on).any(jumps)
+                    || (d + 1..bits.len()).take_while(on).any(jumps))
+                {
+                    continue;
+                }
+            }
+            best = Some(best.map_or(f, |b| fmin(b, f)));
+        }
+        best
+    }
+
     /// Diagnostics (`Sim::set_g4_extra`): a flip of an `extra` decision vs the last accepted point.
     pub fn extra_flip(&self, bits: &[bool], extra: &[bool]) -> bool {
         bits.iter()
@@ -2844,6 +2884,29 @@ mod tests {
         }
         assert!(e[2 * k..].iter().all(|&f| f), "probation releases the knee");
         assert_eq!(gs.g4_knee_held, k as u64);
+    }
+
+    /// `loc_cross` (`fs_bloc`): the earliest crossing of the flipped located decisions; a
+    /// condition-only one counts only with a changed branch of the same source; values without a
+    /// crossing (one side, NaN) locate nothing.
+    #[test]
+    fn loc_cross_takes_the_earliest_jump() {
+        // source 7: comparison 0 (condition only) under `if` 1; source 9: comparison 2
+        let mut g = Guards::with_sizes(&[0.0], 0, 3);
+        g.g4_mask = vec![false, true, true];
+        g.last_bits = vec![false; 3];
+        let (loc, inst) = ([0u32, 2], [7u32, 7, 9]);
+        let c0 = [-1.0, -0.5, -3.0];
+        let f = |bits: [bool; 3], c1: [f64; 3]| g.loc_cross(&bits, &loc, &inst, &c0, &c1);
+        assert_eq!(f([false; 3], [1.0, 0.5, 1.0]), None);
+        assert_eq!(f([true, true, false], [3.0, 0.5, -1.0]), Some(0.25));
+        // the branch did not change: the source did not jump
+        assert_eq!(f([true, false, false], [3.0, -0.5, -1.0]), None);
+        // another source's `if` does not stand for it
+        assert_eq!(f([true, false, true], [3.0, -0.5, 1.0]), Some(0.75));
+        assert_eq!(f([true, true, true], [3.0, 0.5, 1.0]), Some(0.25));
+        assert_eq!(f([false, false, true], [0.0, 0.0, -1.0]), None);
+        assert_eq!(f([false, false, true], [0.0, 0.0, f64::NAN]), None);
     }
 
     /// firing bound: an isolated sharp-knee crossing (a turn-on

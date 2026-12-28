@@ -1,0 +1,25 @@
+* .fra with nested .step: two loops and an impedance device
+E1 n1 0 0 B {G}
+R1 n1 n2 1k
+C1 n2 0 159.155n
+E2 n3 0 n2 0 1
+R2 n3 n4 1k
+C2 n4 0 {CP}
+E3 A 0 n4 0 1
+E11 m1 0 0 Q {2*G}
+R11 m1 m2 1k
+C11 m2 0 159.155n
+E12 m3 0 m2 0 1
+R12 m3 m4 1k
+C12 m4 0 {CP}
+E13 P 0 m4 0 1
+R21 X 0 1k
+C21 X 0 {10*CP}
+@1 A B fstart=8k fend=512k oct=1 pp0=10m tsettle=0.3m
+@2 P Q fstart=16k fend=512k oct=1 pp0=10m tsettle=0.1m
+@3 X 0 zm fstart=4k fend=64k oct=1 pp0=1m tsettle=0.1m
+.param G=100 CP=800p
+.step param G list 50 100
+.step param CP list 800p 1.6n
+.fra
+.end

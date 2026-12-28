@@ -1,0 +1,27 @@
+* 1.6 Gbit/s link with IBIS parts: driver, package, 50 ohm line, package, receiver with termination
+* link.ibs holds an invented driver (fs_ibis::selfmade); the steps are the corners typ, min, max
+*   fastspice analyze eye link.net "V(x2.die)" --freq 1.6g --from 5n
+.ibis chip file="link.ibs"
+.param k=0
+.step param k list 0 1 2
+Vbit bit 0 PWL(0 0 0.975n 0 1.025n 1 5.35n 1 5.4n 0 9.1n 0 9.15n 1 9.725n 1 9.775n 0
++ 12.85n 0 12.9n 1 14.1n 1 14.15n 0 16.6n 0 16.65n 1 17.225n 1 17.275n 0 17.85n 0 17.9n 1
++ 18.475n 1 18.525n 0 20.35n 0 20.4n 1 22.85n 1 22.9n 0 24.1n 0 24.15n 1 24.725n 1 24.775n 0
++ 26.6n 0 26.65n 1 27.225n 1 27.275n 0 27.85n 0 27.9n 1 29.1n 1 29.15n 0 30.35n 0 30.4n 1
++ 32.225n 1 32.275n 0 32.85n 0 32.9n 1 33.475n 1 33.525n 0 34.1n 0 34.15n 1 34.725n 1 34.775n 0
++ 35.975n 0 36.025n 1 39.1n 1 39.15n 0 39.725n 0 39.775n 1 40.35n 1 40.4n 0 42.85n 0 42.9n 1
++ 44.725n 1 44.775n 0 46.6n 0 46.65n 1 47.225n 1 47.275n 0 48.475n 0 48.525n 1 49.1n 1 49.15n 0
++ 50.35n 0 50.4n 1 51.6n 1 51.65n 0 52.225n 0 52.275n 1 53.475n 1 53.525n 0 54.1n 0 54.15n 1
++ 54.725n 1 54.775n 0 55.35n 0 55.4n 1 56.6n 1 56.65n 0 57.225n 0 57.275n 1 59.725n 1 59.775n 0
++ 60.35n 0 60.4n 1 61.6n 1 61.65n 0 63.475n 0 63.525n 1 64.725n 1 64.775n 0 65.35n 0 65.4n 1
++ 65.975n 1 66.025n 0 67.225n 0 67.275n 1 67.85n 1 67.9n 0 68.475n 0 68.525n 1 70.35n 1 70.4n 0
++ 70.975n 0 71.025n 1 72.85n 1 72.9n 0 74.1n 0 74.15n 1 75.35n 1 75.4n 0 76.6n 0 76.65n 1
++ 77.225n 1 77.275n 0 77.85n 0 77.9n 1 78.475n 1 78.525n 0 79.1n 0 79.15n 1 79.725n 1 79.775n 0)
+Von on 0 1
+Voff off 0 0
+* pins: pad in en rx supply ground (NC = unused); supply=file: the supply of the corner
+X1 a bit on NC NC NC chip pin=1 supply=file corner={k}
+T1 a 0 b 0 Z0=50 Td=0.4n
+X2 b off off rx NC NC chip pin=1 supply=file corner={k}
+.tran 0 80n
+.end

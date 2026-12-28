@@ -530,3 +530,109 @@ def test_raw_dir_never_overwrites_the_deck(tmp_path):
     with pytest.raises(ValueError, match="is a deck of this batch"):
         fastspice.run(net, raw_dir=other)
     assert net.read_text() == text
+
+
+def test_fra_results_per_step(tmp_path):
+    """`.fra` with `.step`: one `Fra` per step with the margins of the `.log` tables and
+    the rows of the `.fra_1.raw`; an unstepped run with the same values gives the same."""
+    src = DECKS / "fra" / "fra_st_load.net"
+    if not src.exists():
+        pytest.skip("deck not present")
+    text = src.read_text()
+    deck = tmp_path / "loop.net"
+    deck.write_text(text)
+    r = fastspice.run(deck, log=True, raw_dir=tmp_path)
+    assert r.stepped and [s.params for s in r.steps] == [{"rl": 1e3}, {"rl": 3e3}, {"rl": 1e4}]
+    fra = r.fra["1"]
+    assert [f.device for f in fra] == ["1"] * 3
+    assert all(s.fra["1"] is f for s, f in zip(r.steps, fra))
+    rows = r.log.split("Measurement: PhaseMargin_1")[1].splitlines()[2:5]
+    for f, row in zip(fra, rows):
+        _, pm, at = row.split("\t")
+        assert float(pm.rstrip("\u00b0")) == pytest.approx(f.phase_margin, rel=1e-5)
+        assert float(at) == pytest.approx(f.crossover_freq, rel=1e-5)
+        assert f.gain_margin is None and f.gain_margin_freq is None and f.internal is None
+        assert len(f.frequency) == len(f.response) == len(f.stimulus) == 13
+        assert not f.impedance
+    one = tmp_path / "one.net"
+    one.write_text(text.replace(".step param RL list 1k 3k 10k", "").replace("RL=1k", "RL=3k"))
+    o = fastspice.run(one).fra["1"]
+    assert list(o.response) == list(fra[1].response)
+    assert (o.phase_margin, o.crossover_freq) == (fra[1].phase_margin, fra[1].crossover_freq)
+    rep = fastspice.analyze("stability", tmp_path / "loop.fra_1.raw", ["-gain_1"])
+    assert [x["step"] for x in rep["runs"]] == [1, 2, 3]
+
+
+def test_stats_are_built_on_request(tmp_path):
+    """A result keeps its counters packed until `stats` is read; from then on `stats` is
+    the ordinary dict of the documented API (same object, writable, compared, copied, pickled)."""
+    import copy
+    import dataclasses
+    import pickle
+    net = tmp_path / "s.net"
+    net.write_text("* s\nV1 a 0 1\nR1 a b {r}\nC1 b 0 1n\n.step param r list 1k 2k\n.tran 5u\n.end\n")
+    one = tmp_path / "o.net"
+    one.write_text("* o\nV1 a 0 1\nR1 a b 1k\nC1 b 0 1n\n.tran 5u\n.end\n")
+    r, o, o2 = fastspice.run_many([net, one, one], jobs=1)
+    assert all("stats" not in vars(x) for x in (r, o, *r.steps, *o.steps))
+    # one name tuple for all results, an unstepped deck's values once
+    assert vars(o)["_counters"][0] is not None
+    assert vars(o)["_counters"][0][0] is vars(o2)["_counters"][0][0]
+    assert vars(o)["_counters"][0][1] is vars(o.steps[0])["_counters"][0][1]
+    late = pickle.loads(pickle.dumps(o))
+    assert type(o.stats) is dict and o.stats is o.stats and "_counters" not in vars(o)
+    assert list(o.stats)[-1] == "nsteps" and o.stats["nsteps"] == 1
+    assert {k: v for k, v in o.stats.items() if k != "nsteps"} == o.steps[0].stats
+    assert o.stats["points"] > 0 and all(type(v) is int for v in o.stats.values())
+    assert late.stats == o.stats and copy.deepcopy(o).stats == o.stats
+    assert dataclasses.asdict(r)["stats"] == r.stats and r.to_dict()["stats"] == r.stats
+    assert "stats={" in repr(r.steps[0])
+    o.stats["mine"] = 1
+    o.steps[0].stats = {}
+    assert o.stats["mine"] == 1 and o.steps[0].stats == {}
+    assert r.stats["nsteps"] == 2
+    assert r.stats["points"] == sum(s.stats["points"] for s in r.steps)
+    with pytest.raises(AttributeError, match="no attribute 'stat'"):
+        r.stat
+    bad = fastspice.run(tmp_path / "missing.net", raise_on_error=False)
+    assert bad.stats == {}
+
+
+def test_stepped_vectors_with_and_without_raw(tmp_path):
+    """Without a `.raw` the vectors of a step are taken when it ends and its rows freed:
+    the vectors, `.meas`, log and notices of the run that keeps them for the `.raw`."""
+    deck = tmp_path / "v.net"
+    deck.write_text("* v\nV1 a 0 SIN(0 {1+k} 1k)\nR1 a b 1k\nD1 b 0 dm\n.model dm D\nC1 b 0 10n\n"
+                    ".step param k 0 3 1\n.tran 0 3m 1m\n.four 1k V(b)\n"
+                    ".meas tran m MAX V(b)\n.meas tran no FIND V(zz) AT 1m\n.end\n")
+    out = tmp_path / "out"
+    out.mkdir()
+    for vectors in (None, "all", ["time", "V(b)", "nosuch"]):
+        a = fastspice.run(deck, vectors=vectors, log=True)
+        b = fastspice.run(deck, vectors=vectors, log=True, raw_dir=out)
+        assert mask_log(a.log) == mask_log(b.log)
+        assert meas_bits(a) == meas_bits(b) and a.failed_meas == b.failed_meas == ["no"]
+        assert a.notices == b.notices and a.meas_diags == b.meas_diags
+        assert a.missing_vectors == b.missing_vectors
+        assert len(a.steps) == 4
+        for s, t in zip(a.steps, b.steps):
+            assert list(s.vectors) == list(t.vectors) and bool(s.vectors) == bool(vectors)
+            for n in s.vectors:
+                assert vec_bytes(s.vectors[n]) == vec_bytes(t.vectors[n]), n
+
+
+def test_raw_dir_clears_each_decks_stale_fra_raws(tmp_path):
+    """with one listing per call: a deck's old FRA raws go, other files stay."""
+    text = "* s\nV1 a 0 1\nR1 a 0 1k\n.tran 1u\n.end\n"
+    decks = [tmp_path / f"d{k}.net" for k in range(3)]
+    for d in decks:
+        d.write_text(text)
+    out = tmp_path / "out"
+    out.mkdir()
+    old = "Title: old\nPlotname: Frequency Response Analysis\n"
+    for n in ("d0.fra_1.raw", "d1.fra_1.raw", "d1.fra_x.raw", "else.fra_1.raw"):
+        (out / n).write_text(old)
+    (out / "d2.fra_1.raw").write_text("Title: mine\nPlotname: Transient Analysis\n")
+    assert all(r.ok for r in fastspice.run_many(decks, jobs=2, raw_dir=out))
+    assert sorted(p.name for p in out.iterdir()) == [
+        "d0.raw", "d1.raw", "d2.fra_1.raw", "d2.raw", "else.fra_1.raw"]

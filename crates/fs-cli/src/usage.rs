@@ -14,10 +14,14 @@ pub const COMMAND_WORDS: &[&str] = &[
     "worker",
     "id",
     "ir",
+    "tol",
     "emi",
     "analyze",
+    "opt",
     "fft",
     "pulses",
+    "ibis",
+    "snp",
     "completions",
     "help",
 ];
@@ -77,6 +81,11 @@ pub const LIBRARIES: &[Opt] = &[
 pub const OUTPUT: &[Opt] = &[
     flag("--no-raw", "Write no .raw file, only the .log."),
     flag(
+        "--snp",
+        "Also write the S-parameters of .net as a Touchstone file, DECK.s2p; --snp=ma or \
+         --snp=db for magnitude or dB and angle instead of real and imaginary part.",
+    ),
+    flag(
         "--raw-double",
         "Write double values to the .raw (default: float32 like LTspice, unless the deck \
          sets .options numdgt >= 7).",
@@ -84,6 +93,13 @@ pub const OUTPUT: &[Opt] = &[
     flag(
         "--stats",
         "Print per-step engine statistics and write DECK.stats.json.",
+    ),
+    opt(
+        "--model-cache",
+        "off|FOLDER",
+        Comp::Free,
+        "Where fitted .tran models of S-parameter files and lossy lines are kept between runs \
+         (default: the cache folder of this user, at most 512 MB), or off.",
     ),
     opt(
         "--notices",
@@ -164,7 +180,7 @@ pub const ADVANCED: &[Opt] = &[
         "PATH|-",
         Comp::File,
         "Stream the .raw live to PATH, a FIFO or - (stdout), in fastspice's own frame format \
-         (not an LTspice format); one deck. The .raw file is still written.",
+         (not an LTspice format), in place of DECK.raw, which is not written; one deck.",
     ),
     opt(
         "--ssh-cmd",
@@ -192,8 +208,8 @@ pub static RUN: Help = Help {
             format) and DECK.raw (LTspice binary format) next to it. Several decks run one \
             after another, or in parallel with --jobs; the outputs are always those of a \
             serial run.\n\n\
-            A deck file named like a command (run, batch, worker, id, ir, emi, analyze, fft, \
-            pulses, completions, help) is given as ./NAME.",
+            A deck file named like a command (run, batch, worker, id, ir, emi, analyze, opt, tol, \
+            fft, pulses, ibis, snp, completions, help) is given as ./NAME.",
     positionals: &[Pos {
         name: "deck",
         comp: Comp::Glob(DECK_GLOB),
@@ -516,10 +532,15 @@ pub fn commands() -> Vec<&'static Help> {
         &BATCH,
         &WORKER,
         &ID,
+        &fs_cli::tol::cmd::HELP,
         &fs_cli::emi::HELP,
         &fs_cli::analyze::HELP,
+        #[cfg(not(target_family = "wasm"))]
+        &fs_cli::opt::HELP,
         &fs_cli::fft::HELP,
         &fs_cli::pulses::HELP,
+        &fs_cli::ibis::HELP,
+        &fs_cli::snp_model::HELP,
         &IR,
         &COMPLETIONS,
         &HELP_CMD,
@@ -533,6 +554,10 @@ pub fn find(name: &str, sub: Option<&str>) -> Option<&'static Help> {
         && let Some(k) = sub
     {
         return fs_cli::analyze::kind_help(k);
+    }
+    // FRA is a deck's analysis, read by `analyze stability`
+    if name.eq_ignore_ascii_case("fra") {
+        return fs_cli::analyze::kind_help("stability");
     }
     commands().into_iter().find(|h| h.name == name)
 }
@@ -644,6 +669,38 @@ mod tests {
             o.lines().count() <= 45,
             "overview: {} lines",
             o.lines().count()
+        );
+    }
+
+    #[test]
+    fn help_names_what_it_should() {
+        // a deck named like a command: every command is in the list
+        for w in COMMAND_WORDS {
+            assert!(find(w, None).is_some(), "{w} has no help");
+            assert!(
+                RUN.about.contains(&format!("{w},")) || RUN.about.contains(&format!("{w})")),
+                "{w} is missing in the name list"
+            );
+        }
+        for h in commands() {
+            assert!(
+                COMMAND_WORDS.contains(&h.name),
+                "{} is no command word",
+                h.name
+            );
+        }
+        for w in ["fra", "FRA"] {
+            assert_eq!(find(w, None).unwrap().name, "analyze stability");
+        }
+        let tol = find("tol", None).unwrap().render(80);
+        assert!(
+            tol.contains("\n\n  [tolerance]\n  \"R*\" = \"1%\"\n  \"C*\" = \"10%\"\n\n"),
+            "{tol}"
+        );
+        let eye = find("analyze", Some("eye")).unwrap().render(80);
+        assert!(
+            !eye.contains("jitter:") && eye.contains("eye is closed"),
+            "{eye}"
         );
     }
 

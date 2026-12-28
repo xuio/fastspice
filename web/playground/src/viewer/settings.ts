@@ -26,6 +26,8 @@ export function sanitizeEdge(v: unknown): Partial<EdgeOpts> | undefined {
   return Object.keys(o).length ? o : undefined;
 }
 
+/** Longest field text of the Analyze view that is kept (an eye mask has several lines). */
+export const MAX_VAL = 2000;
 
 const okName = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length < 200;
 
@@ -150,7 +152,7 @@ export function mergeSettings(dst: ViewSettings, src: unknown): void {
   str("analyzeRange", (v) => v === "all" || v === "visible");
   const av = s.analyzeVals;
   if (av && typeof av === "object" && !Array.isArray(av)) {
-    const e = Object.entries(av as Record<string, unknown>).filter(([k, v]) => k.length < 64 && typeof v === "string" && v.length < 400);
+    const e = Object.entries(av as Record<string, unknown>).filter(([k, v]) => k.length < 64 && typeof v === "string" && v.length < MAX_VAL);
     if (e.length <= 64) dst.analyzeVals = Object.fromEntries(e) as Record<string, string>;
   }
   if (typeof s.fftN === "number" && (s.fftN === 0 || (Number.isInteger(s.fftN) && s.fftN >= 2 && s.fftN <= 1 << 20 && (s.fftN & (s.fftN - 1)) === 0))) dst.fftN = s.fftN;

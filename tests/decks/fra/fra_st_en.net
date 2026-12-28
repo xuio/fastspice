@@ -1,0 +1,15 @@
+* .fra with a stepped enabled=: @2 runs in the second step only
+E1 n1 0 0 B 100
+R1 n1 n2 1k
+C1 n2 0 159.155n
+E3 A 0 n2 0 1
+E11 m1 0 0 Q 50
+R11 m1 m2 1k
+C11 m2 0 159.155n
+E13 P 0 m2 0 1
+@1 A B fstart=16k fend=256k oct=1 pp0=10m tsettle=0.2m
+@2 P Q fstart=16k fend=128k oct=1 pp0=10m tsettle=0.1m enabled={EN}
+.param EN=1
+.step param EN list 0 1
+.fra
+.end

@@ -1,0 +1,14 @@
+* I(name) of an element written <letter>§name (LTspice 17.2.4 probe)
+V1 1 0 1
+R§foo 1 0 1k
+V§bar 2 0 1
+Rb 2 0 1k
+B§gg 3 0 V=1
+R3 3 0 2
+B1 o1 0 V=I(foo)
+B2 o2 0 V=I(bar)
+B3 o3 0 V=I(R§foo)
+B4 o4 0 V=I(gg)
+.op
+.options numdgt=15 reltol=1e-7 abstol=1e-15 vntol=1e-9
+.end

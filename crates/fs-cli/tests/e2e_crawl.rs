@@ -186,9 +186,15 @@ fn gen22_no_rpar_unreachable_crawl_fails() {
 /// (fs-wavecmp: envelope 2 windows, rms 0, crossings 0). LTspice fails this deck
 /// in both modes ("Time step too small", trouble with D3), so neither outcome has an LTspice
 /// reference; the deck is ill-posed without damping.
+///
+/// `fs_swloc=0` as in the ablations above: with the switch-crossing location the steps
+/// land on the deck's fast limit cycle and the run resolves it
+/// with 26.9 million points: G18 still fires, the run ends, but nothing is avoided, and a debug
+/// build runs into the process limit. The bound on the points keeps the test about its name.
 #[test]
 fn gen22_no_rpar_g18_avoids_the_crawl() {
-    let Some((out, stats, _)) = run("gen/gen_22.net", &["--no-lrpar"]) else {
+    let args = ["--no-lrpar", "--option", "fs_swloc=0"];
+    let Some((out, stats, _)) = run("gen/gen_22.net", &args) else {
         return;
     };
     assert!(
@@ -196,13 +202,20 @@ fn gen22_no_rpar_g18_avoids_the_crawl() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let fired = stats
-        .split("\"g18_fired\":")
-        .nth(1)
-        .and_then(|s| s.trim_start().split([',', '}', '\n']).next())
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or_else(|| panic!("no g18_fired in {stats}"));
-    assert!(fired >= 1, "G18 must fire on gen_22 without Rpar: {stats}");
+    let count = |key: &str| {
+        stats
+            .split(&format!("\"{key}\":"))
+            .nth(1)
+            .and_then(|s| s.trim_start().split([',', '}', '\n']).next())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or_else(|| panic!("no {key} in {stats}"))
+    };
+    assert!(
+        count("g18_fired") >= 1,
+        "G18 must fire on gen_22 without Rpar: {stats}"
+    );
+    // 1082 points; the crawl takes millions
+    assert!(count("points") < 10_000, "the run crawls: {stats}");
 }
 
 #[test]
@@ -362,53 +375,48 @@ fn g21_check_mode_t0_equals_t1() {
     );
 }
 
+/// Final `V(a)` of a `crawl/ncrawl_nojac*` run against the exact value: 0.5 V when the loop
+/// switches off (`off` s after 1 us), then the decay with R1*C1 = 1 us. The raise passes the end
+/// of the window without error control: 1 mV.
+fn nojac_end(rel: &str, off: f64) {
+    let (_, _, _, p) = run_plots(rel, &[], 0.0).expect(rel);
+    let a = *common::real(&p[0], "v(a)").last().unwrap();
+    let want = 0.5 * fs_libm::exp(-(0.2e-6 - off) / 1e-6);
+    assert!((a - want).abs() < 1e-3, "{rel}: V(a) {a}, exact {want}");
+}
+
 /// G6 Newton-limited crawl rescue on the LT-compat path
 /// `G6_CRAWL_NEWTON_FAILS` Newton failures within one crawl start a Def Con
-/// raise (`g6_ncrawl_raises`); before the run crawled
-/// straight into the 50k-point bound (0 raises). Until only failures BELOW the
-/// floor counted, so under `fs_nfcap=6` this deck still ended at the crawl bound (131 raises)
-/// Since failures above the floor during a crawl count too, and the run now
-/// completes with a handful of raises (9, 3657 points): the better outcome, matching
-/// LTspice, which finishes the deck. The bound itself still fires in
-/// `fs_ncrawl_off_restores_the_old_crawl` (same deck and cap, rescue off).
+/// raise (`g6_ncrawl_raises`); without it the run ends at the 50k-point bound
+/// (`fs_ncrawl_off_restores_the_old_crawl`, same deck).
+/// The deck is a `NoJacob` loop. The tanh loop used before (`crawl/ncrawl_tanh.net`) crawled only
+/// because points off its tanh were accepted; since it does not crawl
+/// (`a_tanh_loop_follows_its_set_point_without_a_crawl`).
 #[test]
 fn newton_crawl_is_rescued_on_the_lt_path() {
-    // the deck was built under the Newton-fail step ceiling (`fs_nfcap`, on by default before)
-    // without it the run completes at defaults (27 rescues, 5313 points;
-    // checks that result against LTspice), so the crawl is pinned with `fs_nfcap=6`; and under
-    // FSSPEC-1's first step (`fs_uicfirst=0`): with LTspice's first step after `uic`
-    // (the default) the run under `fs_nfcap=6` ends at the crawl bound at t = 1 us (loudly),
-    // while the default run (no ceiling) completes either way (5689 / 5679
-    // points)
-    let (out, stats, _) = run(
-        "crawl/ncrawl_tanh.net",
-        &["--option", "fs_nfcap=6", "--option", "fs_uicfirst=0"],
-    )
-    .expect("tests/decks/crawl/ncrawl_tanh.net");
+    let deck = "crawl/ncrawl_nojac.net";
+    let (out, stats, _) = run(deck, &[]).expect("tests/decks/crawl/ncrawl_nojac.net");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
     let n = counter(&stats, "g6_ncrawl_raises").unwrap_or(0);
     assert!(n > 0, "the Newton-limited crawl must be rescued: {stats}");
-    // a rescue that has to raise as often as the pre- run (131) is not rescuing
+    // a rescue that has to raise over and over is not rescuing (measured: 4)
     assert!(n <= 30, "too many Newton-crawl raises ({n}): {stats}");
     let raises = counter(&stats, "g6_raises").unwrap_or(0);
     assert!(
         raises >= n,
         "every rescue is a G6 raise: {raises} < {n}: {stats}"
     );
+    nojac_end(deck, 0.5e-9);
 }
 
 /// `.options fs_ncrawl=0` turns the rescue off: no Newton-crawl raises on the
 /// LT-compat path (and no counter key).
 #[test]
 fn fs_ncrawl_off_restores_the_old_crawl() {
-    // under the Newton-fail step ceiling the deck was built with (see above); this test
-    // keeps the G6 crawl bound FIRING covered: the run must end at the bound, loudly
-    let (out, stats, _) = run(
-        "crawl/ncrawl_tanh.net",
-        &["--option", "fs_ncrawl=0", "--option", "fs_nfcap=6"],
-    )
-    .expect("tests/decks/crawl/ncrawl_tanh.net");
+    // this test keeps the G6 crawl bound FIRING covered: the run must end at the bound, loudly
+    let (out, stats, _) = run("crawl/ncrawl_nojac.net", &["--option", "fs_ncrawl=0"])
+        .expect("tests/decks/crawl/ncrawl_nojac.net");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{err}");
     assert!(
@@ -417,6 +425,37 @@ fn fs_ncrawl_off_restores_the_old_crawl() {
     );
     assert_eq!(counter(&stats, "g6_ncrawl_raises"), None, "{stats}");
     assert_eq!(counter(&stats, "g6_raises").unwrap_or(0), 0, "{stats}");
+}
+
+/// on the two decks the rescue was built with: a current loop with a 1 uV wide tanh, on for
+/// 10 ns. Its exact V(a) is the set point V(s) within nanovolts from 5 ps after the start on.
+/// Before accepted points lay up to 0.2 mV off, on the flat part of the tanh, where Newton
+/// failed at every larger step: that was the crawl (5690 and 7662 points, 30 raises).
+#[test]
+fn a_tanh_loop_follows_its_set_point_without_a_crawl() {
+    for (deck, max_points) in [
+        ("crawl/ncrawl_tanh.net", 1000),
+        ("crawl/ncrawl_straddle.net", 5000),
+    ] {
+        let args = ["--option", "plotwinsize=0", "--raw-double"];
+        let (out, stats, _, p) = run_plots(deck, &args, 0.0).expect(deck);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{deck}: {err}");
+        assert_eq!(counter(&stats, "g6_ncrawl_raises"), None, "{deck}: {stats}");
+        assert!(
+            counter_u64(&stats, "points") < max_points,
+            "{deck}: {stats}"
+        );
+        let col = |c: &str| common::real(&p[0], c);
+        let (t, a, s) = (col("time"), col("v(a)"), col("v(s)"));
+        let on = |k: &usize| t[*k].abs() > 1.000005e-6 && t[*k].abs() < 1.01e-6;
+        let worst = (0..t.len())
+            .filter(on)
+            .map(|k| (a[k] - s[k]).abs())
+            .fold(0.0, fs_spec::fmax);
+        assert!((0..t.len()).filter(on).count() > 5, "{deck}: no points");
+        assert!(worst < 1e-6, "{deck}: V(a) is {worst} V off V(s)");
+    }
 }
 
 /// One full run of `tests/decks/<rel>` (raw written, `--stats`): process output, stats JSON,
@@ -734,15 +773,18 @@ fn g18_junction_link_skips_bjts_outside_latch_pairs() {
 
 /// A Newton-limited crawl whose regrowth step fails just ABOVE the floor (the accepted steps all
 /// below it) counts those failures toward the rescue while the crawl is in progress
-/// Before, only failures below the floor counted,
-/// so this deck (the floor moved into the Newton convergence limit by maxstep 500p) crawled into
-/// the 50,000-point crawl bound (rc 1, 18,359 Newton rejections, 0 LTE rejections).
+/// With the rule taken out of the engine (only
+/// failures below the floor counted) this deck needs 190,326 points and gets no raise; with it
+/// 2628 points and one raise. (`crawl/ncrawl_straddle.net`, the deck used before, does not crawl
+/// since.)
 #[test]
 fn newton_crawl_straddling_the_floor_is_rescued() {
-    let (out, stats, _) =
-        run("crawl/ncrawl_straddle.net", &[]).expect("tests/decks/crawl/ncrawl_straddle.net");
+    let deck = "crawl/ncrawl_nojac_floor.net";
+    let (out, stats, _) = run(deck, &[]).expect("tests/decks/crawl/ncrawl_nojac_floor.net");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
     let n = counter(&stats, "g6_ncrawl_raises").unwrap_or(0);
     assert!(n > 0, "the straddling crawl must be rescued: {stats}");
+    assert!(counter_u64(&stats, "points") < 20_000, "{stats}");
+    nojac_end(deck, 0.25e-9);
 }

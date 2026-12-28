@@ -467,7 +467,14 @@ fn blank_values(s: &[u8], key: &[u8]) -> Vec<u8> {
 pub fn masked_line(ext: &str, l: &str) -> bool {
     match ext_kind(ext) {
         "raw" => l.starts_with("Date:"),
-        "log" => l.starts_with("Start Time") || l.contains("elapsed time"),
+        // (whether a model was fitted or found depends on the runs before, like the times)
+        "log" => {
+            l.starts_with("Start Time")
+                || l.contains("elapsed time")
+                || l.contains(fs_sparam::stored::CACHED)
+                // said before a long fit
+                || l.contains("the fit") && l.contains(". Shorter: ")
+        }
         _ => false,
     }
 }
@@ -569,6 +576,7 @@ mod tests {
             raw_double: false,
             write_raw: true,
             raw_stream: None,
+            snp: None,
             lib_dirs: vec![],
             dialect: None,
             stats: true,
@@ -577,6 +585,8 @@ mod tests {
             rows_mem: None,
             spill_dir: None,
             remote: None,
+            swaps: Default::default(),
+            fra_old: None,
         }
     }
 

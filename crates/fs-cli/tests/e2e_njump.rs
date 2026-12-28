@@ -53,7 +53,7 @@ fn notices_summary_counts_g16_per_kind() {
     let Some(text) = deck("newton_jump_counter_nofault") else {
         return;
     };
-    let text = no_btrip(&no_itlrej(&behavioural(&text)));
+    let text = no_bloc(&no_btrip(&no_itlrej(&behavioural(&text))));
     let dir = std::env::temp_dir().join(format!("fs-e2e-njump-notices-{}", common::tmp_tag()));
     let (e0, l0, r0) = run_plain(&dir, &text, &[]);
     let (e1, l1, r1) = run_plain(&dir, &text, &["--notices", "all"]);
@@ -218,6 +218,12 @@ fn no_itlrej(text: &str) -> String {
     text.replace(".end\n", ".options fs_itlrej=0\n.end\n")
 }
 
+/// The deck with `.options fs_bloc=0`: G16's positive controls need clock flips of B sources
+/// inside a step, and the jump location (on by default since 1.1.0) leaves none.
+fn no_bloc(text: &str) -> String {
+    text.replace(".end\n", ".options fs_bloc=0\n.end\n")
+}
+
 /// The deck with `.options fs_btrip=0` (no B-source trip cut).
 fn no_btrip(text: &str) -> String {
     text.replace(".end\n", ".options fs_btrip=0\n.end\n")
@@ -298,7 +304,7 @@ fn g16_notices_the_unbracketed_counter() {
     // the control needs the storm window: with `fs_itlrej` (default) the
     // behavioural counter counts like LTspice (test below); it also needs the B-source trip cut
     // off: with it (LTspice tripdv/tripdt) the counter counts 8 like LTspice
-    let text = no_btrip(&no_itlrej(&behavioural(&text)));
+    let text = no_bloc(&no_btrip(&no_itlrej(&behavioural(&text))));
     let r = run("nofault_behav", &text, "run");
     assert_eq!(r.code, 0, "{}", r.stderr);
     // positive control: the known silent-wrong result (24 counts; LTspice 8, probe
@@ -396,7 +402,7 @@ fn g16_notices_of_a_failed_run_are_printed() {
     let Some(text) = deck("newton_jump_counter_nofault") else {
         return;
     };
-    let text = no_itlrej(&behavioural(&text)).replace(
+    let text = no_bloc(&no_itlrej(&behavioural(&text))).replace(
         ".end\n",
         "Bx x 0 V=if(time>7m, 1e300*1e300, 0)\nRx x 0 1k\n.end\n",
     );

@@ -170,8 +170,9 @@ pub fn metrics(x: &[f64], y: &[f64], a: f64, b: f64) -> CycleMetrics {
     let (mut mx, mut mn) = (py, py);
     let mut step = |t: f64, v: f64| {
         let dt = t - pt;
-        s1 += 0.5 * (py + v) * dt;
-        s2 += (py * py + py * v + v * v) * dt / 3.0;
+        let (a1, a2) = fs_spec::steady::segment(py, v, dt);
+        s1 += a1;
+        s2 += a2;
         if v > mx {
             mx = v;
         }

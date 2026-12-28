@@ -353,6 +353,11 @@ impl<S: RowSink> RowSink for ModTrapSink<S> {
             (Some(_), None) => unreachable!(),
         }
     }
+    fn restart(&mut self) {
+        self.prev = None;
+        self.cur = None;
+        self.inner.restart();
+    }
     fn end(&mut self) {
         // the last row is unchanged; a single-row analysis was already emitted
         if self.prev.is_some() {

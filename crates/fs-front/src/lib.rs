@@ -22,6 +22,8 @@ pub mod pool;
 pub mod source;
 pub mod step;
 pub mod sx;
+pub mod typed;
+pub mod vary;
 pub mod vfs;
 
 use std::collections::BTreeMap;
@@ -71,6 +73,28 @@ pub struct FrontOptions {
     /// deck's `.options fs_crser`, which the elements need before `.options` is elaborated.
     /// `None`: the deck's setting.
     pub crser: Option<bool>,
+    /// Parts of the board to exchange (a study's alternatives).
+    pub swaps: Swaps,
+}
+
+/// What a study changes on the deck: other parts on the board, and values to measure.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Swaps {
+    pub parts: Vec<Swap>,
+    /// Model files, each read as if the deck had a `.lib` card for it at its end.
+    pub files: Vec<PathBuf>,
+    /// Values of the operating point that a goal names itself, as `V(out)`: each is read as if
+    /// the deck had the card `.meas op V(out) max V(out)`.
+    pub values: Vec<String>,
+}
+
+/// Another type for one part: its card gets the name `model` instead of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Swap {
+    /// A part at the top level of the deck.
+    pub elem: String,
+    /// A `.model`, for an X part a subcircuit.
+    pub model: String,
 }
 
 impl FrontOptions {
@@ -205,6 +229,7 @@ pub fn input_files(path: &Path, opts: &FrontOptions) -> std::io::Result<Inputs> 
     let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
     let mut loader = library::Loader::new(opts, &mut diags, &dir);
     loader.load_deck(path)?;
+    loader.swap();
     let lib = loader.lib;
     if let Some(h) = lib.hdl.first() {
         // the Verilog-A source (and its `include files) is read by fs-va outside the loader's
@@ -223,21 +248,305 @@ pub fn input_files(path: &Path, opts: &FrontOptions) -> std::io::Result<Inputs> 
     })
 }
 
-/// Load, parse and elaborate a deck.
-pub fn load(path: &Path, opts: &FrontOptions) -> std::io::Result<Deck> {
+/// Every file [`load`] reads for the deck at `path` (itself, includes, libraries, S-parameter
+/// and line tables, `.hdl` sources with their `` `include `` files) as (path as opened,
+/// canonical path), from the structure pass only (known before a run touches an output).
+pub fn files_read(path: &Path, opts: &FrontOptions) -> std::io::Result<Vec<(PathBuf, PathBuf)>> {
     let mut diags = diag::Diags::default();
     let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let lib = {
-        let mut loader = library::Loader::new(opts, &mut diags, &dir);
-        loader.load_deck(path)?;
-        loader.lib
-    };
-    let mut cache = elab::ParseCache::default();
-    if lib.scopes.first().map(|s| s.dialect) == Some(library::Dialect::Ngspice) {
-        cache.syn = ast::Syntax::Ng;
+    let mut loader = library::Loader::new(opts, &mut diags, &dir);
+    loader.load_deck(path)?;
+    loader.swap();
+    let mut v = loader.lib.opened;
+    v.sort();
+    v.dedup();
+    Ok(v)
+}
+
+/// Load, parse and elaborate a deck.
+pub fn load(path: &Path, opts: &FrontOptions) -> std::io::Result<Deck> {
+    let mut s = Source::open(path, opts)?;
+    let mut diags = s.base.clone();
+    let circuits = (0..s.points.len())
+        .map(|i| std::sync::Arc::new(s.elaborate(i, &mut diags)))
+        .collect();
+    let deck = s.deck(circuits, diags);
+    if opts.one_shot {
+        // the process exits after this deck: leave the library text and parse cache to the OS
+        // instead of freeing them piece by piece ([`FrontOptions::one_shot`])
+        std::mem::forget(s);
     }
-    let (specs, temp) = step::plan(&lib, &mut diags, &mut cache);
-    for (key, loc, msg) in library::random_unsupported(&lib) {
+    Ok(deck)
+}
+
+/// A deck that is read and parsed once; its circuits are elaborated on demand, per `.step` point
+/// ([`Source::circuit`]) or per run with changed values ([`Source::run`]).
+pub struct Source {
+    lib: std::sync::Arc<library::Lib>,
+    crser: Option<bool>,
+    cache: elab::ParseCache,
+    /// The messages of reading the files.
+    loaded: diag::Diags,
+    /// ... and of the step plan on top: what every circuit's own messages come after.
+    base: diag::Diags,
+    specs: Vec<step::StepSpec>,
+    temp: f64,
+    points: Vec<fs_ir::StepPoint>,
+    /// `mc()`, `flat()`, `gauss()` in the deck: the generator's state before each point known so
+    /// far (their draws continue from one point to the next). `None`: no random function.
+    draws: Option<Vec<fs_spec::random::LtRandom>>,
+    /// The generator before the first evaluation.
+    seed: fs_spec::random::LtRandom,
+}
+
+impl Source {
+    pub fn open(path: &Path, opts: &FrontOptions) -> std::io::Result<Source> {
+        let mut loaded = diag::Diags::default();
+        let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let lib = {
+            let mut loader = library::Loader::new(opts, &mut loaded, &dir);
+            loader.load_deck(path)?;
+            loader.swap();
+            loader.lib
+        };
+        let mut cache = elab::ParseCache::default();
+        if lib.scopes.first().map(|s| s.dialect) == Some(library::Dialect::Ngspice) {
+            cache.syn = ast::Syntax::Ng;
+        }
+        let seed = cache.rng.clone();
+        let mut base = loaded.clone();
+        let (specs, temp, points) = plan_points(&lib, &mut base, &mut cache, None);
+        let draws = library::has_random(&lib).then(|| vec![cache.rng.clone()]);
+        Ok(Source {
+            lib: std::sync::Arc::new(lib),
+            crser: opts.crser,
+            cache,
+            loaded,
+            base,
+            specs,
+            temp,
+            points,
+            draws,
+            seed,
+        })
+    }
+
+    /// A second reader of the same deck, for another thread: the text is shared, what is parsed
+    /// from here on is not.
+    pub fn fork(&self) -> Source {
+        let mut cache = elab::ParseCache::default();
+        cache.syn = self.cache.syn;
+        cache.rng = self.cache.rng.clone();
+        Source {
+            lib: std::sync::Arc::clone(&self.lib),
+            crser: self.crser,
+            cache,
+            loaded: self.loaded.clone(),
+            base: self.base.clone(),
+            specs: self.specs.clone(),
+            temp: self.temp,
+            points: self.points.clone(),
+            draws: self.draws.clone(),
+            seed: self.seed.clone(),
+        }
+    }
+
+    /// The `.step` points (one without `.step`).
+    pub fn points(&self) -> &[fs_ir::StepPoint] {
+        &self.points
+    }
+
+    /// The deck draws random values (`mc()`, `flat()`, `gauss()`).
+    pub fn is_random(&self) -> bool {
+        self.draws.is_some()
+    }
+
+    /// The messages of reading the deck, before any circuit.
+    pub fn diagnostics(&self) -> &diag::Diags {
+        &self.base
+    }
+
+    /// The circuit of `.step` point `i` and the messages of its elaboration; points may be asked
+    /// for in any order and more than once.
+    pub fn circuit(&mut self, i: usize) -> (Circuit, diag::Diags) {
+        let mut diags = diag::Diags::default();
+        let c = self.circuit_with(i, &mut diags);
+        (c, diags)
+    }
+
+    /// [`Source::circuit`], its messages added to `diags`.
+    pub fn circuit_with(&mut self, i: usize, diags: &mut diag::Diags) -> Circuit {
+        if self.draws.is_some() {
+            // the draws of point i follow those of all points before it
+            loop {
+                let known = self.draws.as_ref().map_or(0, Vec::len);
+                let k = (known - 1).min(i);
+                if let Some(d) = &self.draws {
+                    self.cache.rng = d[k].clone();
+                }
+                if k == i {
+                    break;
+                }
+                self.elaborate(k, &mut diag::Diags::default());
+                if let Some(d) = &mut self.draws {
+                    d.push(self.cache.rng.clone());
+                }
+            }
+        }
+        let c = self.elaborate(i, diags);
+        if let Some(d) = self.draws.as_mut().filter(|d| d.len() == i + 1) {
+            d.push(self.cache.rng.clone());
+        }
+        c
+    }
+
+    fn elaborate(&mut self, i: usize, diags: &mut diag::Diags) -> Circuit {
+        point_circuit(
+            &self.lib,
+            &mut self.cache,
+            diags,
+            &self.specs,
+            &self.points[i],
+            self.temp,
+            self.crser,
+            &mut elab::Vary::None,
+        )
+    }
+
+    /// The [`Deck`] of `circuits` with the messages `diags`.
+    pub fn deck(&self, circuits: Vec<std::sync::Arc<Circuit>>, diags: diag::Diags) -> Deck {
+        Deck {
+            circuits,
+            diagnostics: diags.list,
+            features: diags.features,
+            files: (self.lib.files.iter().enumerate())
+                .filter(|&(i, _)| Some(i as u32) != self.lib.ps_stdlib_file)
+                .map(|(_, f)| f.path.clone())
+                .collect(),
+        }
+    }
+
+    /// Every value of the deck that has a name, from its first point.
+    pub fn catalog(&mut self) -> vary::Catalog {
+        self.cache.rng = self.seed.clone();
+        let mut rec = elab::Vary::Record(vary::Catalog::default());
+        let c = point_circuit(
+            &self.lib,
+            &mut self.cache,
+            &mut diag::Diags::default(),
+            &self.specs,
+            &self.points[0],
+            self.temp,
+            self.crser,
+            &mut rec,
+        );
+        let mut cat = match rec {
+            elab::Vary::Record(cat) => cat,
+            _ => vary::Catalog::default(),
+        };
+        cat.temp = c.temp;
+        cat.swept = (self.specs.iter())
+            .map(|s| match (s.temperature, s.source) {
+                (true, _) => vary::Slot::Temp,
+                (_, true) => vary::Slot::Main(s.name.to_lowercase()),
+                _ => vary::Slot::Param(s.name.clone()),
+            })
+            .collect();
+        for a in &c.analyses {
+            if let fs_ir::Analysis::Dc { sweeps } = a {
+                cat.swept
+                    .extend(sweeps.iter().map(|s| match s.source.as_str() {
+                        "temp" => vary::Slot::Temp,
+                        n => vary::Slot::Main(n.to_lowercase()),
+                    }));
+            }
+        }
+        cat
+    }
+
+    /// The deck with the values of a run: what [`load`] returns for the deck with the numbers
+    /// typed in, and those numbers. `point`: only this `.step` point. Runs do not depend on each
+    /// other.
+    pub fn run(
+        &mut self,
+        set: &vary::Resolved,
+        point: Option<usize>,
+    ) -> (Deck, Vec<vary::Applied>) {
+        self.cache.rng = self.seed.clone();
+        let mut diags = self.loaded.clone();
+        let (specs, temp, points) = plan_points(&self.lib, &mut diags, &mut self.cache, Some(set));
+        let mut applied: Vec<Option<f64>> = Vec::new();
+        let mut temp = temp;
+        let mut temp_done = None;
+        if let Some(i) = set.find(&vary::Slot::Temp) {
+            // read back as the number on a .temp card
+            match vary::new_text(&set.slots()[i].1, temp) {
+                Ok(t) => {
+                    temp = num::signed_value(&t).unwrap_or(temp);
+                    temp_done = Some((i, t.parse().unwrap_or(temp)));
+                }
+                Err(m) => {
+                    diags.push(Severity::Error, "fs:vary:value", None, format!("temp: {m}"));
+                }
+            }
+        }
+        let mut circuits = Vec::with_capacity(points.len());
+        let picked: Vec<&fs_ir::StepPoint> = match point {
+            Some(i) => points.get(i).into_iter().collect(),
+            None => points.iter().collect(),
+        };
+        if picked.is_empty() {
+            let (i, n) = (point.unwrap_or(0), points.len());
+            let m = format!("there is no .step point {i} (the deck has {n}, counted from 0)");
+            diags.push(Severity::Error, "fs:vary:point", None, m);
+        }
+        for p in picked {
+            let mut v = elab::Vary::Apply {
+                set,
+                done: Vec::new(),
+            };
+            circuits.push(std::sync::Arc::new(point_circuit(
+                &self.lib,
+                &mut self.cache,
+                &mut diags,
+                &specs,
+                p,
+                temp,
+                self.crser,
+                &mut v,
+            )));
+            if let elab::Vary::Apply { done, .. } = v
+                && applied.is_empty()
+            {
+                applied = done;
+            }
+        }
+        if let Some((i, t)) = temp_done
+            && let Some(a) = applied.get_mut(i)
+        {
+            *a = Some(t);
+        }
+        let applied = (set.slots().iter().zip(applied))
+            .filter_map(|((slot, _), v)| {
+                v.map(|value| vary::Applied {
+                    slot: slot.clone(),
+                    value,
+                })
+            })
+            .collect();
+        (self.deck(circuits, diags), applied)
+    }
+}
+
+/// The step plan of a deck and its points.
+fn plan_points(
+    lib: &library::Lib,
+    diags: &mut diag::Diags,
+    cache: &mut elab::ParseCache,
+    set: Option<&vary::Resolved>,
+) -> (Vec<step::StepSpec>, f64, Vec<fs_ir::StepPoint>) {
+    let (specs, temp) = step::plan(lib, diags, cache, set);
+    for (key, loc, msg) in library::random_unsupported(lib) {
         diags.push(Severity::Unsupported, key, Some(loc), msg);
     }
     let points = match step::points(&specs) {
@@ -247,60 +556,44 @@ pub fn load(path: &Path, opts: &FrontOptions) -> std::io::Result<Deck> {
             vec![fs_ir::StepPoint::default()]
         }
     };
-    let mut circuits = Vec::with_capacity(points.len());
-    for p in &points {
-        let (t, params) = step::point_env(&specs, p, temp);
-        let mut c = elab::elaborate(&lib, &mut diags, &mut cache, p, t, &params, opts.crser);
-        if p.index == 0 && points.len() > 1 && !c.fras.is_empty() {
-            // tier F1
-            diags.push(
-                Severity::Unsupported,
-                "lt:fra:step",
-                None,
-                ".step together with .fra is not supported yet".to_string(),
-            );
-        }
-        for (name, v) in step::point_sources(&specs, p) {
-            set_source_dc(&mut c, &mut diags, &name, v, p.index == 0);
-        }
-        match step::nested_dc_drop(&specs, p, &c) {
-            Ok(drop) => c.dc_drop_first = drop,
-            // once, at the first point
-            Err(msg) if p.index == 0 => diags.push(
-                Severity::Unsupported,
-                "lt:dc:nested-plotwinsize-step",
-                None,
-                msg,
-            ),
-            Err(_) => {}
-        }
-        if let Err(e) = c.validate() {
-            diags.push(
-                Severity::Error,
-                "internal:ir-invalid",
-                None,
-                format!("IR validation failed: {e}"),
-            );
-        }
-        circuits.push(std::sync::Arc::new(c));
+    (specs, temp, points)
+}
+
+/// The checked circuit of one `.step` point.
+#[allow(clippy::too_many_arguments)]
+fn point_circuit(
+    lib: &library::Lib,
+    cache: &mut elab::ParseCache,
+    diags: &mut diag::Diags,
+    specs: &[step::StepSpec],
+    p: &fs_ir::StepPoint,
+    temp: f64,
+    crser: Option<bool>,
+    vary: &mut elab::Vary<'_>,
+) -> Circuit {
+    let (t, params) = step::point_env(specs, p, temp);
+    let mut c = elab::elaborate(lib, diags, cache, p, t, &params, crser, vary);
+    for (name, v) in step::point_sources(specs, p) {
+        set_source_dc(&mut c, diags, &name, v, p.index == 0);
     }
-    let deck = Deck {
-        circuits,
-        diagnostics: diags.list,
-        features: diags.features,
-        files: lib
-            .files
-            .iter()
-            .enumerate()
-            .filter(|&(i, _)| Some(i as u32) != lib.ps_stdlib_file)
-            .map(|(_, f)| f.path.clone())
-            .collect(),
-    };
-    if opts.one_shot {
-        // the process exits after this deck: leave the library text and parse cache to the OS
-        // instead of freeing them piece by piece ([`FrontOptions::one_shot`])
-        std::mem::forget(lib);
-        std::mem::forget(cache);
+    match step::nested_dc_drop(specs, p, &c) {
+        Ok(drop) => c.dc_drop_first = drop,
+        // once, at the first point
+        Err(msg) if p.index == 0 => diags.push(
+            Severity::Unsupported,
+            "lt:dc:nested-plotwinsize-step",
+            None,
+            msg,
+        ),
+        Err(_) => {}
     }
-    Ok(deck)
+    if let Err(e) = c.validate() {
+        diags.push(
+            Severity::Error,
+            "internal:ir-invalid",
+            None,
+            format!("IR validation failed: {e}"),
+        );
+    }
+    c
 }

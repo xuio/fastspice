@@ -938,6 +938,9 @@ pub(crate) trait Engine {
     /// with `ic.lin_check`, FSSPEC-2 S1) or the failure (`Eval`, `Unwritten`, check-mode
     /// `Mismatch`).
     fn load(&mut self, ic: &IterCx) -> Result<(u32, u32, u32), IterOut>;
+    /// How many of the last load's CONVFAIL are function
+    /// tests of nonlinear sources (`Group::fn_test`), and the first such instance.
+    fn fn_failed(&self) -> (u32, Option<fs_ir::InstId>);
     /// The rest of an iteration after [`Engine::load`]: fold, holds, factor, solve (counted),
     /// solution, convergence test (with G7).
     #[allow(clippy::too_many_arguments)]
@@ -964,6 +967,8 @@ pub(crate) trait Engine {
     fn noncon_split(&self) -> (u32, u32);
     fn state(&self, k: usize) -> &[f64];
     fn decisions(&self) -> &[bool];
+    /// The decisions' crossing values of the last load (`fs_dev::api::Decisions::cross`).
+    fn dec_cross(&self) -> &[f64];
     fn zero(&mut self);
     /// The start of a transient after a skipped OP (tran.rs): the outputs of the last
     /// load (STEP/ITER cells as an output row reads them until the next load, device probe
@@ -988,11 +993,12 @@ pub(crate) trait Engine {
     /// load's inputs that the load itself overwrites (unknowns, states, decisions), so that
     /// `g13n_restore` can repeat that load.
     fn g13n_pre(&mut self);
-    /// Puts back what `g13n_save` saved, after repeating the trigger iteration's load `ic` (if
-    /// given: `g13n_pre` ran right before that load) from the inputs `g13n_pre` saved: every group's own record of its last evaluation (e.g. a B
-    /// source's output value, read by its probe current and the next step's S1 check) is the
-    /// unguarded run's again. The engine is bit-identical to the saved point.
-    fn g13n_restore(&mut self, ic: Option<&IterCx>);
+    /// Puts back what `g13n_save` saved, after repeating the trigger iteration's load `ic`
+    /// (`g13n_pre` ran right before that load) from the inputs `g13n_pre` saved: every group's
+    /// own record of its last evaluation (e.g. a B source's output value, read by its probe
+    /// current and the next step's S1 check) is the unguarded run's again. The engine is
+    /// bit-identical to the saved point.
+    fn g13n_restore(&mut self, ic: &IterCx);
     /// Full point save (what `g13n_save` keeps) in slot `slot` (0 or 1) of its own, for a
     /// method that repeats a Newton from a saved point (op.rs `newton_reorder_retry`).
     fn point_save(&mut self, slot: usize);
@@ -1251,9 +1257,46 @@ pub(crate) trait Engine {
         let yr: Vec<&[fs_lu::C64]> = ys.iter().map(Vec::as_slice).collect();
         self.ac_noise_lanes(&yr, bs, cs)
     }
+    /// Several right-hand sides per frequency on one factorization: lane l (matrix `ys[l]`) is
+    /// factored once (reordered as in [`Engine::ac_solve`] at the first call and after a pivot
+    /// failure), then every `rhs.fwd[q]` is solved into `xs[q * m + l]` and every `rhs.adj[p]`
+    /// (transposed system) into `zs[p * m + l]`, m = `ys.len()`. Lanes in order, stopping at
+    /// the first error (returned with its lane; solutions from that lane on are unspecified).
+    /// A solution has the bits of its own [`Engine::ac_solve`] / [`Engine::ac_solve_t`], so on
+    /// [`AcSys::Circuit`] `xs[..m]` for `fwd[0] = b` equals [`Engine::ac_solve_lanes`] of
+    /// copies of `b`. T1 runs [`fs_lu::AC_LANES`] lanes in lockstep.
+    fn ac_multi_lanes(
+        &mut self,
+        sys: AcSys,
+        ys: &[&[fs_lu::C64]],
+        rhs: &fs_lu::MultiRhs,
+        xs: &mut [&mut [fs_lu::C64]],
+        zs: &mut [&mut [fs_lu::C64]],
+    ) -> Result<(), (usize, IterOut)>;
+    /// [`Engine::ac_multi_lanes`] of the matrices `Y_l = G + j ws[l] C` (as
+    /// [`Engine::ac_solve_gc_lanes`]: T1 builds the lanes inside the factorization).
+    #[allow(clippy::too_many_arguments)]
+    fn ac_multi_gc_lanes(
+        &mut self,
+        sys: AcSys,
+        gc: &fs_lu::GcSys,
+        ws: &[f64],
+        rhs: &fs_lu::MultiRhs,
+        xs: &mut [&mut [fs_lu::C64]],
+        zs: &mut [&mut [fs_lu::C64]],
+    ) -> Result<(), (usize, IterOut)>;
     /// `.noise`: every group's noise sources (`Group::ac_noise`) at the converged OP, as
     /// `sink(plan group index, k, a, b, psd)`; once per analysis (`psd.at(f)` per frequency).
     fn ac_noise(&mut self, sink: &mut dyn FnMut(usize, u32, u32, u32, fs_dev::api::noise::Psd));
+    /// Noise, per frequency after [`Engine::ac_freq`] and the adjoint solves: the output densities
+    /// of the frequency-dependent groups (`Group::ac_noise_freq`) as `(group index, column, lower
+    /// triangle of the outputs' correlation, V^2/Hz)`; `z[p]` is the adjoint solution of output p
+    /// by unknown.
+    fn ac_noise_freq(
+        &mut self,
+        z: &[&[fs_lu::C64]],
+        sink: &mut dyn FnMut(usize, u32, &[fs_lu::C64]),
+    );
     /// `.dc`: set the DC value of independent source `inst` (`Group::dc_sweep`); false if no
     /// group owns it.
     fn dc_set(&mut self, inst: u32, value: f64) -> bool;
@@ -1282,6 +1325,69 @@ pub(crate) fn ac_y(g: &[f64], c: &[f64], w: f64) -> Vec<fs_lu::C64> {
         .collect()
 }
 
+/// Which matrix a multi right-hand-side solve is for: each has its own factorization state
+/// (pivot order), so solving one never changes the bits of the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AcSys {
+    /// The deck's small-signal matrix, the state of [`Engine::ac_solve`].
+    Circuit,
+    /// A second matrix of the same structure (the reference system of network parameters).
+    Reference,
+}
+
+/// A complex LU with the driver's reorder rule.
+pub(crate) struct AcLu {
+    pub lu: fs_lu::ComplexLu,
+    pub ordered: bool,
+}
+
+impl AcLu {
+    /// Factor `y`: with the current program, else (first call, pivot failure) reorder.
+    fn factor(&mut self, y: &[fs_lu::C64], piv: lu::PivotParams) -> Result<(), IterOut> {
+        let mut ok = self.ordered && self.lu.factor(y, piv).is_ok();
+        if !ok {
+            match self.lu.reorder(y, piv) {
+                Ok(()) => ok = true,
+                Err(fs_lu::LuError::TooLarge(sz)) => {
+                    self.ordered = false;
+                    return Err(IterOut::TooLarge(sz));
+                }
+                Err(_) => {}
+            }
+            self.ordered = ok;
+        }
+        if !ok {
+            return Err(IterOut::Singular(0));
+        }
+        Ok(())
+    }
+
+    /// Factor `y` once and solve lane `l` of `m` for every right-hand side.
+    #[allow(clippy::too_many_arguments)]
+    fn multi_one(
+        &mut self,
+        y: &[fs_lu::C64],
+        (l, m): (usize, usize),
+        rhs: &fs_lu::MultiRhs,
+        xs: &mut [&mut [fs_lu::C64]],
+        zs: &mut [&mut [fs_lu::C64]],
+        piv: lu::PivotParams,
+    ) -> Result<(), IterOut> {
+        self.factor(y, piv)?;
+        for (q, b) in rhs.fwd.iter().enumerate() {
+            let x = &mut *xs[q * m + l];
+            x.copy_from_slice(b);
+            self.lu.solve(x);
+        }
+        for (p, c) in rhs.adj.iter().enumerate() {
+            let z = &mut *zs[p * m + l];
+            z.copy_from_slice(c);
+            self.lu.solve_transposed(z);
+        }
+        Ok(())
+    }
+}
+
 /// Small-signal cell arrays of one engine (per class, indexed like `Bufs::cells`).
 pub(crate) struct AcBufs {
     pub g: [Vec<f64>; 3],
@@ -1290,8 +1396,11 @@ pub(crate) struct AcBufs {
     pub sim: [Vec<f64>; 3],
     pub fre: [Vec<f64>; 3],
     pub fim: [Vec<f64>; 3],
-    pub lu: fs_lu::ComplexLu,
-    pub ordered: bool,
+    pub lu: AcLu,
+    /// The LU of [`AcSys::Reference`], made at its first use.
+    pub lu_ref: Option<Box<AcLu>>,
+    /// [`Engine::ac_sweep`] (for `lu_ref`).
+    pub points: Option<usize>,
     /// Positions (in `Bufs::groups`) of the frequency-dependent groups.
     pub freq_groups: Vec<usize>,
     /// Per device probe: its `AcProbe::Row` entries `(column, g, c)` (`Group::ac_probe_row`;
@@ -1898,6 +2007,26 @@ impl<'p, F: TierImpl> Rt<'p, F> {
         b.pivrel_floor = h.pivrel_floor;
         [self.hash, self.loads, self.solves] = h.counts;
         self.noncon_split = h.noncon_split;
+    }
+
+    /// The factorization state of `sys` (the reference one is made at its first use).
+    fn ac_lu(&mut self, sys: AcSys) -> &mut AcLu {
+        let a = self.ac.as_deref_mut().expect("ac_load ran");
+        match sys {
+            AcSys::Circuit => &mut a.lu,
+            AcSys::Reference => a.lu_ref.get_or_insert_with(|| {
+                let sym = self
+                    .p
+                    .sym
+                    .sparse()
+                    .expect("complex LU on a block-path plan");
+                let mut lu = fs_lu::ComplexLu::new(sym, F::LU);
+                if let Some(n) = a.points {
+                    lu.set_sweep_points(n);
+                }
+                Box::new(AcLu { lu, ordered: false })
+            }),
+        }
     }
 
     fn piv(&self) -> lu::PivotParams {
@@ -2911,6 +3040,21 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         }
     }
 
+    fn fn_failed(&self) -> (u32, Option<fs_ir::InstId>) {
+        let (mut n, mut first) = (0, None);
+        for (&cf, (_, g)) in self.b.grp_convfail.iter().zip(&self.b.groups) {
+            if cf > 0 && g.fn_test() {
+                n += cf;
+                if first.is_none() {
+                    g.convfail_insts(&mut |i| {
+                        first.get_or_insert(i);
+                    });
+                }
+            }
+        }
+        (n, first)
+    }
+
     fn commit(&mut self) {
         std::mem::swap(&mut self.b.x, &mut self.b.x_new);
     }
@@ -2960,6 +3104,10 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
 
     fn decisions(&self) -> &[bool] {
         &self.b.dec_bits
+    }
+
+    fn dec_cross(&self) -> &[f64] {
+        &self.b.dec_cross
     }
 
     fn zero(&mut self) {
@@ -3036,21 +3184,28 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         h.pre_dec.clone_from(&b.dec_bits);
     }
 
-    fn g13n_restore(&mut self, ic: Option<&IterCx>) {
+    fn g13n_restore(&mut self, ic: &IterCx) {
         let Some(h) = self.g13n.take() else {
             return;
         };
         // the trigger iteration's load again, in its own surroundings (the saved point) from its
         // own inputs: its group-side records are then those of the unguarded run; its outputs
-        // (cells, states, counters) are replaced by the saved ones below
-        if let Some(ic) = ic {
-            self.g13n_put(&h);
-            self.b.x.clone_from(&h.pre[0]);
-            self.b.st[0].clone_from(&h.pre[1]);
-            self.b.dec_cross.clone_from(&h.pre[2]);
-            self.b.dec_bits.clone_from(&h.pre_dec);
-            let _ = self.load(ic);
+        // (states, counters) are replaced by the saved ones below. The device STEP/ITER cells
+        // stay as the last load left them until then: a T1 group that reuses that load's result
+        // leaves them unwritten (api.rs exact-skip contract), so only the groups may change them
+        let live = [self.b.cells[1].clone(), self.b.cells[2].clone()];
+        self.g13n_put(&h);
+        for (k, v) in [1, 2].into_iter().zip(&live) {
+            let n = self.p.n_dev_cells[k];
+            self.b.cells[k][1..n].copy_from_slice(&v[1..n]);
         }
+        self.b.x.clone_from(&h.pre[0]);
+        self.b.st[0].clone_from(&h.pre[1]);
+        self.b.dec_cross.clone_from(&h.pre[2]);
+        self.b.dec_bits.clone_from(&h.pre_dec);
+        let _ = self.load(ic);
+        // the repeated load wrote the saved device cells again (same inputs), so this changes
+        // none of them: the seal checks that at the next load
         self.g13n_put(&h);
         self.g13n = Some(h);
     }
@@ -3534,13 +3689,17 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
             sim: [zero(0), zero(1), zero(2)],
             fre: [zero(0), zero(1), zero(2)],
             fim: [zero(0), zero(1), zero(2)],
-            lu: fs_lu::ComplexLu::new(
-                p.sym
-                    .sparse()
-                    .expect("complex LU on a block-path plan (Sim::small_signal_lu guards it)"),
-                F::LU,
-            ),
-            ordered: false,
+            lu: AcLu {
+                lu: fs_lu::ComplexLu::new(
+                    p.sym
+                        .sparse()
+                        .expect("complex LU on a block-path plan (Sim::small_signal_lu guards it)"),
+                    F::LU,
+                ),
+                ordered: false,
+            },
+            lu_ref: None,
+            points: None,
             freq_groups: Vec::new(),
             rows: vec![Vec::new(); p.probes.list.len()],
             rowsf: vec![Vec::new(); p.probes.list.len()],
@@ -3653,12 +3812,15 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
 
     fn ac_sweep(&mut self, points: usize) {
         if let Some(a) = self.ac.as_deref_mut() {
-            a.lu.set_sweep_points(points);
+            a.points = Some(points);
+            a.lu.lu.set_sweep_points(points);
         }
     }
 
     fn ac_tape_over(&self) -> Option<fs_lu::TapeOver> {
-        self.ac.as_deref().and_then(|a| a.lu.tape_over())
+        let a = self.ac.as_deref()?;
+        let r = a.lu_ref.as_deref().and_then(|r| r.lu.tape_over());
+        a.lu.lu.tape_over().or(r)
     }
 
     fn ac_solve(&mut self, y: &[fs_lu::C64], b: &mut [fs_lu::C64]) -> Result<(), IterOut> {
@@ -3671,22 +3833,8 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
             ..self.piv()
         };
         let a = self.ac.as_deref_mut().expect("ac_load ran");
-        let mut ok = a.ordered && a.lu.factor(y, piv).is_ok();
-        if !ok {
-            match a.lu.reorder(y, piv) {
-                Ok(()) => ok = true,
-                Err(fs_lu::LuError::TooLarge(sz)) => {
-                    a.ordered = false;
-                    return Err(IterOut::TooLarge(sz));
-                }
-                Err(_) => {}
-            }
-            a.ordered = ok;
-        }
-        if !ok {
-            return Err(IterOut::Singular(0));
-        }
-        a.lu.solve(b);
+        a.lu.factor(y, piv)?;
+        a.lu.lu.solve(b);
         self.solves += 1;
         Ok(())
     }
@@ -3704,8 +3852,8 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         let a = self.ac.as_deref_mut().expect("ac_load ran");
         // lanes with the current program; from the first failing lane on, one at a time
         // (factor, then reorder: ac_solve)
-        let done = if a.ordered && a.lu.lanes() == ys.len() {
-            a.lu.factor_solve_lanes(ys, bs, piv)
+        let done = if a.lu.ordered && a.lu.lu.lanes() == ys.len() {
+            a.lu.lu.factor_solve_lanes(ys, bs, piv)
         } else {
             0
         };
@@ -3732,8 +3880,8 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         let a = self.ac.as_deref_mut().expect("ac_load ran");
         // as `ac_solve_lanes`: lanes with the current program, from the first failing lane on
         // one at a time
-        let done = if a.ordered && a.lu.lanes() == ws.len() {
-            a.lu.factor_solve_gc_lanes(gc, ws, b, xs, piv)
+        let done = if a.lu.ordered && a.lu.lu.lanes() == ws.len() {
+            a.lu.lu.factor_solve_gc_lanes(gc, ws, b, xs, piv)
         } else {
             0
         };
@@ -3748,10 +3896,10 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
 
     fn ac_solve_t(&mut self, c: &mut [fs_lu::C64]) -> Result<(), IterOut> {
         let a = self.ac.as_deref_mut().expect("ac_load ran");
-        if !a.ordered {
+        if !a.lu.ordered {
             return Err(IterOut::Singular(0));
         }
-        a.lu.solve_transposed(c);
+        a.lu.lu.solve_transposed(c);
         self.solves += 1;
         Ok(())
     }
@@ -3772,8 +3920,8 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         };
         let a = self.ac.as_deref_mut().expect("ac_load ran");
         // as `ac_solve_lanes`, with the transposed solve after each lane's solve
-        let done = if a.ordered && a.lu.lanes() == ys.len() {
-            a.lu.factor_solve_noise_lanes(ys, bs, cs, piv)
+        let done = if a.lu.ordered && a.lu.lu.lanes() == ys.len() {
+            a.lu.lu.factor_solve_noise_lanes(ys, bs, cs, piv)
         } else {
             0
         };
@@ -3805,8 +3953,9 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         };
         let a = self.ac.as_deref_mut().expect("ac_load ran");
         // as `ac_noise_lanes`, the lane matrices built inside the factorization
-        let done = if a.ordered && a.lu.lanes() == ws.len() {
-            a.lu.factor_solve_noise_gc_lanes(gc, ws, b, cv, bs, cs, piv)
+        let done = if a.lu.ordered && a.lu.lu.lanes() == ws.len() {
+            a.lu.lu
+                .factor_solve_noise_gc_lanes(gc, ws, b, cv, bs, cs, piv)
         } else {
             0
         };
@@ -3821,6 +3970,79 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         Ok(())
     }
 
+    fn ac_multi_lanes(
+        &mut self,
+        sys: AcSys,
+        ys: &[&[fs_lu::C64]],
+        rhs: &fs_lu::MultiRhs,
+        xs: &mut [&mut [fs_lu::C64]],
+        zs: &mut [&mut [fs_lu::C64]],
+    ) -> Result<(), (usize, IterOut)> {
+        let m = ys.len();
+        assert!(
+            xs.len() == rhs.fwd.len() * m && zs.len() == rhs.adj.len() * m,
+            "multi: solutions"
+        );
+        let piv = lu::PivotParams {
+            pivtol: 0.0,
+            ..self.piv()
+        };
+        let a = self.ac_lu(sys);
+        // as `ac_solve_lanes`: lanes with the current program, from the first failing lane on
+        // one at a time
+        let done = if a.ordered && a.lu.lanes() == m {
+            a.lu.factor_multi_lanes(ys, rhs, xs, zs, piv)
+        } else {
+            0
+        };
+        let mut r = (m, Ok(()));
+        for (l, y) in ys.iter().enumerate().skip(done) {
+            if let Err(e) = a.multi_one(y, (l, m), rhs, xs, zs, piv) {
+                r = (l, Err((l, e)));
+                break;
+            }
+        }
+        self.solves += (r.0 * rhs.count()) as u64;
+        r.1
+    }
+
+    fn ac_multi_gc_lanes(
+        &mut self,
+        sys: AcSys,
+        gc: &fs_lu::GcSys,
+        ws: &[f64],
+        rhs: &fs_lu::MultiRhs,
+        xs: &mut [&mut [fs_lu::C64]],
+        zs: &mut [&mut [fs_lu::C64]],
+    ) -> Result<(), (usize, IterOut)> {
+        let m = ws.len();
+        assert!(
+            xs.len() == rhs.fwd.len() * m && zs.len() == rhs.adj.len() * m,
+            "multi: solutions"
+        );
+        let piv = lu::PivotParams {
+            pivtol: 0.0,
+            ..self.piv()
+        };
+        let a = self.ac_lu(sys);
+        // as `ac_multi_lanes`, the lane matrices built inside the factorization
+        let done = if a.ordered && a.lu.lanes() == m {
+            a.lu.factor_multi_gc_lanes(gc, ws, rhs, xs, zs, piv)
+        } else {
+            0
+        };
+        let mut r = (m, Ok(()));
+        for (l, &w) in ws.iter().enumerate().skip(done) {
+            let y = ac_y(gc.g(), gc.c(), w);
+            if let Err(e) = a.multi_one(&y, (l, m), rhs, xs, zs, piv) {
+                r = (l, Err((l, e)));
+                break;
+            }
+        }
+        self.solves += (r.0 * rhs.count()) as u64;
+        r.1
+    }
+
     fn ac_noise(&mut self, sink: &mut dyn FnMut(usize, u32, u32, u32, fs_dev::api::noise::Psd)) {
         let cx = fs_dev::api::AcCx {
             run: self.p.run,
@@ -3831,6 +4053,25 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         for (gi, g) in b.groups.iter_mut() {
             let gi = *gi;
             g.ac_noise(&cx, &b.x, &st, &mut |k, a, bb, psd| sink(gi, k, a, bb, psd));
+        }
+    }
+
+    fn ac_noise_freq(
+        &mut self,
+        z: &[&[fs_lu::C64]],
+        sink: &mut dyn FnMut(usize, u32, &[fs_lu::C64]),
+    ) {
+        let cx = fs_dev::api::AcCx {
+            run: self.p.run,
+            tier: F::DEV,
+        };
+        let Some(a) = self.ac.as_deref() else {
+            return;
+        };
+        for &pos in &a.freq_groups {
+            let (gi, g) = &mut self.b.groups[pos];
+            let gi = *gi;
+            g.ac_noise_freq(&cx, z, &mut |k, v| sink(gi, k, v));
         }
     }
 
@@ -4199,6 +4440,23 @@ mod own_seal_tests {
     fn own_seal_holds_without_a_core_write() {
         run(ExecTier::T1, None);
         run(ExecTier::T0, None);
+    }
+
+    /// A G13n hold that is undone (`Engine::g13n_restore`) repeats the trigger's load on
+    /// the live device cells, and the saved ones it puts back are what that load wrote.
+    #[test]
+    fn own_seal_holds_through_an_undone_g13n_hold() {
+        let path = fs_spec::manifest_dir!().join("../../tests/decks/devprobe/idiode_ilim_op.net");
+        let d = fs_front::load(&path, &fs_front::FrontOptions::default()).expect("deck loads");
+        let p = crate::plan(&d.circuits[0], &crate::PlanOptions::default())
+            .unwrap_or_else(|d| panic!("{d:?}"));
+        for tier in [ExecTier::T0, ExecTier::T1] {
+            let mut sim = crate::Sim::new(&p).unwrap();
+            sim.set_lu_tier(crate::LuTier::T1);
+            let mut w = fs_ir::output::Waveforms::default();
+            let r = sim.run_op(tier, &mut w).expect("run completes");
+            assert!(r.guards.g13n_undone > 0, "{tier:?}: the hold must fire");
+        }
     }
 
     #[test]

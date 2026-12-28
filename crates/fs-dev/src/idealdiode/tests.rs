@@ -188,14 +188,14 @@ fn deck_models(deck: &str) -> Option<Vec<DeckModel>> {
 /// Value ranges outside the original probes (SPEC 1/2): Ron = Roff, Ron > Roff,
 /// Rrev >= Roff, zero resistances (defaults), limits <= 0 (none), negative epsilon (0), and the
 /// limited knees without a C1 join (`Branch::jump`). Every diode `Dn` of the deck uses model
-/// `<prefix>n`; `skip` lists the diodes that stay declined (negative resistances, overlapping
-/// knees), which must decline.
+/// `<prefix>n`; `skip` lists the diodes that stay declined (negative resistances), which
+/// must decline. `DX5` of id_val3 has overlapping knees (`-Vrev > Vfwd`).
 #[test]
 fn value_ranges_vs_ltspice() {
     for (deck, skip) in [
         ("id_val", &[][..]),
         ("id_val2", &[][..]),
-        ("id_val3", &[1, 2, 4, 5, 7][..]),
+        ("id_val3", &[1, 2, 4, 7][..]),
     ] {
         let Some(models) = deck_models(deck) else {
             return;
@@ -285,8 +285,8 @@ fn declines() {
     c.instances.push(d);
     for (m, key) in [
         (
-            &[("ron", 1.0), ("cjo", 1e-12)][..],
-            "lt:model:D:ideal-mixed:cjo",
+            &[("ron", 1.0), ("foo", 1e-12)][..],
+            "lt:model:D:ideal-mixed:foo",
         ),
         (&[("ron", -1.0)][..], "lt:model:D:ideal:value"),
         (
@@ -298,7 +298,7 @@ fn declines() {
             "lt:model:D:ideal:value",
         ),
         (
-            &[("ron", 1.0), ("vfwd", 1.0), ("vrev", -2.0)][..],
+            &[("ron", 1.0), ("vrev", f64::INFINITY)][..],
             "lt:model:D:ideal:value",
         ),
     ] {

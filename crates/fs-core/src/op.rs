@@ -457,6 +457,8 @@ fn op_inner<E: Engine>(
     let mut why: Vec<String> = Vec::new();
     // per failed method: its last attempt's device-test stall (`Cycle::dev_stall`)
     let mut stalls: Vec<u32> = Vec::new();
+    // The direct Newton ended with only function tests of nonlinear sources failing
+    let mut fn_stall = false;
     // methods 1-5 (skipped only by the diagnostics `Sim::set_op_ptran_only`/`_src0_only`)
     if !cyc.ptran_only && !cyc.src0_only {
         if !o.noopiter {
@@ -468,6 +470,7 @@ fn op_inner<E: Engine>(
                     if let Some(err) = fatal(f) {
                         return Err(err);
                     }
+                    fn_stall = cyc.fn_stall;
                     stalls.push(cyc.dev_stall);
                     why.push(format!("direct Newton: {}", f.describe(e.plan())));
                 }
@@ -640,6 +643,29 @@ fn op_inner<E: Engine>(
                 stalls.push(cyc.dev_stall);
                 why.push(format!(
                     "{m} (pseudo transient with node pseudo-capacitance)"
+                ));
+            }
+        }
+    }
+    // last: every method failed, and the direct Newton only
+    // because a nonlinear source does not agree with its own function at the point the node
+    // voltages settled at (a jump inside the node tolerance has no such point). That point is
+    // accepted, never silently: `fn_unmet`, a WARNING naming the source.
+    if fn_stall {
+        e.zero();
+        s3(e, sc, gshunt)?;
+        cyc.fn_off = true;
+        let r = newton(e, sc, phase, Init::Jct, o.itl1_direct, gshunt, stats, cyc);
+        cyc.fn_off = false;
+        match r {
+            Ok(_) => return Ok(OpPath::Direct),
+            Err(f) => {
+                if let Some(err) = fatal(f) {
+                    return Err(err);
+                }
+                why.push(format!(
+                    "direct Newton without the sources' function tests: {}",
+                    f.describe(e.plan())
                 ));
             }
         }

@@ -124,7 +124,7 @@ fn bsim3_bypass_after_op_through_cli() {
 }
 
 /// bsim3_keys, level 49 cards with the keys LTspice aliases (tref,
-/// vtho, ld, wd, n, php), implements (rd, rs) or ignores (HSPICE ACM/temperature/binning keys,
+/// vtho, ld, wd, n, php), implements (rd, rs) or ignores (ACM, temperature and binning keys,
 /// noise keys), runs in check mode (T0 = T1) and every Id matches LTspice; the ignored keys are
 /// reported once per model in the log (k11: 14 keys, k12: 26; one line naming m11 and m12).
 /// The deck is bsim3_keys with tight Newton tolerances: at

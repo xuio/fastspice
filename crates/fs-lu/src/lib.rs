@@ -38,9 +38,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 pub use bnum::BlockStats;
 pub use bsym::BlockSize;
-pub use cplx::{AC_LANES, AC_TAPE_MIN_POINTS, ComplexLu, G14_AC_LANES, GcSys, TapeOver};
+pub use cplx::{AC_LANES, AC_TAPE_MIN_POINTS, ComplexLu, G14_AC_LANES, GcSys, MultiRhs, TapeOver};
 pub use scalar::{C64, Scalar};
 pub use skip::IterSkip;
+
+/// The version of this crate, for keys of stored results.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 mod bkern;
 mod bnum;

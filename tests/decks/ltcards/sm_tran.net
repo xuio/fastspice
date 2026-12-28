@@ -1,0 +1,11 @@
+* smallsig() in a transient (LTspice 17.2.4 probe)
+V1 1 0 PULSE(1 2 1u 1u 1u 5u 10u) AC 1
+R1 1 0 1k
+B1 a 0 V=smallsig()
+B2 b 0 V=smallsig()*V(1)
+B3 c 0 I=-smallsig()*V(1)*V(1)
+R3 c 0 1
+B4 d 0 V=V(1)*(1-smallsig())
+.tran 4u
+.options numdgt=15
+.end

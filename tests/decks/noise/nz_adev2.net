@@ -1,0 +1,22 @@
+* noise: A-devices of several types, their outputs added by a noiseless source
+V1 in 0 AC 1
+R9 in a 1k
+A1 a 0 0 0 0 0 o1 0 AND Rout=1k
+A2 a 0 0 0 0 o2 0 0 OR Rout=1k
+A3 a 0 0 0 0 0 o3 0 XOR Rhigh=1k Rlow=1k
+A4 a 0 0 0 0 0 o4 0 SCHMITT Vt=0.5 Vh=0.1 Rout=1k
+A5 a 0 a 0 0 0 o5 0 DFLOP Rout=1k
+A6 a a 0 0 0 0 o6 0 SRFLOP Rout=1k
+A7 a a 0 0 0 0 o7 0 COUNTER Cycles=4 Rout=1k
+A8 a 0 0 0 0 0 o8 0 BUF Rout=1k Cout=10n
+R1 o1 0 1k
+R2 o2 0 1k
+R3 o3 0 1k
+R4 o4 0 1k
+R5 o5 0 1k
+R6 o6 0 1k
+R7 o7 0 1k
+R8 o8 0 1k
+B1 out 0 V=V(o1)+V(o2)+V(o3)+V(o4)+V(o5)+V(o6)+V(o7)+V(o8)
+.noise V(out) V1 dec 1 1 1k
+.end

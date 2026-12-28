@@ -54,9 +54,9 @@ const KNOWN: &[&str] = &[
     "tikf1", "tikf2", "trb1", "trb2", "trc1", "trc2", "tre1", "tre2", "trm1", "trm2", "tvaf1",
     "tvaf2", "tvar1", "tvar2", "bvcbo", "nbvcbo", "bvbe", "ibvbe", "nbvbe", "vceo", "icrating",
     "mfg", "subs", "rco", "qco", "gamma", "vo", "quasimod",
-    // C2/C4: aliases of ISE/ISC (see `leak`); CN: accepted without effect (probe
-    // devprobe/rs2_bjt_cn: CN=5 vs none vs 2.42 bit-equal at 100 C with and without RCO)
-    "c2", "c4", "cn",
+    // C2/C4: aliases of ISE/ISC (see `leak`); CN, D, VG: no effect without QUASIMOD=1 (probes
+    // devprobe/rs2_bjt_cn, ltcards/bjt_qmod)
+    "c2", "c4", "cn", "d", "vg",
 ];
 /// Bare model flags (stored as 1): `noiseless` removes the noise sources (Kernel::noisy).
 const FLAGS: &[&str] = &["noiseless"];
@@ -479,17 +479,29 @@ pub fn resolve(
     };
     let bvbe = given("bvbe");
     let bvcbo = given("bvcbo");
-    // quasi-saturation (Kull, as ngspice with QUASIMOD = 0: no temperature dependence)
+    // quasi-saturation (Kull); QUASIMOD = 0 (default): no temperature dependence, QUASIMOD = 1:
+    // the PSpice laws, r = T/Tnom: RCO r^CN, VO r^(CN-D), GAMMA r^3 e^(VG (r-1)/vt)
     let rco = given("rco");
-    if let Some(q) = given("quasimod") {
-        if q != 0.0 {
+    let (qrco, qvo, qgamma) = match given("quasimod") {
+        None | Some(0.0) => (1.0, 1.0, 1.0),
+        Some(1.0) => {
+            let (cn, d) = if typ > 0.0 { (2.42, 0.87) } else { (2.2, 0.52) };
+            let (cn, d) = (g(&["cn"], cn), g(&["d"], d));
+            let vg = g(&["vg"], 1.206);
+            (
+                fs_libm::exp(cn * ratlog),
+                fs_libm::exp((cn - d) * ratlog),
+                fs_libm::exp(3.0 * ratlog + vg * ratio1 / vt),
+            )
+        }
+        Some(_) => {
             return Err(Decline::new(
                 "lt:model:BJT:param:quasimod",
                 Some(i),
-                "BJT QUASIMOD other than 0",
+                "BJT QUASIMOD other than 0 and 1",
             ));
         }
-    }
+    };
     let ic = match params::get(&inst.params, "ic") {
         Some(Value::List(l)) => {
             let mut v = [0.0; 2];
@@ -604,10 +616,12 @@ pub fn resolve(
         },
         nbvcbo: g(&["nbvcbo"], 5.0),
         hqs: b(rco.is_some()),
-        rci: fs_spec::fmax(rco.unwrap_or(0.01), 0.01),
-        vo: g(&["vo"], 10.0),
-        gepi: g(&["gamma"], 1e-11),
-        qco: g(&["qco"], 0.0),
+        // area scales the epi resistance and charge as RC and the junction charges (probe
+        // ltcards/bjt_rco_area)
+        rci: fs_spec::fmax(rco.unwrap_or(0.01) * qrco, 0.01) / area,
+        vo: g(&["vo"], 10.0) * qvo,
+        gepi: g(&["gamma"], 1e-11) * qgamma,
+        qco: g(&["qco"], 0.0) * area,
         m,
         off: b(params::num(&inst.params, "off").is_some()),
         hic: b(ic.is_some()),

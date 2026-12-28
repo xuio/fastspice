@@ -1,0 +1,11 @@
+* G6 Newton-limited crawl straddling the step floor: the NoJacob loop
+* of ncrawl_nojac.net with 1 S, on for 0.25 ns, and maxstep 500p: the floor (5e-15 s) lies between
+* the steps that converge and the regrowth step that fails, so nearly every failure is above the
+* floor. Counted since one raise, 2628 points; without that rule no raise, 190326 points.
+Vs s 0 0.5
+B1 0 a I=1*(V(s)-V(a))*if(time>1u,1,0)*if(time<1u+0.25n,1,0) NoJacob
+C1 a 0 1f
+R1 a 0 1G
+.ic V(a)=0.2
+.tran 0 1.2u 0 500p uic
+.end

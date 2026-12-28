@@ -1,0 +1,13 @@
+# fastspice tol bandpass.toml --freeze 3
+# The parts act together here: one at a time they explain only a part of the spread.
+deck = "bandpass.cir"
+
+[tolerance]
+"R*" = "1%"
+"C*" = "5%"
+
+[goal]
+gain = { min = -3 }          # dB
+
+[yield]
+min = 0.9

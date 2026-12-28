@@ -33,7 +33,10 @@ const NUMERIC: &[&str] = &[
 ];
 const FLAGS: &[&str] = &["linear", "asym"];
 /// Accepted in any value form and ignored.
-const IGNORED: &[&str] = &["eaclk", "ibuck", "en", "enk", "in", "ink", "incm", "incmk"];
+/// (`offset`: the same current with 0, 0.1 and without it, probe ltcards/ota_lim)
+const IGNORED: &[&str] = &[
+    "offset", "eaclk", "ibuck", "en", "enk", "in", "ink", "incm", "incmk",
+];
 
 /// Default Iout when no limit is given (probe s_law: 10u tanh).
 pub const IOUT_DEFAULT: f64 = 10e-6;
@@ -169,6 +172,11 @@ pub fn resolve(i: InstId, inst: &Instance, run: &RunCx) -> Result<Cfg, Decline> 
         }
         match &p.value {
             Value::Num(v) if v.is_finite() => num.push((k, *v)),
+            // `vlow=-1e309 vhigh=1e309` (an overflow to infinity) works as 1e308: no clamp
+            // (probe ltcards/ota_lim)
+            Value::Num(v) if v.is_infinite() && matches!(k, "vlow" | "vhigh") => {
+                num.push((k, v.signum() * 1e308));
+            }
             _ => {
                 return Err(dec(
                     format!("{PREFIX}:value:{k}"),

@@ -1,0 +1,14 @@
+* model parameters without = and a lone + (LTspice 17.2.4 probe)
+V1 a 0 0
+V2 c 0 1
+S0 a 0 c 0 S0m
+.model S0m SW(level=2 Ron=10 Roff=1Meg vt=.5 vh=-.1 ilimit 2m)
+S1 a 0 c 0 S1m
+.model S1m SW(Ron 10 Roff 1Meg vt .5 vh -.1)
+S2 a 0 c 0 S2m
+.model S2m SW(Ron=10 + Roff=1Meg vt=.5 vh=-.1)
+D1 a 0 D1m
+.model D1m D(Ron 10 Roff 1Meg Vfwd .3 mfg=A_&_B)
+.dc V1 -1 1 .1
+.options numdgt=15 reltol=1e-7 abstol=1e-15 vntol=1e-9
+.end

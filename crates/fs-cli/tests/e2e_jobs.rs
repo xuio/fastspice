@@ -61,6 +61,12 @@ fn norm_stats(s: &str) -> String {
 /// Run `fastspice -b <decks> --stats <args>` on fresh copies of `decks` (name, text) in a
 /// work directory; collect the exit code, stderr and every output file, normalised.
 fn run(tag: &str, decks: &[(&str, &str)], args: &[&str]) -> Out {
+    run_kept(tag, decks, args, false)
+}
+
+/// [`run`]; `kept`: with the diagnostic trace on, which reads every step's rows at the end
+/// of the run, so no point is measured before.
+fn run_kept(tag: &str, decks: &[(&str, &str)], args: &[&str], kept: bool) -> Out {
     let dir = work(tag);
     let paths: Vec<PathBuf> = decks
         .iter()
@@ -70,13 +76,15 @@ fn run(tag: &str, decks: &[(&str, &str)], args: &[&str]) -> Out {
             p
         })
         .collect();
-    let o = Command::new(fs_spec::bin_exe!("fastspice"))
-        .arg("-b")
-        .args(&paths)
-        .arg("--stats")
-        .args(args)
-        .output_timeout()
-        .expect("run fastspice");
+    let mut c = Command::new(fs_spec::bin_exe!("fastspice"));
+    c.arg("-b").args(&paths).arg("--stats").args(args);
+    let trace = dir.join("trace.txt");
+    if kept {
+        c.env("FASTSPICE_SWPEAK_TRACE", &trace);
+    }
+    let o = c.output_timeout().expect("run fastspice");
+    // the output stage of a finished run writes the trace
+    assert_eq!(trace.exists(), kept && o.status.success());
     let stderr = common::norm_dir(&String::from_utf8_lossy(&o.stderr), &dir);
     let mut files = vec![];
     for (n, _) in decks {
@@ -199,6 +207,61 @@ fn step_outputs_identical_for_every_thread_count() {
     }
 }
 
+/// Everything the output stage makes of a stepped transient's rows, with measurements that FAIL,
+/// have no vector or miss the saved time, and parameters that change per step.
+const POST: &str = "* step with .meas, .four and tstart\n\
+V1 in 0 SIN(0 {a} 1k)\n\
+R1 in out {r}\n\
+D1 out 0 dmod\n\
+C1 out 0 10n\n\
+.model dmod D(Is=1e-14)\n\
+.param a={r/500} lim={a*0.2}\n\
+.func half(x) {x/2}\n\
+.step param r list 500 1k 2k 4k\n\
+.tran 0 4m 1m\n\
+.four 1k 5 V(out)\n\
+.meas tran vmax MAX V(out)\n\
+.meas tran cross WHEN V(out)=lim RISE=1\n\
+.meas tran vhalf PARAM half(vmax)\n\
+.meas tran no FIND V(nonode) AT 1m\n\
+.meas tran never WHEN V(out)=50\n\
+.meas tran late AVG V(out) FROM 3.5m TO 4m\n\
+.end\n";
+
+/// A point measured as it ends, its rows freed, gives the outputs of the kept rows: the
+/// same `.log`, `.raw`, counters and stderr, serial and on worker processes, with a `.raw`
+/// (written during the run or at its end) and without.
+#[test]
+fn points_measured_as_they_end_match_the_kept_rows() {
+    let gear = POST.replace("\n.four", "\n.options method=gear numdgt=15\n.four");
+    assert_ne!(gear, POST);
+    for (name, text) in [
+        ("post", POST),
+        ("gear", &gear),
+        ("rc", RC),
+        ("ac", AC),
+        ("dc", DC),
+        ("op", OP),
+        ("noise", NOISE),
+        ("fails", FAILS),
+    ] {
+        for (tag, args) in [
+            ("1", &["--jobs", "1"][..]),
+            ("4", &["--jobs", "4"]),
+            ("1n", &["--jobs", "1", "--no-raw"]),
+            ("4n", &["--jobs", "4", "--no-raw"]),
+            ("1s", &["--jobs", "1", "--no-raw", "--rows-mem", "1"]),
+        ] {
+            let decks = [(name, text)];
+            let kept = run_kept(&format!("k{name}{tag}"), &decks, args, true);
+            let done = run(&format!("p{name}{tag}"), &decks, args);
+            same(&kept, &done, &format!("{name} {args:?}"));
+            let code = Some(i32::from(name == "fails"));
+            assert_eq!(done.code, code, "{name}: {}", done.stderr);
+        }
+    }
+}
+
 /// `--jobs-report` of one `.step` deck proves where its points ran: on worker processes for
 /// `--jobs N > 1` (every point's result from a worker, none in-process), the serial loop for
 /// `--jobs 1`.
@@ -271,6 +334,37 @@ fn failing_point_in_the_middle_is_the_serial_failure() {
     for n in ["2", "4", "8", "40"] {
         let par = run(&format!("fail{n}"), &[("fails", FAILS)], &["--jobs", n]);
         same(&one, &par, &format!("fails --jobs {n}"));
+    }
+}
+
+/// Every point is elaborated once before the first one runs: an error in point 91 is the
+/// run's only output, whoever would have run the point; and the workers, which elaborate only
+/// their own points, give the outputs of the serial run (a `.meas` card is parsed with the values
+/// of the LAST step, also on a worker that never runs that step).
+#[test]
+fn points_elaborated_on_demand_are_those_of_the_serial_run() {
+    let deck = "* 100 points\n.param g={k*3}\n.func f(x) {x*k}\n.step param k 1 100 1\n\
+                V1 a 0 AC {g}\nR1 a b {f(10)}\nX1 b s c={k*1n}\n\
+                .subckt s a\nC1 a 0 {c} Rser={RS}\n.ends\n.ac dec 3 1k 1meg\n\
+                .meas ac m max V(b)\n.meas ac at find V(b) at {k*1k}\n.meas ac p param {g+1}\n.end\n";
+    let good = deck.replace("{RS}", "{sqrt(k)}");
+    let late = deck.replace("{RS}", "{(90.5-k)**0.5}");
+    let one = run("dem1", &[("dem", &good)], &[]);
+    assert_eq!(one.code, Some(0), "{}", one.stderr);
+    let bad = run("late1", &[("late", &late)], &[]);
+    assert_eq!(bad.code, Some(3), "{}", bad.stderr);
+    assert!(bad.stderr.contains("negative base"), "{}", bad.stderr);
+    assert!(!bad.stderr.contains("step 1"), "{}", bad.stderr);
+    for args in [&["--jobs", "3"][..], &["--jobs", "3", "--no-raw"]] {
+        let par = run("dem3", &[("dem", &good)], args);
+        if args.len() == 2 {
+            same(&one, &par, "100 points --jobs 3");
+        } else {
+            let one = run("dem1n", &[("dem", &good)], &args[2..]);
+            same(&one, &par, "100 points --jobs 3 --no-raw");
+        }
+        let par = run("late3", &[("late", &late)], args);
+        same(&bad, &par, "late error --jobs 3");
     }
 }
 

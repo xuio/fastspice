@@ -17,14 +17,15 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use fs_front::Severity;
+use fs_out::fra::FraRun;
 use fs_out::meas::{FailReason, MeasResult, Num, Stop};
 use fs_out::plot::C64;
-use fs_out::post::{MeasDiag, MeasPrecision};
+use fs_out::post::{MeasDiag, MeasPrecision, PointPost};
 
 use crate::bundle;
 use crate::job::{
-    self, Control, Failure, Finding, JobError, JobOutput, JobRequest, Opts, StepResult, VecData,
-    VectorSel,
+    self, Control, Failure, Finding, FraResult, JobError, JobOutput, JobRequest, Opts, StepResult,
+    VecData, VectorSel,
 };
 use crate::notices::Notice;
 use crate::wire::{Dec, Enc};
@@ -109,10 +110,12 @@ pub fn worker_run(deck: &Path, o: &Opts, p: &PyJob) -> i32 {
         vectors: p.vectors.clone(),
         log: p.log,
         raw,
+        fra_old: None,
     };
     let ctl = Control {
         deadline,
         cancel: None,
+        limit: None,
     };
     let r = job::run_job(deck, o, &req, ctl);
     let code = match &r {
@@ -317,6 +320,33 @@ fn get_meas(d: &mut Dec<'_>) -> io::Result<MeasResult> {
     })
 }
 
+/// A point's measurements as bytes (`steppool`: a point worker's result without its rows).
+pub(crate) fn post_bytes(p: &PointPost) -> Vec<u8> {
+    let mut e = Enc(Vec::new());
+    e.u64(p.results.len() as u64);
+    p.results.iter().for_each(|m| meas(&mut e, m));
+    e.strs(&p.notices).strs(&p.fourier);
+    opt_f64(&mut e, p.saved.map(|s| s.0));
+    opt_f64(&mut e, p.saved.map(|s| s.1));
+    e.0
+}
+pub(crate) fn post_from(b: &[u8]) -> io::Result<PointPost> {
+    let mut d = Dec(b);
+    let n = len(&mut d)?;
+    let p = PointPost {
+        results: (0..n)
+            .map(|_| get_meas(&mut d))
+            .collect::<io::Result<_>>()?,
+        notices: d.strs()?,
+        fourier: d.strs()?,
+        saved: get_opt_f64(&mut d)?.zip(get_opt_f64(&mut d)?),
+    };
+    if d.rest() != 0 {
+        return Err(inval());
+    }
+    Ok(p)
+}
+
 fn vecdata(e: &mut Enc, v: &VecData) {
     let mut b = Vec::new();
     let tag = match v {
@@ -378,6 +408,16 @@ fn step(e: &mut Enc, s: &StepResult) {
         vecdata(e, v);
     }
     e.strs(&s.missing).strs(&s.messages);
+    e.u64(s.fra.len() as u64);
+    for r in &s.fra {
+        e.str(&r.name).u8(u8::from(r.zm));
+        opt_str(e, r.intnode.as_deref());
+        let run = FraRun {
+            outs: vec![r.out.clone()],
+            skipped: vec![],
+        };
+        f64s(e, &run.encode());
+    }
 }
 fn get_step(d: &mut Dec<'_>) -> io::Result<StepResult> {
     let n = len(d)?;
@@ -395,14 +435,30 @@ fn get_step(d: &mut Dec<'_>) -> io::Result<StepResult> {
     let vectors = (0..n)
         .map(|_| Ok((d.str()?, get_vecdata(d)?)))
         .collect::<io::Result<_>>()?;
+    let missing = d.strs()?;
+    let messages = d.strs()?;
+    let n = len(d)?;
+    let fra = (0..n)
+        .map(|_| {
+            Ok(FraResult {
+                name: d.str()?,
+                zm: d.u8()? != 0,
+                intnode: get_opt_str(d)?,
+                out: FraRun::decode(&get_f64s(d)?, vec![])
+                    .and_then(|mut r| r.outs.pop())
+                    .ok_or_else(inval)?,
+            })
+        })
+        .collect::<io::Result<_>>()?;
     Ok(StepResult {
         values,
         counters,
         summary,
         meas,
         vectors,
-        missing: d.strs()?,
-        messages: d.strs()?,
+        missing,
+        messages,
+        fra,
     })
 }
 
@@ -578,6 +634,16 @@ mod tests {
                 ],
                 missing: vec!["V(nope)".into()],
                 messages: vec!["msg".into()],
+                fra: vec![FraResult {
+                    name: "1".into(),
+                    zm: false,
+                    intnode: Some("n2".into()),
+                    out: fs_out::fra::FraOut {
+                        points: vec![(1e3, (1.0, -2.0), 0.01, Some((3.0, 4.0)))],
+                        margins: Some(fs_spec::fra::Margins::NoCrossover),
+                        end: 1e-3,
+                    },
+                }],
             }],
             stepped: true,
             warnings: vec![Finding {

@@ -1048,7 +1048,9 @@ fn refusals() {
         ("COUNTER cycles=0", "lt:adev:value:cycles"),
         ("COUNTER cycles=0.4", "lt:adev:value:cycles"),
         ("COUNTER cycles=1.5e9", "lt:adev:value:cycles"),
-        ("SCHMITT Vh=-0.1", "lt:adev:value:vh"),
+        // n6 is connected in this deck (spec 4.5)
+        ("COUNTER cycles=1 div1clk=1", "lt:adev:param:div1clk"),
+        ("COUNTER cycles=1 pseudo=4", "lt:adev:param:pseudo"),
     ];
     for (tail, key) in cases {
         let (_ir, mut m) = single(&format!("A1 in 0 0 0 0 nb o 0 {tail}"), &[]);

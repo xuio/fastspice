@@ -1,0 +1,30 @@
+* A-device keys without effect: forceon, burst; isource (LTspice 17.2.4 probe)
+Vs s 0 PULSE(0 1 1u 10n 10n 2u 7u)
+Vr r 0 PULSE(0 1 2.2u 10n 10n 3u 9u)
+A0 s r 0 0 0 0 q0 0 SRFLOP forceon
+R0 q0 0 100k
+A1 s r 0 0 0 0 q1 0 SRFLOP
+R1 q1 0 100k
+A2 s r 0 0 0 0 q2 0 XOR burst=A1
+R2 q2 0 100k
+A3 s r 0 0 0 0 q3 0 XOR
+R3 q3 0 100k
+A4 s r 0 0 0 0 q4 0 SRFLOP ref=.5 isource=10u rhigh=10Meg rlow=10 vhigh=2.7
+R4 q4 0 100k
+A5 s r 0 0 0 0 q5 0 SRFLOP ref=.5 isrc=10u rhigh=10Meg rlow=10 vhigh=2.7
+R5 q5 0 100k
+A6 s 0 0 0 0 0 q6 0 BUF burst=A6
+R6 q6 0 100k
+A7 s 0 0 0 0 0 q7 0 BUF
+R7 q7 0 100k
+A8 s r 0 0 0 0 q8 0 AND burst=A8
+R8 q8 0 100k
+A9 s r 0 0 0 0 q9 0 AND
+R9 q9 0 100k
+A10 s r 0 0 0 0 q10 0 OR burst=A10
+R10 q10 0 100k
+A11 s r 0 0 0 0 q11 0 OR
+R11 q11 0 100k
+.tran 30u
+.options numdgt=15
+.end

@@ -1,0 +1,7 @@
+# invented example, not the mask of any standard
+x ui
+y volt
+margin 0
+top 0.6
+bottom -0.6
+polygon 0.3,0 0.4,0.15 0.6,0.15 0.7,0 0.6,-0.15 0.4,-0.15

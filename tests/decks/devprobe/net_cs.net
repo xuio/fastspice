@@ -1,0 +1,14 @@
+* .net against LTspice 17.2.4: cs
+V1 in 0 AC 1 Rser=50
+Vdd vdd 0 3
+Rb1 vdd g 20k
+Rb2 g 0 20k
+C1 in g 100n
+M1 d g 0 0 nm W=100u L=1u
+.model nm nmos(level=1 vto=0.7 kp=200u lambda=0.05 cgso=0.3n cgdo=0.3n tox=10n)
+Rd vdd d 500
+C2 d out 100n
+Rl out 0 50
+.net I(Rl) V1
+.ac dec 2 1meg 1g
+.end

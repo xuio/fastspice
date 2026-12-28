@@ -1,0 +1,19 @@
+* Output filter of a buck converter (averaged): load step of 2 A, size and ripple by formula
+.param Lx=4.7u Cx=100u N=3
+V1 a 0 3.3
+Rd a b 15m
+L1 b out {Lx}
+Rc out c {12m/N}
+C1 c 0 {Cx*N}
+Rl out 0 3.3
+Is out 0 PWL(0 0 10u 0 11u 2)
+.tran 0 400u 0 1u
+.meas tran vmin min V(out)
+.meas tran vmax max V(out)
+.meas tran droop param 3.28-vmin
+.meas tran over param vmax-3.28
+* ripple current and voltage at 500 kHz, 12 V in
+.meas tran dil param 3.3*0.725/(Lx*500k)
+.meas tran rip param dil*(12m/N+1/(8*500k*Cx*N))
+.meas tran cost param 0.1+0.06*sqrt(Lx*1e6)+N*(0.05+0.002*Cx*1e6)
+.end

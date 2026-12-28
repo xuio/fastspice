@@ -5,7 +5,7 @@
 //! ([`combine`]), so the same table serves the IR pool ([`analyze`]) and text-level scanners that
 //! build their own trees.
 //!
-//! Shape lattice (in the circuit unknowns; `time`/`temp`/constants count as `Const`):
+//! Shape order (in the circuit unknowns; `time`/`temp`/constants count as `Const`):
 //! - `Const`: no unknowns.
 //! - `Pwc`: piecewise constant (comparisons, `u`, `buf`, `int`, ... of PWL arguments).
 //! - `Affine`: linear in the unknowns, coefficients may depend on time (no corners).

@@ -45,7 +45,7 @@ const MAX_EXP_ARG: f64 = 709.0;
 /// Model parameters LTspice accepts that FSSPEC-1 implements, plus noise/metadata keys.
 const KNOWN: &[&str] = &[
     "level", "vto", "vt0", "beta", "lambda", "rd", "rs", "cgs", "cgd", "pb", "fc", "is", "n",
-    "isr", "nr", "m", "kf", "af", "b", "tnom", "vtotc", "betatce", "xti", "mfg",
+    "isr", "nr", "m", "kf", "af", "b", "tnom", "vtotc", "betatce", "xti", "mfg", "alpha", "vk",
 ];
 /// Keys LTspice 17.2.4 rejects with "Unrecognized parameter ... -- ignored" (probe acc_j).
 const IGNORED: &[&str] = &[
@@ -67,6 +67,7 @@ lane_struct! {
         czgs, czgd, pb, mj, fcpb, f1, f2, f3, sqm,
         m, off, hic, icvds, icvgs,
         kf, af,
+        alpha, vk, hii,
     }
 }
 
@@ -307,7 +308,13 @@ pub fn resolve(
         icvgs: ic.map_or(0.0, |v| v[1]),
         kf: g(&["kf"], 0.0),
         af: g(&["af"], 1.0),
+        alpha: g(&["alpha"], 0.0),
+        vk: g(&["vk"], 0.0),
+        hii: fl(g(&["alpha"], 0.0) != 0.0),
     };
+    if !(p.alpha >= 0.0 && p.vk >= 0.0 && p.alpha.is_finite() && p.vk.is_finite()) {
+        return Err(decline_value(i, "alpha"));
+    }
     let all = [
         p.vt, p.vcrit, p.csat, p.beta, p.vto, p.bfac, p.isr, p.gdpr, p.gspr, p.czgs, p.czgd, p.pb,
         p.f1, p.f2,
@@ -577,6 +584,34 @@ impl Kernel for Jfet {
             gm = R::sel(im, i_gm, gm);
             gds = R::sel(im, i_gds, gds);
         }
+        // ---- impact ionization (PSpice ALPHA, VK): in saturation, forward or inverse,
+        // Ii = |Id| alpha vdif e^(-vk/vdif) flows from the conducting drain into the gate, with
+        // vdif = |vds| - vdsat; no current elsewhere. `gd1`, `gd2` (`gs1`, `gs2`): its slopes in
+        // vgs and vds where it leaves the drain (inverse: the source).
+        let hii = p.hii.gt(zero);
+        let (mut gd1, mut gd2, mut gs1, mut gs2) = (zero, zero, zero, zero);
+        if hii.any() {
+            let vdif = R::sel(normal, vds - vgst, -vds - vgdt);
+            let on = hii.and(nm.or(im)).and(vdif.gt(zero));
+            if on.any() {
+                let vd = R::sel(on, vdif, one);
+                let u = (p.vk / vd).fmin(f(MAX_EXP_ARG));
+                let k = p.alpha * (-u).exp();
+                let ii = R::sel(on, k * vd * cdrain.abs(), zero);
+                // slope of alpha vdif e^(-vk/vdif) in vdif, times |Id|
+                let dk = k * (one + u) * cdrain.abs();
+                let kv = k * vd;
+                let iid = R::sel(normal, ii, zero);
+                gd1 = R::sel(on.and(normal), kv * gm - dk, zero);
+                gd2 = R::sel(on.and(normal), kv * gds + dk, zero);
+                // inverse: |Id| = -cdrain, vdif = -vgs + vto
+                let inv = on.and(normal.not());
+                gs1 = R::sel(inv, -(kv * gm) - dk, zero);
+                gs2 = R::sel(inv, -(kv * gds), zero);
+                cgd = R::sel(on, cgd - iid, cgd);
+                cg = R::sel(on, cg - ii, cg);
+            }
+        }
         let mut cd = cdrain - cgd;
 
         // ---- gate charges (TRANOP: charges only; TRAN: integrated)
@@ -659,7 +694,9 @@ impl Kernel for Jfet {
                         cdr0,
                         cdr0 + s0(S_GM) * dvgs + s0(S_GDS) * dvds,
                     ))
+                    // the slopes of the ionization current are not in the state
                     .or(limited)
+                    .or(hii)
             } else {
                 R::M::splat(true)
             };
@@ -705,7 +742,7 @@ impl Kernel for Jfet {
         let ceqgs = t * ((cg - cgd) - ggs * vgs);
         let cdreq = t * ((cd + cgd) - gds * vds - gm * vgs);
         let m = p.m;
-        let v = [
+        let mut v = [
             -ggd,
             -ggs,
             gm - ggd,
@@ -719,6 +756,28 @@ impl Kernel for Jfet {
             -cdreq + ceqgd,
             cdreq + ceqgs,
         ];
+        // LTspice's AC matrix has no slopes of the ionization current (devprobe/j_ac JC)
+        if hii.any() && !cx.smsig {
+            let (a1, a2) = (gd1 + gs1, gd2 + gs2);
+            let (ed, es) = (t * (gd1 * vgs + gd2 * vds), t * (gs1 * vgs + gs2 * vds));
+            let add = [
+                -a2,
+                a1 + a2,
+                gd1,
+                -gd1 - gd2,
+                gs1,
+                gs2,
+                -a1,
+                gd2,
+                -gs1 - gs2,
+                -ed - es,
+                ed,
+                es,
+            ];
+            for (o, a) in v.iter_mut().zip(add) {
+                *o = R::sel(hii, *o + a, *o);
+            }
+        }
         for (o, val) in out.cells.iter_mut().zip(v) {
             *o = m * val;
         }

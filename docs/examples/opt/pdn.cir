@@ -1,0 +1,17 @@
+* Supply network of a chip: regulator, bulk and ceramic capacitors, planes. 1 A into the supply pin: V(chip) = Z.
+.param Nb=2 Cb=220u Nm=6 Cm=4.7u Ns=8 Cs=100n
+.param zt=8m fz=20meg
+Vreg r 0 AC 0
+Rreg r r1 2m
+Lreg r1 vdd 20n
+Cbulk vdd 0 {Cb} Rser=8m Lser=2n M={Nb}
+Cmid vdd 0 {Cm} Rser=4m Lser=0.6n M={Nm}
+Csmall vdd 0 {Cs} Rser=12m Lser=0.4n M={Ns}
+Cplane vdd 0 2n Rser=5m
+Lvia vdd chip 10p Rser=0.2m
+I1 0 chip AC 1
+.ac dec 100 10k 100meg
+* the target: 8 mohm, from 20 MHz on rising with the frequency
+.meas ac worst max mag(V(chip))/max(zt,zt*freq/fz)
+.meas ac parts param 3*Nb+Nm+Ns
+.end

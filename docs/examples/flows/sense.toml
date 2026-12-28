@@ -1,0 +1,14 @@
+# fastspice tol sense.toml
+# Four separate 0.5 % resistors: which part spoils the accuracy?
+deck = "sense.cir"
+
+[tolerance]
+RSH  = "1%"
+R1   = "0.5%"
+R2   = "0.5%"
+R3   = "0.5%"
+R4   = "0.5%"
+VOS  = "0.2m"                # nominal 0: an amount, not a percentage
+
+[goal]
+vout = { min = 2.45, max = 2.55 }

@@ -46,7 +46,7 @@ pub const COARSE_PHASE_DEG: f64 = 90.0;
 pub const HALF_POWER_DB: f64 = 3.010_299_956_639_812;
 
 /// One run of an AC (frequency) plot.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct AcRun {
     /// 1-based run index in the raw.
     pub step: usize,
@@ -58,6 +58,9 @@ pub struct AcRun {
     pub num: Vec<[f64; 2]>,
     /// The denominator trace of a ratio, `[re, im]` per point.
     pub den: Option<Vec<[f64; 2]>>,
+    /// The trace of this run where a set holds several (one run per step and `.loopgain`
+    /// probe); `None`: the options' signal.
+    pub trace: Option<String>,
 }
 
 /// The runs a stability analysis reads.
@@ -145,6 +148,14 @@ impl StabilityOptions {
             }
         }
         Ok(())
+    }
+
+    /// The trace of one run as written in reports.
+    fn run_trace(&self, own: Option<&str>) -> String {
+        match own {
+            Some(t) => format!("{}{t}", if self.negate { "-" } else { "" }),
+            None => self.trace_name(),
+        }
     }
 
     /// The analysed trace as written in reports: `V(a)`, `V(a)/V(b)`, `-V(a)/V(b)`.
@@ -304,9 +315,23 @@ pub struct Loop {
     pub pm_at: Option<usize>,
     pub gm_at: Option<usize>,
     pub q_from_pm: Option<f64>,
+    /// The largest `|T|` of the sweep, dB.
+    pub max_db: f64,
 }
 
 impl Loop {
+    /// Why there is no phase margin (no gain crossover in the sweep).
+    pub fn no_crossover(&self) -> String {
+        if self.max_db < 0.0 {
+            format!(
+                "the loop gain stays below 0 dB (largest {:.1} dB): the probe may not be in the \
+                 loop, or the loop has another path around it",
+                self.max_db
+            )
+        } else {
+            "the loop gain never crosses 0 dB in the sweep: no crossover, no phase margin".into()
+        }
+    }
     pub fn phase_margin(&self) -> Option<f64> {
         self.pm_at.map(|i| self.gain_crossings[i].phase_margin)
     }
@@ -337,6 +362,8 @@ pub struct Response {
 pub struct RunStability {
     pub step: usize,
     pub label: Option<String>,
+    /// [`AcRun::trace`].
+    pub trace: Option<String>,
     /// Why the run could not be analysed (status `failed`).
     pub error: Option<String>,
     pub points: usize,
@@ -425,6 +452,7 @@ fn loop_metrics(lf: &[f64], db: &[f64], ph: &[f64], h0: [f64; 2], notes: &mut Ve
     let mut l = Loop {
         dc_gain_db: db[0],
         dc_phase: ph[0],
+        max_db: db.iter().fold(db[0], |m, &v| if v > m { v } else { m }),
         ..Loop::default()
     };
     if h0[0] < 0.0 && db[0] > 0.0 {
@@ -481,9 +509,7 @@ fn loop_metrics(lf: &[f64], db: &[f64], ph: &[f64], h0: [f64; 2], notes: &mut Ve
         }
     });
     match l.pm_at {
-        None => notes.push(
-            "the loop gain never crosses 0 dB in the sweep: no crossover, no phase margin".into(),
-        ),
+        None => notes.push(l.no_crossover()),
         Some(i) => {
             let c = &l.gain_crossings[i];
             if (c.phase + 180.0).abs() > 180.0 {
@@ -514,6 +540,7 @@ fn analyze_run(r: &AcRun, o: &StabilityOptions) -> RunStability {
     let mut out = RunStability {
         step: r.step,
         label: r.label.clone(),
+        trace: r.trace.clone(),
         ..RunStability::default()
     };
     let fail = |mut out: RunStability, e: String| {
@@ -562,7 +589,7 @@ fn analyze_run(r: &AcRun, o: &StabilityOptions) -> RunStability {
     }
     out.f_min = Some(f[0]);
     out.f_max = Some(f[f.len() - 1]);
-    let name = o.trace_name();
+    let name = o.run_trace(r.trace.as_deref());
     let mut h = Vec::with_capacity(f.len());
     for (k, &i) in idx.iter().enumerate() {
         let a = r.num[i];
@@ -586,8 +613,13 @@ fn analyze_run(r: &AcRun, o: &StabilityOptions) -> RunStability {
             return fail(
                 out,
                 format!(
-                    "{name} is 0 at {:e} Hz (no magnitude in dB, no phase)",
-                    f[k]
+                    "{name} is 0 at {:e} Hz (no magnitude in dB, no phase){}",
+                    f[k],
+                    if o.input == InputKind::Loop {
+                        "; a loop gain of 0: the probe may not be in the loop"
+                    } else {
+                        ""
+                    }
                 ),
             );
         }
@@ -676,18 +708,29 @@ impl StabilityReport {
 
     /// Every notice, run-prefixed when there is more than one run.
     pub fn notices(&self) -> Vec<String> {
-        let multi = self.runs.len() > 1;
+        let (steps, probes) = (self.several_steps(), self.several_traces());
         let mut v = vec![];
         for r in &self.runs {
-            for n in &r.notices {
-                if multi {
-                    v.push(format!("run {}: {n}", r.step));
-                } else {
-                    v.push(n.clone());
-                }
+            let mut at = String::new();
+            if steps {
+                let _ = write!(at, "run {}: ", r.step);
             }
+            if probes {
+                let _ = write!(at, "{}: ", self.options.run_trace(r.trace.as_deref()));
+            }
+            v.extend(r.notices.iter().map(|n| format!("{at}{n}")));
         }
         v
+    }
+
+    /// The runs cover more than one `.step` run.
+    fn several_steps(&self) -> bool {
+        self.runs.windows(2).any(|w| w[0].step != w[1].step)
+    }
+
+    /// The runs cover more than one trace.
+    fn several_traces(&self) -> bool {
+        self.runs.windows(2).any(|w| w[0].trace != w[1].trace)
     }
 
     fn summary_json(&self) -> String {
@@ -752,7 +795,7 @@ impl StabilityReport {
                 .opt_str("label", r.label.as_deref())
                 .str("status", if r.error.is_some() { "failed" } else { "ok" })
                 .opt_str("error", r.error.as_deref())
-                .str("signal", &o.trace_name())
+                .str("signal", &o.run_trace(r.trace.as_deref()))
                 .int("points", r.points)
                 .opt("f_min", r.f_min)
                 .opt("f_max", r.f_max);
@@ -790,16 +833,17 @@ impl StabilityReport {
     /// `.meas`-style lines, per run under a `.step` header when the raw has several runs.
     pub fn meas_lines(&self) -> String {
         let mut out = String::new();
-        let multi = self.runs.len() > 1;
-        let t = self.options.trace_name();
-        let line = |out: &mut String, name: &str, v: Option<f64>| {
-            let _ = match v {
-                Some(v) => writeln!(out, "{name}({t})={v:e}"),
-                None => writeln!(out, "{name}({t}): not found"),
-            };
-        };
+        let multi = self.several_steps();
+        let mut step = None;
         for r in &self.runs {
-            if multi {
+            let t = self.options.run_trace(r.trace.as_deref());
+            let line = |out: &mut String, name: &str, v: Option<f64>| {
+                let _ = match v {
+                    Some(v) => writeln!(out, "{name}({t})={v:e}"),
+                    None => writeln!(out, "{name}({t}): not found"),
+                };
+            };
+            if multi && step.replace(r.step) != Some(r.step) {
                 let _ = match &r.label {
                     Some(l) => writeln!(out, ".step {l}"),
                     None => writeln!(out, ".step run {}", r.step),

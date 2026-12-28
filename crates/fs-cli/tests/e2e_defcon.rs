@@ -237,7 +237,9 @@ fn gmin_duty(r: Run) -> (usize, f64) {
 /// third step, which the G6 rule does not take (no unchecked growth).
 #[test]
 fn defcon_gmin_hold_reaches_ltspice_duty() {
-    let Some(base) = run("defcon_gmin_dev") else {
+    // minutes per run in a debug build, like the test above
+    let min_s = fs_spec::testproc::SLOW_TIMEOUT_S;
+    let Some(base) = run_lim("defcon_gmin_dev", min_s) else {
         return;
     };
     let (lt_cycles, lt_ivn) = (329.0, 19.888e-3);
@@ -247,7 +249,8 @@ fn defcon_gmin_hold_reaches_ltspice_duty() {
         c1 as f64 > 1.3 * lt_cycles,
         "default: {c1} cycles, i(vn) {i1:e}"
     );
-    let r = run_args("defcon_gmin_dev", &["--option", "fs_g6hold=3"]).expect("deck");
+    let hold = ["--option", "fs_g6hold=3"];
+    let r = run_args_lim("defcon_gmin_dev", &hold, min_s).expect("deck");
     let (c3, i3) = gmin_duty(r);
     assert!(
         (c3 as f64) < 1.2 * lt_cycles && (c3 as f64) > 0.95 * lt_cycles,

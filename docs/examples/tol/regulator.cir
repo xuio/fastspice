@@ -1,0 +1,10 @@
+* Linear regulator 3.31 V: reference, error amplifier with offset, feedback divider
+VREF ref 0 2.5
+VOS ref p 0
+E1 out 0 p fb 10k
+R1 out fb 3.24k tc=50u
+R2 fb 0 10k tc=25u
+Rload out 0 33
+.op
+.meas op vout max V(out)
+.end

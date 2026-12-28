@@ -561,3 +561,21 @@ fn noise_ideal_diode() {
         check(d, 2e-6, &[]);
     }
 }
+
+/// Kinds without noise of their own: a lossless line and a Laplace source, `Q=`
+/// capacitors (also with `Rser=`/`Rpar=`), the A-devices with their output resistances. The
+/// resistors around them make exactly LTspice's noise, and no other column exists.
+#[test]
+fn noise_of_noiseless_kinds() {
+    for d in ["nz_lap", "nz_qcap", "nz_pdet", "nz_adev", "nz_adev2"] {
+        check(d, 1e-6, &[]);
+    }
+}
+
+/// An OTA has noise (`en=`, `in=`) that is not modelled: it still declines.
+#[test]
+fn noise_ota_declines() {
+    let (code, err) = run("nz_ota_decline", "run").expect_err("OTA .noise must decline");
+    assert_ne!(code, 0);
+    assert!(err.contains("core:noise:lt:adev:OTA"), "stderr: {err}");
+}

@@ -1,0 +1,22 @@
+* Peak-current-mode buck with a behavioral PWM comparator and an A-device latch
+* 5 V in, 2 MHz, 2.2 uH, 10 uF, fixed control voltage, so every steady cycle is the same: the
+* turn-off instant is the crossing of the sensed inductor current plus slope with V(vc). No
+* charge follows the comparator, so no step-error estimate sees the step it flips in.
+Vin vin 0 5
+Vck ck 0 PULSE(0 1 0.1u 1n 1n 10n 0.5u)
+Vsl sl 0 PULSE(0 0.06 0.1u 0.3u 1n 0 0.5u)
+Vc vc 0 0.25
+Bcmp cmp 0 V=if(0.2*I(L1)+V(sl)>V(vc),1,0)
+Aq ck cmp 0 0 0 qn q 0 SRFLOP Vhigh=1 Vlow=0 Ref=0.5 Trise=1n Tfall=1n
+S1 vin sw q 0 SWP
+S2 sw 0 qn 0 SWP
+.model SWP SW(Ron=50m Roff=10Meg Vt=0.5 Vh=-0.2)
+L1 sw out 2.2u ic=0.8
+C1 out 0 10u Rser=3m ic=1.2
+Rl out 0 1.3
+.tran 0 400u
+.meas tran rip PP V(out) FROM=300u TO=400u
+.meas tran vavg AVG V(out) FROM=300u TO=400u
+.meas tran ipk MAX I(L1) FROM=300u TO=400u
+.options plotwinsize=0
+.end

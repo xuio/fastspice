@@ -33,6 +33,9 @@ pub(crate) struct SpotSink<'a> {
     skip: u64,
     /// The replay: G24 is off from this accepted-point count on.
     off_from: Option<u64>,
+    /// `restart` calls the sink has; in a replay, those still to pass over.
+    restarts: u32,
+    skip_restarts: u32,
 }
 
 impl<'a> SpotSink<'a> {
@@ -46,6 +49,8 @@ impl<'a> SpotSink<'a> {
             sent: 0,
             skip: 0,
             off_from: None,
+            restarts: 0,
+            skip_restarts: 0,
         }
     }
 
@@ -104,6 +109,7 @@ impl<'a> SpotSink<'a> {
         self.values.clear();
         self.off_from = Some(from);
         self.skip = self.sent;
+        self.skip_restarts = self.restarts;
         true
     }
 
@@ -136,6 +142,17 @@ impl RowSink for SpotSink<'_> {
         } else {
             self.sent += 1;
             self.sink.row_flags(scale, values, flags);
+        }
+    }
+    /// Not held back: the rows before it are void in the replay as well, which gives up an open
+    /// window.
+    fn restart(&mut self) {
+        if self.skip_restarts > 0 {
+            self.skip_restarts -= 1;
+        } else {
+            self.release();
+            self.restarts += 1;
+            self.sink.restart();
         }
     }
     fn end(&mut self) {

@@ -165,13 +165,22 @@ fn sweep(mode: &str, start: f64, stop: f64, inc: f64) -> Result<Vec<f64>, LErr> 
 }
 
 /// Parse every `.step` and `.temp` card. Returns the step specs (card order) and the
-/// circuit temperature for decks without a stepped temperature.
-pub fn plan(lib: &Lib, diags: &mut Diags, cache: &mut ParseCache) -> (Vec<StepSpec>, f64) {
+/// circuit temperature for decks without a stepped temperature. `set`: the run's changed
+/// values (the cards may read a `.param`).
+pub fn plan(
+    lib: &Lib,
+    diags: &mut Diags,
+    cache: &mut ParseCache,
+    set: Option<&crate::vary::Resolved>,
+) -> (Vec<StepSpec>, f64) {
     let mut specs: Vec<StepSpec> = Vec::new();
     let mut first_step = true;
     let mut temp = fs_spec::defaults::TEMP;
     let (mut dc_specs, mut n_dc, mut nested_at) = (Vec::new(), 0, None);
     let mut e = Elab::new(lib, diags, cache, &[], temp);
+    if let Some(set) = set {
+        e.vary_set(set);
+    }
     for d in &lib.directives {
         let dp = d.dialect.prefix();
         match d.word.as_str() {

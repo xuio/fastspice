@@ -1,0 +1,11 @@
+* the filter of make_filt.cir from its file (own work), between, below and above its points
+.snp FILT "filt.s2p"
+V1 s 0 DC 1 AC 1
+R1 s in 10
+X1 in out FILT
+X2 out o2 ref FILT
+R2 out 0 1k
+R3 o2 ref 60
+R4 ref 0 5
+.ac dec 40 10meg 6g
+.end

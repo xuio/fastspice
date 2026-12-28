@@ -452,7 +452,8 @@ fn feature_deck() {
             tstart: 0.0,
             tmax: Some(1.0 * 1e-9),
             uic: true,
-            startup: false
+            startup: false,
+            steady: fs_ir::SteadyStop::Off,
         }]
     );
     assert_eq!(c.options.reltol, Some(1e-4));
@@ -702,6 +703,36 @@ fn has_diag(d: &Deck, key: &str, sev: Severity) -> bool {
     d.diagnostics
         .iter()
         .any(|x| x.key == key && x.severity == sev)
+}
+
+/// `.tran` modifiers `steady` and `nodiscard`.
+#[test]
+fn tran_steady_modifiers() {
+    use fs_ir::SteadyStop::{All, Off, Window};
+    for (card, want) in [
+        (".tran 1m", Off),
+        (".tran 0 1m 0 steady", Window),
+        (".tran 0 1m 0 1u uic steady nodiscard", All),
+        (".tran 1m nodiscard steady", All),
+        (".tran 1m nodiscard", Off),
+    ] {
+        let text = format!("* t\nV1 a 0 SIN(0 1 1k)\nR1 a 0 1k\n{card}\n.end\n");
+        let file = std::env::temp_dir().join(format!("fs_steady_{}.net", std::process::id()));
+        std::fs::write(&file, text).unwrap();
+        let d = load(&file, &FrontOptions::default()).unwrap();
+        std::fs::remove_file(&file).ok();
+        assert_eq!(errors(&d), Vec::<String>::new(), "{card}");
+        let Analysis::Tran { steady, .. } = d.circuits[0].analyses[0] else {
+            panic!("{card}");
+        };
+        assert_eq!(steady, want, "{card}");
+        let alone = card.contains("nodiscard") && want == Off;
+        assert_eq!(
+            has_diag(&d, "lt:tran:nodiscard", Severity::Notice),
+            alone,
+            "{card}"
+        );
+    }
 }
 
 /// PSpice reading rule P1: in a PSpice-dialect file a `(` line right after a bare

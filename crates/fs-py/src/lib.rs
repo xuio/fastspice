@@ -22,6 +22,11 @@ const _: () = assert!(
     "fs_out::PRODUCT_VERSION must equal this crate's version (bump crates/fs-out/src/lib.rs)"
 );
 
+mod optimize;
+mod plain;
+mod study;
+mod tolerance;
+
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -29,8 +34,10 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use fs_cli::engine::Mode;
+use fs_cli::fralist::FraListing;
 use fs_cli::job::{
-    self, Control, Finding, JobError, JobOutput, JobRequest, Opts, PlanReport, VecData, VectorSel,
+    self, Control, Finding, FraResult, JobError, JobOutput, JobRequest, Opts, PlanReport, VecData,
+    VectorSel,
 };
 use fs_cli::notices::Notice;
 use fs_cli::pyres::{self, PyJob};
@@ -41,11 +48,17 @@ use fs_out::post::MeasPrecision;
 use fs_spec::SpecVersion;
 use pyo3::exceptions::{PyKeyboardInterrupt, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyDict, PyList};
+use pyo3::types::{PyBytes, PyDict, PyList, PyString, PyTuple};
 
 // catch_unwind is the panic boundary: an abort-on-panic build would kill the interpreter.
 #[cfg(panic = "abort")]
 compile_error!("fs-py needs panic = \"unwind\" (panics become internal errors)");
+
+/// `run_many` runs its decks on threads of this process: no two runs share a cache line. Only on
+/// Apple systems: on Linux it gained nothing (fs-cli `lines`).
+#[cfg(target_vendor = "apple")]
+#[global_allocator]
+static ALLOC: fs_cli::lines::LineAlloc = fs_cli::lines::LineAlloc;
 
 /// Stack of a worker thread. The CLI runs jobs on the main thread (8 MiB on macOS and Linux);
 /// workers get more so a deck that runs in the CLI cannot overflow here (an overflow aborts).
@@ -53,6 +66,40 @@ const STACK: usize = 64 << 20;
 
 /// Signal poll interval of the waiting thread.
 const POLL: Duration = Duration::from_millis(50);
+
+/// Does `f` on a thread of its own without the GIL, while this one looks for Ctrl-C: that sets
+/// the flag `f` gets, and is raised once `f` has ended. `None`: `f` ended in a panic.
+fn watched<T: Send>(
+    py: Python<'_>,
+    f: impl FnOnce(&AtomicBool) -> T + Send,
+) -> PyResult<Option<T>> {
+    let cancel = AtomicBool::new(false);
+    let mut interrupted = None;
+    let r = py.detach(|| {
+        std::thread::scope(|s| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let flag = &cancel;
+            s.spawn(move || {
+                let _ = tx.send(f(flag));
+            });
+            loop {
+                match rx.recv_timeout(POLL) {
+                    Ok(r) => return Some(r),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        if interrupted.is_none()
+                            && let Err(e) = Python::attach(|py| py.check_signals())
+                        {
+                            interrupted = Some(e);
+                            cancel.store(true, Ordering::Relaxed);
+                        }
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
+                }
+            }
+        })
+    });
+    interrupted.map_or(Ok(r), Err)
+}
 
 fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
     p.downcast_ref::<String>()
@@ -88,6 +135,7 @@ where
     let mut slots: Vec<Option<Result<T, JobError>>> = (0..n).map(|_| None).collect();
     let mut interrupted: Option<PyErr> = None;
     let workers = jobs.clamp(1, n.max(1));
+    fs_sparam::linalg::limit_threads(if workers > 1 { 1 } else { 8 });
     let spawn_error = py.detach(|| {
         std::thread::scope(|s| {
             let (tx, rx) = mpsc::channel::<(usize, Result<T, JobError>)>();
@@ -301,6 +349,74 @@ fn vec_entry<'py>(py: Python<'py>, name: &str, v: &VecData) -> PyResult<Bound<'p
         .into_any())
 }
 
+/// One `@` device's `.fra` result: the margins (None: no crossing) and the vectors of its
+/// `.fra_<n>.raw` (this step's rows).
+fn fra_dict<'py>(py: Python<'py>, r: &FraResult) -> PyResult<Bound<'py, PyDict>> {
+    use fs_spec::fra::Margins;
+    let (f0db, pm, gm) = match r.out.margins {
+        Some(Margins::Found { f0db, pm, gm }) => (Some(f0db), Some(pm), gm),
+        Some(Margins::NoCrossover) | None => (None, None, None),
+    };
+    let p = &r.out.points;
+    let d = PyDict::new(py);
+    d.set_item("device", &r.name)?;
+    d.set_item("impedance", r.zm)?;
+    d.set_item("crossover_freq", f0db)?;
+    d.set_item("phase_margin", pm)?;
+    d.set_item("gain_margin", gm.map(|g| g.0))?;
+    d.set_item("gain_margin_freq", gm.map(|g| g.1))?;
+    let mut vecs = vec![
+        ("frequency", VecData::F64(p.iter().map(|q| q.0).collect())),
+        (
+            "response",
+            VecData::Complex(p.iter().map(|q| q.1).collect()),
+        ),
+        ("stimulus", VecData::F64(p.iter().map(|q| q.2).collect())),
+    ];
+    if r.intnode.is_some() && !r.zm {
+        let nan = (f64::NAN, f64::NAN);
+        let v = p.iter().map(|q| q.3.unwrap_or(nan)).collect();
+        vecs.push(("internal", VecData::Complex(v)));
+    }
+    let l = PyList::empty(py);
+    for (n, v) in &vecs {
+        l.append(vec_entry(py, n, v)?)?;
+    }
+    d.set_item("vectors", l)?;
+    Ok(d)
+}
+
+/// Counters as `(names, values)`: a tuple of names shared by every result that has the same ones
+/// (180 names of a run would be 180 new strings each time) and the values as native u64 bytes.
+/// The Python side makes the documented dicts from them on request.
+fn counters<'py>(py: Python<'py>, c: &fs_cli::engine::Counters) -> PyResult<Bound<'py, PyTuple>> {
+    static NAMES: std::sync::Mutex<Vec<(Vec<&'static str>, Py<PyTuple>)>> =
+        std::sync::Mutex::new(Vec::new());
+    let same = |k: &[&str]| k.len() == c.len() && k.iter().zip(c).all(|(a, b)| *a == b.0);
+    let known = {
+        let g = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+        g.iter()
+            .find(|(k, _)| same(k))
+            .map(|(_, t)| t.clone_ref(py))
+    };
+    let names = match known {
+        Some(t) => t.into_bound(py),
+        None => {
+            let k: Vec<&'static str> = c.iter().map(|x| x.0).collect();
+            let t = PyTuple::new(py, k.iter().map(|n| PyString::intern(py, n)))?;
+            let mut g = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+            // a run has one of a few name sets (analysis, guards that fired); the bound only
+            // keeps a process that sees very many of them from searching a long list
+            if g.len() < 64 {
+                g.push((k, t.clone().unbind()));
+            }
+            t
+        }
+    };
+    let values: Vec<u8> = c.iter().flat_map(|x| x.1.to_ne_bytes()).collect();
+    (names, PyBytes::new(py, &values)).into_pyobject(py)
+}
+
 fn output_dict<'py>(py: Python<'py>, o: &JobOutput) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("stepped", o.stepped)?;
@@ -328,12 +444,19 @@ fn output_dict<'py>(py: Python<'py>, o: &JobOutput) -> PyResult<Bound<'py, PyDic
     d.set_item("meas_diags", md)?;
     // totals as `deck.stats.json` has them (fingerprints chain, counters add up)
     let per_step: Vec<_> = o.steps.iter().map(|s| s.counters.clone()).collect();
-    d.set_item("totals", job::sum_counters(&per_step))?;
+    let totals = job::sum_counters(&per_step);
+    let packed = counters(py, &totals)?;
+    d.set_item("totals", &packed)?;
     let steps = PyList::empty(py);
     for s in &o.steps {
         let x = PyDict::new(py);
         x.set_item("params", s.values.clone())?;
-        x.set_item("counters", s.counters.clone())?;
+        // an unstepped deck's one step has the deck's counters: stored once
+        if s.counters == totals {
+            x.set_item("counters", &packed)?;
+        } else {
+            x.set_item("counters", counters(py, &s.counters)?)?;
+        }
         x.set_item("summary", &s.summary)?;
         x.set_item("messages", s.messages.clone())?;
         let meas = PyList::empty(py);
@@ -356,6 +479,11 @@ fn output_dict<'py>(py: Python<'py>, o: &JobOutput) -> PyResult<Bound<'py, PyDic
         }
         x.set_item("vectors", vecs)?;
         x.set_item("missing", s.missing.clone())?;
+        let fra = PyList::empty(py);
+        for r in &s.fra {
+            fra.append(fra_dict(py, r)?)?;
+        }
+        x.set_item("fra", fra)?;
         steps.append(x)?;
     }
     d.set_item("steps", steps)?;
@@ -470,7 +598,10 @@ fn run_many_inner<'py>(
         rows_mem: None,
         spill_dir: None,
         remote: None,
+        swaps: Default::default(),
+        fra_old: None,
         raw_stream: None,
+        snp: None,
     };
     let req = JobRequest {
         vectors: match (all_vectors, vectors) {
@@ -480,6 +611,8 @@ fn run_many_inner<'py>(
         },
         log,
         raw: None,
+        // one listing of `raw_dir` for the whole call
+        fra_old: (raws.as_ref()).map(|r| std::sync::Arc::new(FraListing::new(r))),
     };
     let timeout = match timeout {
         None => None,
@@ -531,6 +664,7 @@ fn run_many_inner<'py>(
         let ctl = Control {
             deadline: timeout.and_then(|t| start.checked_add(t)),
             cancel: Some(cancel),
+            limit: None,
         };
         job::run_job(&paths[i], &opts, &deck_req(&req, raws.as_deref(), i), ctl)
     })?;
@@ -553,6 +687,7 @@ fn raw_targets(paths: &[PathBuf], dir: &Path) -> PyResult<Vec<PathBuf>> {
         )));
     }
     let mut seen = std::collections::HashMap::new();
+    let decks = job::DeckFiles::new(paths);
     let mut out = Vec::with_capacity(paths.len());
     for p in paths {
         let Some(stem) = p.file_stem() else {
@@ -571,11 +706,7 @@ fn raw_targets(paths: &[PathBuf], dir: &Path) -> PyResult<Vec<PathBuf>> {
         }
         let t = dir.join(stem).with_extension("raw");
         // the same file also through a link; a file that is not there is no deck
-        let there = t.exists();
-        if paths
-            .iter()
-            .any(|d| d == &t || (there && fs_cli::job::is_deck(&t, d)))
-        {
+        if decks.find(&t).is_some() {
             return Err(PyValueError::new_err(format!(
                 "raw_dir: {} is a deck of this batch",
                 t.display()
@@ -664,6 +795,8 @@ struct PySink<'a> {
     /// The decks and their `.raw` targets (`raw_dir=`).
     decks: &'a [PathBuf],
     raws: Option<&'a [PathBuf]>,
+    /// The FRA raw names next to the targets at the call's start ([`JobRequest::fra_old`]).
+    fra_old: Option<&'a FraListing>,
 }
 
 /// Move a fetched output to `to` (a copy when they are on different file systems).
@@ -733,7 +866,7 @@ impl dist::Sink for PySink<'_> {
         let mut res = res;
         if let (Some(raws), false) = (self.raws, r.host == dist::IN_PROCESS) {
             let target = &raws[deck];
-            let mut put = job::clear_raw(&self.decks[deck], target);
+            let mut put = job::clear_raw(&self.decks[deck], target, self.fra_old);
             for (ext, p) in &r.files {
                 let is_raw = ext == "raw" || bundle::fra_dev(ext).is_some();
                 if put.is_ok() && res.is_ok() && is_raw {
@@ -861,6 +994,7 @@ fn run_hosts<'py>(
                 let ctl = Control {
                     deadline: h.timeout.and_then(|t| start.checked_add(t)),
                     cancel: Some(&cancel),
+                    limit: None,
                 };
                 let req = deck_req(req, raws, i);
                 catch_unwind(AssertUnwindSafe(|| job::run_job(deck, opts, &req, ctl)))
@@ -931,6 +1065,7 @@ fn run_hosts<'py>(
                         here,
                         decks: paths,
                         raws,
+                        fra_old: req.fra_old.as_deref(),
                     };
                     dist::run(&dist::Dist {
                         sink: Some(&sink),
@@ -1111,9 +1246,18 @@ fn plan<'py>(
         rows_mem: None,
         spill_dir: None,
         remote: None,
+        swaps: Default::default(),
+        fra_old: None,
         raw_stream: None,
+        snp: None,
     };
-    let mut r = execute(py, 1, 1, |_, _| job::plan_deck(&path, &opts))?;
+    let mut r = execute(py, 1, 1, |_, cancel| {
+        let ctl = Control {
+            cancel: Some(cancel),
+            ..Control::default()
+        };
+        job::plan_deck_under(&path, &opts, ctl)
+    })?;
     let r = r
         .pop()
         .unwrap_or(Err(JobError::Internal("no plan result".into())));
@@ -1207,6 +1351,259 @@ fn _pulses(py: Python<'_>, argv: Vec<String>) -> (i32, String, String) {
     })
 }
 
+/// `fastspice ibis ARGV...` (fs-cli `ibis`): the CLI's exit code, stdout and stderr.
+#[pyfunction]
+fn _ibis(py: Python<'_>, argv: Vec<String>) -> (i32, String, String) {
+    py.detach(|| {
+        let (mut out, mut err) = (String::new(), String::new());
+        let code = fs_cli::ibis::run(&argv, &mut out, &mut err);
+        (code, out, err)
+    })
+}
+
+/// Complex values from the native-endian (re, im) doubles of a `complex128` array.
+fn complex_values(b: &[u8]) -> PyResult<Vec<fs_sparam::C64>> {
+    if b.len() % 16 != 0 {
+        return Err(PyValueError::new_err("s must hold complex128 values"));
+    }
+    let v = |b: &[u8]| f64::from_ne_bytes(b.try_into().expect("8 bytes"));
+    Ok((b.chunks_exact(16))
+        .map(|c| fs_sparam::C64 {
+            re: v(&c[..8]),
+            im: v(&c[8..]),
+        })
+        .collect())
+}
+
+fn complex_bytes<'py>(py: Python<'py>, v: &[fs_sparam::C64]) -> Bound<'py, PyBytes> {
+    let b: Vec<u8> = (v.iter())
+        .flat_map(|z| z.re.to_ne_bytes().into_iter().chain(z.im.to_ne_bytes()))
+        .collect();
+    PyBytes::new(py, &b)
+}
+
+fn value_error(e: impl std::fmt::Display) -> PyErr {
+    PyValueError::new_err(e.to_string())
+}
+
+/// Fixtures of `deembed` / `embed`: ports of the network, the fixture, its outer and inner ports
+/// (all 1-based).
+type Fixtures<'py> = Vec<(
+    Vec<usize>,
+    PyRef<'py, SparamNetwork>,
+    Vec<usize>,
+    Vec<usize>,
+)>;
+
+/// Quantities by column name.
+type Columns = Vec<(String, Vec<f64>)>;
+
+/// The network behind `fastspice.SParams`: fs-sparam's data type with everything a Touchstone
+/// file can hold (S, reference impedances, port names, modes, noise parameters).
+#[pyclass(frozen, name = "_Network", module = "fastspice._native")]
+struct SparamNetwork(fs_sparam::NPort);
+
+impl SparamNetwork {
+    fn with_fixtures<T>(
+        list: &Fixtures,
+        run: impl FnOnce(&[fs_sparam::deembed::Fixture]) -> Result<T, fs_sparam::Error>,
+    ) -> PyResult<T> {
+        let zero = |v: &[usize]| -> PyResult<Vec<usize>> {
+            (v.iter())
+                .map(|i| {
+                    i.checked_sub(1)
+                        .ok_or_else(|| PyValueError::new_err("port numbers start at 1"))
+                })
+                .collect()
+        };
+        let maps = (list.iter())
+            .map(|(p, _, o, i)| Ok([zero(p)?, zero(o)?, zero(i)?]))
+            .collect::<PyResult<Vec<_>>>()?;
+        let v: Vec<fs_sparam::deembed::Fixture> = (list.iter().zip(&maps))
+            .map(|(x, [p, o, i])| fs_sparam::deembed::Fixture {
+                ports: p,
+                net: &x.1.0,
+                outer: o,
+                inner: i,
+            })
+            .collect();
+        run(&v).map_err(value_error)
+    }
+}
+
+fn termination(g: (f64, f64)) -> PyResult<fs_sparam::C64> {
+    if g.0 * g.0 + g.1 * g.1 < 1.0 {
+        Ok(fs_sparam::C64 { re: g.0, im: g.1 })
+    } else {
+        Err(PyValueError::new_err(
+            "a source or load reflection coefficient needs a magnitude below 1",
+        ))
+    }
+}
+
+#[pymethods]
+impl SparamNetwork {
+    /// `s`: `complex128` bytes, `s[k][i][j]` = S(i+1)(j+1) at frequency k. `ports`: names or empty.
+    /// `noise`: rows of frequency, NFmin (dB), Rn (ohm), Gopt (re, im).
+    #[new]
+    fn new(
+        f: Vec<f64>,
+        z0: Vec<f64>,
+        ports: Vec<String>,
+        s: &[u8],
+        noise: Vec<(f64, f64, f64, f64, f64)>,
+    ) -> PyResult<Self> {
+        let mut p = fs_sparam::NPort::new(f, z0, complex_values(s)?).map_err(value_error)?;
+        if !ports.is_empty() {
+            p = p.with_names(ports).map_err(value_error)?;
+        }
+        let noise = (noise.into_iter())
+            .map(|(f, nfmin_db, rn, re, im)| fs_sparam::NoisePoint {
+                f,
+                nfmin_db,
+                gopt: fs_sparam::C64 { re, im },
+                rn,
+            })
+            .collect();
+        p.with_noise(noise).map(SparamNetwork).map_err(value_error)
+    }
+
+    /// Reads a Touchstone file; also returns what the reader had to assume.
+    #[staticmethod]
+    fn read(data: &[u8], name: &str) -> PyResult<(Self, Vec<String>)> {
+        use fs_sparam::touchstone::{ReadOptions, ports_from_name, read_with};
+        let o = ReadOptions {
+            ports: ports_from_name(name),
+            ..Default::default()
+        };
+        let t = read_with(data, &o).map_err(|e| PyValueError::new_err(format!("{name}: {e}")))?;
+        let notes = t.notices.iter().map(|n| match n.line {
+            0 => n.msg.clone(),
+            l => format!("line {l}: {}", n.msg),
+        });
+        Ok((SparamNetwork(t.net), notes.collect()))
+    }
+
+    /// The text of a Touchstone file and its version, 1 or 2.
+    fn write<'py>(&self, py: Python<'py>, format: &str) -> PyResult<(Bound<'py, PyBytes>, u8)> {
+        use fs_sparam::touchstone::{Version, WriteOptions, write};
+        let format = fs_cli::snp::format(format)
+            .ok_or_else(|| PyValueError::new_err("format must be \"ri\", \"ma\" or \"db\""))?;
+        let o = WriteOptions {
+            format,
+            version: None,
+            comments: vec![format!("fastspice {}", env!("CARGO_PKG_VERSION"))],
+        };
+        let mut net = self.0.clone();
+        if net.names().is_empty() {
+            let names = (1..=net.n()).map(|i| format!("port{i}")).collect();
+            net = net.with_names(names).map_err(value_error)?;
+        }
+        let w = write(&net, &o).map_err(value_error)?;
+        let v = if w.version == Version::V2 { 2 } else { 1 };
+        Ok((PyBytes::new(py, &w.bytes), v))
+    }
+
+    fn f(&self) -> Vec<f64> {
+        self.0.f().to_vec()
+    }
+    fn z0(&self) -> Vec<f64> {
+        self.0.z0().to_vec()
+    }
+    fn ports(&self) -> Vec<String> {
+        self.0.names().to_vec()
+    }
+    /// `d1`, `c1`, ... of mixed-mode data, else None.
+    fn modes(&self) -> Option<Vec<String>> {
+        self.0.mode_labels()
+    }
+
+    /// S, Z, Y or H (`kind` "s", "z", "y", "h") as `complex128` bytes; NaN where it does not exist.
+    fn matrix<'py>(&self, py: Python<'py>, kind: &str) -> PyResult<Bound<'py, PyBytes>> {
+        let n = &self.0;
+        let v = match kind {
+            "s" => return Ok(complex_bytes(py, n.s())),
+            "z" => n.z(),
+            "y" => n.y(),
+            "h" => (n.h()).ok_or_else(|| PyValueError::new_err("H exists for two ports only"))?,
+            _ => return Err(PyValueError::new_err("kind must be s, z, y or h")),
+        };
+        Ok(complex_bytes(py, &v))
+    }
+
+    fn renormalize(&self, z0: Vec<f64>) -> PyResult<Self> {
+        self.0
+            .renormalize(&z0)
+            .map(SparamNetwork)
+            .map_err(value_error)
+    }
+    /// The device, the amplification of errors per frequency, and the number of lost frequencies.
+    fn deembed(&self, fixtures: Fixtures) -> PyResult<(Self, Vec<f64>, usize)> {
+        let d = Self::with_fixtures(&fixtures, |f| fs_sparam::deembed::deembed(&self.0, f))?;
+        Ok((SparamNetwork(d.net), d.amplification, d.lost))
+    }
+    fn embed(&self, fixtures: Fixtures) -> PyResult<Self> {
+        Self::with_fixtures(&fixtures, |f| fs_sparam::embed::embed(&self.0, f)).map(SparamNetwork)
+    }
+    fn cascade(&self, next: PyRef<Self>) -> PyResult<Self> {
+        fs_sparam::embed::cascade(&self.0, &next.0)
+            .map(SparamNetwork)
+            .map_err(value_error)
+    }
+    /// `1-3,2-4`.
+    fn mixed(&self, pairs: &str) -> PyResult<Self> {
+        let p = fs_cli::analyze::sparam::parse_pairs(pairs).map_err(value_error)?;
+        self.0.mixed(&p).map(SparamNetwork).map_err(value_error)
+    }
+    fn single_ended(&self) -> PyResult<Self> {
+        self.0
+            .single_ended()
+            .map(SparamNetwork)
+            .map_err(value_error)
+    }
+    /// `2,1` or `d1,d2`.
+    fn select(&self, ports: &str) -> PyResult<Self> {
+        let p = fs_cli::analyze::sparam::parse_ports(ports, &self.0).map_err(value_error)?;
+        self.0.select(&p).map(SparamNetwork).map_err(value_error)
+    }
+    fn window(&self, from: f64, to: f64) -> PyResult<Self> {
+        self.0
+            .window(from, to)
+            .map(SparamNetwork)
+            .map_err(value_error)
+    }
+
+    /// The columns of `fastspice analyze sparam`.
+    fn quantities(&self, gs: (f64, f64), gl: (f64, f64)) -> PyResult<Columns> {
+        let (gs, gl) = (termination(gs)?, termination(gl)?);
+        Ok(fs_cli::analyze::sparam::table(&self.0, gs, gl))
+    }
+    /// Frequencies and columns of the noise data; None without.
+    fn noise(&self, gs: (f64, f64), circles: Vec<f64>) -> PyResult<Option<(Vec<f64>, Columns)>> {
+        let gs = termination(gs)?;
+        Ok(fs_cli::analyze::sparam::noise_table(&self.0, gs, &circles))
+    }
+    /// The checks as JSON.
+    fn check(
+        &self,
+        limits: Vec<(String, f64)>,
+        require: Vec<String>,
+        symmetry: Option<String>,
+    ) -> PyResult<String> {
+        use fs_cli::analyze::sparam::{CheckOptions, check, checks_json, parse_partner};
+        let mut o = CheckOptions::default();
+        for (n, v) in &limits {
+            o.set(n, *v).map_err(value_error)?;
+        }
+        let names: Vec<&str> = require.iter().map(String::as_str).collect();
+        o.require(&names).map_err(value_error)?;
+        if let Some(s) = symmetry {
+            o.partner = Some(parse_partner(&s, self.0.n()).map_err(value_error)?);
+        }
+        Ok(checks_json(&check(&self.0, &o).map_err(value_error)?))
+    }
+}
+
 /// Exercise the panic boundary: a job that panics (`"panic"`) or panics with a non-string
 /// payload (`"payload"`) on a worker thread; returns the error dict.
 #[pyfunction]
@@ -1227,6 +1624,8 @@ fn _selftest<'py>(py: Python<'py>, what: &str) -> PyResult<Bound<'py, PyDict>> {
 
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    // FASTSPICE_MODEL_CACHE names another folder, or off; read once, at the import
+    fs_cli::model_cache::install(None);
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("SPEC_VERSION", SpecVersion::LATEST.name())?;
     m.add(
@@ -1235,9 +1634,15 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     m.add_function(wrap_pyfunction!(run_many, m)?)?;
     m.add_function(wrap_pyfunction!(plan, m)?)?;
+    m.add_class::<study::Study>()?;
+    m.add_function(wrap_pyfunction!(optimize::_optimize, m)?)?;
+    m.add_function(wrap_pyfunction!(tolerance::_tolerance, m)?)?;
+    m.add_function(wrap_pyfunction!(tolerance::_tolerance_run, m)?)?;
     m.add_function(wrap_pyfunction!(_read_raw, m)?)?;
     m.add_function(wrap_pyfunction!(_analyze, m)?)?;
     m.add_function(wrap_pyfunction!(_pulses, m)?)?;
+    m.add_function(wrap_pyfunction!(_ibis, m)?)?;
+    m.add_class::<SparamNetwork>()?;
     m.add_function(wrap_pyfunction!(_selftest, m)?)?;
     Ok(())
 }

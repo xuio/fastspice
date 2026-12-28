@@ -1,0 +1,14 @@
+* area scaling of the quasi-saturation parameters (LTspice 17.2.4 probe)
+Vc c 0 1 AC 1
+Vb b 0 .8 AC .1
+Q0 c b 0 0 qk 1
+Q1 c b 0 0 qk 10
+Q2 c b 0 0 qk m=10
+Q3 c b 0 0 qn 10
+Q4 c b 0 0 qn m=10
+Q5 c b 0 0 qk 4 m=3
+.model qk NPN(IS=2.7E-17 BF=179 BR=5 VAF=218 EG=1.18 IKF=3.5m ISE=2.7e-16 NE=1.6 RB=100 RE=2 RC=5 CJE=20f CJC=30f TF=14p TR=3n RCO=4500 VO=25 GAMMA=1.7e-8 QCO=1.5e-13)
+.model qn NPN(IS=2.7E-17 BF=179 BR=5 VAF=218 EG=1.18 IKF=3.5m ISE=2.7e-16 NE=1.6 RB=100 RE=2 RC=5 CJE=20f CJC=30f TF=14p TR=3n)
+.dc Vc 0 4 .2 Vb .7 .9 .05
+.options numdgt=15 reltol=1e-7 abstol=1e-15 vntol=1e-9
+.end

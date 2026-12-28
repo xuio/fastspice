@@ -57,7 +57,7 @@ fn jfet_ac_vs_ltspice() {
         }
         let name = inst.name.to_lowercase();
         if name.starts_with("jc") {
-            // impact ionization (ALPHA/VK) declines
+            // ALPHA/VK: G here is the DC one; LTspice's AC matrix differs (e2e_ltcards)
             continue;
         }
         let tag = &name[1..];

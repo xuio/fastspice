@@ -17,7 +17,14 @@
 //!   cycle boundaries, exact per-cycle metrics of the piecewise-linear signal, and the
 //!   whole-cycle window API ([`Cycles::window`]) that FFT / EMC / RMS / power code calls.
 //! * [`settle`]: the settled-state criterion and the `settle` analysis.
+//! * [`eye`], [`eye_mask`]: the eye diagram of a two-level data signal (numbers, density grid)
+//!   and the user's pass / fail mask; clock edges, UI fit and settle start from [`jitter`].
+//!   [`equalizer`]: the CTLE and DFE with the user's settings in front of it.
 //! * [`stft`]: the short-time FFT (spectrogram) grid, frames from fs-dsp `spectrum`.
+//! * [`tol`]: the arithmetic of a tolerance study (draws of boards, error budget, yield
+//!   interval, worst-case search).
+//! * [`draw`], [`sha256`]: reproducible random numbers of studies, a pure function of a name.
+//! * [`opt`]: the search code of the optimizer (`fastspice opt`), without files or threads.
 //! * Later lanes, one module each: distortion (THD, THD+N, SINAD, SNR, SFDR, ENOB, IMD), noise
 //!   (Welch PSD, band noise), power (P/Q/S/PF, IEC 61000-3-2 harmonics), loop (GM / PM /
 //!   crossover / -3 dB / Q from AC or FRA plots), stats (`.step` / MC histogram, yield, Cpk,
@@ -103,19 +110,27 @@
 
 pub mod cycles;
 pub mod distortion;
+pub mod draw;
+pub mod equalizer;
+pub mod eye;
+pub mod eye_mask;
 pub mod iec61000_3_2;
 pub mod input;
 pub mod jitter;
 pub mod json;
 pub mod noise;
+pub mod opt;
 pub mod power;
 pub mod settle;
+pub use fs_spec::sha256;
 mod spectral;
 pub mod stability;
 pub mod stats;
 pub mod stft;
+pub mod tol;
 
 pub use cycles::{CycleMetrics, Cycles, PeriodOptions, PeriodSource, Window};
+pub use eye::{EyeOptions, EyeReport};
 pub use input::{Run, RunSet, Signal};
 pub use settle::{SettleOptions, SettleReport, SignalSettle};
 pub use stft::{StftOptions, StftReport};
@@ -150,6 +165,11 @@ pub const KINDS: &[(&str, &str)] = &[
         "edge timing: period / cycle-to-cycle jitter, TIE (+ histogram), DCD",
     ),
     (
+        "eye",
+        "eye diagram of an NRZ data signal: levels, height, width, crossing, jitter, Q, opening, \
+         density grid; pass / fail mask",
+    ),
+    (
         "stability",
         "loop / AC stability: crossover, PM, -180 deg freq, GM, -3 dB bw, peaking, Q",
     ),
@@ -168,6 +188,16 @@ pub const KINDS: &[(&str, &str)] = &[
     (
         "power",
         "power of V/I pairs: P, RMS, S, PF, DPF, Q1, efficiency; IEC 61000-3-2 harmonics",
+    ),
+    (
+        "sparam",
+        "S-parameters (crate fs-sparam): return loss, VSWR, delay, stability, gains, noise, checks, \
+         de-embedding, mixed mode",
+    ),
+    (
+        "impedance",
+        "supply impedance (PDN) against a target over frequency (crate fs-sparam): margin, bands \
+         above it, resonance peaks, parts in two-port files",
     ),
 ];
 

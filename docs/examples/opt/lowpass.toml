@@ -1,0 +1,17 @@
+# fastspice opt lowpass.toml
+# The names are the parts themselves; the deck needs no parameters.
+deck = "lowpass.cir"
+
+[optimize]
+max_designs = 1000
+
+[param]
+C1 = { min = "100p", max = "100n", start = "5.1n", series = "E24" }
+L2 = { min = "0.1u", max = "100u", start = "10u", series = "E12" }
+C3 = { min = "100p", max = "100n", start = "8.2n", series = "E24" }
+L4 = { min = "0.1u", max = "100u", start = "10u", series = "E12" }
+C5 = { min = "100p", max = "100n", start = "5.1n", series = "E24" }
+
+[goal]
+pass = { min = 0.45 }        # 0.5 without loss: -0.9 dB
+stop = "minimize"

@@ -49,6 +49,7 @@ pub mod fx;
 pub mod hash;
 pub mod istr;
 pub mod output;
+pub mod rnd;
 
 pub use expr::{ExprId, ExprNode, ExprPool, Leaf, Op};
 pub use istr::IStr;
@@ -149,6 +150,26 @@ pub enum InstKind {
     /// `value` (C), `rser` (nonzero) and the capacitor's own (`ic`, `tc`, `temp`, ...). Rpar and
     /// Cpar stay synthetic siblings; with Lser the R/L/C chain is kept.
     CapRser,
+    /// `W` with `N=`: lossy coupled line from R, L, G, C per metre. Terminals a1..aN aref
+    /// b1..bN bref; params `l` (m) and, when given, `causal` = Str("rg"). `model` (type `w`) has
+    /// `n` and either the constants `lo co ro go rs gd` (lower triangles, row by row) or a table:
+    /// `f` (Hz) and `r l g c`, the lower triangles of all rows one after the other.
+    LossyLine,
+    /// `X` whose name is a `.snp` card: an S-parameter file as an N-port. Terminals: always
+    /// N pairs `p1+ p1- p2+ p2- ..`, whatever form the card has (N nodes: every `-` is ground;
+    /// N+1: every `-` is the last node). Param `snp` = Num(index into [`Circuit::snps`]).
+    SParam,
+    /// `X` with the name of an `.ibis` card: one buffer of an IBIS file. Terminals pad (at
+    /// the die), in, en, rx, supply, ground; an unused pin is ground. `model` (type `ibis`) has
+    /// `data` = [`Value::Table`], the numbers of `fs_ibis::element::Element::encode`; params
+    /// `vlogic` (V, `in` and `en` switch at half of it, `rx` gives 0 or `vlogic`) and `rx` = 1.0
+    /// when that pin is used. The package is made of synthetic R, L, C.
+    Ibis,
+    /// LTspice's `O`: the lossy line of a `.model .. LTRA`, the same element as
+    /// [`InstKind::LossyLine`] with N = 1. Terminals p1 n1 p2 n2; param `l` (m) from the model;
+    /// `model` (type `ltra`) has `n` = 1 and `lo co ro go` (`lo` = 0: RC or RG line). Noiseless and
+    /// with the current names of the `T` line, as in LTspice.
+    Ltra,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -160,6 +181,24 @@ pub enum Value {
     Expr(ExprId),
     /// Comma lists such as `tc=a,b`.
     List(Vec<Value>),
+    /// Many numbers, shared by all circuits of a run that use them.
+    Table(Table),
+}
+
+/// The numbers of a [`Value::Table`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Table(pub std::sync::Arc<[f64]>);
+
+impl Serialize for Table {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0[..].serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Table {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Table, D::Error> {
+        Ok(Table(Vec::<f64>::deserialize(d)?.into()))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -331,6 +370,23 @@ pub enum Method {
     Gear,
 }
 
+/// `.tran ... steady`: end the run at its steady state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SteadyStop {
+    #[default]
+    Off,
+    /// Keep only the last periods (as a `tstart` found by the run).
+    Window,
+    /// `steady nodiscard`: keep every row.
+    All,
+}
+
+impl SteadyStop {
+    pub fn is_off(&self) -> bool {
+        *self == SteadyStop::Off
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Analysis {
     Tran {
@@ -340,6 +396,8 @@ pub enum Analysis {
         tmax: Option<f64>,
         uic: bool,
         startup: bool,
+        #[serde(default, skip_serializing_if = "SteadyStop::is_off")]
+        steady: SteadyStop,
     },
     Op,
     Ac {
@@ -471,12 +529,32 @@ pub fn term_currents(kind: InstKind) -> &'static [&'static str] {
         }
         InstKind::Vdmos | InstKind::Jfet => &["Id", "Ig", "Is"],
         InstKind::Bjt => &["Ic", "Ib", "Is", "Ie"],
-        InstKind::TLine => &["Ia", "Ib", "Ic", "Id"],
+        InstKind::TLine | InstKind::Ltra => &["Ia", "Ib", "Ic", "Id"],
         // the A-device com current, then n7 and n6 (each written by LTspice only when the pin
         // is not on com; probes devprobe/adp_*)
         InstKind::LtADevice => &["I8", "I7", "I6"],
+        // the current into the k-th node (the two reference nodes have no column)
+        InstKind::LossyLine => line_currents(),
+        // the current into the k-th port (terminal 2 k - 2)
+        InstKind::SParam => line_currents(),
+        // into pad, rx, supply and ground by position; `in` and `en` carry no current
+        InstKind::Ibis => &["I1", "I4", "I5", "I6"],
         _ => &[],
     }
+}
+
+/// Most names of [`line_currents`], and so most ports of a file. A Touchstone file with more would have
+/// more than 5 GB (four points of 10,000 x 10,000 values).
+pub const MOST_CURRENTS: usize = 10_000;
+
+/// Current names `I1`, `I2`, .. of [`InstKind::LossyLine`] by terminal position and of
+/// [`InstKind::SParam`] by port.
+pub fn line_currents() -> &'static [&'static str] {
+    static NAMES: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+        let name = |k: usize| &*Box::leak(format!("I{k}").into_boxed_str());
+        (1..=MOST_CURRENTS).map(name).collect()
+    });
+    &NAMES
 }
 
 /// One port of a subcircuit (X) instance (`Ix`).
@@ -595,6 +673,10 @@ pub struct Circuit {
     /// empty, so the IR hashes of other circuits are unchanged).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fras: Vec<FraDev>,
+    /// `.loopgain` probes of an `.ac` analysis, in card order (not serialized when
+    /// empty, so the IR hashes of other circuits are unchanged).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loopgains: Vec<LoopGain>,
     /// `.tran ... uic` start values implied by `.ic`: the internal nodes of a
     /// capacitor's Rser/Lser chain take the `.ic` value of the capacitor's first terminal, so
     /// the capacitor starts at its `.ic` voltage as in LTspice 17.2.4. Applied before `ic`
@@ -602,6 +684,302 @@ pub struct Circuit {
     /// hashes of other circuits are unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ic_implied: Vec<(UnknownId, f64)>,
+    /// Network-parameter requests of the `.ac` run, in card order. Not serialized when
+    /// empty, so the IR hashes of other circuits are unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nets: Vec<NetSpec>,
+    /// Network-parameter columns named on `.save` (lower case). Empty: all of them without a
+    /// `.save` card, none with one ([`Circuit::saves`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub net_saves: Vec<String>,
+    /// The `.snp` cards that elements of this circuit use ([`InstKind::SParam`]), in the order of
+    /// their first use. Not serialized when empty, so the IR hashes of other circuits are unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snps: Vec<SnpBlock>,
+}
+
+/// One `.snp <name> <file> [dc=..] [active=0|1] [maxerr=..]` card: the data of an [`InstKind::SParam`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SnpBlock {
+    /// Name of the card, lower case.
+    pub name: String,
+    /// File name as written, for messages.
+    pub file: String,
+    /// Shared by all cards, step points and workers that use the file: one address = one content.
+    pub data: std::sync::Arc<SnpData>,
+    pub dc: SnpDc,
+    /// The part may have gain: `active=` of the card, else [`SnpCheck::active`]. `false`: singular
+    /// values above 1 are errors of the data.
+    pub active: bool,
+    /// `maxerr=`: the `.tran` model may miss the data by this much. Not serialized without it, so
+    /// the IR hashes of other decks are unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_error: Option<f64>,
+    /// `active=` stands on the card.
+    #[serde(default)]
+    pub active_given: bool,
+}
+
+/// The content of a Touchstone file as S parameters (fs-sparam's reader; every value is finite).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SnpData {
+    /// Frequencies, Hz, rising, the first may be 0.
+    pub f: Vec<f64>,
+    /// Reference resistance per port, ohm; its length is the number of ports.
+    pub z0: Vec<f64>,
+    /// `(re, im)` of S, `[(k * n + row) * n + column]`.
+    pub s: Vec<(f64, f64)>,
+    /// The noise block of a two-port; empty when the file has none.
+    pub noise: Vec<SnpNoise>,
+    /// What the reader had to assume or ignored, for the log.
+    pub notices: Vec<String>,
+    /// What may be wrong in the file, for the log and the terminal. Not serialized when empty, as `model`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+    pub check: SnpCheck,
+    /// The bytes of a model file (`.fsmodel`, `fs_sparam::stored`): then `f` and `s` are samples of it.
+    /// Not serialized when empty, so the IR hashes of other circuits are unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model: Vec<u8>,
+    /// Why [`SnpCheck::active`] is what it is; empty for data without gain.
+    #[serde(default)]
+    pub gain: String,
+    /// Models made from the data; not part of its value.
+    #[serde(skip)]
+    pub fits: SnpFits,
+}
+
+/// A store for what a device kind computes from a file (opaque here), so that everyone who shares
+/// the data shares the result. It never counts as content: not serialized, equal to every other
+/// one, empty in a copy.
+#[derive(Default)]
+pub struct SnpFits(std::sync::Mutex<Vec<(Vec<u64>, FitSlot)>>);
+
+type FitSlot = std::sync::Arc<std::sync::OnceLock<std::sync::Arc<dyn std::any::Any + Send + Sync>>>;
+
+impl SnpFits {
+    /// The result for `key`; the first caller computes it, others wait. `make` must be a function of
+    /// the data and of `key`, and one key belongs to one type.
+    pub fn get<T: Send + Sync + 'static>(
+        &self,
+        key: Vec<u64>,
+        make: impl FnOnce() -> T,
+    ) -> std::sync::Arc<T> {
+        let slot = {
+            let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            match all.iter().find(|(k, _)| *k == key) {
+                Some((_, s)) => s.clone(),
+                None => {
+                    all.push((key, FitSlot::default()));
+                    all[all.len() - 1].1.clone()
+                }
+            }
+        };
+        let r = slot.get_or_init(|| std::sync::Arc::new(make())).clone();
+        r.downcast().expect("one type per key")
+    }
+}
+
+impl Clone for SnpFits {
+    fn clone(&self) -> Self {
+        SnpFits::default()
+    }
+}
+impl PartialEq for SnpFits {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl std::fmt::Debug for SnpFits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SnpFits")
+    }
+}
+
+/// Properties of the data that every use of the file needs, computed once when it is read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SnpCheck {
+    /// Largest singular value of S over all frequencies, and where.
+    pub sigma: f64,
+    pub sigma_f: f64,
+    /// Measurement noise: deviation of the real and of the imaginary part.
+    pub noise: f64,
+    /// Estimated largest error of the interpolation between the points, and where.
+    pub coarse: f64,
+    pub coarse_f: f64,
+    /// The data is that of an active part (`fs_sparam::block::class`).
+    #[serde(default)]
+    pub active: bool,
+}
+
+/// One row of a noise block; port 1 is the source.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SnpNoise {
+    pub f: f64,
+    /// Minimum noise figure, dB.
+    pub nfmin_db: f64,
+    /// `(re, im)` of the best source reflection, for the reference resistance of port 1.
+    pub gopt: (f64, f64),
+    /// Noise resistance, ohm.
+    pub rn: f64,
+}
+
+/// S at 0 Hz (`dc=`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum SnpDc {
+    /// Not given: the row at 0 Hz, else the low end of the data when it is flat.
+    Data,
+    Open,
+    Short,
+    Thru,
+    /// Real S values, row by row, for the references of the file.
+    Values(Vec<f64>),
+}
+
+impl Circuit {
+    /// Whether the run computes noise: `.noise`, or a network with its noise parameters.
+    pub fn wants_noise(&self) -> bool {
+        (self.analyses.iter()).any(|a| matches!(a, Analysis::Noise { .. }))
+            || self.nets.iter().any(|n| n.noise)
+    }
+}
+
+/// One network whose S, Z, Y (and H) parameters the `.ac` run computes, whatever the deck's
+/// syntax for it (`.net`, `.lin` with port elements, `.sp` with RF ports).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NetSpec {
+    /// Name in the vectors, `S21(<source>)`: the element of port 1, lower case.
+    pub source: String,
+    /// Port `i + 1` is `ports[i]`; at least one.
+    pub ports: Vec<NetPort>,
+    /// Also the noise figure and the noise parameters (two ports only).
+    pub noise: bool,
+    /// Also the stability factors and the maximum gain (two ports only).
+    pub stab: bool,
+    pub loc: Option<SrcLoc>,
+}
+
+/// One output quantity of a network, ports counted from 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetQty {
+    S(usize, usize),
+    Z(usize, usize),
+    Y(usize, usize),
+    H(usize, usize),
+    /// Impedance / admittance at a port, the other ports terminated in their z0.
+    Zin(usize),
+    Yin(usize),
+    /// Rollett's factor, the two mu factors, the maximum (available or stable) gain in dB.
+    K,
+    Mu1,
+    Mu2,
+    Gmax,
+    /// Noise figure with port 1's z0 as the source and its minimum (dB), the noise resistance
+    /// (ohm) and the source reflection coefficient of the minimum.
+    Nf,
+    NfMin,
+    Rn,
+    Gopt,
+}
+
+impl NetSpec {
+    /// The output columns: name and quantity, in LTspice's order for one and two ports (its
+    /// matrices run down the columns, S11 S21 S12 S22); more ports: S, Z, Y the same way, then
+    /// Zin1..ZinN. From 10 ports on the indices are separated, `S10_2(v1)`.
+    pub fn columns(&self) -> Vec<(String, NetQty)> {
+        let n = self.ports.len();
+        let mut v: Vec<(String, NetQty)> = Vec::new();
+        let mut add = |name: String, q| v.push((format!("{name}({})", self.source), q));
+        let sep = if n < 10 { "" } else { "_" };
+        let mut matrix = |c: char, q: fn(usize, usize) -> NetQty| {
+            for j in 0..n {
+                for i in 0..n {
+                    add(format!("{c}{}{sep}{}", i + 1, j + 1), q(i, j));
+                }
+            }
+        };
+        matrix('S', NetQty::S);
+        if n > 1 {
+            matrix('Z', NetQty::Z);
+            matrix('Y', NetQty::Y);
+        }
+        if n == 2 {
+            matrix('H', NetQty::H);
+            add("Zout".into(), NetQty::Zin(1));
+            add("Yout".into(), NetQty::Yin(1));
+        }
+        if n <= 2 {
+            add("Zin".into(), NetQty::Zin(0));
+            add("Yin".into(), NetQty::Yin(0));
+        } else {
+            for i in 0..n {
+                add(format!("Zin{}", i + 1), NetQty::Zin(i));
+            }
+        }
+        if self.stab {
+            add("K".into(), NetQty::K);
+            add("mu1".into(), NetQty::Mu1);
+            add("mu2".into(), NetQty::Mu2);
+            add("Gmax".into(), NetQty::Gmax);
+        }
+        if self.noise {
+            add("NF".into(), NetQty::Nf);
+            add("NFmin".into(), NetQty::NfMin);
+            add("Rn".into(), NetQty::Rn);
+            add("Gopt".into(), NetQty::Gopt);
+        }
+        v
+    }
+}
+
+/// One port. The port voltage is `V(plus) - V(minus)`, its current flows into the network at
+/// `plus`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NetPort {
+    /// The element (`v1`) or the voltage (`v(out)`), lower case, for messages.
+    pub name: String,
+    pub kind: NetPortKind,
+    pub plus: UnknownId,
+    pub minus: UnknownId,
+    /// The source or resistor; `None` for `Nodes`.
+    pub elem: Option<InstId>,
+    /// `Vsource`: its series resistor, if it has one.
+    pub rser: Option<InstId>,
+    /// Reference impedance (ohm), finite and > 0.
+    pub z0: f64,
+}
+
+/// What stands at a port of the circuit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NetPortKind {
+    /// Independent voltage source, in series with `rser` if given.
+    Vsource,
+    /// Independent current source.
+    Isource,
+    /// A resistor that is the termination, not a part of the network.
+    Resistor,
+    /// Two nodes without an element.
+    Nodes,
+}
+
+/// One `.loopgain` card: the loop gain at the V source(s) in the loop, one more `.ac`
+/// output column.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LoopGain {
+    pub mode: LoopGainMode,
+    /// One V source, or the two of a pair.
+    pub sources: Vec<InstId>,
+    /// The output column: `loopgain(vp)`, `loopgain(v1,v2,dm)`.
+    pub column: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LoopGainMode {
+    Single,
+    /// Two sources driven in opposition: the differential-mode loop.
+    Dm,
+    /// Two sources driven together: the common-mode loop.
+    Cm,
 }
 
 /// One `@` FRA device: its stimulus source and what fs-out analyses.
@@ -652,6 +1030,15 @@ impl Circuit {
                     "instance {i} ({}) has an index out of range",
                     inst.name
                 ));
+            }
+        }
+        for p in self.nets.iter().flat_map(|n| &n.ports) {
+            if p.plus >= nu
+                || p.minus >= nu
+                || p.elem.iter().chain(&p.rser).any(|&i| i >= ni)
+                || !(p.z0.is_finite() && p.z0 > 0.0)
+            {
+                return Err(format!("network port {} is out of range", p.name));
             }
         }
         self.exprs.validate(nu, ni)

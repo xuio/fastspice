@@ -32,7 +32,7 @@ this repository.
 | mach2 | fs-jit (Cranelift, macOS) | BSD-2-Clause OR MIT OR Apache-2.0 |
 | libm, region | fs-jit (Cranelift dependencies) | MIT |
 | foldhash | fs-jit (Cranelift dependency) | Zlib |
-| serde, serde_core, serde_json, itoa | fs-ir (JSON), also reached by fs-jit through fs-ir | MIT OR Apache-2.0 |
+| serde, serde_core, serde_json, itoa | fs-ir (JSON), also reached by fs-jit through fs-ir; fs-cli (run journal of a study) | MIT OR Apache-2.0 |
 | memchr | fs-ir (serde_json dependency) | Unlicense OR MIT |
 | zmij | fs-ir (serde_json dependency) | MIT |
 | rustls 0.23.43 | fs-cli (TLS of `worker --listen` and `tcp://` hosts) | Apache-2.0 OR ISC OR MIT |
@@ -43,6 +43,8 @@ this repository.
 | wasi 0.11.1+wasi-snapshot-preview1 | fs-cli (getrandom dependency, WASI targets only) | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | pem 3.0.6 | fs-cli (rcgen dependency) | MIT |
 | rustls-pki-types 1.15.1, rcgen 0.13.2, yasna 0.5.2, base64 0.22.1, time 0.3.55, time-core 0.1.9, deranged 0.5.8, num-conv 0.2.2, powerfmt 0.2.0, zeroize 1.9.0, getrandom 0.2.17 | fs-cli (TLS types; rcgen makes the self-signed identity behind `fastspice id`) | MIT OR Apache-2.0 |
+| toml 1.2.3, toml_parser 1.1.7, toml_datetime 1.1.3, serde_spanned 1.1.3 | fs-cli (reads the study file `NAME.toml`; not in the wasm build) | MIT OR Apache-2.0 |
+| winnow 1.0.5 | fs-cli (toml dependency) | MIT |
 | cc 1.4.4, shlex 2.0.1, find-msvc-tools 0.1.11 | fs-cli (ring build script; run at build time, not linked) | MIT OR Apache-2.0 |
 | pyo3, pyo3-ffi, pyo3-macros, pyo3-macros-backend (0.29.3) | fs-py (Python binding; in the Python wheels only) | MIT OR Apache-2.0 |
 | once_cell 1.21.4 | fs-cli and fs-py (rustls and pyo3 dependency) | MIT OR Apache-2.0 |

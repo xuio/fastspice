@@ -28,6 +28,8 @@ import {
 export { parseRaw, RawParseError } from "./raw.js";
 export type { ParseRawOptions, RawFile, RawPlot, RawStep, RawVariable } from "./raw.js";
 export { CancelledError, MemoryReservationError, RESERVE_RETRY_MS } from "./pool.js";
+export { touchstoneFiles } from "./touchstone.js";
+export type { TouchstoneFile } from "./touchstone.js";
 export { measDetails, parseMeas } from "./meas.js";
 export type { MeasResult, MeasValue } from "./meas.js";
 export { WORKDIR } from "./core.js";
@@ -68,6 +70,7 @@ export type {
   StftSignal,
   WholeCycleWindow,
 } from "./analyze.js";
+export type { EyeDfe, EyeEqualizer, EyeGrid, EyeMask, EyeOptions, EyeReport, EyeRun, EyeSignal } from "./analyze-eye.js";
 export type { JitterOptions, JitterReport, JitterRun, JitterSignal } from "./analyze-jitter.js";
 export type { StatsOptions, StatsQuantity, StatsReport } from "./analyze-stats.js";
 export type { StabilityLoop, StabilityOptions, StabilityReport, StabilityResponse, StabilityRun } from "./analyze-stability.js";

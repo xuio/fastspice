@@ -1,0 +1,7 @@
+* direct limit p=20 itl1=3
+V1 vs 0 10
+R1 vs x 1
+B1 x 0 I=V(x)**20
+.options gminsteps=0 itl1=3
+.op
+.end

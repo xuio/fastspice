@@ -1,0 +1,11 @@
+* != in a Laplace expression (LTspice 17.2.4 probe)
+V1 1 0 AC 1
+R0 1 0 1
+.param f=0 g=2
+G1 0 2 1 0 Laplace=({f}==0)+({f}!=0)*{g}/(1+s*1u)
+R1 2 0 1
+G2 0 3 1 0 Laplace=({g}==0)+({g}!=0)*{g}/(1+s*1u)
+R2 3 0 1
+.ac list 1 100k
+.options numdgt=15 reltol=1e-7 abstol=1e-15 vntol=1e-9
+.end

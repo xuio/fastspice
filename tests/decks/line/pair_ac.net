@@ -1,0 +1,11 @@
+* coupled lossy pair from RLGC constants: .ac and .op
+V1 s 0 DC 1 AC 1
+R1 s a1 50
+R2 a2 0 50
+W1 a1 a2 0 b1 b2 0 N=2 L=0.12 RLGCMODEL=pair
+R3 b1 0 50
+R4 b2 0 50
+.model pair W MODELTYPE=RLGC N=2 Lo=0.31u 0.06u 0.31u Co=130p -12p 130p
++ Ro=6 0.4 6 Go=0 0 0 Rs=1.1m 0.15m 1.1m Gd=9p -0.8p 9p
+.ac dec 10 1k 10g
+.end

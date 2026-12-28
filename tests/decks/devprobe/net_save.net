@@ -1,0 +1,16 @@
+* .net against LTspice 17.2.4: save
+.subckt dut a b g
+R1 a m 30
+R2 m b 70
+R3 m g 200
+C3 m g 1n
+G1 b g a g 0.01
+R4 b g 300
+.ends
+V1 i1 0 AC 1 Rser=50
+X1 i1 o1 0 dut
+Rl1 o1 0 50
+.net I(Rl1) V1
+.save V(o1) S21(v1)
+.ac dec 2 1meg 10meg
+.end

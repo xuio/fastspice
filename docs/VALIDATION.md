@@ -25,32 +25,29 @@ include the formula and both absolute and relative tolerances. The
 [validation script](../examples/compatibility/validate.py) checks 55 scalar
 measurements. It fails on missing or nonfinite measurements and errors
 larger than `atol + rtol × abs(reference)`. To reproduce the report with
-the 1.0.5 Python wheel in a fresh virtual environment, run from the project root.
+the 1.1.0 Python wheel in a fresh virtual environment, run from the project root.
 
 ```sh
-python -m pip install fastspice==1.0.5
+python -m pip install fastspice==1.1.0
 python examples/compatibility/validate.py
 python examples/compatibility/validate.py --default-boost-step
 ```
 
-| Apple silicon, FastSpice 1.0.5 | Measurements in tolerance |
+| FastSpice 1.1.0 | Measurements in tolerance |
 | --- | ---: |
-| Public decks as written | 54 / 55 |
+| Public decks as written | 55 / 55 |
 | Same decks with a 100 ns maximum timestep on the boost converter | 55 / 55 |
 
-### Known discrepancy in the synchronous boost converter
+### Synchronous boost converter before 1.1.0
 
-On [boost_sync.net](../tests/decks/analytic/boost_sync.net) the default
-FastSpice run measured 0.690891 A average inductor current. The averaged
-model predicts 0.693385 A. LTspice 17.2.4 measured 0.693162 A at its default
-timestep on the same deck. The 0.36% difference exceeds the fixture's 0.30%
-tolerance. The default-step check above returns a nonzero exit code for that reason.
+FastSpice 1.0.5 and older versions gave a mean inductor current of 0.690891 A on
+[boost_sync.net](../tests/decks/analytic/boost_sync.net) at the default timestep. The averaged
+model predicts 0.693385 A, and LTspice 17.2.4 measured 0.693162 A. The moment at which an ideal
+switch turns on or off was found too coarsely. FastSpice 1.1.0 finds it inside the time step
+and gives 0.693106 A. With a maximum timestep of 100 ns it gives 0.693117 A.
 
-The first command runs this case using a temporary copy with
-`.tran 0 20m 0 100n`. The current was 0.693117 A. Reducing the maximum
-step to 50 ns and 20 ns gave 0.693116 A to six decimal places. This is a
-workaround. The underlying FastSpice discrepancy remains under investigation.
-The checked-in deck and tolerances are unchanged.
+`validate.py` keeps the 100 ns limit so that it also passes with older versions.
+`--default-boost-step` runs the deck as written.
 
 For another switching circuit, compare at two or more maximum timesteps,
 allow the circuit to settle and average over whole periods. Check the original

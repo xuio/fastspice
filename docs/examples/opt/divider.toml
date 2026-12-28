@@ -1,0 +1,12 @@
+# fastspice opt divider.toml
+# Limits only: the search stops at the first pair of values that meets them all.
+deck = "divider.cir"
+
+[param]
+Ra = { min = "1k", max = "1Meg", start = "100k", series = "E24" }
+Rb = { min = "1k", max = "1Meg", start = "33k", series = "E24" }
+
+[goal]
+vout = { min = 1.2375, max = 1.2425 }
+isup = { max = "50u" }
+rout = { max = "30k" }

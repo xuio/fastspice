@@ -1,0 +1,11 @@
+* writes the file of filt_ac.net (own work, 50 and 75 ohm): --snp, make_filt.s2p renamed to filt.s2p
+V1 a 0 AC 1 Rser=50
+L1 a m 8n Rser=0.4
+C1 m 0 3p Rser=0.2
+R1 m 0 700
+L2 m b 5n Rser=0.3
+C2 b 0 2p Rser=0.1
+V2 b 0 0 Rser=75
+.net V1 V2
+.ac lin 80 50meg 4g
+.end

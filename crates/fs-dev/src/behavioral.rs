@@ -59,6 +59,7 @@ use std::cell::RefCell;
 use fs_expr::t1::DecPlan;
 use fs_expr::{Canon, Consts, EvalOut, Program, Singular, T0, Vm, prim};
 use fs_ir::{ExprNode, ExprPool, InstId, InstKind, Leaf, UnknownId, Value};
+use fs_spec::wave::{BreakCursor, times_lazy};
 
 use crate::api::{
     CellId, Class, DecisionId, Decisions, Decline, DeviceKind, Diagnostic, EvalError, Group, Init,
@@ -175,6 +176,10 @@ struct BGroup {
     nojac_any: bool,
     tier: Tier,
     temp: f64,
+    /// Corners of the lanes' `table(time, ...)` calls (`timetable`): ascending times, and
+    /// the posting cursor of the current analysis phase.
+    corners: Vec<f64>,
+    corner_cur: BreakCursor,
     /// The explicit `time` is held at the OP time 0 (pseudo-transient OP;
     /// `Group::hold_sources`).
     time_held: bool,
@@ -282,7 +287,8 @@ struct Lanes {
     x0_terms: Vec<[u64; 2]>,
     lin_valid: bool,
     chk: Option<(f64, f64)>,
-    chk_fail: u32,
+    /// The lanes that failed (`Group::convfail_insts`), in lane order.
+    chk_bad: Vec<u32>,
     err: Vec<bool>,
     n_err: usize,
     /// Compacted active lanes of the current evaluation.
@@ -381,7 +387,7 @@ impl Lanes {
         let f = f_raw * k;
         if let Some((rt, tol)) = self.chk {
             if self.lin_valid && !self.lin_check(kind, l, x, f, flag, rt, tol) {
-                self.chk_fail += 1;
+                self.chk_bad.push(l as u32);
             }
         }
         let nv = self.nv;
@@ -525,7 +531,7 @@ impl Lanes {
                     let l = self.active[slot] as usize;
                     let fk = f * k;
                     if !self.lin_check(kind, l, x, fk, flag, rtol, tol) {
-                        self.chk_fail += 1;
+                        self.chk_bad.push(l as u32);
                     }
                 }
             }
@@ -652,7 +658,6 @@ impl Lanes {
             Some(c) if self.lin_valid => Some(c),
             _ => None,
         };
-        let mut chk_fail = 0;
         let mut n_err = self.n_err;
         let k = self.k;
         // per lane: its slices of constant length (`stride`, `N`), indexed by constants
@@ -672,6 +677,7 @@ impl Lanes {
                     .zip(x0.iter())
                     .all(|(a, b)| a.to_bits() == b.to_bits());
                 let ok = same
+                    || (NJ && self.nojac[l])
                     || (!(flag || f.is_nan()) && {
                         let s = &self.stamp[sb..sb + stride];
                         let lin = if I {
@@ -691,7 +697,9 @@ impl Lanes {
                         let truth = f;
                         (truth - lin).abs() <= rtol * fs_spec::fmax(truth.abs(), lin.abs()) + tol
                     });
-                chk_fail += !ok as u32;
+                if !ok {
+                    self.chk_bad.push(l as u32);
+                }
             }
             *x0 = lx;
             self.f0[l] = f;
@@ -751,7 +759,6 @@ impl Lanes {
             n_err = n_err + (err & !*e) as usize - (!err & *e) as usize;
             *e = err;
         }
-        self.chk_fail += chk_fail;
         self.n_err = n_err;
     }
 
@@ -778,7 +785,8 @@ impl Lanes {
             .zip(&self.x0[l * nv..(l + 1) * nv])
             .all(|(a, b)| a.to_bits() == b.to_bits())
             && self.last_terms[l] == self.x0_terms[l];
-        if same {
+        // NoJacob: the stamps are no linearization, there is nothing to compare with
+        if same || self.nojac[l] {
             return true;
         }
         if flag || f.is_nan() {
@@ -1338,7 +1346,7 @@ impl BGroup {
         for (i, sh) in self.shapes.iter_mut().enumerate() {
             let mut thru_done = false;
             sh.ln.chk = chk;
-            sh.ln.chk_fail = 0;
+            sh.ln.chk_bad.clear();
             // T1: once the core's arrays hold every lane's stamps and decisions (`synced`), a
             // load writes only the lanes it evaluated; the skipped lanes' cells and decisions
             // still hold exactly these values (api.rs exact-skip contract)
@@ -1373,7 +1381,7 @@ impl BGroup {
             // only an ITER load (with decisions) syncs the arrays; T0 never relies on it
             ln.synced = tier == Tier::Fast && dec.is_some();
             ln.chk = None;
-            lin_fail += ln.chk_fail;
+            lin_fail += ln.chk_bad.len() as u32;
             let n = ln.n as u32;
             evald.0 += if tier == Tier::Ref {
                 n
@@ -1637,6 +1645,7 @@ impl Group for BGroup {
         // other phase start (OPs, a `uic` transient) starts the states afresh
         let fresh = !(cx.phase == Phase::Tran && self.phase == Phase::TranOp);
         self.phase = cx.phase;
+        self.corner_cur = BreakCursor::default();
         if fresh {
             self.commits = 0;
         }
@@ -1707,7 +1716,7 @@ impl Group for BGroup {
         }
         self.set_out_scale(cx.step.ctl_fact());
         let skip = cx.mode.init == Init::Float;
-        let chk = cx.lin_check.then(|| {
+        let chk = (cx.lin_check || cx.fn_test()).then(|| {
             let tol = match self.out {
                 Out::V => cx.step.run.vntol,
                 _ => cx.step.run.abstol,
@@ -1723,10 +1732,24 @@ impl Group for BGroup {
             Some(dec),
             chk,
         )?;
+        // The same residual is the convergence test of the source
         Ok(IterStatus {
-            lin_fail,
+            convfail: lin_fail,
             ..IterStatus::default()
         })
+    }
+
+    fn fn_test(&self) -> bool {
+        true
+    }
+
+    /// The lanes whose function test failed in the last load (G7 waiver, warnings).
+    fn convfail_insts(&self, sink: &mut dyn FnMut(InstId)) {
+        for sh in &self.shapes {
+            for &l in &sh.ln.chk_bad {
+                sink(sh.ln.insts[l as usize]);
+            }
+        }
     }
 
     /// FSSPEC-2 S1: the residual is checked inside the load (`Lanes::lin_check`). Not with a
@@ -1818,6 +1841,20 @@ impl Group for BGroup {
         })
     }
 
+    /// The points of `table(time, ...)`, each once (as the sources' corners).
+    fn breakpoints(&mut self, cx: &StepCx, sink: &mut dyn FnMut(f64)) {
+        if self.phase == Phase::DcOp || self.corners.is_empty() {
+            return;
+        }
+        times_lazy(
+            &self.corners,
+            &mut self.corner_cur,
+            cx.t,
+            cx.bk_near(),
+            sink,
+        );
+    }
+
     /// `delay`: `td/20` (bstate).
     fn max_step(&self, _cx: &StepCx, _x: &[f64], st: &States) -> f64 {
         let mut m = f64::INFINITY;
@@ -1891,6 +1928,7 @@ impl DeviceKind for Behavioral {
         let mut shapes: Vec<(Vec<u64>, Vec<LaneInit>)> = Vec::new();
         let mut incidence = Vec::new();
         let mut step_class = None;
+        let mut corners = Vec::new();
         for &i in insts {
             let inst = cx.circuit().instances[i as usize].clone();
             // `IC=` is measured for I= only (B:V:ic, B:R:ic stay declined); trip cut
@@ -1944,6 +1982,11 @@ impl DeviceKind for Behavioral {
                 ));
             }
             let canon = canon_of(cx.circuit(), i, self.param_key(), prefix)?;
+            if canon.pars.contains(&Leaf::Time) {
+                let (own, root) = expr_of(cx.circuit(), i, self.param_key(), prefix)?;
+                let pool = own.as_ref().unwrap_or(&cx.circuit().exprs);
+                corners.extend(crate::timetable::corners(pool, root));
+            }
             let mut var_unk = Vec::new();
             for v in &canon.vars {
                 var_unk.push(match v {
@@ -2046,12 +2089,17 @@ impl DeviceKind for Behavioral {
             let dec = canon
                 .condition_only()
                 .into_iter()
-                .map(|c| {
-                    if c {
+                .zip(canon.locatable())
+                .map(|(c, loc)| {
+                    let d = if c {
                         cx.crossing(i)
                     } else {
                         cx.behavioral_decision(i)
+                    };
+                    if loc {
+                        cx.locate(d);
                     }
+                    d
                 })
                 .collect();
             // stateful functions: the lane's states (bstate)
@@ -2094,6 +2142,8 @@ impl DeviceKind for Behavioral {
                 sh
             })
             .collect();
+        corners.sort_by(f64::total_cmp);
+        corners.dedup();
         let nojac_any = shapes.iter().any(|sh| sh.ln.nojac.iter().any(|&b| b));
         let (ss, ss_ac) = small_signal_plan(cx.circuit(), &shapes, out, self.param_key(), prefix)?;
         let trip_sh = (0..shapes.len() as u32)
@@ -2112,6 +2162,8 @@ impl DeviceKind for Behavioral {
             step_class: step_class.unwrap_or(false),
             tier: Tier::Fast,
             temp: cx.run().temp,
+            corners,
+            corner_cur: BreakCursor::default(),
             time_held: false,
             phase: Phase::DcOp,
             commits: 0,
@@ -2354,7 +2406,7 @@ impl Shape {
             x0_terms: vec![[0; 2]; n],
             lin_valid: false,
             chk: None,
-            chk_fail: 0,
+            chk_bad: Vec::new(),
             last_par: vec![0; np],
             k: 1.0,
             last_k: 1f64.to_bits(),

@@ -1,0 +1,18 @@
+* High-side current sensor: 10 mohm shunt in a 12 V line, difference amplifier with gain 50, 5 A = 2.5 V
+VBUS bus 0 12
+RSH bus load 10m
+ILOAD load 0 5
+VCC vcc 0 3.3
+* difference amplifier: V(out) = 50 x V(bus,load) when R2/R1 = R4/R3
+R1 load n 1k
+R2 n out 50k
+R3 bus p 1k
+R4 p 0 50k
+VOS p pp 0
+* amplifier: gain 10,000, the output stops 50 mV before each rail
+B1 out 0 V=V(vcc)/2+(V(vcc)/2-0.05)*tanh(1e4*V(pp,n)/(V(vcc)/2-0.05))
+* the study compares millivolts, so solve the operating point accurately
+.options reltol=1e-6
+.op
+.meas op vout max V(out)
+.end

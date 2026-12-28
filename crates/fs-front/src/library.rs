@@ -21,7 +21,7 @@ use crate::diag::Diags;
 use crate::lex::{glue_param_list, kv, split_tokens};
 use crate::source::{self, Card, SplitFile};
 use crate::sx;
-use crate::{FrontOptions, Severity};
+use crate::{FrontOptions, Severity, Swap, Swaps};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {
@@ -127,6 +127,8 @@ pub struct Scope {
     /// D(...)` are both found, by the element that fits (probes tests/decks/front/fe2/elem/dm_*).
     pub model_defs: HashMap<String, Vec<usize>>,
     pub subckts: HashMap<String, usize>,
+    /// S-parameter blocks by lower-case name (index into [`Lib::snps`]).
+    pub snps: HashMap<String, usize>,
     pub elems: Vec<ElemCard>,
     /// `vars:` defaults on a SIMetrix `.subckt` line (name, expression text).
     pub sx_vars: Vec<(String, String)>,
@@ -157,6 +159,7 @@ impl Scope {
             models: HashMap::new(),
             model_defs: HashMap::new(),
             subckts: HashMap::new(),
+            snps: HashMap::new(),
             elems: Vec::new(),
             sx_vars: Vec::new(),
             sx: None,
@@ -204,6 +207,12 @@ pub struct Lib {
     /// `.hdl "file.va"` cards: resolved Verilog-A source paths in card order
     /// (deck syntax); compiled by fs-front (module names) and fs-dev (the kind).
     pub hdl: Vec<HdlFile>,
+    /// Table files of lossy lines (`W ... N= FILE=`), read with the deck.
+    pub line_files: Vec<crate::elab::line::LineFile>,
+    /// `.snp` cards (and `.model .. LIN TSTONEFILE=`) with their data, in card order.
+    pub snps: Vec<crate::elab::snp::SnpCard>,
+    /// `.ibis` cards with their files.
+    pub ibis: Vec<crate::elab::ibis::IbisCard>,
     /// Scope of the built-in PSpice standard-library parts ([`PS_STDLIB`], P3), read
     /// only when a PSpice-dialect file names one of them that no file defines; its parts serve
     /// PSpice-dialect cards only, after every scope of the run.
@@ -401,6 +410,60 @@ pub fn strip_verbatim(p: PathBuf) -> PathBuf {
     PathBuf::from(plain)
 }
 
+/// The types of the global `.model` cards of a name (a binned set: of its first member).
+fn model_types<'l>(lib: &'l Lib, name: &str) -> Vec<&'l str> {
+    let n = name.to_lowercase();
+    (lib.scopes.iter().enumerate())
+        .filter(|(i, _)| *i == 0 || Some(*i) == lib.ps_stdlib)
+        .filter_map(|(_, s)| (s.model_defs.get(&n)).or_else(|| s.model_defs.get(&format!("{n}.1"))))
+        .flatten()
+        .map(|&m| lib.models[m].type_name.as_str())
+        .collect()
+}
+
+/// `name` is a global subcircuit.
+fn is_subckt(lib: &Lib, name: &str) -> bool {
+    let n = name.to_lowercase();
+    (lib.scopes[0].subckts.contains_key(&n))
+        || lib
+            .ps_stdlib
+            .is_some_and(|s| lib.scopes[s].subckts.contains_key(&n))
+}
+
+/// Which token of the card of the element `name` (lower case, at the top level) is the name of
+/// its model or subcircuit: where the elaborator reads it.
+pub(crate) fn model_at(lib: &Lib, name: &str, toks: &[String]) -> Result<usize, String> {
+    let bare = |p: usize| toks.get(p).filter(|t| kv(t).is_none());
+    let is_model = |p: usize| bare(p).is_some_and(|t| !model_types(lib, t).is_empty());
+    let mos = |p: usize| {
+        bare(p).is_some_and(|t| (model_types(lib, t).iter()).any(|t| matches!(*t, "nmos" | "pmos")))
+    };
+    let p = match name.chars().next().unwrap_or(' ') {
+        'd' => 3,
+        'w' | 'j' => 4,
+        's' => 5,
+        'm' if mos(4) && mos(5) => 5,
+        'm' | 'q' if is_model(4) => 4,
+        'm' | 'q' => 5,
+        'x' => {
+            let params = |t: &String| {
+                let l = t.to_ascii_lowercase();
+                kv(t).is_some() || l.starts_with("params:") || l.starts_with("vars:")
+            };
+            toks.iter().position(params).unwrap_or(toks.len()) - 1
+        }
+        _ => {
+            return Err(
+                "a part of this kind has no model to exchange; give `value` instead".into(),
+            );
+        }
+    };
+    if p == 0 || bare(p).is_none() {
+        return Err("its card has no model name".into());
+    }
+    Ok(p)
+}
+
 /// `.param` assignments: split at top-level `name=` (not `==`, `<=`, `>=`, `!=`), trailing
 /// commas allowed; PSpice `.PARAM name value` without `=`.
 pub fn split_assignments(rest: &str) -> Vec<(String, String)> {
@@ -427,7 +490,9 @@ pub fn split_assignments(rest: &str) -> Vec<(String, String)> {
             && (i == 0 || matches!(b[i - 1], b' ' | b'\t' | b','))
         {
             let mut j = i;
-            while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_' || b[j] == b'.') {
+            while j < b.len()
+                && (b[j].is_ascii_alphanumeric() || matches!(b[j], b'_' | b'.' | b'#'))
+            {
                 j += 1;
             }
             let name = &rest[i..j];
@@ -635,6 +700,120 @@ impl<'a> Loader<'a> {
         self.stack.pop();
         self.ps_stdlib();
         Ok(())
+    }
+
+    /// Other parts on the board ([`FrontOptions::swaps`]): reads the extra files as `.lib` cards of
+    /// the deck, then writes the new model or subcircuit name on the element cards. From there on
+    /// it is the deck with these names typed in. What a file adds must not change other parts.
+    pub fn swap(&mut self) {
+        let swaps = &self.opts.swaps;
+        if *swaps == Swaps::default() {
+            return;
+        }
+        let at = SrcLoc { file: 0, line: 1 };
+        let (scopes, models) = (self.lib.scopes.len(), self.lib.models.len());
+        for f in &swaps.files {
+            self.include(&f.to_string_lossy(), None, at, &mut vec![0], "lib", true);
+        }
+        let mut twice: Vec<(SrcLoc, String)> = Vec::new();
+        for s in &self.lib.scopes[scopes..] {
+            if let Some(n) = s.name.strip_suffix("#dup")
+                && s.parent == Some(0)
+                && let Some(&first) = self.lib.scopes[0].subckts.get(n)
+                && first < scopes
+                && self.lib.scopes[first].signature != s.signature
+            {
+                twice.push((s.loc, format!("the subcircuit {n}")));
+            }
+        }
+        for m in self.lib.models[models..].iter().filter(|m| m.scope == 0) {
+            let class = model_class(&m.type_name);
+            let old = (self.lib.models[..models].iter())
+                .rfind(|o| o.scope == 0 && o.name == m.name && model_class(&o.type_name) == class);
+            if old
+                .is_some_and(|o| (&o.type_name, &o.ako, &o.body) != (&m.type_name, &m.ako, &m.body))
+            {
+                twice.push((m.loc, format!("the model {}", m.name)));
+            }
+        }
+        for (loc, what) in twice {
+            self.diags.push(
+                Severity::Error,
+                "fs:swap:defined-twice",
+                Some(loc),
+                format!("{what} is in the deck already, with other content; rename one of them"),
+            );
+        }
+        let op = self.lib.directives.iter().any(|d| d.word == "op");
+        for v in &swaps.values {
+            if !op {
+                let m = "a goal can name a value itself only if the deck has .op; for another \
+                         analysis write a .meas card and name that";
+                (self.diags).push(Severity::Error, "fs:swap", None, format!("{v}: {m}"));
+                continue;
+            }
+            let rest = format!("op {v} max {v}");
+            self.lib.directives.push(Directive {
+                word: "meas".into(),
+                text: format!(".meas {rest}"),
+                rest,
+                loc: at,
+                dialect: Dialect::LtSpice,
+            });
+        }
+        for s in &swaps.parts {
+            if let Err(m) = self.swap_name(s) {
+                let m = format!("{}: {m}", s.elem);
+                self.diags.push(Severity::Error, "fs:swap", None, m);
+            }
+        }
+    }
+
+    fn swap_name(&mut self, s: &Swap) -> Result<(), String> {
+        let low = s.elem.trim().to_lowercase();
+        let new = s.model.trim();
+        if split_tokens(new).len() != 1 || kv(new).is_some() {
+            return Err(format!(
+                "{new:?} is not the name of a model or a subcircuit"
+            ));
+        }
+        let lib = &self.lib;
+        let first = |t: &str| split_tokens(t).first().map(|t| t.to_lowercase());
+        let at = (lib.scopes[0].elems.iter())
+            .position(|c| first(&c.text).as_ref() == Some(&low))
+            .ok_or(
+                "the deck has no such part at its top level (a part inside a subcircuit \
+                    cannot be exchanged)",
+            )?;
+        let text = &lib.scopes[0].elems[at].text;
+        let mut toks = match crate::elab::expand_node_groups(text, usize::MAX) {
+            Some(t) => split_tokens(&t),
+            None => split_tokens(text),
+        };
+        let p = model_at(lib, &low, &toks)?;
+        let letter = low.chars().next().unwrap_or(' ');
+        if letter == 'x' && !is_subckt(lib, new) {
+            return Err(format!(
+                "there is no subcircuit {new} in the deck or in the given file"
+            ));
+        }
+        if letter != 'x' && model_types(lib, new).is_empty() {
+            return Err(if is_subckt(lib, new) {
+                format!("{new} is a subcircuit, and this part takes a .model; make it an X part")
+            } else {
+                format!("there is no model {new} in the deck or in the given file")
+            });
+        }
+        toks[p] = new.to_string();
+        self.lib.scopes[0].elems[at].text = toks.join(" ");
+        Ok(())
+    }
+
+    /// The cards of every file read so far, by file id.
+    pub(crate) fn splits(&self) -> HashMap<u32, Rc<SplitFile>> {
+        (self.cache.values())
+            .map(|l| (l.id, l.split.clone()))
+            .collect()
     }
 
     /// Reads [`PS_STDLIB`] into its own scope when a PSpice-dialect file of the run names one of
@@ -873,11 +1052,157 @@ impl<'a> Loader<'a> {
     /// Append an element card to scope `sc`: to its preprocessor program once the body has
     /// one (the innermost open block first), else to its element list.
     fn push_elem(&mut self, sc: usize, card: ElemCard) {
+        if let Some(name) = crate::elab::line::table_name(&card.text) {
+            self.line_file(card.loc.file, name);
+        }
         if self.lib.scopes[sc].sx.is_some() {
             self.sx_push(sc, sx::Node::Card(card));
         } else {
             self.lib.scopes[sc].elems.push(card);
         }
+    }
+
+    /// Reads a data file named by a card of file `from`, found like an `.include`: its canonical
+    /// path and content, or why there is none.
+    fn data_file(&mut self, from: u32, name: &str) -> Result<(String, Vec<u8>), String> {
+        let base = self.lib.files[from as usize].path.clone();
+        let Some(path) = self.resolve_include(name, &base) else {
+            return Err("file not found".to_string());
+        };
+        self.open_data(path)
+    }
+
+    /// Canonical path and content of a file, recorded as read.
+    fn open_data(&mut self, path: PathBuf) -> Result<(String, Vec<u8>), String> {
+        let (canon, raw) = match &self.opts.vfs {
+            Some(v) => (v.canonical(&path), v.read(&path)),
+            None => (Ok(canonical(&path)), std::fs::read(&path)),
+        };
+        match (canon, raw) {
+            (Ok(c), Ok(raw)) => {
+                self.lib.opened.push((path, c.clone()));
+                Ok((c.to_string_lossy().into_owned(), raw))
+            }
+            (Err(e), _) | (_, Err(e)) => Err(e.to_string()),
+        }
+    }
+
+    /// Reads a lossy line's table file (`W ... FILE=`).
+    fn line_file(&mut self, from: u32, name: String) {
+        if (self.lib.line_files.iter()).any(|l| l.from == from && l.name == name) {
+            return;
+        }
+        let data = self.data_file(from, &name);
+        let line = crate::elab::line::LineFile { from, name, data };
+        self.lib.line_files.push(line);
+    }
+
+    /// A card that names an S-parameter file ([`crate::elab::snp`]): the file is read here.
+    fn snp_card(&mut self, sc: usize, mut card: crate::elab::snp::SnpCard) {
+        let scope = &self.lib.scopes[sc];
+        if scope.snps.contains_key(&card.name) {
+            self.diags.push(
+                Severity::Error,
+                "snp:duplicate",
+                Some(card.loc),
+                format!("two S-parameter blocks with the name {}", card.name),
+            );
+            return;
+        }
+        let same =
+            |c: &&crate::elab::snp::SnpCard| c.loc.file == card.loc.file && c.file == card.file;
+        card.data = match self.lib.snps.iter().find(same) {
+            Some(c) => c.data.clone(),
+            None => match self.data_file(card.loc.file, &card.file) {
+                Ok((path, raw)) => {
+                    let known = self.lib.snps.iter().find(|c| c.path == path);
+                    card.path = path;
+                    match known {
+                        Some(c) => c.data.clone(),
+                        None => crate::elab::snp::read(&card.file, &raw),
+                    }
+                }
+                Err(e) => Err(e),
+            },
+        };
+        let id = self.lib.snps.len();
+        self.lib.scopes[sc].snps.insert(card.name.clone(), id);
+        self.lib.snps.push(card);
+    }
+
+    /// `.ibis <name> file=...`: the file is found like an `.include` and read here, so
+    /// that hosts, WebAssembly and step points need no file of their own.
+    fn ibis_card(&mut self, from: u32, rest: &str, loc: SrcLoc) {
+        self.diags.feature("ibis:dot:ibis");
+        let bad = |d: &mut Diags, key, msg| {
+            d.push(Severity::Error, key, Some(loc), format!(".ibis: {msg}"));
+        };
+        let mut card = match crate::elab::ibis::parse_card(rest, loc) {
+            Ok(c) => c,
+            Err(e) => return bad(self.diags, "ibis:syntax", e),
+        };
+        if self.lib.ibis.iter().any(|c| c.name == card.name) {
+            let msg = format!("the name {} is used twice", card.name);
+            return bad(self.diags, "ibis:duplicate", msg);
+        }
+        let raw = self.data_file(from, &card.file);
+        let opened = raw.as_ref().ok().and(self.lib.opened.last());
+        let opened = opened.map(|(p, _)| p.clone());
+        card.data = raw.and_then(|(path, raw)| {
+            card.path = path;
+            let same = self.lib.ibis.iter().find(|c| c.path == card.path);
+            match same.and_then(|c| c.data.as_ref().ok()) {
+                Some(f) => Ok(f.clone()),
+                None => match fs_ibis::Ibis::read(raw) {
+                    Ok(f) => Ok(std::sync::Arc::new(f)),
+                    Err(e) => Err(e.to_string()),
+                },
+            }
+        });
+        if let Err(e) = &card.data {
+            let msg = format!("{}: {e}", card.file);
+            bad(self.diags, "ibis:file", msg);
+        }
+        let same = self.lib.ibis.iter().find(|c| c.path == card.path);
+        card.pkg = match (same.map(|c| c.pkg.clone()), &card.data) {
+            (Some(p), _) => p,
+            (None, Ok(f)) if f.package_elsewhere() => match opened {
+                Some(p) => self.pkg_files(&p),
+                None => vec![],
+            },
+            _ => vec![],
+        };
+        self.lib.ibis.push(card);
+    }
+
+    /// The readable `.pkg` files in the directory of the IBIS file `ibs`, sorted by name. The
+    /// format leaves open which of them holds a package model.
+    fn pkg_files(&mut self, ibs: &Path) -> Vec<(String, std::sync::Arc<fs_ibis::Ibis>)> {
+        let files = match &self.opts.vfs {
+            Some(v) => v.beside(ibs, "pkg"),
+            None => {
+                let dir = ibs.parent().filter(|d| !d.as_os_str().is_empty());
+                let list = std::fs::read_dir(dir.unwrap_or(Path::new(".")));
+                let mut v: Vec<PathBuf> = (list.into_iter().flatten().flatten())
+                    .map(|e| ibs.with_file_name(e.file_name()))
+                    .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pkg")))
+                    .collect();
+                v.sort();
+                v
+            }
+        };
+        let mut o = vec![];
+        for p in files {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            let name = name.into_owned();
+            // what cannot be read has no package model that a pin could find
+            if let Ok((_, raw)) = self.open_data(p)
+                && let Ok(f) = fs_ibis::Ibis::read(raw)
+            {
+                o.push((name, std::sync::Arc::new(f)));
+            }
+        }
+        o
     }
 
     /// Switch scope `sc` to program mode: its element cards so far become the first
@@ -1447,6 +1772,7 @@ impl<'a> Loader<'a> {
                         ),
                     }
                 }
+                ".ibis" => self.ibis_card(file, &rest, loc),
                 ".hdl" => {
                     // `.hdl "file.va"`: a Verilog-A source compiled by fs-va (the whole rest of
                     // the card is the file name, quotes optional); resolved like `.include`
@@ -1476,7 +1802,15 @@ impl<'a> Loader<'a> {
                             // parsed here for the module names (fs-dev compiles the module)
                             let mut sm = fs_va::SourceMap::default();
                             let parsed = {
-                                let mut rd = fs_va::fs_reader(&path, &[]);
+                                let mut at = fs_va::fs_reader_at(&path, &[]);
+                                let opened = &mut self.lib.opened;
+                                let mut rd = |name: &str| {
+                                    at(name).map(|(p, text)| {
+                                        let c = canonical(&p);
+                                        opened.push((p, c));
+                                        text
+                                    })
+                                };
                                 fs_va::parse_file(&path, &mut rd, &mut sm)
                             };
                             match parsed {
@@ -1662,6 +1996,17 @@ impl<'a> Loader<'a> {
                     });
                     match parsed {
                         Some((name, type_name, ako, body)) => {
+                            if type_name == "lin" {
+                                match crate::elab::snp::lin_model(&name, &body, loc) {
+                                    Ok(card) => self.snp_card(sc, card),
+                                    Err(e) => self.diags.push(
+                                        Severity::Error,
+                                        "snp:syntax",
+                                        Some(loc),
+                                        e,
+                                    ),
+                                }
+                            }
                             let id = self.lib.models.len();
                             if ako.is_some() {
                                 self.diags.feature(format!("{dprefix}:model:ako"));
@@ -1700,6 +2045,16 @@ impl<'a> Loader<'a> {
                             Some(loc),
                             format!("unparsable .model {rest}"),
                         ),
+                    }
+                }
+                ".snp" => {
+                    self.diags.feature("fs:dot:snp");
+                    match crate::elab::snp::card(&rest, loc) {
+                        Ok(card) => self.snp_card(sc, card),
+                        Err(e) => {
+                            self.diags
+                                .push(Severity::Error, "snp:syntax", Some(loc), e);
+                        }
                     }
                 }
                 ".global" => {
@@ -1745,9 +2100,18 @@ impl<'a> Loader<'a> {
                         word == ".nodeset",
                     ));
                 }
+                // LTspice's card: read by the elaboration (elab/net.rs)
+                ".net" if !lib_top && sc == 0 && dialect == Dialect::LtSpice => {
+                    self.lib.directives.push(Directive {
+                        word: "net".to_string(),
+                        rest,
+                        text: text.to_string(),
+                        loc,
+                        dialect,
+                    });
+                }
                 ".net" if !lib_top => self.diags.push(
-                    // LTspice adds S/Z/Y/H parameter vectors of the two-port to the AC plot
-                    // (probe fe/an_net); we do not compute them
+                    // in a subcircuit or in another dialect: not probed
                     Severity::Unsupported,
                     format!("{dprefix}:dot:net"),
                     Some(loc),
@@ -2428,6 +2792,16 @@ pub fn random_unsupported(lib: &Lib) -> Vec<(&'static str, SrcLoc, String)> {
         }
     }
     out
+}
+
+/// The deck may draw random values, so its circuits depend on the order of evaluation. A SIMetrix
+/// preprocessor body counts too: its text is not looked through.
+pub fn has_random(lib: &Lib) -> bool {
+    let top = lib.scopes.first().is_some_and(|g| {
+        g.params.values().any(|p| has_random_call(&p.text))
+            || g.elems.iter().any(|e| has_random_call(&e.text))
+    });
+    top || lib.scopes.iter().any(|s| s.sx.is_some()) || !random_unsupported(lib).is_empty()
 }
 
 #[cfg(test)]

@@ -83,9 +83,10 @@ pub fn apply(c: Class) {
         // SAFETY: only changes the calling thread's QoS class (threads it creates inherit it).
         let _ = unsafe { pthread_set_qos_class_self_np(qos, 0) };
     }
+    #[cfg(not(unix))]
+    let _ = nice;
     #[cfg(windows)]
     {
-        let _ = nice;
         let class = if c == Class::Background {
             IDLE_PRIORITY_CLASS
         } else {

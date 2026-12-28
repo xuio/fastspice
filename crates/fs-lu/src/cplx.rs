@@ -221,6 +221,22 @@ impl GcSys {
     }
 }
 
+/// Several right-hand sides of one matrix (lane), shared by all lanes of a call: `fwd` solve
+/// `Y x = b`, `adj` the transposed system `Y^T z = c`; every vector in unknown order, length n.
+/// Solutions go into `xs[q * lanes + l]` and `zs[p * lanes + l]` (right-hand side, then lane).
+#[derive(Clone, Copy, Debug)]
+pub struct MultiRhs<'a> {
+    pub fwd: &'a [&'a [C64]],
+    pub adj: &'a [&'a [C64]],
+}
+
+impl MultiRhs<'_> {
+    /// Solves per lane.
+    pub fn count(&self) -> usize {
+        self.fwd.len() + self.adj.len()
+    }
+}
+
 /// Complex numeric factorization state (one per engine and AC run).
 pub struct ComplexLu {
     sym: Symbolic,
@@ -549,14 +565,46 @@ impl ComplexLu {
         prm: PivotParams,
     ) -> usize {
         const L: usize = AC_LANES;
-        let Some((_, Some(t))) = &self.tape else {
+        if self.lanes() == 0 {
             return 0;
-        };
-        assert!(ys.len() == L && bs.len() == L, "lanes != AC_LANES");
+        }
+        assert!(bs.len() == L, "lanes != AC_LANES");
         assert!(
             cs.as_ref().is_none_or(|c| c.len() == L),
             "lanes != AC_LANES"
         );
+        let k = self.factor_lanes(ys, prm);
+        let Some((_, Some(t))) = &self.tape else {
+            return 0;
+        };
+        if k == L {
+            t.solve_lanes::<L>(&self.lub, bs, &mut self.yb, &mut self.xb);
+            if let Some(cs) = cs {
+                t.solve_transposed_lanes::<L>(&self.lub, cs, &mut self.yb, &mut self.xb);
+            }
+        } else {
+            // rare (a pivot failure inside the batch): the leading lanes one at a time
+            for (l, b) in bs.iter_mut().enumerate().take(k) {
+                lane_into(&self.lub, &mut self.lu, l);
+                t.solve(&self.lu, b, &mut self.y, &mut self.x);
+                if let Some(cs) = cs.as_deref_mut() {
+                    t.solve_transposed(&self.lu, cs[l], &mut self.y, &mut self.x);
+                }
+            }
+        }
+        k
+    }
+
+    /// The factorization of the lane calls on given matrices: returns k, the number of leading
+    /// lanes that passed the pivot tests. k = L: the factors stay in the lane buffer, the state
+    /// is its last lane (deferred). k < L: the caller solves lanes `0..k` in order, copying
+    /// each into `lu`, which leaves the state after lane k - 1.
+    fn factor_lanes(&mut self, ys: &[&[C64]], prm: PivotParams) -> usize {
+        const L: usize = AC_LANES;
+        let Some((_, Some(t))) = &self.tape else {
+            return 0;
+        };
+        assert!(ys.len() == L, "lanes != AC_LANES");
         let (n, nent) = (self.prog.n, self.prog.nent);
         self.lub.resize(nent, CLanes::ZERO);
         self.yb.resize(n, CLanes::ZERO);
@@ -576,20 +624,7 @@ impl ComplexLu {
         );
         let k = (bad.trailing_zeros() as usize).min(L);
         if k == L {
-            t.solve_lanes::<L>(&self.lub, bs, &mut self.yb, &mut self.xb);
-            if let Some(cs) = cs {
-                t.solve_transposed_lanes::<L>(&self.lub, cs, &mut self.yb, &mut self.xb);
-            }
             self.lu_lane = Some(L - 1);
-        } else {
-            // rare (a pivot failure inside the batch): the leading lanes one at a time
-            for (l, b) in bs.iter_mut().enumerate().take(k) {
-                lane_into(&self.lub, &mut self.lu, l);
-                t.solve(&self.lu, b, &mut self.y, &mut self.x);
-                if let Some(cs) = cs.as_deref_mut() {
-                    t.solve_transposed(&self.lu, cs[l], &mut self.y, &mut self.x);
-                }
-            }
         }
         if k > 0 {
             self.factored = true;
@@ -642,18 +677,53 @@ impl ComplexLu {
         prm: PivotParams,
     ) -> usize {
         const L: usize = AC_LANES;
-        let Some((_, Some(t))) = &self.tape else {
+        if self.lanes() == 0 {
             return 0;
-        };
-        let (g, c) = (gc.g(), gc.c());
-        assert!(ws.len() == L && xs.len() == L, "lanes != AC_LANES");
-        let (n, nent) = (self.prog.n, self.prog.nent);
+        }
+        assert!(xs.len() == L, "lanes != AC_LANES");
+        let n = self.prog.n;
         assert!(b.len() == n, "b.len() != n");
         assert!(
             adj.as_ref()
                 .is_none_or(|(cv, zs)| cv.len() == n && zs.len() == L),
             "adjoint lanes"
         );
+        let k = self.factor_gc_lanes(gc, ws, prm);
+        let Some((_, Some(t))) = &self.tape else {
+            return 0;
+        };
+        if k == L {
+            t.solve_lanes_shared::<L>(&self.lub, b, xs, &mut self.yb, &mut self.xb);
+            if let Some((cv, zs)) = adj {
+                for z in zs.iter_mut() {
+                    z.copy_from_slice(cv);
+                }
+                t.solve_transposed_lanes::<L>(&self.lub, zs, &mut self.yb, &mut self.xb);
+            }
+        } else {
+            for (l, x) in xs.iter_mut().enumerate().take(k) {
+                lane_into(&self.lub, &mut self.lu, l);
+                x.copy_from_slice(b);
+                t.solve(&self.lu, x, &mut self.y, &mut self.x);
+                if let Some((cv, zs)) = adj.as_mut() {
+                    zs[l].copy_from_slice(cv);
+                    t.solve_transposed(&self.lu, zs[l], &mut self.y, &mut self.x);
+                }
+            }
+        }
+        k
+    }
+
+    /// [`ComplexLu::factor_lanes`] of the systems `G + j ws[l] C`, built inside the
+    /// factorization.
+    fn factor_gc_lanes(&mut self, gc: &GcSys, ws: &[f64], prm: PivotParams) -> usize {
+        const L: usize = AC_LANES;
+        let Some((_, Some(t))) = &self.tape else {
+            return 0;
+        };
+        let (g, c) = (gc.g(), gc.c());
+        assert!(ws.len() == L, "lanes != AC_LANES");
+        let (n, nent) = (self.prog.n, self.prog.nent);
         self.lub.resize(nent, CLanes::ZERO);
         self.yb.resize(n, CLanes::ZERO);
         self.xb.resize(n, CLanes::ZERO);
@@ -698,29 +768,89 @@ impl ComplexLu {
         );
         let k = (bad.trailing_zeros() as usize).min(L);
         if k == L {
-            t.solve_lanes_shared::<L>(&self.lub, b, xs, &mut self.yb, &mut self.xb);
-            if let Some((cv, zs)) = adj {
-                for z in zs.iter_mut() {
-                    z.copy_from_slice(cv);
-                }
-                t.solve_transposed_lanes::<L>(&self.lub, zs, &mut self.yb, &mut self.xb);
-            }
             self.lu_lane = Some(L - 1);
-        } else {
-            for (l, x) in xs.iter_mut().enumerate().take(k) {
-                lane_into(&self.lub, &mut self.lu, l);
-                x.copy_from_slice(b);
-                t.solve(&self.lu, x, &mut self.y, &mut self.x);
-                if let Some((cv, zs)) = adj.as_mut() {
-                    zs[l].copy_from_slice(cv);
-                    t.solve_transposed(&self.lu, zs[l], &mut self.y, &mut self.x);
-                }
-            }
         }
         if k > 0 {
             self.factored = true;
         }
         k
+    }
+
+    /// [`ComplexLu::factor_solve_gc_lanes`] with several right-hand sides ([`MultiRhs`]): each
+    /// lane is factored once; lanes `0..k` end exactly as `factor(ys[l])` (Ok), then `solve` of
+    /// a copy of every `fwd[q]` and `solve_transposed` of a copy of every `adj[p]` would.
+    /// Solutions of the lanes from k on are untouched.
+    #[allow(clippy::too_many_arguments)]
+    pub fn factor_multi_gc_lanes(
+        &mut self,
+        gc: &GcSys,
+        ws: &[f64],
+        rhs: &MultiRhs,
+        xs: &mut [&mut [C64]],
+        zs: &mut [&mut [C64]],
+        prm: PivotParams,
+    ) -> usize {
+        let k = self.factor_gc_lanes(gc, ws, prm);
+        self.multi_solve(k, rhs, xs, zs);
+        k
+    }
+
+    /// [`ComplexLu::factor_multi_gc_lanes`] on given matrices (slot order).
+    pub fn factor_multi_lanes(
+        &mut self,
+        ys: &[&[C64]],
+        rhs: &MultiRhs,
+        xs: &mut [&mut [C64]],
+        zs: &mut [&mut [C64]],
+        prm: PivotParams,
+    ) -> usize {
+        let k = self.factor_lanes(ys, prm);
+        self.multi_solve(k, rhs, xs, zs);
+        k
+    }
+
+    /// Substitutions of the multi right-hand-side calls after a lane factorization that passed
+    /// k lanes.
+    fn multi_solve(
+        &mut self,
+        k: usize,
+        rhs: &MultiRhs,
+        xs: &mut [&mut [C64]],
+        zs: &mut [&mut [C64]],
+    ) {
+        const L: usize = AC_LANES;
+        assert!(
+            xs.len() == rhs.fwd.len() * L && zs.len() == rhs.adj.len() * L,
+            "multi: solutions"
+        );
+        let Some((_, Some(t))) = &self.tape else {
+            return;
+        };
+        if k == L {
+            for (b, x) in rhs.fwd.iter().zip(xs.chunks_exact_mut(L)) {
+                t.solve_lanes_shared::<L>(&self.lub, b, x, &mut self.yb, &mut self.xb);
+            }
+            for (c, z) in rhs.adj.iter().zip(zs.chunks_exact_mut(L)) {
+                for v in z.iter_mut() {
+                    v.copy_from_slice(c);
+                }
+                t.solve_transposed_lanes::<L>(&self.lub, z, &mut self.yb, &mut self.xb);
+            }
+            return;
+        }
+        for l in 0..k {
+            lane_into(&self.lub, &mut self.lu, l);
+            for (q, b) in rhs.fwd.iter().enumerate() {
+                let x = &mut *xs[q * L + l];
+                x.copy_from_slice(b);
+                t.solve(&self.lu, x, &mut self.y, &mut self.x);
+            }
+            for (p, c) in rhs.adj.iter().enumerate() {
+                let z = &mut *zs[p * L + l];
+                z.copy_from_slice(c);
+                t.solve_transposed(&self.lu, z, &mut self.y, &mut self.x);
+            }
+        }
     }
 
     /// Materialize a deferred state into `lu` (before a single-system solve).
@@ -1306,6 +1436,142 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Several right-hand sides per factorization (both lane forms) against T0 one system at a
+    /// time: identical solutions, pivot sequence, counts and state; lanes that fail the pivot
+    /// tests (any position) stay untouched; empty forward or adjoint lists are allowed.
+    #[test]
+    fn multi_rhs_lanes_match_one_at_a_time() {
+        let (mut full, mut part) = (0, 0);
+        for seed in 1..40u64 {
+            let mut s = seed.wrapping_mul(15_485_863);
+            let n = 3 + (seed as usize % 13);
+            let mut entries = Vec::new();
+            for i in 0..n as u32 {
+                entries.push((i, i));
+                for j in 0..n as u32 {
+                    if i != j && lcg(&mut s) > 0.35 {
+                        entries.push((i, j));
+                    }
+                }
+            }
+            let pat = Pattern {
+                n,
+                entries: entries.clone(),
+                nonlinear_row: vec![],
+                nonlinear_col: vec![],
+            };
+            let sym = Symbolic::analyze(&pat).unwrap();
+            let mut t0 = ComplexLu::new(&sym, Tier::Ref);
+            let mut t1 = ComplexLu::new(&sym, Tier::Tape);
+            let rnd = |s: &mut u64| -> Vec<f64> {
+                let mut v = vec![0.0; sym.n_slots()];
+                for &(r, c) in &entries {
+                    v[sym.slot(r, c).unwrap() as usize] = lcg(s);
+                }
+                v
+            };
+            let (g, c) = (rnd(&mut s), rnd(&mut s));
+            let y0 = gc(&g, &c, 1.0);
+            let ok = t0.reorder(&y0, PivotParams::DEFAULT).is_ok();
+            assert_eq!(ok, t1.reorder(&y0, PivotParams::DEFAULT).is_ok());
+            if !ok {
+                continue;
+            }
+            let sys = GcSys::new(g.clone(), c.clone());
+            for round in 0..12usize {
+                let (nf, na) = [(1, 0), (3, 0), (2, 2), (0, 2)][round % 4];
+                let given = round % 2 == 1;
+                let ws: Vec<f64> = (0..AC_LANES)
+                    .map(|_| {
+                        if round < 6 {
+                            1.0 + 0.1 * lcg(&mut s)
+                        } else {
+                            40.0 * lcg(&mut s)
+                        }
+                    })
+                    .collect();
+                let mut ys: Vec<Vec<C64>> = ws.iter().map(|&w| gc(&g, &c, w)).collect();
+                if given && round >= 4 {
+                    // the first pivot of the current program is zero in one lane
+                    let (r, k) = t1.pivot_sequence()[0];
+                    ys[round % AC_LANES][sym.slot(r, k).unwrap() as usize] = C64::ZERO;
+                }
+                let vecs = |m: usize, s: &mut u64| -> Vec<Vec<C64>> {
+                    (0..m)
+                        .map(|_| (0..n).map(|_| C64::new(lcg(s), lcg(s))).collect())
+                        .collect()
+                };
+                let (bv, cv) = (vecs(nf, &mut s), vecs(na, &mut s));
+                let fwd: Vec<&[C64]> = bv.iter().map(Vec::as_slice).collect();
+                let adj: Vec<&[C64]> = cv.iter().map(Vec::as_slice).collect();
+                let rhs = MultiRhs {
+                    fwd: &fwd,
+                    adj: &adj,
+                };
+                // factor (reorder at a failure), then every right-hand side on those factors
+                let one = |lu: &mut ComplexLu, l: usize, x: &mut [Vec<C64>], z: &mut [Vec<C64>]| {
+                    if lu.factor(&ys[l], PivotParams::DEFAULT).is_err()
+                        && lu.reorder(&ys[l], PivotParams::DEFAULT).is_err()
+                    {
+                        return false;
+                    }
+                    for q in 0..nf {
+                        x[q * AC_LANES + l].copy_from_slice(&bv[q]);
+                        lu.solve(&mut x[q * AC_LANES + l]);
+                    }
+                    for p in 0..na {
+                        z[p * AC_LANES + l].copy_from_slice(&cv[p]);
+                        lu.solve_transposed(&mut z[p * AC_LANES + l]);
+                    }
+                    true
+                };
+                let zero = |m: usize| vec![vec![C64::ZERO; n]; m * AC_LANES];
+                let (mut x0, mut z0, mut x1, mut z1) = (zero(nf), zero(na), zero(nf), zero(na));
+                let r0: Vec<bool> = (0..AC_LANES)
+                    .map(|l| one(&mut t0, l, &mut x0, &mut z0))
+                    .collect();
+                let k = {
+                    let mut xr: Vec<&mut [C64]> = x1.iter_mut().map(Vec::as_mut_slice).collect();
+                    let mut zr: Vec<&mut [C64]> = z1.iter_mut().map(Vec::as_mut_slice).collect();
+                    let prm = PivotParams::DEFAULT;
+                    if given {
+                        let yr: Vec<&[C64]> = ys.iter().map(Vec::as_slice).collect();
+                        t1.factor_multi_lanes(&yr, &rhs, &mut xr, &mut zr, prm)
+                    } else {
+                        t1.factor_multi_gc_lanes(&sys, &ws, &rhs, &mut xr, &mut zr, prm)
+                    }
+                };
+                full += usize::from(k == AC_LANES);
+                part += usize::from(k > 0 && k < AC_LANES);
+                for (i, v) in x1.iter().chain(&z1).enumerate() {
+                    if i % AC_LANES >= k {
+                        assert!(v.iter().all(|v| *v == C64::ZERO), "untouched lane");
+                    }
+                }
+                let mut r1 = vec![true; k];
+                for l in k..AC_LANES {
+                    r1.push(one(&mut t1, l, &mut x1, &mut z1));
+                }
+                assert_eq!(r0, r1, "seed {seed} round {round}");
+                let bits = |v: &[Vec<C64>]| -> Vec<(u64, u64)> {
+                    let it = v.iter().flatten();
+                    it.map(|c| (c.re.to_bits(), c.im.to_bits())).collect()
+                };
+                assert_eq!(bits(&x0), bits(&x1), "seed {seed} round {round}");
+                assert_eq!(bits(&z0), bits(&z1), "seed {seed} round {round}");
+                assert_eq!(t0.pivot_sequence(), t1.pivot_sequence());
+                assert_eq!(t0.counts(), t1.counts());
+                // the state after the batch is the last lane's
+                let v = vecs(1, &mut s);
+                let (mut c0, mut c1) = (v.clone(), v);
+                t0.solve(&mut c0[0]);
+                t1.solve(&mut c1[0]);
+                assert_eq!(bits(&c0), bits(&c1), "seed {seed} round {round} (state)");
+            }
+        }
+        assert!(full >= 50 && part >= 20, "full {full}, partial {part}");
     }
 
     /// `G + j w C` slot by slot.

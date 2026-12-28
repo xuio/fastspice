@@ -1,0 +1,12 @@
+* three ports, two reference impedances, .step
+V1 a 0 AC 1 Rser=50
+V2 b 0 Rser=75
+V3 c 0 Rser=50
+R1 a m {r}
+R2 b m 70
+R3 c m 20
+C1 m 0 1n
+.step param r list 30 1meg
+.net V1 V2 V3
+.ac dec 1 1 1g
+.end

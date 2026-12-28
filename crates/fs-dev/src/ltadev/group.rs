@@ -243,6 +243,9 @@ pub struct ADevGroup {
     sc_q6: Vec<bool>,
     /// COUNTER: the stamped n4 (bit 0) and n5 (bit 1) current states; 0 for other types.
     sc_q45: Vec<u8>,
+    /// COUNTER `pseudo` (spec 4.5): `Cfg::pseudo`, and the draw `j` its n5 shows.
+    pseudo: Vec<Option<(u32, f64)>>,
+    sc_j: Vec<u32>,
     /// COUNTER (spec 4.5): the run-time `offset` program (`offset=V(x)`); `None`: `logic.off`.
     /// Such an instance takes no exact or quiet skip (the trial is no longer a function of the
     /// input word alone).
@@ -690,6 +693,8 @@ impl ADevGroup {
             dec_out: Vec::with_capacity(n),
             pins: Vec::new(),
             ipins: Vec::new(),
+            pseudo: Vec::with_capacity(n),
+            sc_j: vec![0; n],
             probe: Vec::new(),
             placement,
             sk: vec![
@@ -838,6 +843,7 @@ impl ADevGroup {
                 g.osc.push(plan_osc(cx, &c, k as u32, o));
             }
             g.tmr.push(c.timer);
+            g.pseudo.push(c.pseudo);
             g.any_off |= c.off_prog.is_some() || c.clk_prog.is_some();
             g.off_prog.push(c.off_prog);
             g.clk_prog.push(c.clk_prog);
@@ -2002,17 +2008,40 @@ impl ADevGroup {
         piece_at(&p.kind, high, vt, vo)
     }
 
+    /// The stamped n4/n5 states of COUNTER `k` with code `c` and count `s`.
+    #[inline(never)]
+    fn set_counter(&mut self, k: usize, c: u8, s: u32) {
+        self.sc_q45[k] = (c >> 2) & 3;
+        if let Some((p, _)) = self.pseudo[k] {
+            self.sc_j[k] = s / p;
+        }
+    }
+
+    /// COUNTER n4/n5 (spec 4.5): the phase current, rewritten at every load. Out of line, like the
+    /// other COUNTER parts: inlined they cost every A-device load registers.
+    #[inline(never)]
+    fn stamp_ipins(&self, out: &mut [f64]) {
+        for p in &self.ipins {
+            let on = (self.sc_q45[p.k as usize] >> p.bit) & 1 != 0;
+            let i = match self.pseudo[p.k as usize] {
+                Some((_, iout)) if p.bit == 1 => {
+                    iout * fs_ir::rnd::unit(f64::from(self.sc_j[p.k as usize]))
+                }
+                _ if on => super::config::COUNTER_IOUT,
+                _ => 0.0,
+            };
+            out[p.rhs[0] as usize] = i;
+            out[p.rhs[1] as usize] = -i;
+        }
+    }
+
     /// Stamps of every pin; with `check` (FSSPEC-2 S1) the number of slewing and clamped pump
     /// pins whose piece differs from the previous load's. `fast` (T1): a pin whose cells hold
     /// the stamp of its current code ([`ADevGroup::sc_cells`]) is not rewritten.
     fn stamp_iter(&mut self, x: &[f64], out: &mut [f64], check: bool, fast: bool) -> u32 {
         let mut changed = 0;
-        // COUNTER n4/n5 (spec 4.5): the phase current, rewritten at every load
-        for p in &self.ipins {
-            let on = (self.sc_q45[p.k as usize] >> p.bit) & 1 != 0;
-            let i = if on { super::config::COUNTER_IOUT } else { 0.0 };
-            out[p.rhs[0] as usize] = i;
-            out[p.rhs[1] as usize] = -i;
+        if !self.ipins.is_empty() {
+            self.stamp_ipins(out);
         }
         if self.sc_piece.len() != self.pins.len() {
             self.sc_piece = vec![0; self.pins.len()];
@@ -2246,6 +2275,19 @@ impl ADevGroup {
         changed
     }
 
+    /// [`Self::code`] of a COUNTER from the code `c` of its n6 and n7.
+    #[inline(never)]
+    fn counter_code(&self, k: usize, s: &LState, ph: Ph, c: u8) -> u8 {
+        // the n4/n5 current outputs (spec 4.5): a count step may switch them alone
+        let l = &self.logic[k];
+        let n5 = match self.pseudo[k] {
+            // a new draw changes the stamp: its parity stands for it (one draw per point)
+            Some((p, _)) => (s.s / p) & 1 != 0,
+            None => l.n5_clk(s.s, ph.clk),
+        };
+        c | (u8::from(l.n4_off(s.s, ph.off)) << 2) | (u8::from(n5) << 3)
+    }
+
     /// The stamped targets of a state as a code `q | n6 << 1`.
     #[inline]
     fn code(&self, k: usize, op: bool, s: &LState, ph: Ph) -> u8 {
@@ -2254,9 +2296,7 @@ impl ADevGroup {
         }
         let c = u8::from(s.out.q) | (u8::from(self.n6_at(k, op, s, ph.off)) << 1);
         if self.logic[k].kind == Kind::Counter {
-            // the n4/n5 current outputs (spec 4.5): a count step may switch them alone
-            let l = &self.logic[k];
-            c | (u8::from(l.n4_off(s.s, ph.off)) << 2) | (u8::from(l.n5_clk(s.s, ph.clk)) << 3)
+            self.counter_code(k, s, ph, c)
         } else {
             c
         }
@@ -2781,6 +2821,7 @@ struct Work {
     sc_q7: Vec<bool>,
     sc_q6: Vec<bool>,
     sc_q45: Vec<u8>,
+    sc_j: Vec<u32>,
     sc_s: Vec<u32>,
 }
 
@@ -2857,6 +2898,7 @@ impl Group for ADevGroup {
             sc_q7: self.sc_q7.clone(),
             sc_q6: self.sc_q6.clone(),
             sc_q45: self.sc_q45.clone(),
+            sc_j: self.sc_j.clone(),
             sc_s: self.sc_s.clone(),
         }));
     }
@@ -2882,6 +2924,7 @@ impl Group for ADevGroup {
             self.sc_q7 = w.sc_q7;
             self.sc_q6 = w.sc_q6;
             self.sc_q45 = w.sc_q45;
+            self.sc_j = w.sc_j;
             self.sc_s = w.sc_s;
         }
     }
@@ -2961,6 +3004,12 @@ impl Group for ADevGroup {
         } else {
             crate::api::AcSupport::Static
         }
+    }
+    /// LTspice gives A-devices no noise, their output resistances included (probes
+    /// `tests/decks/noise/nz_adev`, `nz_adev2`: AND, OR, XOR, SCHMITT, DFLOP, SRFLOP, COUNTER, BUF
+    /// with Cout; `nz_pdet`: PHASEDET). The kinds without `.ac` ([`Group::ac_support`]) decline.
+    fn noise_support(&self) -> bool {
+        true
     }
     /// LTspice 17.2.4 writes per A-device I8 (into com) always, then I7 / I6 for n7 / n6 not
     /// on com, each output its own stage current incl. its capacitor (fixtures devprobe adp_*)
@@ -3238,7 +3287,8 @@ impl Group for ADevGroup {
                 _ => self.n6_at(k, op, os, off.off),
             };
             if self.logic[k].kind == Kind::Counter {
-                self.sc_q45[k] = (code_tr.unwrap_or_else(|| self.code(k, op, os, off)) >> 2) & 3;
+                let c = code_tr.unwrap_or_else(|| self.code(k, op, os, off));
+                self.set_counter(k, c, os.s);
             }
             // spec 17.2: inside a TIMER on-phase n6 is the ramp of the elapsed on-time
             if let Some(tc) = &self.tmr[k] {
@@ -3907,7 +3957,7 @@ impl Group for ADevGroup {
                     count: 1,
                     message: "PWMLATCH cycles above 2^29 - 1 was saturated there, and the latch \
                               skipped that many breaks in a row: LTspice's further skips are not \
-                              modelled (spec 15.2 item 3)",
+                              modelled", // spec 15.2 item 3
                 });
             }
             if self.mhit[k] {
@@ -3917,7 +3967,7 @@ impl Group for ADevGroup {
                     count: 1,
                     message: "WARNING: PWMLATCH minoff: the set input rose inside a minoff window; \
                               minoff was applied with no effect, verified against LTspice on 4 \
-                              such decks only (spec 15.2 item 5)",
+                              such decks only", // spec 15.2 item 5
                 });
             }
             if self.ic1_bad[k] {
@@ -3931,9 +3981,9 @@ impl Group for ADevGroup {
                     },
                     count: 1,
                     message: if pwm {
-                        "PWMLATCH ic=1 without an operating point (uic): unmeasured (spec 15.5)"
+                        "PWMLATCH ic=1 without an operating point (uic): unmeasured" // spec 15.5
                     } else {
-                        "EXTOSC ic=1 without an operating point (uic): unmeasured (spec 16.6)"
+                        "EXTOSC ic=1 without an operating point (uic): unmeasured" // spec 16.6
                     },
                 });
             }
@@ -3949,13 +3999,24 @@ impl Group for ADevGroup {
                               against LTspice",
                 });
             }
+            // spec 4.5: result-neutral for the circuit's function, other numbers than LTspice's
+            if self.pseudo[k].is_some_and(|(_, iout)| iout != 0.0) {
+                sink(&Diagnostic {
+                    inst: self.inst[k],
+                    key: "lt:adev:COUNTER:pseudo",
+                    count: 1,
+                    message: "NOTICE: COUNTER pseudo: the random numbers are fastspice's own \
+                              (uniform, repeatable), not LTspice's; compare averages and \
+                              spectra, not single periods",
+                });
+            }
             if self.tmr_long[k] {
                 sink(&Diagnostic {
                     inst: self.inst[k],
                     key: "lt:adev:TIMER:maxon_unmeasured",
                     count: 1,
                     message: "TIMER without maxon: an on-phase longer than 20 ms, beyond the \
-                              measured range (spec 17.3)",
+                              measured range", // spec 17.3
                 });
             }
             if self.chat[k] > 0 {

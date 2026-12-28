@@ -359,6 +359,8 @@ pub struct Batch<'a> {
     pub exe: &'a Path,
     /// `--jobs-report FILE`: one JSON line per deck (times, estimate, exit code).
     pub report: Option<&'a Path>,
+    /// The FRA raw names the batch found at its start (`Opts::fra_old`).
+    pub fra_old: Option<&'a crate::fralist::FraListing>,
 }
 
 /// A finished worker: exit status, stderr, stray stdout lines.
@@ -603,9 +605,12 @@ fn exit_code_status(_: i32) -> ExitStatus {
 /// Start the worker of deck `i`; a thread per child forwards its admission requests and, once
 /// its stdout closed, its stderr and exit status.
 fn spawn(b: &Batch<'_>, i: usize, tx: &mpsc::Sender<Ev>) -> std::io::Result<ChildStdin> {
-    let mut child = Command::new(b.exe)
-        .args(b.args)
-        .arg(WORKER_FLAG)
+    let mut cmd = Command::new(b.exe);
+    cmd.args(b.args).arg(WORKER_FLAG);
+    if let Some(v) = b.fra_old.and_then(|l| l.to_arg(&b.decks[i])) {
+        cmd.arg(crate::fralist::FRA_OLD_FLAG).arg(v);
+    }
+    let mut child = cmd
         .arg(&b.decks[i])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -50,8 +50,14 @@ fn g22_clamp_converges_inside_the_band() {
     let (_, off) = run(false, ExecTier::T1);
     let g = &st.guards;
     println!(
-        "G22 on: points {} rejections {} searches {} found {} loads {}; off: points {}",
-        st.points, st.rejected_newton, g.kink_searches, g.kink_found, g.kink_loads, off.points
+        "G22 on: points {} rejections {} searches {} found {} loads {}; off: points {} rejections {}",
+        st.points,
+        st.rejected_newton,
+        g.kink_searches,
+        g.kink_found,
+        g.kink_loads,
+        off.points,
+        off.rejected_newton
     );
     assert!(g.kink_found >= 1, "the clamp's bit 2-cycle is bracketed");
     assert!(g.kink_found <= g.kink_searches);
@@ -59,11 +65,14 @@ fn g22_clamp_converges_inside_the_band() {
         g.kink_loads <= g.kink_searches * fs_spec::guards::G22_MAX_LOADS as u64,
         "firing bound"
     );
-    // LTspice 1662 steps; without G22 ~15.8k points (h ~4e-10 s in the clamp)
+    // LTspice 1662 steps. Without G22: ~15.8k points (h ~4e-10 s in the clamp) until 1167
+    // since: the source's function test ends the crawl on this deck too
     assert!(st.points < 2 * 1662, "points {} vs LTspice 1662", st.points);
+    assert!(off.points < 2 * 1662, "no crawl without G22 either");
+    assert_eq!(st.rejected_newton, 0, "no failed attempt with G22");
     assert!(
-        off.points > 3 * st.points,
-        "the guard is what makes the difference"
+        off.rejected_newton > 0,
+        "without G22 the 2-cycle ends attempts"
     );
     // in the clamp (t = 12..22 us: entered at ~9.5 us, the source sits at 0.1 V until 23 us) the node holds at 0.3 V - 20 nV
     let (t, v) = (&w.scale, &w.data[col(&w, "V(vc)")]);

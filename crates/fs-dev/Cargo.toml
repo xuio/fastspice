@@ -8,10 +8,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+fs-ibis.workspace = true
 fs-ir.workspace = true
 fs-spec.workspace = true
 fs-expr.workspace = true
 fs-libm.workspace = true
+fs-sparam.workspace = true
 fs-va.workspace = true
 fs-exprjit = { workspace = true, optional = true }
 

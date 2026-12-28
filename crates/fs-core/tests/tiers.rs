@@ -261,6 +261,7 @@ fn with_marker() -> Circuit {
         tmax: None,
         uic: false,
         startup: false,
+        steady: Default::default(),
     });
     c
 }

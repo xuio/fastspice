@@ -1,0 +1,18 @@
+# fastspice tol polarity.toml
+# Another diode on the same boards.
+deck = "polarity.cir"
+runs = 300
+
+[tolerance]
+V1 = "3%"
+"D1(IS)" = "50%"
+
+[condition]
+temp = [-20, 25, 70]
+Rload = [25, 500]
+
+[goal]
+vload = { min = 4.4 }
+
+[alternative.D1]
+schottky = { model = "schottky", file = "schottky.lib", tolerance = { "D1(IS)" = "50%" } }

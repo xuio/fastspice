@@ -20,6 +20,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 mod dsp;
+mod eye;
+mod impedance;
+pub mod sparam;
 
 /// Exit code of a negative result (e.g. not settled) with `--fail`.
 pub const EXIT_NEGATIVE: i32 = 9;
@@ -29,11 +32,14 @@ pub const KINDS: &[&str] = &[
     "settle",
     "stats",
     "jitter",
+    "eye",
     "stability",
     "stft",
     "distortion",
     "noise",
     "power",
+    "sparam",
+    "impedance",
 ];
 
 /// The FFT windows of `--window` (stft, distortion, noise).
@@ -53,6 +59,11 @@ const KIND_ROWS: &[Opt] = &[
         "jitter",
         "Edge timing: period and cycle-to-cycle jitter, TIE against an ideal clock (with \
          histogram), DCD.",
+    ),
+    flag(
+        "eye",
+        "Eye diagram of a two-level data signal: levels, eye height and width, crossing, \
+         jitter, Q, opening, density grid; pass / fail mask.",
     ),
     flag(
         "stability",
@@ -75,49 +86,63 @@ const KIND_ROWS: &[Opt] = &[
         "power",
         "P, RMS, S, PF, DPF and Q1 of V-I pairs, efficiency, IEC 61000-3-2 harmonics.",
     ),
+    flag(
+        "sparam",
+        "S-parameters of a Touchstone file or a run: return loss, stability, gains, noise, checks, \
+         de-embedding, mixed mode.",
+    ),
+    flag(
+        "impedance",
+        "Supply impedance (PDN) of a run or a Touchstone file against a target over frequency: \
+         margin, bands above it, resonance peaks.",
+    ),
 ];
 
-const COMMON: &[Opt] = &[
-    opt(
-        "--signal",
-        "S",
-        Comp::Free,
-        "A trace to analyse, e.g. V(out) (case-insensitive); same as a SIGNAL argument.",
-    )
-    .multi(),
-    opt(
-        "--from",
-        "T",
-        Comp::Free,
-        "Start of the analysis window in s (SPICE suffixes, e.g. 0.5m). Default: the start \
-         of the run.",
-    ),
-    opt(
-        "--to",
-        "T",
-        Comp::Free,
-        "End of the analysis window in s. Default: the end of the run.",
-    ),
-    opt(
-        "--steps",
-        "LIST",
-        Comp::Free,
-        "The .step runs to analyse, a 1-based comma list. Default: all.",
-    ),
-    flag(
-        "--json",
-        "Print the JSON document (format fastspice-analysis-1) instead of .meas-style lines.",
-    ),
-    flag(
-        "--fail",
-        "Exit 9 on a negative result (settle: a run is not settled or has no period; jitter: \
+const COMMON: &[Opt] = &common(
+    "Exit 9 on a negative result (settle: a run is not settled or has no period; jitter: \
          a signal has no result). Without it a negative result keeps exit 0.",
-    ),
-    flag(
-        "--no-ltspice-lib",
-        "When simulating a deck, do not search the local LTspice install's libraries.",
-    ),
-];
+);
+
+/// The options that every kind has; `fail`: what `--fail` calls negative.
+const fn common(fail: &'static str) -> [Opt; 7] {
+    [
+        opt(
+            "--signal",
+            "S",
+            Comp::Free,
+            "A trace to analyse, e.g. V(out) (case-insensitive); same as a SIGNAL argument.",
+        )
+        .multi(),
+        opt(
+            "--from",
+            "T",
+            Comp::Free,
+            "Start of the analysis window in s (SPICE suffixes, e.g. 0.5m). Default: the start \
+             of the run.",
+        ),
+        opt(
+            "--to",
+            "T",
+            Comp::Free,
+            "End of the analysis window in s. Default: the end of the run.",
+        ),
+        opt(
+            "--steps",
+            "LIST",
+            Comp::Free,
+            "The .step runs to analyse, a 1-based comma list. Default: all.",
+        ),
+        flag(
+            "--json",
+            "Print the JSON document (format fastspice-analysis-1) instead of .meas-style lines.",
+        ),
+        flag("--fail", fail),
+        flag(
+            "--no-ltspice-lib",
+            "When simulating a deck, do not search the local LTspice install's libraries.",
+        ),
+    ]
+}
 
 const SETTLE: &[Opt] = &[
     opt(
@@ -386,10 +411,13 @@ pub static HELP: Help = Help {
 pub fn kind_help(kind: &str) -> Option<&'static Help> {
     match kind {
         "power" => Some(&crate::analyze_power::HELP),
+        "sparam" => Some(&sparam::HELP),
+        "impedance" => Some(&impedance::HELP),
         "stability" => Some(&crate::analyze_stability::HELP),
         "stats" => Some(&crate::analyze_stats::HELP),
         "distortion" => Some(&dsp::HELP_DISTORTION),
         "noise" => Some(&dsp::HELP_NOISE),
+        "eye" => Some(&eye::HELP),
         "settle" | "jitter" | "stft" => Some(&HELP),
         _ => None,
     }
@@ -403,6 +431,9 @@ pub fn kind_helps() -> Vec<&'static Help> {
         &crate::analyze_stats::HELP,
         &dsp::HELP_DISTORTION,
         &dsp::HELP_NOISE,
+        &sparam::HELP,
+        &impedance::HELP,
+        &eye::HELP,
     ]
 }
 
@@ -439,14 +470,53 @@ fn usage(m: impl Into<String>) -> (i32, String) {
 
 /// The `--bin` output of `analyze` and `fft` is not the file they read.
 pub(crate) fn bin_is_not_input(bin: Option<&Path>, input: &Path) -> Result<(), String> {
-    match bin.filter(|b| crate::job::is_deck(b, input)) {
-        Some(b) => Err(format!(
-            "output --bin {} is the input {}: it would be overwritten (choose another output)",
-            b.display(),
-            input.display()
-        )),
-        None => Ok(()),
+    bin.map_or(Ok(()), |b| not_the_file("--bin", b, input))
+}
+
+fn not_the_file(flag: &str, out: &Path, input: &Path) -> Result<(), String> {
+    if !crate::job::is_deck(out, input) {
+        return Ok(());
     }
+    Err(format!(
+        "output {flag} {} is the input {}: it would be overwritten (choose another output)",
+        out.display(),
+        input.display()
+    ))
+}
+
+/// The output `flag` of a command is not its `source` (a deck, a `.raw`, a
+/// Touchstone file), nor the `.raw` or `.log` of that run, nor a file that the deck reads.
+/// Checked before anything is simulated.
+pub(crate) fn is_not_input(
+    flag: &str,
+    out: Option<&Path>,
+    source: &Path,
+    ltspice_lib: bool,
+) -> Result<(), String> {
+    let Some(b) = out else {
+        return Ok(());
+    };
+    not_the_file(flag, b, source)?;
+    if is_touchstone(source) {
+        return Ok(());
+    }
+    for e in ["raw", "log"] {
+        not_the_file(flag, b, &source.with_extension(e))?;
+    }
+    if is_raw(source) {
+        return Ok(());
+    }
+    let outs = [(flag.to_string(), b.to_path_buf())];
+    match crate::job::check_inputs(&[source], &deck_opts(ltspice_lib), &outs) {
+        Err(crate::job::JobError::Usage(m)) => Err(m),
+        Err(e) => Err(e.message()),
+        Ok(()) => Ok(()),
+    }
+}
+
+fn is_touchstone(p: &Path) -> bool {
+    fs_sparam::touchstone::ports_from_name(&p.to_string_lossy()).is_some()
+        || p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ts"))
 }
 
 pub(crate) fn num(s: &str, what: &str) -> Result<f64, (i32, String)> {
@@ -455,7 +525,11 @@ pub(crate) fn num(s: &str, what: &str) -> Result<f64, (i32, String)> {
         .unwrap_or(s)
         .parse::<f64>()
         .ok()
-        .or_else(|| fs_out::si::si_value(s));
+        // the suffix form has no sign of its own: -5m
+        .or_else(|| match s.strip_prefix('-') {
+            Some(r) => fs_out::si::si_value(r).map(|v| -v),
+            None => fs_out::si::si_value(s),
+        });
     match v {
         Some(v) if v.is_finite() => Ok(v),
         _ => Err(usage(format!("{what} {s}: not a number"))),
@@ -612,7 +686,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
         }
     }
     a.source = source.ok_or_else(|| usage("no .raw file or deck given"))?;
-    bin_is_not_input(a.bin.as_deref(), &a.source).map_err(usage)?;
+    is_not_input("--bin", a.bin.as_deref(), &a.source, a.ltspice_lib).map_err(usage)?;
     let other = match a.kind {
         Kind::Settle => jitter_only,
         Kind::Jitter if settle_tuning && a.jitter.settle.is_none() => {
@@ -688,14 +762,15 @@ pub(crate) fn is_raw(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("raw"))
 }
 
-/// Simulates `deck` with the default options (as `fastspice -b deck`); the path of its raw.
-pub(crate) fn simulate(deck: &Path, ltspice_lib: bool, err: &mut String) -> Result<PathBuf, i32> {
+/// The run options of [`simulate`].
+fn deck_opts(ltspice_lib: bool) -> crate::job::Opts {
     let mut o = crate::job::Opts {
         mode: crate::engine::Mode::Run,
         spec: fs_spec::SpecVersion::LATEST,
         raw_double: false,
         write_raw: true,
         raw_stream: None,
+        snp: None,
         lib_dirs: vec![],
         dialect: None,
         stats: false,
@@ -704,13 +779,20 @@ pub(crate) fn simulate(deck: &Path, ltspice_lib: bool, err: &mut String) -> Resu
         rows_mem: None,
         spill_dir: None,
         remote: None,
+        swaps: Default::default(),
+        fra_old: None,
     };
     if ltspice_lib {
         o.lib_dirs = fs_front::FrontOptions::default()
             .with_ltspice_install()
             .lib_dirs;
     }
-    match crate::job::run_batch(deck, &o) {
+    o
+}
+
+/// Simulates `deck` with the default options (as `fastspice -b deck`); the path of its raw.
+pub(crate) fn simulate(deck: &Path, ltspice_lib: bool, err: &mut String) -> Result<PathBuf, i32> {
+    match crate::job::run_batch(deck, &deck_opts(ltspice_lib)) {
         Ok(_) => Ok(deck.with_extension("raw")),
         Err(e) => {
             let _ = writeln!(
@@ -726,6 +808,35 @@ pub(crate) fn simulate(deck: &Path, ltspice_lib: bool, err: &mut String) -> Resu
 
 /// Reads the transient runs of `raw` with the selected signals.
 fn load(a: &Args, raw: &Path, err: &mut String) -> Result<RunSet, i32> {
+    // the signals to load: the judged ones plus the period signal
+    let mut wanted = a.signals.clone();
+    if let Some(p) = &a.settle.period_signal {
+        if !wanted.iter().any(|w| w.eq_ignore_ascii_case(p)) {
+            wanted.push(p.clone());
+        }
+    }
+    load_tran(raw, &a.source, a.steps.as_deref(), &wanted, trace, err)
+}
+
+/// A signal as a weighted sum of raw columns, with its name.
+pub(crate) type Sum = (String, Vec<(usize, f64)>);
+
+/// The trace `t` (case-insensitive) of `names`, named as the raw spells it.
+pub(crate) fn trace(names: &[String], t: &str) -> Option<Sum> {
+    let i = names.iter().position(|n| n.eq_ignore_ascii_case(t))?;
+    Some((names[i].clone(), vec![(i, 1.0)]))
+}
+
+/// Reads the transient runs (`steps`, default all) of `raw` with the `wanted` signals, each
+/// found by `resolve` in the raw's trace names.
+pub(crate) fn load_tran(
+    raw: &Path,
+    source: &Path,
+    steps: Option<&[usize]>,
+    wanted: &[String],
+    resolve: fn(&[String], &str) -> Option<Sum>,
+    err: &mut String,
+) -> Result<RunSet, i32> {
     let bytes = std::fs::read(raw).map_err(|e| {
         let _ = writeln!(err, "fastspice analyze: {}: {e}", raw.display());
         4
@@ -747,20 +858,9 @@ fn load(a: &Args, raw: &Path, err: &mut String) -> Result<RunSet, i32> {
         );
         return Err(4);
     }
-    // the signals to load: the judged ones plus the period signal
-    let mut wanted = a.signals.clone();
-    if let Some(p) = &a.settle.period_signal {
-        if !wanted.iter().any(|w| w.eq_ignore_ascii_case(p)) {
-            wanted.push(p.clone());
-        }
-    }
     let mut cols = vec![];
-    for t in &wanted {
-        let Some(i) = plots[0]
-            .names
-            .iter()
-            .position(|n| n.eq_ignore_ascii_case(t))
-        else {
+    for t in wanted {
+        let Some((name, sum)) = resolve(&plots[0].names, t) else {
             let names: Vec<&str> = plots[0].names.iter().skip(1).map(String::as_str).collect();
             let _ = writeln!(
                 err,
@@ -770,10 +870,17 @@ fn load(a: &Args, raw: &Path, err: &mut String) -> Result<RunSet, i32> {
             );
             return Err(2);
         };
-        let ty = rf.header.vars.get(i).map_or("", |v| v.1.as_str());
-        cols.push((plots[0].names[i].clone(), i, unit_of(ty)));
+        let unit = |i: usize| unit_of(rf.header.vars.get(i).map_or("", |v| v.1.as_str()));
+        let first = unit(sum[0].0);
+        // a sum of different units has none
+        let u = if sum.iter().all(|s| unit(s.0) == first) {
+            first
+        } else {
+            ""
+        };
+        cols.push((name, sum, u));
     }
-    let selected = match crate::rawsel::select_steps(a.steps.as_deref(), plots.len()) {
+    let selected = match crate::rawsel::select_steps(steps, plots.len()) {
         Ok(s) => s,
         Err(m) => {
             let _ = writeln!(err, "fastspice analyze: {m}");
@@ -791,22 +898,40 @@ fn load(a: &Args, raw: &Path, err: &mut String) -> Result<RunSet, i32> {
                 x: p.x().to_vec(),
                 signals: cols
                     .iter()
-                    .map(|(name, i, unit)| Signal {
+                    .map(|(name, sum, unit)| Signal {
                         name: name.clone(),
                         unit: (*unit).to_string(),
-                        y: match &p.cols[*i] {
-                            fs_out::Column::Real(v) => v.clone(),
-                            fs_out::Column::Complex(v) => v.iter().map(|z| z.re).collect(),
-                        },
+                        y: weighted(p, sum),
                     })
                     .collect(),
             }
         })
         .collect();
     Ok(RunSet {
-        source: a.source.display().to_string(),
+        source: source.display().to_string(),
         runs,
     })
+}
+
+/// The real column values of a weighted sum.
+fn weighted(p: &fs_out::Plot, sum: &[(usize, f64)]) -> Vec<f64> {
+    let real = |i: usize| -> Vec<f64> {
+        match &p.cols[i] {
+            fs_out::Column::Real(v) => v.clone(),
+            fs_out::Column::Complex(v) => v.iter().map(|z| z.re).collect(),
+        }
+    };
+    let (i, w) = sum[0];
+    let mut y = real(i);
+    if w != 1.0 {
+        y.iter_mut().for_each(|v| *v *= w);
+    }
+    for &(i, w) in &sum[1..] {
+        for (v, a) in y.iter_mut().zip(real(i)) {
+            *v += w * a;
+        }
+    }
+    y
 }
 
 /// Run `fastspice analyze ARGS` (the arguments after `analyze`): prints stdout / stderr,
@@ -833,6 +958,15 @@ pub fn run(args: &[String], out: &mut String, err: &mut String) -> i32 {
         .is_some_and(|k| k == "distortion" || k == "noise")
     {
         return dsp::run(args, out, err);
+    }
+    if args.first().is_some_and(|k| k == "sparam") {
+        return sparam::run(&args[1..], out, err);
+    }
+    if args.first().is_some_and(|k| k == "impedance") {
+        return impedance::run(&args[1..], out, err);
+    }
+    if args.first().is_some_and(|k| k == "eye") {
+        return eye::run(&args[1..], out, err);
     }
     if args.first().is_some_and(|k| k == "power") {
         return crate::analyze_power::run(&args[1..], out, err);
