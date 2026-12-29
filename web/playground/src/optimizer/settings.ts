@@ -239,7 +239,11 @@ export async function restore() {
     input("template").value = (await decodeState(hash.get("deck")!)).netlist;
     return;
   }
-  if (!hash.has("setup")) return;
+  if (!hash.has("setup")) {
+    if (base.slug === "buck-converter" && new URLSearchParams(location.search).get("catalog") === "1")
+      input("catalog").value = "parts";
+    return;
+  }
   applySetup(JSON.parse((await decodeState(hash.get("setup")!)).netlist));
 }
 export function applySetup({ size: n, values }: ReturnType<typeof captureSetup>) {

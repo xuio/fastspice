@@ -7,6 +7,7 @@ import plots from "../gallery/plots.json" with { type: "json" };
 import { labPaths } from "../src/labs/catalog.ts";
 import { studies } from "../src/optimizer/studies.ts";
 import { galleryFiles } from "../gallery/site.ts";
+import { guides } from "../guides/site.ts";
 import { navigation } from "../workspace.ts";
 
 const files = galleryFiles();
@@ -64,7 +65,7 @@ test("each bundled example has one gallery page, the original deck and its simul
 test("sitemap lists one canonical URL per page, with unique titles and descriptions", () => {
   const sitemap = files.get("sitemap.xml").toString();
   const urls = Array.from(sitemap.matchAll(/<loc>(.*?)<\/loc>/g), m => m[1]);
-  assert.equal(urls.length, circuits.length + 2 + studies.length + labPaths.length);
+  assert.equal(urls.length, circuits.length + 3 + guides.length + studies.length + labPaths.length);
   for(const s of studies) assert.ok(urls.includes(root + "optimize/" + s.slug + "/"));
   for(const path of labPaths) assert.equal(urls.filter(u=>u===root+path+"/").length,1);
   assert.ok(urls.includes(root));
@@ -77,6 +78,43 @@ test("sitemap lists one canonical URL per page, with unique titles and descripti
     titles.add(content.match(/<title>(.+?)<\/title>/)[1]);
     descriptions.add(content.match(/<meta name="description" content="(.+?)">/)[1]);
   }
-  assert.equal(titles.size, circuits.length + 1);
+  assert.equal(titles.size, circuits.length + 2 + guides.length);
   assert.equal(descriptions.size, titles.size);
+});
+
+test("the public catalog points to original netlists and matching previews", () => {
+  const catalog = JSON.parse(files.get("circuits.json").toString());
+  const directory = files.get("llms.txt").toString();
+  assert.equal(catalog.circuits.length, circuits.length);
+  for (const [i, c] of circuits.entries()) {
+    const deck = catalog.circuits[i];
+    assert.equal(deck.id, c.id);
+    assert.equal(deck.netlist, root + "gallery/" + c.slug + "/" + basename(c.source));
+    assert.deepEqual(files.get(deck.netlist.slice(root.length)), readFileSync(new URL("../../../" + c.source, import.meta.url)));
+    assert.deepEqual(deck.traces, c.traces);
+    assert.equal(deck.preview.runs, plots[c.id].runs);
+    assert.ok(files.has(deck.preview.image.slice(root.length)));
+  }
+  for (const tool of catalog.tools) {
+    assert.ok(directory.includes(tool.url));
+    assert.ok(files.get("sitemap.xml").includes("<loc>" + tool.url + "</loc>"));
+  }
+  for (const guide of guides) assert.ok(directory.includes(root + "guides/" + guide.slug + "/"));
+});
+
+test("structured data identifies each canonical guide and circuit", () => {
+  for (const [path, content] of files) {
+    if (!path.endsWith("index.html")) continue;
+    const script = content.toString().match(/<script type="application\/ld\+json">([^<]+)<\/script>/);
+    assert.ok(script, path);
+    assert.equal(JSON.parse(script[1]).url, root + path.slice(0, -"index.html".length));
+  }
+});
+
+test("the simulator links to the tools and scopes the sweep limit to RC", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /name="description" content="[^"]*100,000 RC designs/);
+  for (const path of ["guides", "optimize/buck-converter", "optimize/monte-carlo", "eye-diagram", "s-parameters", "loop-stability"]) {
+    assert.ok(html.includes('href="./' + path + '/"'), path);
+  }
 });

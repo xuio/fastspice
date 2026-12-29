@@ -5,7 +5,7 @@ import { RELAXED_PROBE, THREADS_PROBE } from "fastspice/probes";
 import { engineKind, precacheList, serviceWorkerSource } from "../src/pwa/sw-source.ts";
 
 test("precache list: shell first, sorted, no sw.js or maps", () => {
-  assert.deepEqual(precacheList(["gallery/index.html", "gallery/plots/a.png", "sitemap.xml", "index.html", "assets/b.js", "sw.js", "assets/b.js.map", "assets/a.wasm"]), [
+  assert.deepEqual(precacheList(["guides/foo/index.html", "circuits.json", "llms.txt", "reference.md", "gallery/index.html", "gallery/plots/a.png", "sitemap.xml", "index.html", "assets/b.js", "sw.js", "assets/b.js.map", "assets/a.wasm"]), [
     "./", "./assets/a.wasm", "./assets/b.js", "./index.html",
   ]);
 });

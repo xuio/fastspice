@@ -455,3 +455,26 @@ html:not(.embed) .panel table.readings {display:block}
   html:not(.embed) .toolbar .tool-group {padding-inline:3px}
   html:not(.embed) .toolbar button {padding-inline:6px}
 }
+
+/* Keep tool links accessible without taking a second row on narrow screens. */
+.tool-links {
+  display:flex;
+  flex:none;
+  align-items:center;
+  gap:clamp(16px,2.1vw,36px);
+  padding:0 clamp(12px,3vw,56px);
+  overflow-x:auto;
+  scrollbar-width:thin;
+  background:var(--bg);
+  border-bottom:1px solid var(--line);
+}
+.tool-links a {
+  flex:none;
+  font:550 12px/34px system-ui,sans-serif;
+  text-decoration:none;
+  color:var(--muted);
+  outline-offset:-2px;
+}
+.tool-links a:hover {color:var(--accent);text-decoration:underline}
+.tool-links .tool-start {color:var(--accent);font-weight:650}
+.embed .tool-links {display:none}

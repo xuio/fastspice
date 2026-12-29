@@ -1,3 +1,4 @@
+import { site, toolMeta } from "./site-meta.ts";
 import { buckPanel } from "./buck-panel.ts";
 import type { Plugin } from "vite";
 import { navigation, featuredStudy } from "./workspace.ts";
@@ -32,7 +33,7 @@ async function buckPreview(study: Study) {
   return `<script type="application/json" id="buck-preview">${data}</script>`;
 }
 
-const site = "https://xuio.github.io/fastspice/";
+
 
 // Compact circuit diagrams. The full component models are in the downloadable decks.
 function diagram(study: Study) {
@@ -87,11 +88,13 @@ function render(source: string, s: Study, nested: boolean) {
   const root = nested ? "../../" : "./";
   const url = site + "optimize/" + s.slug + "/";
   return source
+    .replace("GUIDE_ROOT", root)
     .replaceAll("./assets/", root + "assets/")
     .replaceAll("./icon.svg", root + "icon.svg")
     .replaceAll("STUDY_TITLE", s.title)
     .replaceAll("STUDY_SUMMARY", s.description)
     .replaceAll("STUDY_URL", url)
+    .replace("</head>", toolMeta(url, s.title, s.description) + "</head>")
     .replace("STUDY_NOTE", s.note)
     .replace("STUDY_TIMING", s.slug === "rc-timing" ? "All modes save only measurements. Optimized sweeps group resistance values with .step. The best waveform is simulated after timing. Comparisons repeat the grid and check every result." : "Each design runs separately. The comparison repeats the same inputs with one worker.")
     .replace("STUDY_SLUG", s.slug)
@@ -112,7 +115,12 @@ export function workspacePages(): Plugin {
     transformIndexHtml: {
       order: "post",
       handler(html, ctx) {
-        if (!html.includes("STUDY_SLUG")) return html.replace("WORKSPACE_NAV", navigation("Simulate", "./"));
+        if (!html.includes("STUDY_SLUG")) {
+          if (!html.includes("WORKSPACE_NAV")) return html;
+          const description = html.match(/<meta name="description" content="([^"]+)"/)![1];
+          return html.replace("WORKSPACE_NAV", navigation("Simulate", "./"))
+            .replace("</head>", toolMeta(site, "FastSpice online SPICE simulator", description) + "</head>");
+        }
         shell = html;
         const match = studies.find((s) => ctx.originalUrl?.split("?")[0].includes("/optimize/" + s.slug + "/"));
         return render(html, match ?? studies[0], !!match);

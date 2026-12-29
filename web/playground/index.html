@@ -3,16 +3,18 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>FastSpice playground · Run LTspice netlists in your browser</title>
-    <meta name="description" content="Run LTspice netlists and explore 40 example circuits. Optimize up to 10,000 designs locally in your browser and compare waveforms with FastSpice." />
+    <title>Online SPICE simulator for LTspice netlists · FastSpice</title>
+    <meta name="description" content="Run LTspice netlists in your browser, explore 40 circuits and compare waveforms. Sweep up to 100,000 RC designs locally with FastSpice." />
     <link rel="canonical" href="https://xuio.github.io/fastspice/" />
     <link rel="sitemap" type="application/xml" href="./sitemap.xml" />
     <meta property="og:url" content="https://xuio.github.io/fastspice/" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="FastSpice playground · Run LTspice netlists in your browser" />
-    <meta property="og:description" content="Edit a SPICE circuit, run the simulation on your device and inspect the waveforms. Explore 40 working examples." />
+    <meta property="og:title" content="Online SPICE simulator for LTspice netlists · FastSpice" />
+    <meta property="og:description" content="Run LTspice netlists in your browser, explore 40 circuits and compare waveforms. Sweep up to 100,000 RC designs locally with FastSpice." />
     <meta property="og:image" content="https://xuio.github.io/fastspice/gallery/plots/lorenz.png" />
     <meta name="twitter:card" content="summary_large_image" />
+    <link rel="describedby" type="application/json" title="FastSpice circuit catalog" href="./circuits.json" />
+    <link rel="help" type="text/markdown" title="FastSpice technical reference" href="./reference.md" />
     <!-- PWA -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -29,9 +31,17 @@
   </head>
   <body>
     WORKSPACE_NAV
+    <nav class="tool-links" aria-label="Simulation tools and guides">
+      <a class="tool-start" href="./guides/">Circuit guides ↗</a>
+      <a href="./optimize/buck-converter/">Buck converter optimizer</a>
+      <a href="./optimize/monte-carlo/">Monte Carlo analysis</a>
+      <a href="./eye-diagram/">Eye diagram simulator</a>
+      <a href="./s-parameters/">RF impedance matching</a>
+      <a href="./loop-stability/">Loop stability analyzer</a>
+    </nav>
     <header class="bar">
       <button id="ui-editor" type="button" class="icon-btn" aria-pressed="true" aria-label="Show / hide the netlist editor" title="Show / hide the netlist editor"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg><span>Editor</span></button>
-      <h1><img src="/icon.svg" width="24" height="24" alt="">FastSpice <span>Playground</span></h1>
+      <h1><img src="/icon.svg" width="24" height="24" alt="">FastSpice <span>online SPICE simulator</span></h1>
       <div class="bar-group bar-files" role="group" aria-label="Deck">
         <label class="field">
           <span class="field-label">Example</span>

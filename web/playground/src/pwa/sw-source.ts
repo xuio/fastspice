@@ -158,7 +158,7 @@ self.addEventListener("fetch", (e) => {
 }
 
 export function appAsset(path: string): boolean {
-  return !path.startsWith("gallery/") && path !== "sitemap.xml" && path !== "sw.js" && !path.endsWith(".map");
+  return !path.startsWith("gallery/") && !path.startsWith("guides/") && !["sitemap.xml", "reference.md", "llms.txt", "circuits.json"].includes(path) && path !== "sw.js" && !path.endsWith(".map");
 }
 
 /** Asset list for the service worker: "./" plus the app assets, without the static site, worker or source maps. */

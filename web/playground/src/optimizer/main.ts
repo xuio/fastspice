@@ -755,7 +755,7 @@ async function init() {
   input("run").disabled = false;
   clear();
   if (error) message(error);
-  else if (buck && !location.hash) previewBuck();
+  else if (buck && !location.hash && !circuitGrid()) previewBuck();
   input("share").disabled = false;
   const nav = document.querySelector<HTMLElement>(".studies [aria-current]")!;
   nav.parentElement!.scrollLeft = nav.offsetLeft - nav.parentElement!.offsetLeft - 10;

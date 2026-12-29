@@ -8,8 +8,9 @@ import type { Plugin } from "vite";
 import circuits from "./circuits.json" with { type: "json" };
 import plots from "./plots.json" with { type: "json" };
 
-const site = "https://xuio.github.io/fastspice/";
-const repo = "https://github.com/xuio/fastspice";
+import { site,repo,structured } from "../site-meta.ts";
+import { guideFiles } from "../guides/site.ts";
+import { referenceFiles } from "../guides/reference.ts";
 const gallery = site + "gallery/";
 const asset = (path: string) => readFileSync(new URL(path, import.meta.url));
 const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -49,13 +50,20 @@ function page(title: string, description: string, content: string, circuit?: Cir
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="${relative}../icon.svg">
 <link rel="stylesheet" href="${relative}gallery.css">
+<link rel="alternate" type="application/json" title="FastSpice circuit catalog" href="${relative}../circuits.json">
+${circuit ? structured("SoftwareSourceCode",url,circuit.name,circuit.body,{
+  programmingLanguage:"SPICE", codeRepository:repo,
+  encoding:{"@type":"MediaObject",contentUrl:url+basename(circuit.source),encodingFormat:"text/plain"},
+  image,
+}) : structured("CollectionPage",url,title,description,{mainEntity:{"@type":"ItemList",numberOfItems:circuits.length,
+  itemListElement:circuits.map((c,i)=>({"@type":"ListItem",position:i+1,name:c.name,url:gallery+c.slug+"/"}))}})}
 <script defer src="${relative}gallery.js"></script>
 </head>
 <body>
 ${navigation("Explore",relative+"../")}
 <main class="wrap">${content}</main>
 <footer><div class="wrap"><a class="brand" href="${repo}"><img width="24" height="24" src="${relative}../icon.svg" alt="">FastSpice</a>
-<a href="${relative}../${rcDemoPath}">RC optimizer</a><a href="${repo}#install">Install CLI</a><a href="${repo}/tree/main/crates/fs-py">Python API</a><a href="${repo}">GitHub ${icon("open")}</a></div></footer>
+<a href="${relative}../guides/">Circuit guides</a><a href="${relative}../${rcDemoPath}">RC optimizer</a><a href="${repo}#install">Install CLI</a><a href="${repo}/tree/main/crates/fs-py">Python API</a><a href="${repo}">GitHub ${icon("open")}</a></div></footer>
 </body></html>\n`;
 }
 
@@ -136,6 +144,11 @@ function detail(c: Circuit, text: string): string {
 export function galleryFiles() {
   const files = new Map<string, string | Buffer>();
   const urls = [site, gallery, ...labPaths.map(path=>site+path+"/"), ...studies.map(s=>site+"optimize/"+s.slug+"/")];
+  for(const [name,data] of guideFiles()){
+    files.set(name,data);
+    if(name.endsWith("/index.html")) urls.push(site+name.slice(0,-"index.html".length));
+  }
+  for(const [name,data] of referenceFiles()) files.set(name,data);
   files.set("gallery/index.html", index());
   for (const name of ["gallery.css", "gallery.js"]) files.set("gallery/" + name, asset(name));
   files.set("gallery/gallery.css", asset("gallery.css").toString()+"\n"+asset("../src/workspace.css"));
@@ -162,7 +175,7 @@ export function circuitGallery(): Plugin {
       for (const [fileName, source] of galleryFiles()) this.emitFile({ type: "asset", fileName, source });
     },
     configureServer(server) {
-      const types: Record<string, string> = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".png": "image/png", ".xml": "application/xml" };
+      const types: Record<string, string> = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".png": "image/png", ".xml": "application/xml", ".md": "text/markdown", ".txt": "text/plain", ".json": "application/json", ".net":"text/plain" };
       const files = galleryFiles();
       server.middlewares.use((req, res, next) => {
         let path = (req.url ?? "").split("?")[0].slice(1);

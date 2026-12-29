@@ -1,8 +1,9 @@
+import { site, structured, toolMeta } from "./site-meta.ts";
 import type { Plugin } from "vite";
 import { navigation, optimizePath, rcDemoPath } from "./workspace.ts";
 import { experiments, type Experiment } from "./src/labs/catalog.ts";
 
-const site = "https://xuio.github.io/fastspice/";
+
 const cards = [
   [
     "Circuit optimization",
@@ -123,8 +124,11 @@ function render(html: string, s?: Experiment) {
   const description =
     s?.summary ??
     "Run SPICE experiments in your browser. Change component values and inspect the results without installing software.";
+  const url = site + id + "/";
+  const meta = s ? toolMeta(url, title, description) : structured("CollectionPage", url, title, description);
   return html
-    .replaceAll("LAB_URL", site + id + "/")
+    .replace("</head>", meta + "</head>")
+    .replaceAll("LAB_URL", url)
     .replaceAll("LAB_DESCRIPTION", description)
     .replaceAll("LAB_TITLE", title)
     .replace("LAB_ID", id)

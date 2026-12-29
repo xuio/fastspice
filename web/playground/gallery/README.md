@@ -28,3 +28,12 @@ Check the output for simulation warnings. Review any changes to the images and
 axis ranges together. The Pages build uses the checked-in plots and needs no
 Python installation. The gallery test checks each source against the deck
 bundled in the editor, as well as downloads, previews, links and canonical URLs.
+
+## Guides and machine-readable examples
+
+Edit [the guides](../guides/site.ts) to add a worked example. The build includes
+each guide in the sitemap and in `llms.txt`. [The reference generator](../guides/reference.ts)
+uses the gallery, plots and tool definitions to publish `circuits.json` and
+`reference.md` at the site root. The public catalog includes links to the
+original decks and the simulator. The source JSON in this directory stays local
+to the build.

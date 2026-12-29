@@ -31,7 +31,7 @@
 
 **[Optimize a 12 V to 5 V buck converter](https://xuio.github.io/fastspice/optimize/buck-converter/)**.
 Run 100 designs, pin the best waveform and tighten the ripple limit from 12 to 6 mV.
-Select **Compare catalog parts** to try Bourns inductors and Panasonic capacitors.
+Select **[Compare catalog parts](https://xuio.github.io/fastspice/optimize/buck-converter/?catalog=1)** to try Bourns inductors and Panasonic capacitors.
 Click **L1** or **C1** in the schematic to hold one part fixed. Compare efficiency,
 ripple and pair cost on the Pareto plot. The model covers resistive losses only.
 Prices are editable examples.
@@ -44,6 +44,10 @@ Compare sequential runs, parallel decks and batched `.step` sweeps on your devic
 Start with 1,000 designs or try the 100,000-design grid on a desktop.
 Inspect a waveform, reproduce the grid with Python’s `fastspice.Study`, or download
 a circuit and TOML study for `fastspice opt` or `fastspice tol`.
+
+[Simulation guides](https://xuio.github.io/fastspice/guides/) ·
+[Buck converter calculator](https://xuio.github.io/fastspice/guides/buck-converter-calculator/) ·
+[Machine-readable circuit catalog](https://xuio.github.io/fastspice/circuits.json)
 
 ### [Interactive labs](https://xuio.github.io/fastspice/labs/)
 
