@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://xuio.github.io/fastspice/optimize/rc-timing/"><strong>Run 1,000 designs ↗</strong></a> &nbsp;·&nbsp;
+  <a href="https://xuio.github.io/fastspice/optimize/buck-converter/"><strong>Optimize a buck converter ↗</strong></a> &nbsp;·&nbsp;
   <a href="https://xuio.github.io/fastspice/">Playground</a> &nbsp;·&nbsp;
   <a href="https://xuio.github.io/fastspice/labs/">Interactive labs</a> &nbsp;·&nbsp;
   <a href="https://xuio.github.io/fastspice/gallery/">Circuit gallery</a> &nbsp;·&nbsp;
@@ -29,7 +29,12 @@
 
 ## Quick start
 
-**[Find the best RC pair in 1,000 simulations](https://xuio.github.io/fastspice/optimize/rc-timing/)**.
+**[Optimize a 12 V to 5 V buck converter](https://xuio.github.io/fastspice/optimize/buck-converter/)**.
+Run 100 designs, pin the best waveform and tighten the ripple limit from 12 to 6 mV.
+See which inductors still qualify and how much efficiency the quieter output costs.
+The example models resistive losses only.
+
+**[Run 1,000 RC simulations](https://xuio.github.io/fastspice/optimize/rc-timing/)**.
 Compare sequential runs, parallel decks and batched `.step` sweeps on your device.
 Start with 1,000 designs or try the 100,000-design grid on a desktop.
 Inspect a waveform, reproduce the grid with Python’s `fastspice.Study`, or download
@@ -44,7 +49,7 @@ a circuit and TOML study for `fastspice opt` or `fastspice tol`.
 | [Tolerance analysis](https://xuio.github.io/fastspice/optimize/monte-carlo/) | Compare ±1% and ±5% parts and find the worst RC corner. |
 | [Loop stability](https://xuio.github.io/fastspice/loop-stability/) | Adjust compensation and measure crossover and phase margin. |
 
-[Optimize a buck converter](https://xuio.github.io/fastspice/optimize/buck-converter/) ·
+[Limit amplifier distortion](https://xuio.github.io/fastspice/optimize/amplifier/) ·
 [Design a low-pass filter](https://xuio.github.io/fastspice/optimize/low-pass-filter/) ·
 [Estimate tolerance yield](https://xuio.github.io/fastspice/optimize/monte-carlo/) ·
 [Sweep your own circuit](https://xuio.github.io/fastspice/optimize/custom/)

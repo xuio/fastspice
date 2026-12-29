@@ -258,3 +258,7 @@ header {
     gap: 14px;
   }
 }
+.speed-link a {
+  font-weight: 650;
+  margin-right: 8px;
+}

@@ -1,6 +1,35 @@
 import type { Plugin } from "vite";
-import { navigation } from "./workspace.ts";
-import { studies, type Study } from "./src/optimizer/studies.ts";
+import { navigation, featuredStudy } from "./workspace.ts";
+import { readFileSync } from "node:fs";
+import { runInThread } from "fastspice";
+import { better, designs, evaluate, netlist, studies, type Point, type Study } from "./src/optimizer/studies.ts";
+import { extract, type Trace } from "./src/optimizer/plots.ts";
+
+const ordered = studies.slice().sort((a, b) => Number(b.slug === featuredStudy) - Number(a.slug === featuredStudy));
+
+// Generate a real example with the bundled solver. This runs at build time
+// only, so opening the page never starts an unrequested sweep.
+async function buckPreview(study: Study) {
+  const spec = { ...study, size: study.size!, seed: 42 };
+  const module = await WebAssembly.compile(
+    readFileSync(new URL("../packages/fastspice/dist/fastspice.wasm", import.meta.url)),
+  );
+  const points: Point[] = [];
+  let best: Point | undefined, trace: Trace | undefined;
+  for (const d of designs(spec)) {
+    const r = await runInThread(module, netlist(spec, d));
+    if (r.exitCode || !r.waveform) throw Error("Buck preview failed: " + r.stderr);
+    const p = evaluate(spec, d, r.meas);
+    points.push(p);
+    if (better(p, best)) {
+      best = p;
+      trace = extract(spec, r.waveform);
+    }
+  }
+  if (!best?.pass) throw Error("No passing design in the default buck sweep");
+  const data = JSON.stringify({ points, index: best.index, trace }).replaceAll("<", "\\u003c");
+  return `<script type="application/json" id="buck-preview">${data}</script>`;
+}
 
 const site = "https://xuio.github.io/fastspice/";
 
@@ -70,8 +99,8 @@ function render(source: string, s: Study, nested: boolean) {
     .replace("WORKSPACE_NAV", navigation("Optimize", root))
     .replace(
       "STUDY_LINKS",
-      studies
-        .map((t) => `<a href="${root}optimize/${t.slug}/" ${t === s ? 'aria-current="page"' : ""}>${t.name}</a>`)
+      ordered
+        .map((t) => `<a href="${root}optimize/${t.slug}/" ${t === s ? 'aria-current="page"' : ""}>${t.slug === "rc-timing" ? "RC · 1,000 runs" : t.name}</a>`)
         .join(""),
     );
 }
@@ -91,13 +120,15 @@ export function workspacePages(): Plugin {
     },
     generateBundle: {
       order: "post",
-      handler() {
+      async handler() {
         if (!shell) throw Error("Missing optimizer page");
         for (const s of studies)
           this.emitFile({
             type: "asset",
             fileName: "optimize/" + s.slug + "/index.html",
-            source: render(shell, s, true),
+            source: s.slug === "buck-converter"
+              ? render(shell, s, true).replace("</body>", (await buckPreview(s)) + "</body>")
+              : render(shell, s, true),
           });
       },
     },

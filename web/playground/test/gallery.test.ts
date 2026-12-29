@@ -13,7 +13,7 @@ const files = galleryFiles();
 const root = "https://xuio.github.io/fastspice/";
 const index = files.get("gallery/index.html").toString();
 
-test("static demo links lead to the canonical RC study at every page depth", () => {
+test("Optimize leads to the buck study and the RC speed test keeps its own permalink", () => {
   const demo = root + "optimize/rc-timing/";
   const home = navigation("Simulate", "./");
   assert.match(home, /href="\.\/optimize\/rc-timing\/">Try 1,000 RC simulations/);
@@ -27,7 +27,10 @@ test("static demo links lead to the canonical RC study at every page depth", () 
     const html = content.toString();
     assert.doesNotMatch(html, /href="[^"]*optimizer\.html/, path);
     const links = Array.from(html.matchAll(/href="([^"]*optimize\/rc-timing\/)"/g));
-    assert.ok(links.length, path);
+    const optimize = html.match(/class="mode" href="([^"]*optimize\/buck-converter\/)"/);
+    assert.ok(optimize, path);
+    assert.equal(new URL(optimize[1], root + path).href, root + "optimize/buck-converter/", path);
+    if (!path.startsWith("optimize/")) assert.ok(links.length, path);
     for (const [, href] of links) assert.equal(new URL(href, root + path).href, demo, path);
   }
 });

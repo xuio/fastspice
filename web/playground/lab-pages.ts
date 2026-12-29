@@ -1,14 +1,14 @@
 import type { Plugin } from "vite";
-import { navigation, rcDemoPath } from "./workspace.ts";
+import { navigation, optimizePath, rcDemoPath } from "./workspace.ts";
 import { experiments, type Experiment } from "./src/labs/catalog.ts";
 
 const site = "https://xuio.github.io/fastspice/";
 const cards = [
   [
     "Circuit optimization",
-    "1,000 RC designs",
-    "Compare three ways to sweep the same circuit on your device.",
-    rcDemoPath,
+    "Buck converter",
+    "Find the most efficient 12 V to 5 V design that meets your ripple budget.",
+    optimizePath,
   ],
   [
     experiments[0].name,
@@ -84,7 +84,7 @@ function hub() {
     <div class="lab-copy"><small>${tag}</small><h2>${title}<span aria-hidden="true">→</span></h2><p>${summary}</p></div>
     </a>`,
     )
-    .join("")}</div>`;
+    .join("")}</div><p class="speed-link"><a href="../${rcDemoPath}">Run 1,000 RC simulations →</a> Compare sequential, parallel and batched sweeps on this device.</p>`;
 }
 function experiment(s: Experiment) {
   const controls = s.fields

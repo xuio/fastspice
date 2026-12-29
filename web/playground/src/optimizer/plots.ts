@@ -1,5 +1,5 @@
 import type { RawPlot } from "fastspice";
-import type { Point, Spec } from "./studies";
+import { buckMargins, type Point, type Spec } from "./studies.ts";
 
 export const fmt = (n: number) => Number(n.toPrecision(5)).toString();
 export const el = (id: string) => document.getElementById(id)!;
@@ -96,6 +96,7 @@ export function heatmap(
   const dx = 1000 / cols,
     dy = 600 / rows;
   ctx.clearRect(0, 0, 1000, 600);
+  const buck = s.slug === "buck-converter";
   let min = Infinity,
     max = -Infinity;
   for (const p of points.values()) {
@@ -109,17 +110,17 @@ export function heatmap(
     const f = p ? Math.round((100 * (p.value - min)) / (max - min || 1)) / 100 : 0;
     ctx.fillStyle = !p
       ? "#233e5d"
-      : p === best
+      : p === best && (!buck || p.pass)
         ? "#ffd077"
         : p.pass
           ? `hsl(167 76% ${44 + f * 22}%)`
-          : (s.goal === "target" ? p.value < s.target : f < 0.5)
+          : (buck ? buckMargins(s, p).voltage < 0 : s.goal === "target" ? p.value < s.target : f < 0.5)
             ? `hsl(212 83% ${30 + f * 43}%)`
             : `hsl(258 78% ${41 + f * 32}%)`;
     const gap = cols > 200 ? 0 : cols > 50 ? 1 : 3;
     ctx.fillRect(x + gap / 2, y + gap / 2, dx - gap, dy - gap);
   }
-  for (const p of [best, selected])
+  for (const p of [buck && !best?.pass ? undefined : best, selected])
     if (p) {
       const x = (p.index % cols) * dx,
         y = (rows - 1 - Math.floor(p.index / cols)) * dy;

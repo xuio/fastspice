@@ -35,6 +35,12 @@ STUDY_DIAGRAM
 </div>
 <label id="bound-label" hidden><span id="bound-name"></span><input id="bound" type="number" step="any" value="1"></label>
 <div id="limits" class="fields"></div>
+<div id="buck-controls" hidden>
+<div id="budgets" role="group" aria-label="Ripple limit presets">
+<button type="button" data-mv="6">6 mV</button><button type="button" data-mv="12">12 mV</button><button type="button" data-mv="24">24 mV</button>
+</div>
+<label>Winding resistance<select id="winding"><option value="scaled">1 mΩ per µH · illustrative</option><option value="fixed">40 mΩ · fixed</option></select></label>
+</div>
 <div class="fields" id="nominals" hidden></div>
 <label id="compare-parts" class="check" hidden><input type="checkbox" id="pairs">Also compare ±1% and ±5% parts</label>
 <details id="ranges"><summary>Component ranges</summary><div id="bounds" class="fields"></div></details>
@@ -59,7 +65,7 @@ STUDY_DIAGRAM
 </form>
 <div class="results">
 <section class="console">
-<div class="row top"><span id="status" role="status">Ready</span><span class="local">Local WebAssembly</span></div>
+<div class="row top"><span id="status" role="status">Ready</span><span id="source" class="local">Local WebAssembly</span></div>
 <div class="stats">
 <div><span>Simulated</span><strong id="count">0</strong></div>
 <div><span>Designs / sec</span><strong id="speed">—</strong></div>
@@ -84,6 +90,12 @@ STUDY_DIAGRAM
 <div class="axis"><span id="volts"></span><span id="error"></span></div>
 <div id="reference"></div>
 </article>
+</div>
+<div id="readout" hidden>
+<div>Efficiency<strong id="eta"></strong><span>Resistive losses only</span></div>
+<div>Average output<strong id="avg"></strong><span id="avg-margin"></span></div>
+<div>Ripple · peak-to-peak<strong id="pp"></strong><span id="pp-margin"></span></div>
+<div>Power loss<strong id="loss"></strong><span id="power"></span></div>
 </div>
 <div class="workers"><span>Workers</span><div id="lanes"></div><span id="rejected"></span></div>
 </section>

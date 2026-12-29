@@ -22,8 +22,11 @@ import { el, fmt, extract, heatmap, plot, type Trace } from "./plots";
 import { studyFiles } from "./native";
 import { agentTask, csv, python } from "./export";
 import { measure, sameResult, stepGroups, stepRow } from "./batch";
+import { rankBuck, showBuck } from "./buck";
 import { toleranceReport } from "./yield";
 
+const buck = base.slug === "buck-converter";
+const output = document.querySelector<HTMLElement>(".results")!;
 const canvas = el("grid") as HTMLCanvasElement;
 const progress = el("progress") as HTMLProgressElement;
 const message = (e: unknown) => (el("message").textContent = e instanceof Error ? e.message : String(e));
@@ -68,8 +71,8 @@ function show(p: Point, trace: Trace) {
   plot(spec, trace, pinned?.trace);
   text("trace-label", spec.trace + " · " + trace.unit + " vs " + trace.axis);
   text("pair", pair(p) + " · " + (p.pass ? "Within limits" : "Outside limits"));
-  text("volts", spec.metric + " " + fmt(p.value) + " " + spec.unit);
-  text("error", spec.goal === "target" ? "Δ " + fmt(p.score) + " " + spec.unit : "");
+  text("volts", buck ? "Pulse width " + fmt(p.x) + " ns" : spec.metric + " " + fmt(p.value) + " " + spec.unit);
+  text("error", buck ? "200 kHz" : spec.goal === "target" ? "Δ " + fmt(p.score) + " " + spec.unit : "");
   if (["rc-timing", "monte-carlo"].includes(spec.slug)) {
     const marker = el("sample");
     marker.setAttribute("visibility", "visible");
@@ -77,7 +80,11 @@ function show(p: Point, trace: Trace) {
     marker.setAttribute("cy", String(211 - 194 * p.value));
   }
   text("reference", pinned ? "Pinned · " + heading(pinned.point) : "");
-  text("selection", heading(p) + (best === p ? (p.pass ? " · Best" : " · Closest rejected") : ""));
+  text("selection", heading(p) + (best === p ? (p.pass ? " · Best" : " · Rejected") : ""));
+  if (buck) {
+    showBuck(spec, p, pinned?.point);
+    return;
+  }
   text(
     "detail",
     Object.entries(p.measures)
@@ -112,6 +119,11 @@ function clear() {
   selected = best = current = bestTrace = pinned = undefined;
   items = [];
   results.clear();
+  el("status").closest(".console")!.classList.remove("preview");
+  text("source", "Local WebAssembly");
+  output.inert = false;
+  el("readout").hidden = true;
+  if (buck) highlightBudget();
   cursor = 0;
   update();
   [cols, rows] = sizes.get(size())!;
@@ -138,7 +150,7 @@ function paintEmpty() {
   text("rate-label", mc ? "Yield" : "Pass rate");
   text("map-title", mc ? "Trial map" : "Design space");
   text("map-label", cols + " × " + rows);
-  text("trace-title", "Response");
+  text("trace-title", buck ? "Switching ripple" : "Response");
   text("trace-label", custom ? input("trace").value : spec.trace);
   text("axis-xmin", mc ? "1" : input("xmin").value);
   text("axis-xmax", mc ? count(size()) : input("xmax").value);
@@ -149,12 +161,12 @@ function paintEmpty() {
       ? "Independent samples · seed " + input("seed").value
       : spec.y[0] + " " + input("ymin").value + "–" + input("ymax").value + " " + spec.y[1] + " ↑",
   );
-  text("pair", "The leading response will appear here.");
+  text("pair", buck ? "Four cycles at 200 kHz · 5 Ω load" : "The leading response will appear here.");
   text("volts", "");
   text("error", "");
   const target = (custom ? input("goal").value : base.goal) === "target";
-  text("legend-a", target ? "Below" : "Low");
-  text("legend-b", target ? "Above" : "High");
+  text("legend-a", buck ? "Voltage miss" : target ? "Below" : "Low");
+  text("legend-b", buck ? "Ripple miss" : target ? "Above" : "High");
   plot(spec);
   map();
   // Give the initial RC study an explicitly labelled analytical reference.
@@ -179,6 +191,26 @@ function paintEmpty() {
   text("trace-label", "V(out) · V vs µs");
   text("pair", pair(mid) + " · ideal RC");
   text("volts", "Target " + spec.target + " V at 100 µs");
+}
+
+// Keep the example isolated from the local run, inspection and export state.
+function previewBuck() {
+  const data = document.getElementById("buck-preview")?.textContent;
+  if (!data) return;
+  const { points, index, trace }: { points: Point[]; index: number; trace: Trace } = JSON.parse(data);
+  const preview = new Map(points.map((p) => [p.index, p]));
+  const winner = preview.get(index)!;
+  el("status").closest(".console")!.classList.add("preview");
+  text("status", "Example sweep · " + points.filter((p) => p.pass).length + " of " + points.length + " passed");
+  text("source", "Precomputed SPICE preview");
+  text("trace-title", "Example response");
+  text("trace-label", "V(out) · V vs " + trace.axis);
+  text("pair", pair(winner) + " · Within limits");
+  text("selection", "Compare two ripple limits");
+  heatmap(spec, preview, cols, rows, winner);
+  plot(spec, trace);
+  showBuck(spec, winner);
+  text("detail", "Run the grid at 12 mV, pin the best trace, then select 6 mV to see the efficiency cost.");
 }
 
 async function simulate(s: Spec, d: Design, signal: AbortSignal) {
@@ -402,6 +434,7 @@ form.onsubmit = async (event) => {
 };
 function select(p: Point, t: Trace) {
   selected = p;
+  if (best === p) bestTrace = t;
   cursor = p.index;
   text("trace-title", p === best && p.pass ? "Best response" : "Selected response");
   show(p, t);
@@ -446,6 +479,7 @@ canvas.onpointermove = (e) => hover(index(e));
 canvas.onclick = (e) => void inspect(results.get(index(e)));
 canvas.onkeydown = (e) => {
   const delta: Record<string, number> = { ArrowDown: -cols, ArrowUp: cols, ArrowLeft: -1, ArrowRight: 1 };
+  if (!results.size) return;
   if (e.key === "Enter") void inspect(results.get(cursor));
   else if (Object.hasOwn(delta, e.key)) {
     e.preventDefault();
@@ -519,13 +553,66 @@ el("share").onclick = async () => {
     message(e);
   }
 };
-form.oninput = () => {
-  if (!controller) clear();
+const budgets = el("budgets").querySelectorAll<HTMLButtonElement>("button");
+function highlightBudget() {
+  for (const b of budgets)
+    b.setAttribute("aria-pressed", String(input("limit2").valueAsNumber === Number(b.dataset.mv)));
+}
+for (const b of budgets)
+  b.onclick = () => {
+    input("limit2").value = b.dataset.mv!;
+    input("limit2").dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+// Only acceptance thresholds changed. Reuse measured data and reproduce
+// the newly selected waveform on demand, outside the timed sweep.
+function regrade() {
+  highlightBudget();
+  inspection?.abort();
+  inspection = undefined;
+  try {
+    if (el("limits").querySelector(":invalid")) throw Error("Enter all three limits to update the results.");
+    spec = specification();
+  } catch (e) {
+    output.inert = true;
+    message(e);
+    return;
+  }
+  output.inert = false;
+  const previous = best;
+  const { best: winner, passed } = rankBuck(spec, results);
+  best = winner;
+  text("pass", count(passed));
+  text("yield", ((100 * passed) / results.size).toFixed(1) + "%");
+  text("rejected", count(results.size - passed) + " rejected");
+  text(
+    "status",
+    count(results.size) + " designs rechecked" + (passed ? " · original sweep time" : " · No passing design"),
+  );
+  text("message", "");
+  if (best?.index !== previous?.index) bestTrace = undefined;
+  selected = current = undefined;
+  el("readout").hidden = true;
+  text("selection", "Updating selection…");
+  text("detail", "");
+  text("hover", "Select a cell to inspect its limits.");
+  text("error", "");
+  text("pair", "Loading response…");
+  text("volts", "");
+  plot(spec);
+  map();
+  void inspect(best);
+}
+form.oninput = (e) => {
+  if (controller) return;
+  if (buck && results.size === spec.size && el("limits").contains(e.target as Node)) regrade();
+  else clear();
 };
 el("reset").onclick = () => {
   defaults();
   history.replaceState(null, "", location.pathname);
   clear();
+  if (buck) previewBuck();
 };
 form.addEventListener(
   "invalid",
@@ -548,6 +635,7 @@ async function init() {
   input("run").disabled = false;
   clear();
   if (error) message(error);
+  else if (buck && !location.hash) previewBuck();
   input("share").disabled = false;
   const nav = document.querySelector<HTMLElement>(".studies [aria-current]")!;
   nav.parentElement!.scrollLeft = nav.offsetLeft - nav.parentElement!.offsetLeft - 10;

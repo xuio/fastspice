@@ -86,9 +86,10 @@ Rload out 0 10k
     slug: "buck-converter",
     name: "Buck converter",
     title: "Buck converter optimizer",
-    description: "Tune a 12 V to 5 V converter for efficiency under output voltage and ripple limits.",
-    note: "This 200 kHz model uses an ideal pulse source, a 22 µF output capacitor and a 5 Ω load. Efficiency includes conduction and ESR losses only. Average 40 cycles from 2.8 to 3 ms. Long transients can take several minutes.",
-    x: ["Pulse width", "ns", 2110, 2160],
+    description:
+      "Find the most efficient 12 V to 5 V design. Sweep pulse width and inductance, then tighten the ripple limit.",
+    note: "An ideal 200 kHz pulse drives an 80 mΩ switch resistance, an inductor, a 22 µF capacitor with 20 mΩ ESR and a 5 Ω load. The example winding model trades lower ripple for higher copper loss. Efficiency covers resistive losses only. Measurements span 40 cycles from 2.8 to 3 ms. The plot shows the last four.",
+    x: ["Pulse width", "ns", 2100, 2180],
     y: ["Inductance", "µH", 22, 90],
     trace: "V(out)",
     metric: "efficiency",
@@ -100,12 +101,12 @@ Rload out 0 10k
     limits: [
       ["vavg", "min", 4.95],
       ["vavg", "max", 5.05],
-      ["ripple", "max", 0.05],
+      ["ripple", "max", 0.012],
     ],
     template: `* Synchronous buck switch node
 V1 sw 0 PULSE(0 12 0 2n 2n {{x}}n 5u)
 Rswitch sw a 80m
-L1 a out {{y}}u Rser=40m
+L1 a out {{y}}u Rser={{y}}m
 C1 out 0 22u Rser=20m
 Rload out 0 5
 .tran 0 3.01m 0 50n
@@ -122,7 +123,8 @@ Rload out 0 5
     slug: "monte-carlo",
     name: "Monte Carlo",
     title: "Monte Carlo tolerance analysis",
-    description: "Simulate up to 10,000 RC circuits. See how component tolerances affect yield before building one.",
+    description:
+      "Simulate up to 10,000 RC circuits. See how component tolerances affect yield before building one.",
     note: "Sample resistance and capacitance independently from uniform distributions over the ranges below. The seed reproduces the draws. Each cell represents a trial in sequence. Yield is the fraction of valid measurements inside the voltage limits.",
     x: ["Resistance", "Ω", 990, 1010],
     y: ["Capacitance", "nF", 90, 110],
@@ -303,4 +305,18 @@ export async function sweep<T>(
     while (!signal.aborted && next < items.length) await run(items[next++], i);
   }
   await Promise.all(Array.from({ length: workers }, (_, i) => lane(i)));
+}
+
+// A design can miss both limits. Give voltage precedence on the map and
+// report both signed margins in the inspector.
+export function buckMargins(s: Study, p: Point) {
+  const [[, , low], [, , high], [, , ripple]] = s.limits;
+  const { vavg } = p.measures;
+  const lower = vavg - low,
+    upper = high - vavg;
+  return {
+    voltage: Math.min(lower, upper),
+    side: lower < upper ? "min" : "max",
+    ripple: ripple - p.measures.ripple,
+  };
 }

@@ -29,8 +29,8 @@ const metricNames: Record<string, string> = {
   passband: "1 kHz gain",
   peak: "Peak gain",
   stopband: "10 kHz gain",
-  vavg: "Output (V)",
-  ripple: "Ripple (V)",
+  vavg: "Average (V)",
+  ripple: "Ripple (mV p-p)",
   h3: "H3 (%)",
   error: "Error (" + base.unit + ")",
 };
@@ -100,7 +100,9 @@ export function defaults() {
     if (!custom) input("target").max = "1";
   }
   base.limits.forEach(([key, op, n], i) =>
-    el("limits").append(field("limit" + i, metricNames[key] + (op === "min" ? " ≥" : " ≤"), n, 0)),
+    el("limits").append(
+      field("limit" + i, metricNames[key] + (op === "min" ? " ≥" : " ≤"), key === "ripple" ? n * 1000 : n, 0),
+    ),
   );
   el("custom").hidden = !custom;
   (el("ranges") as HTMLDetailsElement).open = custom;
@@ -112,6 +114,8 @@ export function defaults() {
     input("bound").value = "1";
   }
   workers.value = String(Math.min(4, max));
+  el("buck-controls").hidden = base.slug !== "buck-converter";
+  input("winding").value = "scaled";
   input("compare").checked = false;
   input("pairs").checked = false;
   el("compare-parts").hidden = base.slug !== "monte-carlo";
@@ -189,14 +193,21 @@ export function specification(): Spec {
   }
   if (!custom)
     s.limits.forEach((v, i) => {
-      v[2] = input("limit" + i).valueAsNumber;
+      v[2] = input("limit" + i).valueAsNumber / (v[0] === "ripple" ? 1000 : 1);
     });
+  if (s.slug === "buck-converter") {
+    if (s.limits[0][2] > s.limits[1][2]) throw Error("Minimum output exceeds maximum output.");
+    if (input("winding").value === "fixed") s.template = s.template.replace("Rser={{y}}m", "Rser=40m");
+  }
   return s;
 }
 
 function controls() {
   return [...fields.querySelectorAll<HTMLInputElement>("input[id],select[id],textarea[id]")].filter(
-    (c) => !c.closest("#nominals") && (custom || !c.closest("#custom")),
+    (c) =>
+      !c.closest("#nominals") &&
+      (base.slug === "buck-converter" || !c.closest("#buck-controls")) &&
+      (custom || !c.closest("#custom")),
   );
 }
 export async function setupURL() {
@@ -216,6 +227,11 @@ export async function restore() {
   if (!hash.has("setup")) return;
   const { size: n, values } = JSON.parse((await decodeState(hash.get("setup")!)).netlist);
   if (!sizes.has(n) || !values || typeof values !== "object") throw Error("Invalid settings");
+  // Older shared buck setups used volts and a constant 40 mΩ winding.
+  if (base.slug === "buck-converter" && !Object.hasOwn(values, "winding")) {
+    values.winding = "fixed";
+    values.limit2 = String(Number(values.limit2) * 1000);
+  }
   setSize(n);
   for (const c of controls()) {
     const v = values[c.id];

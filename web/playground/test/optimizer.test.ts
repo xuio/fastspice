@@ -2,7 +2,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInThread } from "fastspice";
-import { better, designs, evaluate, netlist, sizes, studies, sweep } from "../src/optimizer/studies.ts";
+import { rankBuck } from "../src/optimizer/buck.ts";
+import {
+  buckMargins,
+  better,
+  designs,
+  evaluate,
+  netlist,
+  sizes,
+  studies,
+  sweep,
+} from "../src/optimizer/studies.ts";
 import { csv, python } from "../src/optimizer/export.ts";
 import { extract } from "../src/optimizer/plots.ts";
 
@@ -77,7 +87,7 @@ test("each study produces a passing real measurement, trace and replayable expor
   const indices: Record<string, number> = {
     "rc-timing": 19,
     "low-pass-filter": 92,
-    "buck-converter": 94,
+    "buck-converter": 35,
     "monte-carlo": 43,
     amplifier: 90,
     "audio-crossover": 44,
@@ -170,4 +180,34 @@ test("built-in native studies and Python replays bind the displayed axes", async
     const r = await runInThread(module, deck);
     assert.equal(r.exitCode, 0, s.slug + " " + r.stderr);
   }
+});
+
+test("buck limits re-rank the same simulated waveforms and preserve export units", async () => {
+  const spec = { ...structuredClone(studies.find((s) => s.slug === "buck-converter")!), size: 100, seed: 42 };
+  const points = new Map();
+  for (const d of designs(spec).filter((d) => [5, 35, 85].includes(d.index))) {
+    const r = await runInThread(module, netlist(spec, d));
+    assert.equal(r.exitCode, 0, r.stderr);
+    points.set(d.index, evaluate(spec, d, r.meas));
+  }
+  for (const [mv, winner, count] of [
+    [12, 35, 2],
+    [6, 85, 1],
+    [1, 5, 0],
+    [24, 5, 3],
+  ]) {
+    spec.limits[2][2] = mv / 1000;
+    const { best, passed } = rankBuck(spec, points);
+    assert.equal(best?.index, winner);
+    assert.equal(best?.pass, count > 0);
+    assert.equal(passed, count);
+    assert.equal(csv([...points.values()]).split(",true,").length - 1, count);
+    for (const p of points.values()) assert.equal(buckMargins(spec, p).ripple >= 0, p.pass);
+    const files = studyFiles(spec).contents;
+    assert.ok(files["buck-converter.toml"].includes("ripple = { max = " + mv / 1000 + " }"));
+    assert.ok(files["buck-converter.cir"].includes("Rser={fsy*1m}"));
+  }
+  spec.limits[0][2] = 5;
+  assert.equal(rankBuck(spec, points).passed, 2);
+  assert.ok(buckMargins(spec, points.get(85)).voltage < 0);
 });
