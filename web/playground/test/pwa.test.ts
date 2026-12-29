@@ -25,7 +25,10 @@ test("service worker: precache on install, cached shell for page loads, network 
       if (!store.has(n)) store.set(n, new Map());
       const m = store.get(n)!;
       return {
-        addAll: async (urls: string[]) => urls.forEach((u) => m.set(u, `body of ${u}`)),
+        addAll: async (urls: (string | Request)[]) => urls.forEach((req) => {
+          const u = typeof req === "string" ? req : req.url;
+          m.set(u, `body of ${u}`);
+        }),
         match: async (u: string) => (m.has(u) ? new Response(m.get(u), { headers: { "Content-Type": "text/plain" } }) : undefined),
       };
     },
@@ -63,7 +66,7 @@ test("service worker: precache on install, cached shell for page loads, network 
   for(const route of ["labs", "eye-diagram"]) assert.equal(await get(`https://x.io/app/${route}/`,"navigate"), `200 body of https://x.io/app/${route}/index.html | text/plain | ${COI}`);
   assert.equal(await get("https://x.io/app/optimizer.html","navigate"), `200 body of https://x.io/app/optimizer.html | text/plain | ${COI}`);
   assert.equal(await get("https://x.io/app/optimize/rc-timing/?a=1","navigate"), `200 body of https://x.io/app/optimize/rc-timing/index.html | text/plain | ${COI}`);
-  for (const path of ["optimize/unknown/", "gallery", "gallery/?q=RC", "gallery/555-timer/", "gallery/555-timer/example.net", "sitemap.xml", "google123abc.html"]) {
+  for (const path of ["new-lab/", "new-lab/assets/editor.js", "labs", "optimize/unknown/", "gallery", "gallery/?q=RC", "gallery/555-timer/", "gallery/555-timer/example.net", "sitemap.xml", "google123abc.html"]) {
     assert.equal(await get("https://x.io/app/" + path, "navigate"), "not handled");
   }
   assert.equal(await get("https://x.io/app/?example=rc", "navigate"), `200 body of https://x.io/app/ | text/plain | ${COI}`);
@@ -90,7 +93,10 @@ async function engineWorker(probes: { threads: boolean; relaxed: boolean }, core
   const m = new Map<string, string>();
   const fetched: string[] = [];
   const cache = {
-    addAll: async (urls: string[]) => urls.forEach((u) => m.set(u, `body of ${u}`)),
+    addAll: async (urls: (string | Request)[]) => urls.forEach((req) => {
+          const u = typeof req === "string" ? req : req.url;
+          m.set(u, `body of ${u}`);
+        }),
     match: async (u: string) => (m.has(u) ? new Response(m.get(u)) : undefined),
     put: async (u: string, r: Response) => void m.set(u, `cached ${await r.text()}`),
   };
@@ -148,4 +154,47 @@ test("service worker: another engine build is cached on demand, then served from
 
 test("service worker: two files of one engine build fail the build", () => {
   assert.throws(() => serviceWorkerSource("v", ["./assets/fastspice-A.wasm", "./assets/fastspice-B.wasm"]), /two plain/);
+});
+
+test("only pre-labs upgrades auto-activate and repair broken lab routes without reloading open editors", async () => {
+  const scope = "https://x.io/app/";
+  const pages = ["", "labs/?demo=1#test", "eye-diagram/", "labs/index.html", "optimize/rc-timing/", "gallery/"];
+  for (const legacy of [true, false]) {
+    const handlers = {};
+    let skipped = false;
+    const navigations: string[] = [];
+    const clients = {
+      claim: async () => {},
+      matchAll: async () => pages.map(path => ({
+        url: scope + path,
+        navigate: async (url: string) => { navigations.push(url); },
+      })),
+    };
+    const self = {
+      registration: { scope, active: {} }, clients,
+      addEventListener: (key, fn) => { handlers[key] = fn; },
+      skipWaiting: async () => { skipped = true; },
+    };
+    const caches = {
+      keys: async () => ["fastspice-old", "fastspice-new"],
+      delete: async () => true,
+      open: async () => ({
+        match: async (url: string) => url === scope || (!legacy && url === scope + "labs/index.html"),
+        addAll: async (requests: Request[]) => {
+          assert.ok(!skipped);
+          assert.deepEqual(requests.map(r => [r.url, r.cache]), [
+            [scope, "reload"], [scope + "labs/index.html", "reload"],
+          ]);
+        },
+      }),
+    };
+    new Function("self", "caches", serviceWorkerSource("new", ["./", "./labs/index.html"]))(self, caches);
+    for (const phase of ["install", "activate"]) {
+      let wait;
+      handlers[phase]({ waitUntil: p => { wait = p; } });
+      await wait;
+    }
+    assert.equal(skipped, legacy);
+    assert.deepEqual(navigations, legacy ? [scope + pages[1], scope + pages[2]] : []);
+  }
 });

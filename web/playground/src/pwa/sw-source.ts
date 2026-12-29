@@ -18,6 +18,7 @@
 // allows. Without the worker (first load, private mode, no SW support) the page is not
 // isolated and the package falls back to the relaxed or plain build.
 
+import { labPaths } from "../labs/catalog.ts";
 import { DEFAULT_MAX_THREADS, type ModuleKind, RELAXED_PROBE, THREADS_PROBE } from "fastspice/probes";
 
 /** Engine build of an emitted file name (Vite: `fastspice-relaxed-<hash>.wasm`), or null. */
@@ -47,6 +48,7 @@ const scope = new URL(self.registration.scope);
 const urlOf = (a) => new URL(a, scope).href;
 const PRECACHED = new Set(SHELL.map(urlOf));
 const ENGINE_URLS = new Set(Object.values(ENGINE).map(urlOf));
+const LAB_ROUTES = new Set(${JSON.stringify(labPaths)}.map(path => urlOf(path + "/")));
 
 function validates(bytes) {
   try {
@@ -71,18 +73,44 @@ function engineChoice() {
   return order.find((k) => ENGINE[k]);
 }
 
+// Before the labs existed, unknown routes returned the root HTML. On a
+// nested URL its scripts 404, so the usual update prompt cannot run.
+async function legacyShell(keys) {
+  for (const key of keys) {
+    if (key === CACHE || !key.startsWith("fastspice-")) continue;
+    const cache = await caches.open(key);
+    if (await cache.match(scope.href) && !(await cache.match(urlOf("labs/index.html")))) return true;
+  }
+  return false;
+}
+
 self.addEventListener("install", (e) => {
   const k = engineChoice();
   const files = k ? [...SHELL, ENGINE[k]] : SHELL;
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(files.map(urlOf))));
+  e.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    // Do not install an HTTP-cached HTML file pointing at last build's chunks.
+    await cache.addAll(files.map(path => path === "./" || path.endsWith(".html")
+      ? new Request(urlOf(path), { cache: "reload" }) : urlOf(path)));
+    if (self.registration.active && await legacyShell(await caches.keys())) await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("activate", (e) => {
-  e.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("fastspice-") && k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim()),
-  );
+  e.waitUntil((async () => {
+    const keys = await caches.keys();
+    const repair = await legacyShell(keys);
+    await Promise.all(keys.filter(k => k.startsWith("fastspice-") && k !== CACHE).map(k => caches.delete(k)));
+    await self.clients.claim();
+    if (!repair) return;
+    for (const client of await self.clients.matchAll({ type: "window" })) {
+      const url = new URL(client.url);
+      url.search = url.hash = "";
+      // Leave open editors, simulations and other tabs untouched. A navigation
+      // waits for activation to finish, so never await it inside activate.
+      if (LAB_ROUTES.has(url.href)) client.navigate(client.url).catch(() => {});
+    }
+  })());
 });
 
 self.addEventListener("message", (e) => {
@@ -107,16 +135,9 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== scope.origin) return;
   url.hash = "";
   url.search = "";
-  if (url.pathname.endsWith("/") && PRECACHED.has(url.href+"index.html") && url.href!==scope.href) {
-    url.pathname += "index.html";
-  }
-  if (url.href.startsWith(urlOf("optimize/"))) {
-    if (!PRECACHED.has(url.href)) return;
-  }
-  // Static HTML such as search engine verification files must reach the server.
-  if (url.pathname.endsWith(".html") && !PRECACHED.has(url.href)) return;
-  // The gallery is a separate static site under the same Pages scope.
-  if (url.href === urlOf("gallery") || url.href.startsWith(urlOf("gallery/")) || url.href === urlOf("sitemap.xml")) return;
+  // Serve only exact build entries. Unknown routes, gallery pages, redirects
+  // and files added by a newer release must reach the static host.
+  if (url.href !== scope.href && url.pathname.endsWith("/")) url.pathname += "index.html";
   if (ENGINE_URLS.has(url.href)) {
     // an engine build: from the cache, else from the network into the cache (on demand)
     e.respondWith(
@@ -130,9 +151,8 @@ self.addEventListener("fetch", (e) => {
     );
     return;
   }
-  const key = req.mode === "navigate" && url.href.startsWith(scope.href) && !PRECACHED.has(url.href) ? urlOf("./") : url.href;
-  if (!PRECACHED.has(key)) return;
-  e.respondWith(caches.open(CACHE).then((c) => c.match(key)).then((hit) => hit || fetch(req)).then(isolated));
+  if (!PRECACHED.has(url.href)) return;
+  e.respondWith(caches.open(CACHE).then((c) => c.match(url.href)).then((hit) => hit || fetch(req)).then(isolated));
 });
 `;
 }

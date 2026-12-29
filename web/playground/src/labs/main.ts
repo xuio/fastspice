@@ -4,8 +4,8 @@ import { experiments } from "./catalog";
 
 installTheme(document.querySelector<HTMLSelectElement>("#theme")!, () => {});
 const lab = experiments.find((s) => s.path === document.body.dataset.lab);
+registerServiceWorker({ root: "../" });
 if (lab) {
-  registerServiceWorker({ root: "../" });
   import("./experiments")
     .then(({ start }) => start(lab))
     .catch((e) => {
