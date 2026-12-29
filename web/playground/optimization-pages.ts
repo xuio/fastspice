@@ -1,3 +1,4 @@
+import { buckPanel } from "./buck-panel.ts";
 import type { Plugin } from "vite";
 import { navigation, featuredStudy } from "./workspace.ts";
 import { readFileSync } from "node:fs";
@@ -36,22 +37,21 @@ const site = "https://xuio.github.io/fastspice/";
 // Compact circuit diagrams. The full component models are in the downloadable decks.
 function diagram(study: Study) {
   const filter = study.slug === "low-pass-filter";
-  const buck = study.slug === "buck-converter";
-  const inductor = filter || buck;
+  if (study.slug === "buck-converter") return buckPanel();
   const coil = "c0-15 12-15 12 0s12 15 12 0c0-15 12-15 12 0s12 15 12 0";
   const zig = "l4-7 8 14 8-14 8 14 8-14 8 14 4-7";
   const ground = "m-10 0h20m-16 4h12m-9 4h6";
   const label = (x: number, y: number, t: string) => `<text x="${x}" y="${y}">${t}</text>`;
   let path =
-    "M18 45h28" + zig + "h20" + (inductor ? coil : "h48") + "H260M190 45v22m-12 0h24m-24 6h24m-12 0v21" + ground;
+    "M18 45h28" + zig + "h20" + (filter ? coil : "h48") + "H260M190 45v22m-12 0h24m-24 6h24m-12 0v21" + ground;
   let text =
-    label(70, 23, buck ? "Rsw" : "R") +
+    label(70, 23, "R") +
     label(213, 74, "C") +
     label(246, 30, "OUT") +
-    label(22, 30, buck ? "PWM" : "IN");
-  if (inductor) {
+    label(22, 30, "IN");
+  if (filter) {
     path += "M233 45v6l-6 4 12 6-12 6 12 6-12 6 6 4v11" + ground;
-    text += label(138, 19, buck ? "L" : "22 mH") + label(255, 73, "RL");
+    text += label(138, 19, "22 mH") + label(255, 73, "RL");
   }
   if (study.slug === "amplifier") {
     path = "M25 56h78M103 18v76l78-38zM181 56h74";

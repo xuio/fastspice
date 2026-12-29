@@ -1,13 +1,31 @@
 import { studyDeck, studyFiles } from "./native.ts";
-import type { Spec, Design, Point } from "./studies";
+import { netlist, type Spec, type Design, type Point } from "./studies.ts";
 
 export function csv(points: Point[]) {
   const keys = Object.keys(points[0].measures);
   return (
     [
-      ["index", "x", "y", "objective", "score", "passed", ...keys].join(","),
+      [
+        "index",
+        "x",
+        "y",
+        "objective",
+        "score",
+        "passed",
+        ...keys,
+        ...(points[0].parts ? ["L1", "C1", "cost_USD"] : []),
+      ].join(","),
       ...points.map((p) =>
-        [p.index, p.x, p.y, p.value, p.score, p.pass, ...keys.map((k) => p.measures[k])].join(","),
+        [
+          p.index,
+          p.x,
+          p.y,
+          p.value,
+          p.score,
+          p.pass,
+          ...keys.map((k) => p.measures[k]),
+          ...(p.parts ? [p.parts.l.mpn, p.parts.c.mpn, (p.parts.cents / 100).toFixed(2)] : []),
+        ].join(","),
       ),
     ].join("\n") + "\n"
   );
@@ -19,13 +37,13 @@ Use the companion ${s.slug}.py export in a new directory. Inspect the circuit
 and script before execution, especially any user-provided model directives.
 Run with Python and fastspice==1.1.0. Record the platform and software version.
 
-- Run all ${s.size} designs. X is ${s.x.join(" ")}. Y is ${s.y.join(" ")}.
+- Run all ${s.size} designs. X is ${s.x.join(" ")}. ${s.parts ? "Y is inductance in µH. Each row uses a different L1 and C1 pair from spec.parts." : "Y is " + s.y.join(" ") + "."}
 - Objective: ${s.goal} ${s.metric}${s.goal === "target" ? " at " + s.target + " ± " + s.tolerance : ""} ${s.unit}.
 - Additional constraints: ${JSON.stringify(s.limits)}. ${s.slug === "monte-carlo" ? "Report sampled yield for seed " + s.seed + "." : ""}
 - Read summary.json and results.jsonl. Report failed measurements separately.
 - If no design passed, report that. Otherwise run best.net independently,
   compare the measured values with the selected design and explain the tradeoffs.
-${s.slug === "custom" ? "" : "- Optional native follow-up: download the .toml and .cir companions, run " + studyFiles(s).command + " and summarize the native report. " + studyFiles(s).note + "\n"}- Keep the inputs and raw measurements. Never substitute an estimate for a failed run.
+${s.slug === "custom" || s.parts ? "" : "- Optional native follow-up: download the .toml and .cir companions, run " + studyFiles(s).command + " and summarize the native report. " + studyFiles(s).note + "\n"}- Keep the inputs and raw measurements. Never substitute an estimate for a failed run.
 `;
 }
 
@@ -35,7 +53,8 @@ export function python(s: Spec, inputs: Design[], workers: number) {
   const spec = {
     ...s,
     workers,
-    study: s.slug === "custom" ? null : studyDeck(s),
+    decks: s.parts ? Object.fromEntries(inputs.map((d) => [d.index, netlist(s, d)])) : undefined,
+    study: s.slug === "custom" || s.parts ? null : studyDeck(s),
     inputs: inputs.map((d) => [d.index, String(d.x), String(d.y)]),
   };
   return `"""Reproduce this FastSpice sweep. Install fastspice==1.1.0. Review the deck before running."""
@@ -50,7 +69,9 @@ out = Path(spec["slug"] + "-results")
 out.mkdir(exist_ok=False)
 
 
-def deck(x, y):
+def deck(i, x, y):
+    if "decks" in spec:
+        return spec["decks"][str(i)]
     return spec["template"].replace("{{x}}", x).replace("{{y}}", y)
 
 
@@ -103,13 +124,16 @@ with (out / "results.jsonl").open("w") as log, TemporaryDirectory() as work:
             paths = []
             for i, x, y in batch:
                 path = Path(work) / f"case-{i}.net"
-                path.write_text(deck(x, y), encoding="utf-8")
+                path.write_text(deck(i, x, y), encoding="utf-8")
                 paths.append(path)
             results = fastspice.run_many(paths, jobs=spec["workers"], timeout=30, notices="summary")
         if len(results) != len(batch):
             raise RuntimeError("Incomplete simulation batch")
         for (i, x, y), result in zip(batch, results):
             row = dict(index=i, x=x, y=y)
+            if spec.get("parts"):
+                pair = spec["parts"][i // (spec["size"] // len(spec["parts"]))]
+                row.update(L1=pair["l"]["mpn"], C1=pair["c"]["mpn"], cost_USD=pair["cents"]/100)
             try:
                 row.update(evaluate(x, result))
                 if row["passed"]:
@@ -123,7 +147,7 @@ with (out / "results.jsonl").open("w") as log, TemporaryDirectory() as work:
         for path in Path(work).glob("case-*"):
             path.unlink()
 if best:
-    (out / "best.net").write_text(deck(best["x"], best["y"]), encoding="utf-8")
+    (out / "best.net").write_text(deck(best["index"], best["x"], best["y"]), encoding="utf-8")
 summary = dict(fastspice=fastspice.__version__, total=spec["size"], passed=passed, errors=errors, best=best)
 (out / "summary.json").write_text(json.dumps(summary, indent=2))
 print(json.dumps(summary, indent=2))

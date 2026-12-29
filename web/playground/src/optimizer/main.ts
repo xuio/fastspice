@@ -1,10 +1,15 @@
+import { projectDialog, type Selection } from "./projects";
+import { wireCircuit, circuitGrid } from "./circuit";
+import { dollars } from "./parts";
+import { tradeoffs } from "./pareto";
 import { createFastspice, type Fastspice } from "fastspice";
 import { encodeState, MAX_URL_LENGTH } from "../share/codec";
 import { registerServiceWorker } from "../pwa/register";
 import { installTheme } from "../theme";
-import { designs, netlist, evaluate, better, sizes, sweep, type Design, type Spec, type Point } from "./studies";
+import { designs, netlist, evaluate, better, sweep, type Design, type Spec, type Point } from "./studies";
 import {
   form,
+  gridShape,
   fields,
   base,
   custom,
@@ -17,6 +22,8 @@ import {
   update,
   specification,
   setupURL,
+  captureSetup,
+  applySetup,
 } from "./settings";
 import { el, fmt, extract, heatmap, plot, type Trace } from "./plots";
 import { studyFiles } from "./native";
@@ -55,13 +62,16 @@ let spec: Spec,
   items: Design[] = [],
   best: Point | undefined,
   selected: Point | undefined;
-let bestTrace: Trace | undefined, current: Trace | undefined, pinned: { point: Point; trace: Trace } | undefined;
+let bestTrace: Trace | undefined, current: Trace | undefined, pinned: Selection | undefined;
 let controller: AbortController | undefined,
   inspection: AbortController | undefined,
   cursor = 0;
 let cols = 40,
   rows = 25;
-const pair = (p: Design) => fmt(p.x) + " " + spec.x[1] + " · " + fmt(p.y) + " " + spec.y[1];
+const pair = (p: Design) =>
+  p.parts
+    ? fmt(p.x) + " ns · " + p.y + " µH · " + p.parts.c.value + " µF"
+    : fmt(p.x) + " " + spec.x[1] + " · " + fmt(p.y) + " " + spec.y[1];
 const heading = (p: Point) => "#" + count(p.index + 1) + " · " + pair(p);
 function map() {
   heatmap(spec, results, cols, rows, best, selected);
@@ -69,7 +79,10 @@ function map() {
 function show(p: Point, trace: Trace) {
   current = trace;
   plot(spec, trace, pinned?.trace);
-  text("trace-label", spec.trace + " · " + trace.unit + " vs " + trace.axis);
+  text(
+    "trace-label",
+    spec.trace + " · " + trace.unit + " vs " + (buck && pinned ? "µs · aligned cycles" : trace.axis),
+  );
   text("pair", pair(p) + " · " + (p.pass ? "Within limits" : "Outside limits"));
   text("volts", buck ? "Pulse width " + fmt(p.x) + " ns" : spec.metric + " " + fmt(p.value) + " " + spec.unit);
   text("error", buck ? "200 kHz" : spec.goal === "target" ? "Δ " + fmt(p.score) + " " + spec.unit : "");
@@ -79,9 +92,14 @@ function show(p: Point, trace: Trace) {
     marker.setAttribute("cx", String(47 + 340 / 3));
     marker.setAttribute("cy", String(211 - 194 * p.value));
   }
-  text("reference", pinned ? "Pinned · " + heading(pinned.point) : "");
+  text("reference", pinned ? "Pinned · " + (pinned.name ? pinned.name + " · " : "") + heading(pinned.point) : "");
   text("selection", heading(p) + (best === p ? (p.pass ? " · Best" : " · Rejected") : ""));
   if (buck) {
+    text("symbol-l", Number(p.y.toPrecision(4)) + " µH");
+    text("symbol-pwm", Math.round(p.x) + " ns");
+    if (p.parts) text("symbol-c", p.parts.c.value + " µF");
+    el("bom").hidden = !p.parts;
+    if (p.parts) text("bom", `L1 ${p.parts.l.mpn} · C1 ${p.parts.c.mpn} · ${dollars(p.parts.cents)} per pair`);
     showBuck(spec, p, pinned?.point);
     return;
   }
@@ -93,11 +111,12 @@ function show(p: Point, trace: Trace) {
   );
 }
 function buttons() {
+  input("projects").disabled = !!controller || !!inspection;
   const available = !!selected && !controller && !inspection;
   for (const id of ["open", "save", "pin"]) input(id).disabled = !available;
   input("best").disabled = !!controller || !best;
   input("csv").disabled = !!controller || !results.size;
-  input("study").hidden = custom;
+  input("study").hidden = custom || !!spec.parts;
   input("study").disabled = !!controller || !items.length;
   el("study-hint").hidden = true;
   input("python").disabled = input("agent").disabled = !!controller || !items.length;
@@ -119,6 +138,7 @@ function clear() {
   selected = best = current = bestTrace = pinned = undefined;
   items = [];
   results.clear();
+  el("trade").hidden = el("bom").hidden = true;
   el("status").closest(".console")!.classList.remove("preview");
   text("source", "Local WebAssembly");
   output.inert = false;
@@ -126,7 +146,7 @@ function clear() {
   if (buck) highlightBudget();
   cursor = 0;
   update();
-  [cols, rows] = sizes.get(size())!;
+  [cols, rows] = gridShape();
   spec = { ...base, size: size(), seed: 42 };
   progress.max = size();
   progress.value = 0;
@@ -161,6 +181,8 @@ function paintEmpty() {
       ? "Independent samples · seed " + input("seed").value
       : spec.y[0] + " " + input("ymin").value + "–" + input("ymax").value + " " + spec.y[1] + " ↑",
   );
+  if (buck && circuitGrid())
+    text("hover", rows + " part " + (rows === 1 ? "pair" : "pairs") + " ↑ · " + cols + " pulse widths");
   text("pair", buck ? "Four cycles at 200 kHz · 5 Ω load" : "The leading response will appear here.");
   text("volts", "");
   text("error", "");
@@ -322,7 +344,7 @@ form.onsubmit = async (event) => {
   if (matchMedia("(max-width:925px)").matches) el("run").scrollIntoView({ block: "start" });
   const ac = (controller = new AbortController());
   fields.disabled = true;
-  input("share").disabled = true;
+  input("share").disabled = input("projects").disabled = true;
   el("run").classList.add("running");
   text("run", "■  Stop");
   text("status", "Compiling simulation engine…");
@@ -432,12 +454,18 @@ form.onsubmit = async (event) => {
     buttons();
   }
 };
+function renderTrade() {
+  if (buck && !controller && results.size === spec.size) tradeoffs([...results.values()], selected, inspect);
+}
+el("axes-mode").onchange = renderTrade;
+
 function select(p: Point, t: Trace) {
   selected = p;
   if (best === p) bestTrace = t;
   cursor = p.index;
   text("trace-title", p === best && p.pass ? "Best response" : "Selected response");
   show(p, t);
+  renderTrade();
   map();
   buttons();
 }
@@ -566,12 +594,12 @@ for (const b of budgets)
 
 // Only acceptance thresholds changed. Reuse measured data and reproduce
 // the newly selected waveform on demand, outside the timed sweep.
-function regrade() {
+function regrade(priceOnly: boolean) {
   highlightBudget();
   inspection?.abort();
   inspection = undefined;
   try {
-    if (el("limits").querySelector(":invalid")) throw Error("Enter all three limits to update the results.");
+    if (fields.querySelector(":invalid")) throw Error("Check the limits and prices to update the results.");
     spec = specification();
   } catch (e) {
     output.inert = true;
@@ -579,6 +607,15 @@ function regrade() {
     return;
   }
   output.inert = false;
+  if (spec.parts) {
+    items = designs(spec);
+    for (const d of items) results.get(d.index)!.parts = d.parts;
+    if (priceOnly && selected && current) {
+      text("message", "");
+      select(selected, current);
+      return;
+    }
+  }
   const previous = best;
   const { best: winner, passed } = rankBuck(spec, results);
   best = winner;
@@ -590,9 +627,11 @@ function regrade() {
     count(results.size) + " designs rechecked" + (passed ? " · original sweep time" : " · No passing design"),
   );
   text("message", "");
+  if (el("source").textContent === "Local project")
+    text("status", "Saved designs rechecked" + (passed ? "" : " · No passing design"));
   if (best?.index !== previous?.index) bestTrace = undefined;
   selected = current = undefined;
-  el("readout").hidden = true;
+  el("readout").hidden = el("trade").hidden = el("bom").hidden = true;
   text("selection", "Updating selection…");
   text("detail", "");
   text("hover", "Select a cell to inspect its limits.");
@@ -605,7 +644,9 @@ function regrade() {
 }
 form.oninput = (e) => {
   if (controller) return;
-  if (buck && results.size === spec.size && el("limits").contains(e.target as Node)) regrade();
+  const price = buck && el("prices").contains(e.target as Node);
+  if (buck && results.size === spec.size && (el("limits").contains(e.target as Node) || price))
+    regrade(price && !output.inert);
   else clear();
 };
 el("reset").onclick = () => {
@@ -617,12 +658,91 @@ el("reset").onclick = () => {
 form.addEventListener(
   "invalid",
   (e) => {
-    if (el("bounds").contains(e.target as Node)) (el("ranges") as HTMLDetailsElement).open = true;
+    const details = (e.target as HTMLElement).closest("details");
+    if (details) details.open = true;
   },
   true,
 );
+projectDialog(
+  base.slug,
+  () => {
+    if (controller || inspection || fields.querySelector(":invalid") || output.inert)
+      throw Error("Finish the run and check the settings before saving.");
+    if (results.size && results.size !== spec.size) throw Error("Complete the sweep before saving results.");
+    const setup = captureSetup();
+    return {
+      setup,
+      spec: specification(),
+      results,
+      bestTrace,
+      selected: selected && current ? { point: selected, trace: current } : undefined,
+      pinned,
+      axes: input("axes-mode").value,
+    };
+  },
+  (saved) => {
+    if (controller || inspection) throw Error("Wait for the simulation to finish.");
+    const prior = captureSetup();
+    try {
+      defaults();
+      applySetup(saved.setup);
+      if (JSON.stringify(specification()) !== JSON.stringify(saved.spec))
+        throw Error("This project uses a different model version.");
+    } catch (e) {
+      defaults();
+      applySetup(prior);
+      throw e;
+    }
+    history.replaceState(null, "", location.pathname);
+    clear();
+    spec = saved.spec;
+    input("axes-mode").value = saved.axes;
+    if (!saved.results.size) return;
+    items = designs(spec);
+    let passed = 0;
+    for (const [index, p] of saved.results) {
+      results.set(index, p);
+      if (p.pass) passed++;
+      if (better(p, best)) best = p;
+    }
+    bestTrace = saved.bestTrace;
+    pinned = saved.pinned;
+    text("pin", pinned ? "Unpin trace" : "Pin trace");
+    text("status", "Saved results · " + count(results.size) + " designs");
+    text("source", "Local project");
+    text("count", count(results.size));
+    text("pass", count(passed));
+    text("yield", ((100 * passed) / results.size).toFixed(1) + "%");
+    text("rejected", count(results.size - passed) + " rejected");
+    el("lanes").replaceChildren();
+    progress.value = results.size;
+    if (saved.selected) select(results.get(saved.selected.point.index)!, saved.selected.trace);
+    else {
+      map();
+      buttons();
+      renderTrade();
+    }
+  },
+  (saved) => {
+    if (!selected || !current || !saved.selected || output.inert) throw Error("Open or run a design first.");
+    const other = saved.selected.trace;
+    if (
+      other.log !== current.log ||
+      other.unit !== current.unit ||
+      spec.trace !== saved.spec.trace ||
+      (!buck && current.axis !== other.axis) ||
+      spec.metric !== saved.spec.metric ||
+      (custom && spec.template !== saved.spec.template)
+    )
+      throw Error("Choose a project with matching axes, measurements and trace.");
+    pinned = { ...saved.selected, name: saved.name };
+    text("pin", "Unpin trace");
+    show(selected, current);
+  },
+);
 async function init() {
   defaults();
+  if (buck) wireCircuit();
   installTheme(el("theme") as HTMLSelectElement, () => {});
   let error: unknown;
   fields.disabled = false;

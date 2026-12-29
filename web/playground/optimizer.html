@@ -18,7 +18,7 @@ WORKSPACE_NAV
 <main>
 <header>
 <div><h1>STUDY_TITLE</h1><p>STUDY_SUMMARY</p></div>
-<button id="share" type="button" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 14l4-4M7 11l-2 2a4 4 0 1 0 6 6l2-2m4-4 2-2a4 4 0 1 0-6-6l-2 2"/></svg>Share setup</button>
+<div class="project-actions"><button id="projects" disabled>Projects</button><button id="share" type="button" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 14l4-4M7 11l-2 2a4 4 0 1 0 6 6l2-2m4-4 2-2a4 4 0 1 0-6-6l-2 2"/></svg>Share setup</button></div>
 </header>
 <nav class="studies" aria-label="Circuit studies">STUDY_LINKS</nav>
 <noscript>Enable JavaScript to run the simulator locally.</noscript>
@@ -85,7 +85,7 @@ STUDY_DIAGRAM
 <article>
 <div class="row"><h2 id="trace-title">Response</h2><span id="trace-label"></span></div>
 <p class="subtitle" id="pair"></p>
-<svg id="plot" viewBox="0 0 400 240" role="img" aria-label="Simulation response">
+<svg id="plot" tabindex="-1" viewBox="0 0 400 240" role="img" aria-label="Simulation response">
 <g id="axes"></g><path id="band"/><path id="guide"/><path id="overlay"/><path id="wave"/><circle id="sample" r="4" visibility="hidden"/></svg>
 <div class="axis"><span id="volts"></span><span id="error"></span></div>
 <div id="reference"></div>
@@ -99,11 +99,19 @@ STUDY_DIAGRAM
 </div>
 <div class="workers"><span>Workers</span><div id="lanes"></div><span id="rejected"></span></div>
 </section>
+<section id="trade" class="inspection" hidden>
+<div class="row"><h2>Design tradeoffs</h2><select aria-label="Pareto axes" id="axes-mode">
+<option value="ripple">Efficiency vs ripple</option><option value="cost">Efficiency vs cost</option><option value="budget">Ripple vs cost</option>
+</select></div>
+<div class="trade-body"><div><svg id="pareto" viewBox="0 0 460 226" aria-label="Passing designs and Pareto frontier"></svg>
+<p id="frontier"></p></div>
+<div id="shortlist"></div></div>
+</section>
 <div id="comparison" hidden></div>
 <section class="inspection" id="yield-report" hidden aria-label="Tolerance report"></section>
 <section class="inspection">
 <div class="row"><h2 id="selection">Inspect a design</h2><button id="best" disabled>Show best</button></div>
-<p id="detail">Select a cell after the run to inspect its measurements and compare traces.</p>
+<div id="bom" hidden></div><p id="detail">Select a cell after the run to inspect its measurements and compare traces.</p>
 <div class="actions">
 <button id="open" disabled>Open in editor ↗</button><button id="pin" disabled>Pin trace</button>
 <button id="save" disabled>Selected netlist ↓</button><button id="csv" disabled>CSV ↓</button>
@@ -118,5 +126,12 @@ STUDY_DIAGRAM
 <footer><label>Theme <select id="theme"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select></label> <a href="https://github.com/xuio/fastspice/tree/main/examples/design-search">Python examples ↗</a>
 <a href="https://github.com/xuio/fastspice/tree/main/skills/fastspice">Agent skill ↗</a></footer>
 </main>
+<dialog id="library" aria-labelledby="library-title">
+<div class="row"><h2 id="library-title">Saved projects</h2><button id="close-projects">Close</button></div>
+<p>Saved in this browser for this study. Clearing site data removes these projects. Pin a saved trace to compare it with your current run.</p>
+<form id="project-form"><input id="project-name" placeholder="Project name" aria-label="Project name" maxlength="80" required><button id="save-project">Save copy</button></form>
+<p id="project-error" role="alert"></p>
+<div id="saved-list"></div>
+</dialog>
 <script type="module" src="./src/optimizer/main.ts"></script>
 </body></html>

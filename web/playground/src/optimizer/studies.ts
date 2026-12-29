@@ -1,3 +1,4 @@
+import { buckModel, standardBuck, pulseCount, type Pair } from "./parts.ts";
 // All dimensions refer to the displayed units. Each point is one SPICE simulation.
 export type Axis = [name: string, unit: string, min: number, max: number];
 export type Goal = "target" | "min" | "max";
@@ -18,6 +19,8 @@ export interface Study {
   tolerance: number;
   limits: [string, "min" | "max", number][];
   size?: number;
+  parts?: Pair[];
+  endMs?: number;
 }
 const rc = `* RC timing network
 V1 in 0 PULSE(0 1 1u 1n 1n 1m 2m)
@@ -88,7 +91,7 @@ Rload out 0 10k
     title: "Buck converter optimizer",
     description:
       "Find the most efficient 12 V to 5 V design. Sweep pulse width and inductance, then tighten the ripple limit.",
-    note: "An ideal 200 kHz pulse drives an 80 mΩ switch resistance, an inductor, a 22 µF capacitor with 20 mΩ ESR and a 5 Ω load. The example winding model trades lower ripple for higher copper loss. Efficiency covers resistive losses only. Measurements span 40 cycles from 2.8 to 3 ms. The plot shows the last four.",
+    note: "A 200 kHz pulse drives the output filter and load. The range model uses an illustrative winding resistance or a fixed 40 mΩ. Catalog mode uses nominal L and C, maximum winding resistance and listed capacitor ESR. Efficiency covers resistive losses only. Check saturation, startup, ripple ratings and thermal limits separately.",
     x: ["Pulse width", "ns", 2100, 2180],
     y: ["Inductance", "µH", 22, 90],
     trace: "V(out)",
@@ -103,20 +106,7 @@ Rload out 0 10k
       ["vavg", "max", 5.05],
       ["ripple", "max", 0.012],
     ],
-    template: `* Synchronous buck switch node
-V1 sw 0 PULSE(0 12 0 2n 2n {{x}}n 5u)
-Rswitch sw a 80m
-L1 a out {{y}}u Rser={{y}}m
-C1 out 0 22u Rser=20m
-Rload out 0 5
-.tran 0 3.01m 0 50n
-.meas TRAN vavg AVG V(out) FROM 2.8m TO 3m
-.meas TRAN ripple PP V(out) FROM 2.8m TO 3m
-.meas TRAN pin AVG (-V(sw)*I(V1)) FROM 2.8m TO 3m
-.meas TRAN pout AVG (V(out)*V(out)/5) FROM 2.8m TO 3m
-.options measdgt=12
-.end
-`,
+    ...buckModel(standardBuck),
   },
   {
     ...timing,
@@ -237,10 +227,10 @@ export const sizes = new Map([
   [100000, [400, 250]],
 ]);
 export type Spec = Study & { size: number; seed: number };
-export type Design = { index: number; x: number; y: number };
+export type Design = { index: number; x: number; y: number; parts?: Pair };
 export type Point = Design & { value: number; score: number; pass: boolean; measures: Record<string, number> };
 export function designs(s: Spec) {
-  const [cols, rows] = sizes.get(s.size)!;
+  const [cols, rows] = s.parts ? [pulseCount, s.parts.length] : sizes.get(s.size)!;
   let seed = s.seed >>> 0;
   function random() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -250,16 +240,27 @@ export function designs(s: Spec) {
   const sample = (a: Axis, t: number) => Number((a[2] + (a[3] - a[2]) * t).toPrecision(12));
   return Array.from({ length: s.size }, (_, i) => {
     // Interleave rows so the search covers distant regions early.
-    const index = mc ? i : ((Math.floor(i / cols) * 13) % rows) * cols + (i % cols);
+    const index = mc || s.parts ? i : ((Math.floor(i / cols) * 13) % rows) * cols + (i % cols);
+    const parts = s.parts?.[Math.floor(index / cols)];
     return {
       index,
+      ...(parts && { parts }),
       x: sample(s.x, mc ? random() : (index % cols) / (cols - 1)),
-      y: sample(s.y, mc ? random() : Math.floor(index / cols) / (rows - 1)),
+      y: parts?.l.value ?? sample(s.y, mc ? random() : Math.floor(index / cols) / (rows - 1)),
     };
   });
 }
 export function netlist(s: Study, d: Design) {
-  return s.template.replaceAll("{{x}}", String(d.x)).replaceAll("{{y}}", String(d.y));
+  const deck = s.template.replaceAll("{{x}}", String(d.x)).replaceAll("{{y}}", String(d.y));
+  if (!d.parts) return deck;
+  const { l, c } = d.parts;
+  return (
+    `* L1 ${l.mpn} / C1 ${c.mpn}\n` +
+    deck
+      .replace("{{dcr}}", String(l.resistance))
+      .replace("{{cap}}", String(c.value))
+      .replace("{{esr}}", String(c.resistance))
+  );
 }
 export function evaluate(s: Study, d: Design, meas: Record<string, number>): Point {
   const m: Record<string, number> = Object.create(null);

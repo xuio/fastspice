@@ -11,14 +11,15 @@ export function extract(s: Spec, w: RawPlot): Trace {
   const rc = ["rc-timing", "monte-carlo"].includes(s.slug);
   const buck = s.slug === "buck-converter";
   const samples: [number, number][] = [];
-  // Keep the last four switching periods at full resolution, then decimate for display.
-  const start = buck ? w.x.findIndex((t) => t >= 0.00298) : 0;
+  // Show the last four measured switching periods in either settling window.
+  const end = s.endMs ?? 3;
+  const start = buck ? w.x.findIndex((t) => t >= (end - 0.02) / 1000) : 0;
   if (start < 0) throw Error("Missing switching periods");
   const stride = Math.max(1, Math.floor((w.x.length - start) / 1200));
   for (let i = start; i < w.x.length; i += stride) {
     const t = w.x[i];
-    if (buck && t > 0.003) break;
-    const x = tran ? t * 1e6 - (rc ? 1 : buck ? 2980 : 0) : t;
+    if (buck && t > end / 1000) break;
+    const x = tran ? t * 1e6 - (rc ? 1 : buck ? end * 1000 - 20 : 0) : t;
     if (rc && x < 0) continue;
     const v = w.columns[idx][i];
     const y = w.imag ? 20 * Math.log10(Math.max(1e-15, Math.hypot(v, w.imag[idx][i]))) : v;
@@ -27,7 +28,7 @@ export function extract(s: Spec, w: RawPlot): Trace {
   if (!samples.length) throw Error("No numeric samples for " + s.trace);
   return {
     samples,
-    axis: tran ? (buck ? "µs from 2.98 ms" : "µs") : w.complex ? "Hz" : w.variables[0].name,
+    axis: tran ? (buck ? `µs from ${end - 0.02} ms` : "µs") : w.complex ? "Hz" : w.variables[0].name,
     unit: w.complex ? "dB" : s.trace.toLowerCase().startsWith("i(") ? "A" : "V",
     log: w.complex,
   };

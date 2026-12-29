@@ -837,7 +837,7 @@ footer a:first-of-type {
 .preview .top { border-bottom: 1px solid var(--edge); }
 .preview canvas { cursor: default; }
 @media (min-width: 926px) {
-  [data-study="buck-converter"] form {
+  [data-study="buck-converter"] #settings {
     display: flex;
     flex-direction: column;
   }
@@ -846,3 +846,52 @@ footer a:first-of-type {
     margin: 0 0 16px;
   }
 }
+/* Buck schematic and component library */
+#circuit, #catalog-parts { display:grid; min-width:0; gap:12px; }
+.diagram {
+  position:relative;
+  aspect-ratio:320/178;
+  background:radial-gradient(var(--line) 0.9px, transparent 1px) center/12px 12px,var(--paper);
+  border-radius:10px;
+  color:var(--accent);
+
+}
+.diagram .wires {width:100%;height:100%;position:absolute;font:650 13px system-ui,sans-serif;text-anchor:middle}
+.diagram .part {
+  position:absolute; background:transparent; color:var(--accent); border:1px solid transparent;
+  padding:0;width:21%;height:43%;top:0;box-shadow:none;
+}
+.diagram .part:enabled:hover, .diagram .part:focus-visible {border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.part-pwm { left:0 }
+.part-sw { left:21% }
+.diagram .part-l { left:43%;width:27% }
+.diagram .part-out {top:0;left:74%;width:26%;height:33%}
+.diagram .part-c {left:45%;top:44%;width:32%;height:35%}
+.diagram .part-rl {left:77%;top:40%;width:23%;height:37%}
+#catalog-parts p {font-size:12px;margin:8px 0}
+.price-row { display:grid; grid-template-columns: 1fr 80px; align-items:center; gap:6px; margin-top:6px; }
+#bom {color:var(--accent);margin-top:7px; font-size:13px;font-weight:650}
+#trade .row {flex-wrap:wrap}
+#axes-mode { width:auto; font-size:13px; margin:0; }
+.trade-body {display:grid;grid-template-columns: minmax(0,1.8fr) minmax(192px,1fr);gap:14px; align-items:start; margin-top:16px}
+#pareto {width:100%; cursor:crosshair; fill:var(--muted);font-size:11px}
+#shortlist {display:grid; gap:6px; max-height:285px; overflow:auto; padding:3px}
+#shortlist button {display:grid;gap:2px;justify-content:start;text-align:left;white-space:normal;}
+#shortlist span {font-weight:500; color:var(--muted);font-size:12px}
+#shortlist [aria-pressed=true] { border-color:var(--accent); background:var(--select); color:var(--accent) }
+@media(max-width:660px) {
+  .trade-body {grid-template-columns:minmax(0,1fr)}
+  #shortlist {max-height:190px}
+}
+.project-actions { display:flex; gap:8px; flex:none; }
+#library {width:min(500px,95vw);padding:22px;border:1px solid var(--line);border-radius:16px;background:var(--bg);color:var(--fg);box-shadow:0 12px 50px #081e4233}
+#library::backdrop {background:#06163288}
+#library p, #saved-list {margin-top:12px;font-size:13px;}
+#project-form {display:flex;flex-direction:row;align-items:center;gap:8px;border:0;padding:16px 0 0;box-shadow:none;}
+#project-name {margin:0}
+#save-project {background:var(--blue);color:white}
+#project-error {color:var(--danger)}
+#saved-list > div {border-top:1px solid var(--line);padding:14px 0;overflow-wrap:anywhere}
+#saved-list small {display:block;color:var(--muted);margin:4px 0 10px}
+#saved-list button {margin:0 6px 6px 0}
+#saved-list button:last-child {color:var(--danger)}

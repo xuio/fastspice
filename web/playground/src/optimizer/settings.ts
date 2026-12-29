@@ -1,3 +1,4 @@
+import { circuitGrid, circuitModel, refreshCircuit, resetCircuit } from "./circuit";
 import { decodeState, encodeState, MAX_URL_LENGTH } from "../share/codec";
 import { sizes, studies, type Spec, type Goal } from "./studies";
 import { el } from "./plots";
@@ -116,6 +117,7 @@ export function defaults() {
   workers.value = String(Math.min(4, max));
   el("buck-controls").hidden = base.slug !== "buck-converter";
   input("winding").value = "scaled";
+  if (base.slug === "buck-converter") resetCircuit();
   input("compare").checked = false;
   input("pairs").checked = false;
   el("compare-parts").hidden = base.slug !== "monte-carlo";
@@ -124,13 +126,21 @@ export function defaults() {
   input("mode").value = rc ? "step" : "parallel";
   setSize(base.size ?? 1000);
 }
-export function size() {
+function requestedSize() {
   return Number(form.querySelector<HTMLInputElement>("[name=size]:checked")!.value);
 }
+export function gridShape() {
+  return (base.slug === "buck-converter" && circuitGrid()) || sizes.get(requestedSize())!;
+}
+export function size() {
+  const [cols, rows] = gridShape();
+  return cols * rows;
+}
 export function update() {
+  if (base.slug === "buck-converter") refreshCircuit();
   const n = size();
   el("challenge-note").hidden = n !== 100000;
-  el("shape").textContent = base.slug === "monte-carlo" ? "Seeded trials" : sizes.get(n)!.join(" × ");
+  el("shape").textContent = base.slug === "monte-carlo" ? "Seeded trials" : gridShape().join(" × ");
   el("run").textContent = "▶  Run " + count(n) + " designs";
   const rc = base.slug === "rc-timing";
   if (!input("mode").value || !rc) input("mode").value = "parallel";
@@ -151,6 +161,7 @@ export function update() {
 export function specification(): Spec {
   const s: Spec = { ...structuredClone(base), size: size(), seed: 42 };
   for (const k of ["x", "y"] as const) {
+    if (s.slug === "buck-converter" && k === "y" && circuitGrid()) continue;
     const lo = input(k + "min").valueAsNumber,
       hi = input(k + "max").valueAsNumber;
     if (s.slug === "monte-carlo" && (!(lo > 0) || !(hi >= lo)))
@@ -197,7 +208,8 @@ export function specification(): Spec {
     });
   if (s.slug === "buck-converter") {
     if (s.limits[0][2] > s.limits[1][2]) throw Error("Minimum output exceeds maximum output.");
-    if (input("winding").value === "fixed") s.template = s.template.replace("Rser={{y}}m", "Rser=40m");
+    if (!input("catalog").value || !input("winding").value) throw Error("Invalid converter setup.");
+    Object.assign(s, circuitModel());
   }
   return s;
 }
@@ -210,9 +222,12 @@ function controls() {
       (custom || !c.closest("#custom")),
   );
 }
-export async function setupURL() {
+export function captureSetup() {
   const values = Object.fromEntries(controls().map((c) => [c.id, c.type === "checkbox" ? c.checked : c.value]));
-  const payload = await encodeState({ netlist: JSON.stringify({ size: size(), values }) });
+  return { size: requestedSize(), values };
+}
+export async function setupURL() {
+  const payload = await encodeState({ netlist: JSON.stringify(captureSetup()) });
   const url = new URL("optimize/" + base.slug + "/", root);
   url.hash = "setup=" + payload;
   if (url.href.length > MAX_URL_LENGTH) throw Error("Setup is too long to share. Download Python instead.");
@@ -225,7 +240,9 @@ export async function restore() {
     return;
   }
   if (!hash.has("setup")) return;
-  const { size: n, values } = JSON.parse((await decodeState(hash.get("setup")!)).netlist);
+  applySetup(JSON.parse((await decodeState(hash.get("setup")!)).netlist));
+}
+export function applySetup({ size: n, values }: ReturnType<typeof captureSetup>) {
   if (!sizes.has(n) || !values || typeof values !== "object") throw Error("Invalid settings");
   // Older shared buck setups used volts and a constant 40 mΩ winding.
   if (base.slug === "buck-converter" && !Object.hasOwn(values, "winding")) {
