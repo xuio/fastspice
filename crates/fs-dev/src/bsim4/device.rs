@@ -331,6 +331,9 @@ impl Lane {
 }
 
 impl Group for Bsim4Group {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::States
+    }
     fn begin_phase(&mut self, cx: &PhaseCx) {
         self.phase = cx.phase;
         self.gmin = cx.run.gmin;

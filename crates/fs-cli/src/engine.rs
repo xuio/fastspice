@@ -252,11 +252,43 @@ pub enum Mode {
     Check,
 }
 
+/// A `.hb` solution (fs-core).
+#[cfg(feature = "fs-core-api")]
+pub use fs_core::HbStart;
+#[cfg(not(feature = "fs-core-api"))]
+pub type HbStart = ();
+
+/// A point's solution, from which the next point of a sweep starts: of `.dc temp` points
+/// and of stepped `.hb` runs.
+#[derive(Clone, Debug)]
+pub enum Warm {
+    Op(Vec<f64>),
+    Hb(Box<HbStart>),
+}
+
+impl Warm {
+    /// Two `.hb` solutions of one point: are they the same one?
+    pub fn same_hb(&self, other: &Warm) -> bool {
+        match (self, other) {
+            #[cfg(feature = "fs-core-api")]
+            (Warm::Hb(a), Warm::Hb(b)) => a.same(b),
+            _ => true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CoreRun {
-    /// The unknowns of a solved `.op` when the caller asked for them (`run_op`'s `warm.1`;
-    /// the next `.dc temp` point starts from them); else empty.
-    pub op_x: Vec<f64>,
+    /// What the next point starts from, when the caller asked for it ([`Warm`]).
+    pub end: Option<Warm>,
+    /// Why a point of a `.hb` sweep has no solution (its rows are NaN).
+    pub hb_failed: Option<String>,
+    /// `RunStats::hb_lines`: the log line that names the rows of a `.hb` result.
+    pub hb_lines: Option<String>,
+    /// `.hb ... save`: this point's part of the file (`fs_ir::hbfile`).
+    pub hb_saved: String,
+    /// `RunStats::bias`.
+    pub bias: Vec<fs_ir::files::Bias>,
     /// LTspice-style OP status line (`Direct Newton iteration for .op point succeeded.`).
     pub op_message: Option<String>,
     /// The OP status lines of the `.dc` points after the first that the continuation Newton did
@@ -279,8 +311,14 @@ pub struct CoreRun {
     pub sw_capflips: u64,
     /// The analysis' final time (the Def Con notice, G6; 0 without a transient).
     pub final_time: f64,
-    /// `.tran ... steady`: start of the kept rows and the log line.
-    pub steady: Option<(Option<f64>, String)>,
+    /// `.tran ... steady`: start of the kept rows and the log lines.
+    pub steady: Option<(Option<f64>, Vec<String>)>,
+    /// Per signal, how far it will still move after a `.tran ... steady` that did not stop by
+    /// itself (`fs_core::SteadyReport::ahead`).
+    pub ahead: Vec<(String, fs_spec::steady::Ahead)>,
+    /// `Circuit::tran_save`: the state kept, and the period of a settled run.
+    pub state: Option<Arc<fs_ir::transtate::TranState>>,
+    pub period: Option<f64>,
     /// One-line statistics for `--stats`.
     pub summary: String,
     /// Named counters for `<deck>.stats.json` (`--stats`; read by `xtask bench` and `xtask e2e`).
@@ -504,7 +542,10 @@ mod imp {
     pub fn check_plan(_: &Arc<Circuit>, _: SpecVersion) -> Result<(), CoreError> {
         Err(unavailable())
     }
-    pub fn work_bytes(_: &Arc<Circuit>, _: SpecVersion) -> WorkEst {
+    pub fn noise_names(_: &Arc<Circuit>, _: SpecVersion) -> Result<Vec<String>, CoreError> {
+        Err(unavailable())
+    }
+    pub fn work_bytes(_: &Arc<Circuit>, _: SpecVersion, _: &Caches) -> WorkEst {
         WorkEst::default()
     }
     pub fn run_small(
@@ -514,6 +555,7 @@ mod imp {
         _: SpecVersion,
         _: &mut dyn RowSink,
         _: &Caches,
+        _: Option<Option<HbStart>>,
     ) -> Result<CoreRun, CoreError> {
         Err(unavailable())
     }
@@ -614,6 +656,28 @@ mod tests {
             super::work_estimate(12_000_000, 9_000_000, 10, 100)
         );
         assert_eq!(super::WorkEst::default().grown((1 << 20, 1 << 20)), 0);
+    }
+
+    /// The estimate is the same with the caches of a run, empty and with its analysis.
+    #[cfg(feature = "fs-core-api")]
+    #[test]
+    fn work_estimate_does_not_depend_on_the_caches() {
+        let decks = fs_spec::manifest_dir!().join("../../tests/decks/core");
+        let (mut n, caches) = (0, super::Caches::default());
+        let without = super::Caches {
+            step: None,
+            ..super::Caches::default()
+        };
+        for e in std::fs::read_dir(decks).unwrap() {
+            let Ok(d) = crate::job::load(&e.unwrap().path(), &[], None) else {
+                continue;
+            };
+            let est = |k| super::work_bytes(&d.circuits[0], fs_spec::SpecVersion::LATEST, k);
+            let e = est(&without);
+            assert_eq!([est(&caches), est(&caches)], [e; 2]);
+            n += usize::from(e.pairs > 0);
+        }
+        assert!(n > 20, "{n}");
     }
 
     #[test]
@@ -1240,6 +1304,11 @@ mod imp {
             counters.push(("blocs", s.guards.blocs));
             counters.push(("bloc_held", s.guards.bloc_held));
         }
+        // Only where a source jumped an edge
+        if !s.guards.edges.is_empty() {
+            let n = s.guards.edges.iter().map(|g| g.count).sum();
+            counters.push(("edges_jumped", n));
+        }
         // only where a G6 Newton-limited crawl was rescued
         if s.guards.g6_ncrawl_raises > 0 {
             counters.push(("g6_ncrawl_raises", s.guards.g6_ncrawl_raises));
@@ -1292,9 +1361,13 @@ mod imp {
 
         CoreRun {
             counters,
-            op_x: Vec::new(),
+            end: None,
+            hb_failed: s.hb_failed.clone(),
+            hb_lines: s.hb_lines.clone(),
+            hb_saved: s.hb_saved.iter().map(|h| h.text()).collect(),
+            bias: s.bias.clone(),
             lu_peak: lu.program_peak,
-            warnings: Vec::new(),
+            warnings: s.notes.clone(),
             lu_notice: None,
             oppin: s.oppin.clone(),
             op_message,
@@ -1307,7 +1380,10 @@ mod imp {
             sw_hj: s.guards.sw_hj,
             sw_capflips: s.guards.sw_capflip_count,
             final_time: s.final_time,
-            steady: s.steady.as_ref().map(|r| (r.from, r.message.clone())),
+            steady: s.steady.as_ref().map(|r| (r.from, r.lines())),
+            ahead: s.steady.as_ref().map_or_else(Vec::new, |r| r.ahead.clone()),
+            state: None,
+            period: s.steady.as_ref().and_then(|r| r.period),
             implausible: s.guards.g12_first.map(|h| {
                 format!(
                     "WARNING: implausible node voltage {:.6e} V on unknown #{} at t = {:.6e} s \
@@ -1461,12 +1537,13 @@ mod imp {
                 }),
             bk_sliver: s.guards.g6_bk_cross_first.map(|t| {
                 format!(
-                    "NOTICE: G6 Def Con raise across a breakpoint sliver: {} breakpoint(s) closer \
-                     than {:e} of the raise step counted as reached (first at t = {:.15e} s); \
-                     the raise stepped across instead of retrying the failed sliver step",
+                    "NOTICE: G6 Def Con raise across a breakpoint: {} breakpoint(s) passed (first \
+                     from t = {:.15e} s), either closer than {:e} of the raise step or the end \
+                     of a raise that did not converge; the raise stepped across instead of \
+                     retrying the failed step",
                     s.guards.g6_bk_cross,
-                    fs_spec::guards::G6_BK_SLIVER_REL,
-                    t
+                    t,
+                    fs_spec::guards::G6_BK_SLIVER_REL
                 )
             }),
             device: s
@@ -1583,6 +1660,36 @@ mod imp {
             ));
         }
         out
+    }
+    /// The sources that jumped many edges inside long time steps, one WARNING each: with
+    /// `.options fs_bedge=0`, or where the bounds of the search held it.
+    fn edge_lines(sim: &Sim, p: &fs_core::Plan) -> Vec<String> {
+        use fs_spec::guards::{EDGE_WARN, EDGE_WARN_TIME};
+        let Some(s) = sim.last_stats() else {
+            return Vec::new();
+        };
+        let part = |g: &fs_core::EdgeHits| g.steps / s.final_time;
+        let way = if p.edges_located() {
+            "They follow each other too closely to be searched for:"
+        } else {
+            "Leave out .options fs_bedge=0 (the default finds them), or write the comparison with \
+             if(), or"
+        };
+        (s.guards.edges.iter())
+            .filter(|g| g.count >= EDGE_WARN && part(g) >= EDGE_WARN_TIME)
+            .map(|g| {
+                format!(
+                    "WARNING: jumped edges: {} went about {} times from one level to another inside one \
+                     time step ({:.2} % of the run), first before t = {:.6e} s; the instants of \
+                     these edges are off by up to a step. {way} set maxstep below {:.1e} s",
+                    p.circuit().instances[g.inst as usize].name,
+                    g.count,
+                    100.0 * part(g),
+                    g.t,
+                    g.width
+                )
+            })
+            .collect()
     }
     /// Never silent: a transient started without its OP is named on stderr, on a
     /// completed run and on one that fails later (`Partial::notes`).
@@ -1794,11 +1901,16 @@ mod imp {
     /// Working-memory estimate of one simulation of `c` from its S1 plan (the `--jobs` memory
     /// budget); empty (0 bytes) when the planner declines (the run
     /// then stops at that point anyway). The LU counts come from S1's layout: the static
-    /// program is not built (the laziness kept). Per-item weights: see `WORK_*`.
-    pub fn work_bytes(c: &Arc<Circuit>, spec: SpecVersion) -> WorkEst {
-        let Ok(p) = plan(c, spec, None) else {
+    /// program is not built (it is made only when needed). Per-item weights: see `WORK_*`. With the
+    /// caches of the run its analysis of the matrix, most of a large deck's plan, is not made
+    /// twice.
+    pub fn work_bytes(c: &Arc<Circuit>, spec: SpecVersion, caches: &Caches) -> WorkEst {
+        let Ok(p) = plan(c, spec, caches.step.as_ref()) else {
             return WorkEst::default();
         };
+        if let Some(k) = &caches.step {
+            k.no_simulation();
+        }
         let s = p.stats();
         let (entries, pairs) = p.lu_counts();
         let items = s.cells.iter().sum::<usize>() + s.slots + s.states;
@@ -1813,6 +1925,32 @@ mod imp {
     pub fn check_plan(c: &Arc<Circuit>, spec: SpecVersion) -> Result<(), CoreError> {
         plan(c, spec, None).map(|_| ())
     }
+    /// The device columns of a `.noise` run of this circuit.
+    pub fn noise_names(c: &Arc<Circuit>, spec: SpecVersion) -> Result<Vec<String>, CoreError> {
+        Ok(fs_core::noise_names(&plan(c, spec, None)?))
+    }
+    /// Exit code of [`defer_to_threads`]: this deck is for the build with threads.
+    #[cfg(all(target_family = "wasm", not(target_feature = "atomics")))]
+    const MT_DEFER_EXIT: i32 = 76;
+
+    /// WebAssembly without threads, with `FASTSPICE_MT_DEFER=1` (set by the npm package next to
+    /// `FASTSPICE_MT_THREADS=<n>`): when MT-1's gate would run this plan on more than one thread,
+    /// the process ends here with [`MT_DEFER_EXIT`] and the package runs the deck again on the
+    /// build with threads. Asked once, at the first analysis of the process (`ask`: a transient or
+    /// a sweep), when no result was written yet; an answer costs the parse and the plan only.
+    #[cfg(all(target_family = "wasm", not(target_feature = "atomics")))]
+    fn defer_to_threads(p: &fs_core::Plan, ask: bool) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static ASKED: AtomicBool = AtomicBool::new(false);
+        if !ASKED.swap(true, Ordering::Relaxed)
+            && ask
+            && std::env::var_os("FASTSPICE_MT_DEFER").is_some_and(|v| v == "1")
+            && fs_core::plan_threads(p) > 1
+        {
+            std::process::exit(MT_DEFER_EXIT);
+        }
+    }
+
     pub fn run_tran(
         c: &Arc<Circuit>,
         m: Mode,
@@ -1826,6 +1964,8 @@ mod imp {
         let p = plan(c, spec, caches.step.as_ref())?;
         let t1 = std::time::Instant::now();
         super::phase("plan", t0);
+        #[cfg(all(target_family = "wasm", not(target_feature = "atomics")))]
+        defer_to_threads(&p, true);
         let mut sim = Sim::new(&p).map_err(err)?;
         let t2 = std::time::Instant::now();
         super::phase("sim_new", t0);
@@ -1883,6 +2023,7 @@ mod imp {
                 p.held_state_notices().to_vec(),
                 g16_lines(&sim, &p),
                 g16_cut_lines(&sim),
+                edge_lines(&sim, &p),
                 g21_lines(&sim),
                 g6_law_lines(&sim),
                 g23_lines(&sim),
@@ -1891,15 +2032,18 @@ mod imp {
             .concat()
         };
         let mut run = traced(r, m, &sim).map_err(|e| with_notes(e, notes()))?;
-        run.warnings = p.floating_warnings().to_vec();
+        // (its own: where a run from a saved state goes on)
+        let own = std::mem::replace(&mut run.warnings, p.floating_warnings().to_vec());
         run.warnings.extend_from_slice(p.line_notices());
+        run.warnings.extend(own);
         name_g12(&mut run, &sim, &p);
         run.jump = notes();
         lu_annotate(&mut run, &p);
+        run.state = sim.take_state();
         Ok(run)
     }
     /// `.op`; `warm`: the start vector of a warm start (fs-core `Sim::set_op_start`) and
-    /// whether the run's solution goes to `CoreRun::op_x` (`.dc temp` points).
+    /// whether the run's solution goes to `CoreRun::end` (`.dc temp` points).
     pub fn run_op(
         c: &Arc<Circuit>,
         m: Mode,
@@ -1910,6 +2054,8 @@ mod imp {
         warm: (Option<Vec<f64>>, bool),
     ) -> Result<CoreRun, CoreError> {
         let p = plan(c, spec, caches.step.as_ref())?;
+        #[cfg(all(target_family = "wasm", not(target_feature = "atomics")))]
+        defer_to_threads(&p, false);
         let mut sim = Sim::new(&p).map_err(err)?;
         sim.set_jit_caches(&caches.inner);
         sim.set_g17_cw_stats(super::g17_cw_on());
@@ -1930,14 +2076,15 @@ mod imp {
         let r = sim.run_op(tier(m), sink);
         let mut run = traced(r, m, &sim)?;
         if warm.1 {
-            run.op_x = sim.op_solution().to_vec();
+            run.end = Some(Warm::Op(sim.op_solution().to_vec()));
         }
         run.warnings = p.floating_warnings().to_vec();
         run.warnings.extend_from_slice(p.line_notices());
         lu_annotate(&mut run, &p);
         Ok(run)
     }
-    /// `.ac`, `.dc`, `.tf`.
+    /// `.ac`, `.dc`, `.tf`; `hb`: a point of a `.hb` sweep and its start
+    /// (fs-core `Sim::run_hb_point`).
     pub fn run_small(
         c: &Arc<Circuit>,
         what: Small,
@@ -1945,9 +2092,12 @@ mod imp {
         spec: SpecVersion,
         sink: &mut dyn RowSink,
         caches: &Caches,
+        mut hb: Option<Option<HbStart>>,
     ) -> Result<CoreRun, CoreError> {
         let t0 = std::time::Instant::now();
         let p = plan(c, spec, caches.step.as_ref())?;
+        #[cfg(all(target_family = "wasm", not(target_feature = "atomics")))]
+        defer_to_threads(&p, what == Small::Dc);
         let t1 = std::time::Instant::now();
         let mut sim = Sim::new(&p).map_err(err)?;
         let t2 = std::time::Instant::now();
@@ -1958,11 +2108,19 @@ mod imp {
         sim.set_jit_verifier(jit_verifier());
         sim.set_fs2_ablation(fs2_ablation());
         sim.set_fast_diag(fast_diag());
+        let mut end = None;
         let mut go = |sink: &mut dyn RowSink| match what {
             Small::Ac => sim.run_ac(tier(m), sink),
             Small::Dc => sim.run_dc(tier(m), sink),
             Small::Tf => sim.run_tf(tier(m), sink),
             Small::Noise => sim.run_noise(tier(m), sink),
+            Small::Hb => match hb.take() {
+                Some(start) => (sim.run_hb_point(tier(m), sink, start)).map(|(st, e)| {
+                    end = e.map(|e| Warm::Hb(Box::new(e)));
+                    st
+                }),
+                None => sim.run_hb(tier(m), sink),
+            },
         };
         let r = if phases_on() {
             let mut ps = PhaseSink {
@@ -1976,6 +2134,9 @@ mod imp {
             go(sink)
         };
         let mut run = traced(r, m, &sim)?;
+        run.end = end;
+        // the node and model warnings first, as in `.op` and `.tran`
+        (run.warnings).splice(0..0, p.floating_warnings().iter().cloned());
         run.warnings.extend_from_slice(p.line_notices());
         sweep_points(&mut run.counters);
         lu_annotate(&mut run, &p);
@@ -2002,9 +2163,11 @@ pub enum Small {
     Tf,
     /// `.noise`.
     Noise,
+    /// `.hb`.
+    Hb,
 }
 
-pub use imp::{check_plan, run_op, run_small, run_tran, work_bytes};
+pub use imp::{check_plan, noise_names, run_op, run_small, run_tran, work_bytes};
 
 /// G6: the warning (log and stderr) when more than `G6_UNCONTROLLED_WARN` (2 %) of
 /// the simulated time `final_time` was accepted without error control (`time` in `points` Def

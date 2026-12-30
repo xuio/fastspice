@@ -1,9 +1,11 @@
 //! Split runs of a stepped deck: the `.step` points of one deck run as
 //! separate processes that share no pipe (wasm instances in the browser's Web Workers, which
 //! cannot block on each other without SharedArrayBuffer). Three hidden flags:
-//! - `--step-count`: prints how many points the deck splits into ([`split_points`]);
-//! - `--step-only i`: simulates point `i` and writes its result to [`point_file`] with the
-//!   codec of the step pool's worker protocol (`steppool::encode_result`);
+//! - `--step-count`: prints how many points the deck splits into ([`splits`]); every point is
+//!   elaborated once for its errors, none is kept;
+//! - `--step-only i`: elaborates and simulates point `i` alone and writes its result to
+//!   [`point_file`] with the codec of the step pool's worker protocol
+//!   (`steppool::encode_result`);
 //! - `--step-merge`: reads every point's file in step order instead of simulating
 //!   ([`replay_point`], `StepJobs::replay`) and writes the outputs in the run's normal output
 //!   phase, the one `--jobs N` with worker processes uses: `.raw`, `.log`, `.meas`, the raw
@@ -18,6 +20,7 @@ use fs_out::post::StepOutput;
 
 use crate::engine;
 use crate::job::{self, Control, JobError, Opts, Point};
+use crate::points::{Points, Reader};
 use crate::steppool::{decode_result, encode_result};
 
 pub const STEP_COUNT_FLAG: &str = "--step-count";
@@ -29,15 +32,12 @@ pub fn point_file(deck: &Path, i: usize) -> PathBuf {
     deck.with_extension(format!("step-{i}.fspt"))
 }
 
-/// The number of points a deck splits into: its `.step` points; 1 when it is not stepped or
-/// is a `.dc temp` sweep (its points warm-start from each other and are joined).
-pub fn split_points(d: &fs_front::Deck) -> usize {
-    splits(&d.circuits[0], d.circuits.len())
-}
-
-/// [`split_points`] of a deck with `n` circuits, the first being `c0`.
+/// The number of points a deck with `n` circuits, the first being `c0`, splits into: its `.step`
+/// points; 1 when it is not stepped or its points start from each other ([`job::Chain`]) or from
+/// one state (`.tran ... then=`).
 pub(crate) fn splits(c0: &Circuit, n: usize) -> usize {
-    if n < 2 || job::dc_temp_points(c0).is_some() {
+    let then = c0.tran_save.as_ref().is_some_and(|s| s.then.is_some());
+    if n < 2 || then || job::Chain::of(c0, n).is_some() {
         1
     } else {
         n
@@ -49,15 +49,31 @@ fn fail(e: JobError) -> i32 {
     e.exit_code()
 }
 
-/// `--step-count`: prints the deck's [`split_points`] on stdout.
+/// `--step-count`: prints the deck's [`splits`] on stdout.
 pub fn step_count_main(deck: &Path, o: &Opts) -> i32 {
-    match job::load_run(deck, o) {
+    match Points::load(deck, o, 1, 0) {
         Ok(d) => {
-            println!("{}", split_points(&d));
+            println!("{}", splits(d.first(), d.len()));
             0
         }
         Err(e) => fail(e),
     }
+}
+
+/// Point `i` of the deck and what [`splits`] says; no circuit when `i` is not below that. A
+/// point that cannot be made gives the errors of the whole deck, as every other way to run it.
+fn one_point<'a>(
+    deck: &Path,
+    o: &'a Opts,
+    i: usize,
+) -> Result<(Reader<'a>, usize, Option<Arc<Circuit>>), JobError> {
+    let get = || {
+        let mut r = Reader::open(deck, o)?;
+        let n = splits(r.first(), r.len());
+        let c = (n > 1 && i < n).then(|| r.circuit(i)).transpose()?;
+        Ok((r, n, c))
+    };
+    get().map_err(|e| Points::load(deck, o, 1, 0).err().unwrap_or(e))
 }
 
 /// `--step-only i`: simulates point `i` and writes its result to [`point_file`] (a failed
@@ -80,12 +96,11 @@ pub fn step_only_main(deck: &Path, o: &Opts, i: usize) -> i32 {
         }
         fail(e)
     };
-    let d = match job::load_run(deck, &o) {
-        Ok(d) => d,
+    let (mut reader, n, circuit) = match one_point(deck, &o, i) {
+        Ok(p) => p,
         Err(e) => return stop(e),
     };
-    let n = split_points(&d);
-    if n < 2 || i >= n {
+    let Some(c) = &circuit else {
         return stop(JobError::Usage(if n < 2 {
             format!("{STEP_ONLY_FLAG} {i}: the deck has no .step points to split")
         } else {
@@ -94,9 +109,9 @@ pub fn step_only_main(deck: &Path, o: &Opts, i: usize) -> i32 {
                 n - 1
             )
         }));
-    }
-    let c = &d.circuits[i];
-    let c0 = &d.circuits[0];
+    };
+    let first = Arc::clone(reader.first());
+    let c0 = &*first;
     let caches = engine::Caches::default();
     let _jitstats = engine::JitStatsOnDrop(&caches);
     let plan = job::OutputPlan::new(c0, &o);
@@ -110,10 +125,14 @@ pub fn step_only_main(deck: &Path, o: &Opts, i: usize) -> i32 {
             keep: true,
         }
     });
+    let noise = crate::noisecols::of_steps(c0, n, |i| reader.circuit(i), &o);
     let mut r = job::simulate_point_as(
         c,
         &o,
-        Control::default(),
+        Control {
+            noise: noise.as_deref(),
+            ..Control::default()
+        },
         plan,
         &caches,
         feed.as_ref().map(|f| (f, 0)),

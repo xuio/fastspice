@@ -193,6 +193,10 @@ pub(crate) enum SaveCol {
     State(u32),
     /// A linear capacitor's `i0` state plus its device's probe (the IC hold current).
     StateProbe(u32, u32),
+    /// The current of an inductor with the default damping `Rpar = L*1e12`: its branch unknown and
+    /// its device's probe, which is the branch current plus the damping current. Small
+    /// signal and the steady-state test read the unknown.
+    UnkProbe(UnknownId, u32),
     /// A current no device reports (`.save I(...)` of such an element): NaN.
     Nan,
     /// A subcircuit port current `Ix(U1:p)`: index into `Plan::port_cols`.
@@ -218,8 +222,8 @@ pub(crate) enum SaveCol {
 /// parasitics as separate elements across the same terminals, oriented like the element, so
 /// the element's output column becomes the sum of its own current and theirs. Port recipes
 /// (`cur_of`, built before this) keep the element's own current: they sum the synthesized
-/// elements separately. The default inductor damping `Rpar = L*1e12` (inside the device) is
-/// not included (unprobed; at most ~1e-7 A at 50 V on 400 uH).
+/// elements separately. The default inductor damping `Rpar = L*1e12` (inside the device) is in the
+/// inductor's own column already ([`SaveCol::UnkProbe`]).
 fn whole_element_currents(c: &Circuit, cands: &mut [OutCand], cur_of: &HashMap<OutKey, SaveCol>) {
     let synth: HashMap<&str, InstId> = c
         .instances
@@ -242,6 +246,7 @@ fn whole_element_currents(c: &Circuit, cands: &mut [OutCand], cur_of: &HashMap<O
                     | InstKind::CapRser
                     | InstKind::Capacitor
                     | InstKind::BehavioralI
+                    | InstKind::Laplace
             )
             || matches!(cand.col, SaveCol::Nan)
         {
@@ -340,6 +345,7 @@ pub(crate) enum Decl {
     Internal(InstId, String, UnknownKind, UnknownId),
     States(InstId, u32, StateId),
     Charge(InstId, StateId, StateId),
+    OwnCharge(InstId, StateId),
     Cap(InstId, UnknownId, UnknownId, u64, bool),
     Ind(InstId, UnknownId, u64),
     Mutual(InstId, UnknownId, UnknownId, u64),
@@ -708,6 +714,10 @@ impl Plan {
     pub fn lu_counts(&self) -> (u64, u64) {
         self.sym.static_counts()
     }
+    /// The narrow edges of behavioral sources are located (`.options fs_bedge`).
+    pub fn edges_located(&self) -> bool {
+        self.opts.bedge
+    }
     /// The block LU path is in use (`PlanOptions::lu_block`).
     pub fn lu_block(&self) -> bool {
         self.sym.is_block()
@@ -862,6 +872,9 @@ impl PlanCx for Replay<'_> {
     }
     fn charge(&mut self, inst: InstId, q: StateId, i: StateId) {
         self.next(Decl::Charge(inst, q, i));
+    }
+    fn own_charge(&mut self, inst: InstId, q: StateId) {
+        self.next(Decl::OwnCharge(inst, q));
     }
     fn capacitance(&mut self, inst: InstId, a: UnknownId, b: UnknownId, c: f64, lte: bool) {
         self.next(Decl::Cap(inst, a, b, c.to_bits(), lte));
@@ -1077,6 +1090,9 @@ impl PlanCx for Planner<'_> {
         self.charges.push((q, i));
         self.charge_inst.push(inst);
         self.log.push(Decl::Charge(inst, q, i));
+    }
+    fn own_charge(&mut self, inst: InstId, q: StateId) {
+        self.log.push(Decl::OwnCharge(inst, q));
     }
     fn capacitance(&mut self, inst: InstId, a: UnknownId, b: UnknownId, c: f64, lte: bool) {
         let ok = self.check_inst(inst) && self.check_unk(inst, a) && self.check_unk(inst, b);
@@ -1304,6 +1320,14 @@ fn plan_inner(
     reg: &[&'static dyn DeviceKind],
     cache: Option<&crate::StepCache>,
 ) -> Result<Plan, Decline> {
+    if let Some(n) = crate::transtate::injected(c)? {
+        let n = Arc::new(n);
+        let keep: Box<dyn FnOnce() -> Arc<Circuit>> = Box::new({
+            let n = Arc::clone(&n);
+            || n
+        });
+        return plan_inner(&n, keep, o, reg, cache);
+    }
     // 9.1: IR valid
     c.validate()
         .map_err(|m| Decline::new("ir:invalid", None, m))?;
@@ -1340,7 +1364,10 @@ fn plan_inner(
         Ok(())
     };
     hold_ok(&c.nodeset, "lt:nodeset")?;
-    if !uic {
+    // `.hb` loads many points in turn: a record of the last evaluation belongs to one point; its
+    // settled state has no initial conditions (hb/mod.rs `ic_note`)
+    let hb = ss.hb.is_some();
+    if !uic && !hb {
         hold_ok(&c.ic, "lt:ic")?;
     }
     let run = RunCx {
@@ -1351,20 +1378,25 @@ fn plan_inner(
         abstol: opts.abstol,
         vntol: opts.vntol,
         tstep: tran.map_or(0.0, |t| t.tstep),
-        tstop: tran.map_or(0.0, |t| t.tstop),
+        // (the length of the run a saved state comes from: limits scaled with it stay)
+        tstop: tran.and_then(|_| c.tran_scale()).map_or(0.0, |s| s.0),
         uic: tran.is_some_and(|t| t.uic),
         trtol: opts.trtol,
-        op_ic: !c
-            .analyses
-            .iter()
-            .any(|a| matches!(a, fs_ir::Analysis::Dc { .. } | fs_ir::Analysis::Tf { .. })),
+        op_ic: !c.analyses.iter().any(|a| {
+            matches!(
+                a,
+                fs_ir::Analysis::Dc { .. }
+                    | fs_ir::Analysis::Tf { .. }
+                    | fs_ir::Analysis::Hb { .. }
+            )
+        }),
         conv_volt: opts.dvconv,
         wave_lte: false,
-        bypass: opts.bypass,
-        bypass_bsim3: opts.bypass_bsim3,
-        bypass_bjt: opts.bypass_bjt,
-        bypass_diode: opts.bypass_diode,
-        bypass_mos1: opts.bypass_mos1,
+        bypass: if hb { 0.0 } else { opts.bypass },
+        bypass_bsim3: if hb { 0.0 } else { opts.bypass_bsim3 },
+        bypass_bjt: if hb { 0.0 } else { opts.bypass_bjt },
+        bypass_diode: if hb { 0.0 } else { opts.bypass_diode },
+        bypass_mos1: if hb { 0.0 } else { opts.bypass_mos1 },
         bypass_iter1: opts.bypass_iter1,
         fastexp: opts.fastexp,
         latent_bsim3: opts.latent_bsim3,
@@ -2089,12 +2121,17 @@ fn finish(
     // `V(m1#drain)`, `V(d1#int1)`, probe devprobe/print_vint) and a top-level T line's
     // `V(t1#i1)`, `V(t1#i2)`, `V(t1#int1)`, `V(t1#int2)` (print_w_vstar): mapped per
     // device family ([`lt_internal_node`]); an internal node whose LTspice name is not
-    // known is declined, never left out
-    let dev_v = if c.saves.contains(&SaveItem::AllV) {
-        vstar_internals(c, &unk_name, &unk_kind)?
-    } else {
-        Vec::new()
+    // known is declined, never left out. A pattern writes those it matches
+    let all_v = c.saves.contains(&SaveItem::AllV);
+    let like = || {
+        c.saves.iter().filter_map(|s| match s {
+            SaveItem::LikeV(p) => Some(p.as_str()),
+            _ => None,
+        })
     };
+    let dev_v = vstar_internals(c, &unk_name, &unk_kind, &|dev| {
+        all_v || like().any(|p| fs_ir::glob_may(p, &format!("{dev}#")))
+    })?;
     let mut cands = output_candidates(c, &probes, &inst_probes, &cap_state, &dev_v);
     // every element current an output column could carry (port recipes reuse them)
     let cur_of: HashMap<OutKey, SaveCol> = cands
@@ -2103,6 +2140,17 @@ fn finish(
         .map(|o| (o.key.clone(), o.col.clone()))
         .collect();
     whole_element_currents(c, &mut cands, &cur_of);
+    // the pins of IBIS parts with a package: the sum over the pin; numbered after the ports
+    for (k, pin) in c.pins.iter().enumerate() {
+        for cand in &mut cands {
+            let OutKey::Term(i, n) = &cand.key else {
+                continue;
+            };
+            if *n == pin.port && c.instances[*i as usize].name == pin.inst {
+                cand.col = SaveCol::Port((c.ports.len() + k) as u32);
+            }
+        }
+    }
     let mut wanted: HashSet<OutKey> = HashSet::default();
     // `.save I(A1)` of an A-device: the terminal currents it writes (LTspice has no I6/I7
     // column for an output on com, probe devprobe/adp_save), never a NaN one
@@ -2145,22 +2193,41 @@ fn finish(
             SaveItem::Port(k) => {
                 wanted.insert(OutKey::Port(*k));
             }
-            SaveItem::AllV | SaveItem::AllI => {}
+            SaveItem::AllV | SaveItem::AllI | SaveItem::LikeV(_) => {}
         }
     }
     // `.print V(*)` / `I(*)`: the default columns of that class; `I(*)` also writes a
     // top-level device's terminal current that is a structural zero (`Is` of a BJT without
     // substrate junction, probe devprobe/print_w_istar)
-    let all_v = c.saves.contains(&SaveItem::AllV);
     let all_i = c.saves.contains(&SaveItem::AllI);
     let top = |i: InstId| {
         let inst = &c.instances[i as usize];
-        !inst.flags.synthetic && !inst.name.contains('.')
+        !inst.flags.synthetic && !fs_ir::inside(&inst.name)
     };
     // saved currents no device reports (written as NaN, named in a NOTICE)
     let mut nan_currents: Vec<String> = Vec::new();
-    for cand in cands {
-        let take = if c.saves.is_empty() && c.net_saves.is_empty() {
+    // `.print parts` reads columns that no `.save` has to name
+    let mut for_parts = crate::parts::columns(c);
+    // those of `.wave` too
+    for w in &c.waves {
+        for name in &w.cols {
+            let known = |x: &&OutCand| x.name.to_lowercase() == *name;
+            if (cands.iter().find(known)).is_none_or(|x| matches!(x.col, SaveCol::Nan)) {
+                return Err(Decline::new(
+                    "lt:wave:trace",
+                    None,
+                    format!(
+                        ".wave {}: there is no trace {name} (names as in the .raw file, \
+                         V(1:m) for node m in X1)",
+                        w.file
+                    ),
+                ));
+            }
+            for_parts.insert(name.clone());
+        }
+    }
+    let takes = |cand: &OutCand| {
+        let saved = if c.saves.is_empty() && c.net_saves.is_empty() {
             cand.default
         } else {
             // I(*) takes the A-device pin columns I8/I7/I6 like any default terminal current
@@ -2168,7 +2235,10 @@ fn finish(
             wanted.contains(&cand.key)
                 || match &cand.key {
                     OutKey::V(_) => all_v && cand.default,
-                    OutKey::DevV(..) => all_v,
+                    OutKey::DevV(..) => {
+                        let name = cand.name.to_lowercase();
+                        all_v || like().any(|p| fs_ir::glob_match(&format!("v({p})"), &name))
+                    }
                     OutKey::Term(i, _) => {
                         all_i && (cand.default || (top(*i) && matches!(cand.col, SaveCol::Zero)))
                     }
@@ -2176,13 +2246,39 @@ fn finish(
                 }
                 || (wanted_written.contains(&cand.key) && !matches!(cand.col, SaveCol::Nan))
         };
-        if take {
+        saved
+            || (!for_parts.is_empty()
+                && !matches!(cand.col, SaveCol::Nan)
+                && for_parts.contains(&cand.name.to_lowercase()))
+    };
+    // `.hb`: beside I(V1) the current of its Cpar=, which it leaves out: P(V1) needs both
+    let mut shunts: HashSet<OutKey> = HashSet::default();
+    if c.analyses
+        .iter()
+        .any(|a| matches!(a, fs_ir::Analysis::Hb { .. }))
+    {
+        for (i, j) in beside(c) {
+            let own = |o: &&OutCand| o.key == OutKey::I(i as InstId);
+            if cands.iter().find(own).is_some_and(&takes) {
+                shunts.insert(OutKey::I(j as InstId));
+            }
+        }
+    }
+    for cand in cands {
+        if takes(&cand) || shunts.contains(&cand.key) {
             if matches!(cand.col, SaveCol::Nan) {
                 nan_currents.push(cand.name.clone());
             }
             columns.push(cand.name);
             saves.push(cand.col);
         }
+    }
+    if columns.is_empty() && like().next().is_some() {
+        return Err(Decline::new(
+            "lt:print:empty",
+            None,
+            "nothing matches the names on .save or .print (LTspice: \"Bad .save request\")",
+        ));
     }
     let mut port_cols = Vec::new();
     // port currents that cannot be formed: (instance, why, its NaN columns)
@@ -2191,10 +2287,23 @@ fn finish(
         let ix = PortIndex::new(c, &contribs, &n_dev_cells, &caps, &saves);
         for s in &mut saves {
             if let SaveCol::Port(k) = s {
-                let mut recipe = ix.col(c, &contribs, &caps, &cur_of, *k as usize);
+                let k = &mut *k;
+                let mut recipe = match (*k as usize).checked_sub(c.ports.len()) {
+                    None => ix.col(c, &contribs, &caps, &cur_of, *k as usize),
+                    Some(pin) => pin_col(c, &cur_of, &c.pins[pin]),
+                };
                 recipe.resolve(&contribs);
                 if recipe.nan {
-                    let sp = &c.ports[*k as usize];
+                    let n = c.ports.len();
+                    let sp = c.ports.iter().chain(&c.pins).nth(*k as usize);
+                    let sp = sp.expect("a port or a pin");
+                    let port_name = |sp: &fs_ir::SubcktPort| {
+                        if (*k as usize) < n {
+                            port_name(sp)
+                        } else {
+                            format!("{}({})", sp.port, lt_elem_name(&sp.inst, &x_lines(c)))
+                        }
+                    };
                     let why = &recipe.nan_why;
                     match nan_ports
                         .iter_mut()
@@ -2235,7 +2344,9 @@ fn finish(
         // `I(C1)` alike: a lone one in its group stayed 0 before)
         fn in_group(s: &SaveCol, first: u32, n: u32) -> bool {
             match s {
-                SaveCol::Probe(k) | SaveCol::StateProbe(_, k) => *k >= first && *k < first + n,
+                SaveCol::Probe(k) | SaveCol::StateProbe(_, k) | SaveCol::UnkProbe(_, k) => {
+                    *k >= first && *k < first + n
+                }
                 SaveCol::Sum(v) => v.iter().any(|p| in_group(p, first, n)),
                 _ => false,
             }
@@ -2270,6 +2381,8 @@ fn finish(
                         .pwl
                         .iter()
                         .fold(0.0, |m, &(_, v)| fs_spec::fmax(m, v.abs())),
+                    WaveKind::File => w.samples.as_ref().map_or(0.0, |s| s.peak()),
+                    WaveKind::Tones => g(0) + (1..a.len()).step_by(3).map(g).sum::<f64>(),
                     // the FRA stimulus peak: at most amp per tone
                     WaveKind::Fra => fs_spec::fra::Schedule::decode(a).map_or(0.0, |s| {
                         s.segs.iter().fold(0.0, |m, g| {
@@ -2424,11 +2537,14 @@ fn finish(
             ))
             // LTspice's model-parameter limits: after the node warnings, as LTspice
             .chain(fs_dev::modelwarn::model_param_warnings(c))
+            .chain(fs_dev::modelwarn::ignored_param_warnings(c, run.temp))
             .chain(fs_dev::linear::coupling_warnings(c))
             .collect(),
-        line_notices: (fs_dev::rlgc::notices(c).into_iter())
+        line_notices: (ColNames::new(c).notes().into_iter())
+            .chain(fs_dev::rlgc::notices(c))
             .chain(fs_dev::snp::notices(c))
             .chain(fs_dev::ibis::notices(c))
+            .chain(fs_dev::igbt::notices(c))
             .collect(),
         held_notices: held_state_notices(c),
         n_cshunt,
@@ -2505,7 +2621,8 @@ fn dc_groups(inst: &fs_ir::Instance) -> Vec<Vec<UnknownId>> {
         | InstKind::Mos3
         | InstKind::Bsim3
         | InstKind::Bsim4
-        | InstKind::Vdmos => {
+        | InstKind::Vdmos
+        | InstKind::Igbt => {
             vec![
                 t.iter()
                     .enumerate()
@@ -2723,10 +2840,11 @@ fn lt_type_rank(inst: &fs_ir::Instance) -> u8 {
             if leaf.starts_with('g') { 19 } else { 20 }
         }
         K::Vsource => 21,
-        K::LtADevice | K::LtMachine | K::Ibis => 22,
+        K::Igbt => 22,
+        K::LtADevice | K::LtMachine | K::Ibis => 23,
         // Verilog-A instances have no current columns yet
-        K::Va => 23,
-        K::Mutual => 23,
+        K::Va => 24,
+        K::Mutual => 24,
     }
 }
 
@@ -2735,14 +2853,15 @@ fn lt_type_rank(inst: &fs_ir::Instance) -> u8 {
 /// name with its first letter upper case and the rest lower case (`xab.mq` -> `ab:Mq`,
 /// `rx1` -> `Rx1`). The `<letter>§` the schematic editor puts before a name that does not start
 /// with the element's letter is left out (`r§foo` -> `Foo`, probe ltcards/sec_names; a path
-/// segment keeps its `§`).
-pub(crate) fn lt_elem_name(name: &str) -> String {
-    let mut segs: Vec<&str> = name.split('.').collect();
-    let leaf = segs.pop().unwrap_or("");
-    let mut out = String::new();
-    for s in segs {
-        out.push_str(&s.strip_prefix('x').unwrap_or(s).to_lowercase());
+/// segment keeps its `§`). A dot after the path is a letter of the name (`x1.r_i.j` -> `1:R_i.j`)
+/// and so is one in the name of an X line (`xu1.a.r1` -> `u1.a:R1`): `xs` has the
+/// paths of all X lines ([`x_lines`]).
+pub(crate) fn lt_elem_name(name: &str, xs: &HashSet<&str>) -> String {
+    let (mut out, mut leaf) = lt_path(name, xs).unwrap_or((String::new(), name));
+    while let Some((s, rest)) = leaf.strip_prefix('x').and_then(|s| s.split_once('.')) {
+        out.push_str(&s.to_lowercase());
         out.push(':');
+        leaf = rest;
     }
     let leaf = leaf
         .strip_prefix(|c: char| c.is_ascii_alphabetic())
@@ -2764,21 +2883,207 @@ pub(crate) fn lt_elem_name(name: &str) -> String {
 /// `paths` holds every flattened instance path; the longest one that prefixes the name wins,
 /// so a node name with a `.` of its own keeps it.
 pub(crate) fn lt_node_name(name: &str, paths: &HashSet<&str>) -> String {
+    lt_path(name, paths).map_or_else(|| name.to_string(), |(path, node)| path + node)
+}
+
+/// The longest of `paths` that prefixes the name, in LTspice's spelling with its `:`, and the rest.
+fn lt_path<'n>(name: &'n str, paths: &HashSet<&str>) -> Option<(String, &'n str)> {
     let mut cut = name.len();
     while let Some(k) = name[..cut].rfind('.') {
-        let path = &name[..k];
-        if paths.contains(path) {
-            let mut out = String::new();
-            for s in path.split('.') {
-                out.push_str(&s.strip_prefix(['x', 'X']).unwrap_or(s).to_lowercase());
-                out.push(':');
-            }
-            out.push_str(&name[k + 1..]);
-            return out;
+        if paths.contains(&name[..k]) {
+            let path = name[..k].to_lowercase();
+            let path = path.strip_prefix('x').unwrap_or(&path).replace(".x", ":");
+            return Some((path + ":", &name[k + 1..]));
         }
         cut = k;
     }
-    name.to_string()
+    None
+}
+
+/// The flattened paths of all X lines.
+fn x_lines(c: &Circuit) -> HashSet<&str> {
+    c.ports.iter().map(|sp| sp.inst.as_str()).collect()
+}
+
+/// LTspice's spelling of the name of every unknown ([`lt_node_name`]).
+pub fn node_names(c: &Circuit) -> Vec<String> {
+    let names = ColNames::new(c);
+    (c.unknowns.iter())
+        .map(|u| lt_node_name(&u.name, &names.paths))
+        .collect()
+}
+
+/// A terminal, and the output column with the current into it and its sign. `None`: it has none.
+pub type TerminalCurrent = (usize, Option<(String, f64)>);
+
+/// Of every element the terminals that can carry a current.
+pub fn terminal_currents(c: &Circuit) -> Vec<Vec<TerminalCurrent>> {
+    let names = ColNames::new(c);
+    let of = |(i, x): (usize, &fs_ir::Instance)| {
+        let pins: Vec<usize> = (0..x.terminals.len()).filter(|&t| carries(x, t)).collect();
+        let own = terminal_names(x.kind);
+        let column = |t: usize| {
+            let (n, sign) = match x.kind {
+                InstKind::LtADevice => (*["I6", "I7", "I8"].get(t.checked_sub(5)?)?, 1.0),
+                InstKind::Ibis => (*["I1", "I2", "I3", "I4", "I5", "I6"].get(t)?, 1.0),
+                _ if !own.is_empty() => (*own.get(t)?, 1.0),
+                _ if pins.len() != 2 => return None,
+                k if t == pins[0] => ("I", into_first(k)),
+                k => ("I", -into_first(k)),
+            };
+            Some((format!("{n}({})", names.elem(i)), sign))
+        };
+        // a bulk node written at a part without one is no terminal
+        let there = |t: &&usize| own.is_empty() || **t < own.len();
+        pins.iter().filter(there).map(|&t| (t, column(t))).collect()
+    };
+    c.instances.iter().enumerate().map(of).collect()
+}
+
+/// The names of nodes and elements in output columns: LTspice's ([`lt_node_name`],
+/// [`lt_elem_name`]). With `.hb`, `.wave` or `.print parts` the columns are read back by name, so there one
+/// inside a subcircuit whose name another one has too keeps its flattened name (node `n` of `XU`
+/// beside a node `u:n`: `V(xu.n)`).
+pub(crate) struct ColNames<'c> {
+    c: &'c Circuit,
+    pub paths: HashSet<&'c str>,
+    xs: HashSet<&'c str>,
+    nodes: HashSet<usize>,
+    insts: HashSet<usize>,
+    /// Port currents: LTspice joins the instance and its port with `:`, and both can have one in
+    /// their names.
+    ports: HashSet<usize>,
+}
+
+impl<'c> ColNames<'c> {
+    pub fn new(c: &'c Circuit) -> Self {
+        let mut out = ColNames {
+            c,
+            paths: instance_paths(c),
+            xs: x_lines(c),
+            nodes: HashSet::default(),
+            insts: HashSet::default(),
+            ports: HashSet::default(),
+        };
+        let hb = |a: &fs_ir::Analysis| matches!(a, fs_ir::Analysis::Hb { .. });
+        if !c.parts.is_empty() || !c.waves.is_empty() || c.analyses.iter().any(hb) {
+            let nodes = (1..c.unknowns.len())
+                .filter(|&u| c.unknowns[u].kind != UnknownKind::Branch)
+                .map(|u| (u, out.node(u), &*c.unknowns[u].name));
+            let nodes = same_names(nodes);
+            let insts = (c.instances.iter().enumerate())
+                .map(|(i, x)| (i, lt_elem_name(&x.name, &out.xs), x.name.as_str()));
+            let ports: Vec<_> = (c.ports.iter())
+                .map(|sp| (port_name(sp), flat_port(sp)))
+                .collect();
+            let ports = ports.iter().enumerate();
+            let ports = same_names(ports.map(|(i, (lt, flat))| (i, lt.clone(), flat.as_str())));
+            (out.nodes, out.insts, out.ports) = (nodes, same_names(insts), ports);
+        }
+        out
+    }
+
+    pub fn node(&self, u: usize) -> String {
+        let name = &self.c.unknowns[u].name;
+        if self.nodes.contains(&u) {
+            name.to_string()
+        } else {
+            lt_node_name(name, &self.paths)
+        }
+    }
+
+    pub fn elem(&self, i: usize) -> String {
+        let name = &self.c.instances[i].name;
+        if self.insts.contains(&i) {
+            name.to_string()
+        } else {
+            lt_elem_name(name, &self.xs)
+        }
+    }
+
+    /// The column of the current into port `k` of [`Circuit::ports`].
+    pub fn port(&self, k: usize) -> String {
+        let sp = &self.c.ports[k];
+        if self.ports.contains(&k) {
+            flat_port(sp)
+        } else {
+            port_name(sp)
+        }
+    }
+
+    /// The lines that say so.
+    fn notes(&self) -> Vec<String> {
+        let mut nodes: Vec<&usize> = self.nodes.iter().collect();
+        let mut insts: Vec<&usize> = self.insts.iter().collect();
+        let mut ports: Vec<&usize> = self.ports.iter().collect();
+        nodes.sort_unstable();
+        insts.sort_unstable();
+        ports.sort_unstable();
+        let say = |what: &str, name: &str, lt: &str| {
+            format!(
+                "WARNING: two {what}s have the name {lt} in the output: the {what} {name} inside its \
+                 subcircuit is called {name} there"
+            )
+        };
+        (nodes.iter())
+            .map(|&&u| {
+                let name = &self.c.unknowns[u].name;
+                say("node", name, &lt_node_name(name, &self.paths))
+            })
+            .chain(insts.iter().map(|&&i| {
+                let name = &self.c.instances[i].name;
+                say("element", name, &lt_elem_name(name, &self.xs))
+            }))
+            .chain(ports.iter().map(|&&k| {
+                let sp = &self.c.ports[k];
+                format!(
+                    "WARNING: two port currents have the name {} in the output: that of port {} of {} is \
+                     called {} there",
+                    port_name(sp),
+                    sp.port,
+                    sp.inst,
+                    flat_port(sp)
+                )
+            }))
+            .collect()
+    }
+}
+
+/// Of `(index, name in the output, flattened name)`: those that share the first name with another
+/// one and have a second one.
+fn same_names<'n>(all: impl Iterator<Item = (usize, String, &'n str)>) -> HashSet<usize> {
+    let all: Vec<_> = all
+        .map(|(i, lt, name)| (i, lt.to_lowercase(), name))
+        .collect();
+    let mut count: HashMap<&str, u32> = HashMap::default();
+    for (_, lt, _) in &all {
+        *count.entry(lt).or_default() += 1;
+    }
+    (all.iter())
+        .filter(|(_, lt, name)| count[lt.as_str()] > 1 && !name.eq_ignore_ascii_case(lt))
+        .map(|a| a.0)
+        .collect()
+}
+
+/// Does the element's own current column leave out its parallel parasitics (`<name>#rpar`,
+/// `<name>#cpar`)? The others are sums ([`whole_element_currents`]).
+pub(crate) fn own_current_only(kind: InstKind) -> bool {
+    matches!(kind, InstKind::Vsource | InstKind::ChargeCap)
+}
+
+/// The parallel parasitics of every such element, by instance: `(element, parasitic)`.
+pub(crate) fn beside(c: &Circuit) -> Vec<(usize, usize)> {
+    let own: HashMap<&str, usize> = (c.instances.iter().enumerate())
+        .filter(|(_, x)| !x.flags.synthetic && own_current_only(x.kind))
+        .map(|(i, x)| (x.name.as_str(), i))
+        .collect();
+    (c.instances.iter().enumerate())
+        .filter(|(_, x)| x.flags.synthetic)
+        .filter_map(|(j, x)| {
+            let name = (x.name.strip_suffix("#cpar")).or_else(|| x.name.strip_suffix("#rpar"))?;
+            Some((*own.get(name)?, j))
+        })
+        .collect()
 }
 
 /// One `V(*)` column of a top-level device's internal node ([`vstar_internals`]).
@@ -2810,8 +3115,9 @@ fn lt_internal_node(
             _ => None,
         });
     }
-    // a Laplace source's state nodes are no nodes in LTspice (print_vi_lapl)
-    if unk != UnknownKind::Internal || kind == K::Laplace {
+    // a Laplace source's state nodes are no nodes in LTspice (print_vi_lapl), and it
+    // writes none of an IGBT
+    if unk != UnknownKind::Internal || matches!(kind, K::Laplace | K::Igbt) {
         return Some(None);
     }
     // Declined (None): MOS levels 2 and 3 (LTspice 17.2.4 -b hung on both probes,
@@ -2853,9 +3159,10 @@ fn vstar_internals(
     c: &Circuit,
     unk_name: &[fs_ir::IStr],
     unk_kind: &[UnknownKind],
+    want: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<DevV>, Decline> {
     let by_name: HashMap<&str, InstId> = (c.instances.iter().enumerate())
-        .filter(|(_, i)| !i.flags.synthetic && !i.name.contains('.'))
+        .filter(|(_, i)| !i.flags.synthetic && !fs_ir::inside(&i.name) && want(&i.name))
         .map(|(k, i)| (&*i.name, k as InstId))
         .collect();
     let mut out = Vec::new();
@@ -2927,6 +3234,25 @@ fn vstar_internals(
     Ok(out)
 }
 
+/// Every subcircuit instance path (`xu1`, `xu1.x2`): the proper `.`-prefixes of the flattened
+/// element names and the port instance paths with their prefixes.
+pub(crate) fn instance_paths(c: &Circuit) -> HashSet<&str> {
+    let mut paths: HashSet<&str> = HashSet::default();
+    for name in c
+        .instances
+        .iter()
+        .filter(|i| fs_ir::inside(&i.name))
+        .map(|i| i.name.rsplit_once('.').map_or("", |(p, _)| p))
+        .chain(c.ports.iter().map(|sp| sp.inst.as_str()))
+    {
+        let mut rest = name;
+        while !rest.is_empty() && paths.insert(rest) {
+            rest = rest.rsplit_once('.').map_or("", |(p, _)| p);
+        }
+    }
+    paths
+}
+
 /// Every output column LTspice can write for this circuit, in its order (see the "Output
 /// columns" comment in [`plan`]); `default` marks the ones written without `.save`.
 fn output_candidates(
@@ -2941,6 +3267,7 @@ fn output_candidates(
     let sub: HashSet<&str> = c
         .instances
         .iter()
+        .filter(|i| fs_ir::inside(&i.name))
         .filter_map(|i| i.name.split_once('.').map(|(p, _)| p))
         .chain(
             c.ports
@@ -2948,20 +3275,7 @@ fn output_candidates(
                 .map(|sp| sp.inst.split('.').next().unwrap_or("")),
         )
         .collect();
-    // every subcircuit instance path (`xu1`, `xu1.x2`): the proper `.`-prefixes of the
-    // flattened element names and the port instance paths with their prefixes
-    let mut paths: HashSet<&str> = HashSet::default();
-    for name in c
-        .instances
-        .iter()
-        .map(|i| i.name.rsplit_once('.').map_or("", |(p, _)| p))
-        .chain(c.ports.iter().map(|sp| sp.inst.as_str()))
-    {
-        let mut rest = name;
-        while !rest.is_empty() && paths.insert(rest) {
-            rest = rest.rsplit_once('.').map_or("", |(p, _)| p);
-        }
-    }
+    let names = ColNames::new(c);
     // LTspice's netlist order (subcircuit contents in place of their X line,
     // `Circuit::out_order`)
     let netlist: Vec<usize> = if c.out_order.len() == c.instances.len() {
@@ -2998,7 +3312,7 @@ fn output_candidates(
                 .is_some_and(|(p, _)| sub.contains(p));
         out.push(OutCand {
             key: OutKey::V(u as UnknownId),
-            name: format!("V({})", lt_node_name(&unk.name, &paths)),
+            name: format!("V({})", names.node(u)),
             col: SaveCol::Unk(u as UnknownId),
             default: !internal,
         });
@@ -3031,8 +3345,8 @@ fn output_candidates(
     }
     for (_, _, _, i) in order {
         let inst = &c.instances[i];
-        let top = !inst.flags.synthetic && !inst.name.contains('.');
-        let dev = lt_elem_name(&inst.name);
+        let top = !inst.flags.synthetic && !fs_ir::inside(&inst.name);
+        let dev = names.elem(i);
         let ii = i as InstId;
         let mut push = |key, name, col, default| {
             out.push(OutCand {
@@ -3071,7 +3385,11 @@ fn output_candidates(
             continue;
         }
         if let Some(b) = inst.branch {
-            push(OutKey::I(ii), format!("I({dev})"), SaveCol::Unk(b), top);
+            let col = match (inst.kind, inst_probes[i].first()) {
+                (InstKind::Inductor, Some(&k)) => SaveCol::UnkProbe(b, k),
+                _ => SaveCol::Unk(b),
+            };
+            push(OutKey::I(ii), format!("I({dev})"), col, top);
             continue;
         }
         if let Some(s) = cap_state[i] {
@@ -3109,9 +3427,9 @@ fn output_candidates(
         // top-level subcircuit instance, after the element currents
         out.push(OutCand {
             key: OutKey::Port(k as u32),
-            name: port_name(sp),
+            name: names.port(k),
             col: SaveCol::Port(k as u32),
-            default: !sp.inst.contains('.'),
+            default: !sp.inst.contains(".x"),
         });
     }
     out
@@ -3121,15 +3439,43 @@ fn output_candidates(
 /// (n1..n5) and its pins tied to com sense only (they are not part of the device),
 /// as do the control pins of controlled sources and voltage-controlled switches (terminals
 /// after the output pair); everything else may carry current.
-fn carries(inst: &fs_ir::Instance, t: usize) -> bool {
+pub(crate) fn carries(inst: &fs_ir::Instance, t: usize) -> bool {
     let n = inst.terminals.len();
     match inst.kind {
         InstKind::LtADevice if n == 8 => {
             t == 7 || (t >= 5 && inst.terminals[t] != inst.terminals[7])
         }
-        InstKind::Vcvs | InstKind::Vccs | InstKind::LtSwitch | InstKind::PSwitch => t < 2,
+        InstKind::Vcvs
+        | InstKind::Vccs
+        | InstKind::Laplace
+        | InstKind::LtSwitch
+        | InstKind::PSwitch => t < 2,
         InstKind::Ibis => !matches!(t, 1 | 2),
         _ => true,
+    }
+}
+
+/// The sign of `I(..)` as the current into the first terminal: LTspice counts the current of a
+/// voltage-controlled switch from the second terminal to the first.
+pub(crate) fn into_first(kind: InstKind) -> f64 {
+    match kind {
+        InstKind::LtSwitch | InstKind::PSwitch => -1.0,
+        _ => 1.0,
+    }
+}
+
+/// The current names of a transistor or lossy line by terminal position; empty: the element has
+/// one current `I`, or [`term_col`] knows its own rule.
+pub(crate) fn terminal_names(kind: InstKind) -> &'static [&'static str] {
+    match kind {
+        InstKind::Mos1 | InstKind::Mos2 | InstKind::Mos3 | InstKind::Bsim3 | InstKind::Bsim4 => {
+            &["Id", "Ig", "Is", "Ib"]
+        }
+        InstKind::Vdmos | InstKind::Jfet => &["Id", "Ig", "Is"],
+        InstKind::Igbt => &["Ic", "Ig", "Ie"],
+        InstKind::Bjt => &["Ic", "Ib", "Ie", "Is"],
+        InstKind::Ltra => &["Ia", "Ic", "Ib", "Id"],
+        _ => &[],
     }
 }
 
@@ -3137,7 +3483,7 @@ fn carries(inst: &fs_ir::Instance, t: usize) -> bool {
 /// (`OutCand` of [`output_candidates`]) and a sign: a multi-terminal device's terminal current
 /// (`Id`/`Ig`/`Is`/`Ib`, `Ic`/`Ib`/`Ie`/`Is`, in terminal order), or for an element with exactly
 /// two current-carrying terminals its current `I(..)`, which flows in at the first and out at
-/// the second. `None`: the element reports no such current.
+/// the second ([`into_first`]). `None`: the element reports no such current.
 fn term_col(
     cur_of: &HashMap<OutKey, SaveCol>,
     inst: &fs_ir::Instance,
@@ -3145,13 +3491,7 @@ fn term_col(
     t: usize,
 ) -> Option<(SaveCol, f64)> {
     let names: &[&str] = match inst.kind {
-        InstKind::Mos1 | InstKind::Mos2 | InstKind::Mos3 | InstKind::Bsim3 | InstKind::Bsim4 => {
-            &["Id", "Ig", "Is", "Ib"]
-        }
-        InstKind::Vdmos | InstKind::Jfet => &["Id", "Ig", "Is"],
-        InstKind::Bjt => &["Ic", "Ib", "Ie", "Is"],
         InstKind::TLine => return None,
-        InstKind::Ltra => &["Ia", "Ic", "Ib", "Id"],
         // the reference nodes have no column (written as NaN with the NOTICE)
         InstKind::LossyLine => {
             return (cur_of.get(&OutKey::Term(i, fs_ir::line_currents().get(t)?.to_string())))
@@ -3179,7 +3519,7 @@ fn term_col(
                 .get(&OutKey::Term(i, n.to_string()))
                 .map(|s| (s.clone(), 1.0));
         }
-        _ => &[],
+        kind => terminal_names(kind),
     };
     if !names.is_empty() {
         let n = names.get(t)?;
@@ -3193,17 +3533,34 @@ fn term_col(
     if carrying.len() != 2 || !carrying.contains(&t) {
         return None;
     }
-    let sg = if t == carrying[0] { 1.0 } else { -1.0 };
+    let sg = into_first(inst.kind) * if t == carrying[0] { 1.0 } else { -1.0 };
     cur_of.get(&OutKey::I(i)).map(|s| (s.clone(), sg))
 }
 
+/// [`port_name`] with a `.` before the port: no two are the same.
+fn flat_port(sp: &fs_ir::SubcktPort) -> String {
+    format!("Ix({}.{})", sp.inst, sp.port)
+}
+
 pub(crate) fn port_name(sp: &fs_ir::SubcktPort) -> String {
-    let path: Vec<&str> = sp
-        .inst
-        .split('.')
-        .map(|s| s.strip_prefix('x').unwrap_or(s))
-        .collect();
-    format!("Ix({}:{})", path.join(":"), sp.port.to_uppercase())
+    let path = sp.inst.strip_prefix('x').unwrap_or(&sp.inst);
+    format!("Ix({}:{})", path.replace(".x", ":"), sp.port.to_uppercase())
+}
+
+/// The current into a pin of an IBIS part: the currents of all elements there ([`Circuit::pins`]).
+fn pin_col(c: &Circuit, cur_of: &HashMap<OutKey, SaveCol>, pin: &fs_ir::SubcktPort) -> PortCol {
+    let mut col = PortCol::default();
+    for &(i, t) in &pin.terms {
+        let inst = &c.instances[i as usize];
+        match term_col(cur_of, inst, i, t as usize) {
+            Some(x) => col.cols.push(x),
+            None => {
+                col.nan = true;
+                col.nan_why = format!("element {} at the pin", inst.name.to_uppercase());
+            }
+        }
+    }
+    col
 }
 
 /// Lookup tables for the saved port currents' recipes ([`PortCol`]): per saved instance path
@@ -3226,7 +3583,10 @@ impl PortIndex {
         let mut insts_of: HashMap<String, Vec<InstId>> = saves
             .iter()
             .filter_map(|s| match *s {
-                SaveCol::Port(k) => Some((c.ports[k as usize].inst.clone(), Vec::new())),
+                SaveCol::Port(k) => {
+                    let sp = c.ports.get(k as usize)?;
+                    Some((sp.inst.clone(), Vec::new()))
+                }
                 _ => None,
             })
             .collect();
@@ -3764,18 +4124,26 @@ mod port_name_tests {
         assert_eq!(port_name(&sp("xu1", "vdd")), "Ix(u1:VDD)");
         assert_eq!(port_name(&sp("x1", "p")), "Ix(1:P)");
         assert_eq!(port_name(&sp("xu1.x2", "a")), "Ix(u1:2:A)");
+        assert_eq!(port_name(&sp("x_u.v", "p")), "Ix(_u.v:P)");
     }
 
     /// LTspice's element spelling in column names (probes devprobe/of3_case_op, of3_xs_*).
     #[test]
     fn element_names_as_ltspice() {
-        use super::{HashSet, lt_elem_name};
+        use super::HashSet;
+        let xs: HashSet<&str> = ["xu1.a", "x.1", "x2", "x2.x_i.n"].into_iter().collect();
+        let lt_elem_name = |s| super::lt_elem_name(s, &xs);
         assert_eq!(lt_elem_name("rx1"), "Rx1");
         assert_eq!(lt_elem_name("my3"), "My3");
         assert_eq!(lt_elem_name("xab.mq"), "ab:Mq");
         assert_eq!(lt_elem_name("r§foo"), "Foo");
         assert_eq!(lt_elem_name("x§u1.m§q1"), "§u1:Q1");
         assert_eq!(lt_elem_name("xu1.x2.rq"), "u1:2:Rq");
+        assert_eq!(lt_elem_name("r_a.b"), "R_a.b");
+        assert_eq!(lt_elem_name("x1.r_i.j"), "1:R_i.j");
+        assert_eq!(lt_elem_name("xu1.a.r1"), "u1.a:R1");
+        assert_eq!(lt_elem_name("x.1.r.top"), ".1:R.top");
+        assert_eq!(lt_elem_name("x2.x_i.n.r.top"), "2:_i.n:R.top");
         let paths: HashSet<&str> = ["xu1", "xu1.x2", "x1"].into_iter().collect();
         let n = |s| super::lt_node_name(s, &paths);
         assert_eq!(n("out"), "out");
@@ -3821,6 +4189,7 @@ mod port_split_tests {
         for k in [
             InstKind::Vcvs,
             InstKind::Vccs,
+            InstKind::Laplace,
             InstKind::LtSwitch,
             InstKind::PSwitch,
         ] {
@@ -3854,7 +4223,8 @@ mod port_split_tests {
         assert_eq!(probe(term_col(&cur, &i, 8, 0)), Some((9, 1.0)));
         assert_eq!(probe(term_col(&cur, &i, 8, 1)), Some((9, -1.0)));
         let s = inst(InstKind::LtSwitch, &[1, 0, 2, 0]);
-        assert_eq!(probe(term_col(&cur, &s, 8, 1)), Some((9, -1.0)));
+        assert_eq!(probe(term_col(&cur, &s, 8, 0)), Some((9, -1.0)));
+        assert_eq!(probe(term_col(&cur, &s, 8, 1)), Some((9, 1.0)));
         assert_eq!(probe(term_col(&cur, &s, 8, 3)), None);
         let t = inst(InstKind::TLine, &[1, 0, 1, 0]);
         assert!(term_col(&cur, &t, 8, 0).is_none());

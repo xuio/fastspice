@@ -1,0 +1,10 @@
+Q0 c b e [sub] NPN
+Q1 c b e 0 NPN
+Q7 NC_01 NC_02 NC_03 [N001] PNP
+R1 N001 NC_04 1k
+.model NPN NPN
+.model PNP PNP
+.lib standard.bjt
+.op
+.backanno
+.end

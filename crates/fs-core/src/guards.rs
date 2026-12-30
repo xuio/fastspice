@@ -1490,10 +1490,23 @@ impl Guards {
         c0: &[f64],
         c1: &[f64],
     ) -> Option<f64> {
+        self.loc_cross_from(&self.last_bits, bits, loc, inst, c0, c1)
+    }
+
+    /// [`Guards::loc_cross`] with the bits `last` of the last accepted point.
+    pub fn loc_cross_from(
+        &self,
+        last: &[bool],
+        bits: &[bool],
+        loc: &[u32],
+        inst: &[fs_ir::InstId],
+        c0: &[f64],
+        c1: &[f64],
+    ) -> Option<f64> {
         let mut best: Option<f64> = None;
         for &d in loc {
             let d = d as usize;
-            if bits[d] == self.last_bits[d] {
+            if bits[d] == last[d] {
                 continue;
             }
             let f = c0[d] / (c0[d] - c1[d]);
@@ -1504,7 +1517,7 @@ impl Guards {
             if !self.g4_mask[d] {
                 // a source's decisions are declared one after the other
                 let on = |k: &usize| inst[*k] == inst[d];
-                let jumps = |k: usize| self.g4_mask[k] && bits[k] != self.last_bits[k];
+                let jumps = |k: usize| self.g4_mask[k] && bits[k] != last[k];
                 if !((0..d).rev().take_while(on).any(jumps)
                     || (d + 1..bits.len()).take_while(on).any(jumps))
                 {

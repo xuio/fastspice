@@ -46,11 +46,17 @@
 pub mod braces;
 pub mod eval;
 pub mod expr;
+pub mod hb;
 pub mod parse;
+pub mod sort;
 pub mod value;
 
+#[cfg(test)]
+mod order_tests;
+
+pub(crate) use eval::evaluate_items;
 pub use eval::{
-    FailReason, MeasEnv, MeasResult, Num, ParamDef, Plots, SpikeCx, Stop, SwSpike, eval_param_expr,
-    evaluate, evaluate_spikes, switch_spike,
+    FailReason, MeasEnv, MeasNotes, MeasResult, Num, ParamDef, Plots, SpikeCx, Stop, SwSpike,
+    eval_param_expr, evaluate, evaluate_spikes, switch_spike,
 };
 pub use parse::{Cond, Edge, MeasOp, MeasSpec, parse_meas};

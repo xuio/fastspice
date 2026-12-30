@@ -1,0 +1,8 @@
+V1 MIDL 0 1
+R1 MIDL 0 1k
+R2 N001 0 1k
+R3 MIDL 0 1k
+R4 N001 0 1k
+.op
+.backanno
+.end

@@ -192,6 +192,9 @@ impl Lane {
 }
 
 impl Group for CsGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::States
+    }
     fn eval_lanes(&self) -> Option<(u32, u32)> {
         Some(self.evald)
     }
@@ -294,6 +297,9 @@ impl Group for CsGroup {
                 dec.cross[d as usize] = l.cross;
             }
             status.noncon += l.noncon as u32;
+        }
+        if cx.step.hb_load() {
+            status.noncon = 0; // no limiting: `.hb` takes only laws without a memory
         }
         Ok(status)
     }

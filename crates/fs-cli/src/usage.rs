@@ -16,11 +16,16 @@ pub const COMMAND_WORDS: &[&str] = &[
     "ir",
     "tol",
     "emi",
+    "emc",
+    "ddr",
+    "level",
     "analyze",
     "opt",
     "fft",
     "pulses",
+    "networks",
     "ibis",
+    "netlist",
     "snp",
     "completions",
     "help",
@@ -208,8 +213,8 @@ pub static RUN: Help = Help {
             format) and DECK.raw (LTspice binary format) next to it. Several decks run one \
             after another, or in parallel with --jobs; the outputs are always those of a \
             serial run.\n\n\
-            A deck file named like a command (run, batch, worker, id, ir, emi, analyze, opt, tol, \
-            fft, pulses, ibis, snp, completions, help) is given as ./NAME.",
+            A deck file named like a command (run, batch, worker, id, ir, emi, emc, ddr, level, link, \
+            analyze, opt, tol, fft, pulses, networks, ibis, netlist, snp, completions, help) is given as ./NAME.",
     positionals: &[Pos {
         name: "deck",
         comp: Comp::Glob(DECK_GLOB),
@@ -407,9 +412,9 @@ pub static WORKER: Help = Help {
     name: "worker",
     summary: "Serve decks to a 'batch --hosts' coordinator",
     usage: &["worker --listen ADDR:PORT [OPTIONS]"],
-    about: "A listening worker host for tcp:// host entries, one coordinator at a time. Every \
-            connection is TLS; coordinators are pinned by fingerprint (--allow, --authorized) \
-            unless --no-auth. ssh:// hosts start their worker themselves.",
+    about: "A listening worker host for tcp:// host entries, up to eight coordinators at a time \
+            (--jobs N and --jobs-mem hold for all together). Every connection is TLS; \
+            coordinators are pinned by fingerprint (--allow, --authorized) unless --no-auth. ssh:// hosts start their worker themselves.",
     positionals: &[],
     sections: &[
         Section {
@@ -444,6 +449,20 @@ pub static ID: Help = Help {
     sections: &[],
     examples: &[],
     exit_codes: &[("0", "ok"), ("2", "usage error"), ("4", "I/O error")],
+    hidden: false,
+    extends: None,
+};
+
+pub static DDR: Help = Help {
+    name: "ddr",
+    summary: "Eye test of a memory interface (not in this source build)",
+    usage: &["ddr PLAN.toml"],
+    about: "fastspice ddr: this source build does not contain the memory interface test; the released \
+            fastspice programs, the Python wheels, the npm package and the playground do.",
+    positionals: &[],
+    sections: &[],
+    examples: &[],
+    exit_codes: &[("6", "not in this build")],
     hidden: false,
     extends: None,
 };
@@ -534,12 +553,17 @@ pub fn commands() -> Vec<&'static Help> {
         &ID,
         &fs_cli::tol::cmd::HELP,
         &fs_cli::emi::HELP,
+        &fs_cli::emc::cmd::HELP,
+        &DDR,
+        &fs_cli::level::HELP,
         &fs_cli::analyze::HELP,
         #[cfg(not(target_family = "wasm"))]
         &fs_cli::opt::HELP,
         &fs_cli::fft::HELP,
         &fs_cli::pulses::HELP,
+        &fs_cli::emcnet::HELP,
         &fs_cli::ibis::HELP,
+        &fs_cli::netlist::HELP,
         &fs_cli::snp_model::HELP,
         &IR,
         &COMPLETIONS,
@@ -616,7 +640,6 @@ pub fn overview(width: usize) -> String {
     for (cmd, what) in [
         ("rc.net", "simulate rc.net: writes rc.log and rc.raw"),
         ("-b *.net -j auto", "several decks in parallel"),
-        ("emi rc.raw V(lisn)", "EMI scan of a finished run"),
     ] {
         let _ = writeln!(s, "  fastspice {cmd:<22} # {what}");
     }
@@ -628,7 +651,7 @@ pub fn overview(width: usize) -> String {
     );
     let _ = writeln!(
         s,
-        "\nRun 'fastspice help COMMAND' for a command's options.\nDocs: {DOCS}"
+        "Run 'fastspice help COMMAND' for a command's options.\nDocs: {DOCS}"
     );
     s
 }
@@ -666,7 +689,7 @@ mod tests {
         }
         let o = &texts[0].1;
         assert!(
-            o.lines().count() <= 45,
+            o.lines().count() <= 47,
             "overview: {} lines",
             o.lines().count()
         );

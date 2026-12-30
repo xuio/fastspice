@@ -59,6 +59,7 @@
 //! | 4 | I/O error (deck missing, outputs not writable) |
 //! | 5 | check mode: T0 and the fast tier differ (diff report on stderr) |
 //! | 6 | an engine component is not available in this build |
+//! | 7 | WebAssembly build with relaxed SIMD only: the host does not fuse `relaxed_madd` (fs-cli `cpu`) |
 //! | 70 | internal error (a panic: a bug; please report with the deck) |
 
 use std::path::PathBuf;
@@ -96,6 +97,11 @@ enum Cmd {
     Id,
     /// `fastspice tol NAME.toml`: the tolerance study (fs-cli `tol`).
     Tol(Vec<String>),
+    /// `fastspice emc PLAN.toml`: EMC tests of a board (fs-cli `emc`).
+    Emc(Vec<String>),
+    /// `fastspice ddr PLAN.toml`: eye test of a memory interface (fs-cli `ddr`).
+    Ddr(Vec<String>),
+    Level(Vec<String>),
     /// `fastspice emi RUN.raw TRACE...`: the EMI receiver on a raw (fs-cli `emi`).
     Emi(Vec<String>),
     /// `fastspice analyze KIND SOURCE...`: post-processing analyses (fs-cli `analyze`).
@@ -106,6 +112,10 @@ enum Cmd {
     Fft(Vec<String>),
     /// `fastspice pulses list|write ...`: the test-pulse library (fs-cli `pulses`).
     Pulses(Vec<String>),
+    /// `fastspice networks list|write ...`: EMC test networks and generators (fs-cli `emcnet`).
+    Networks(Vec<String>),
+    /// `fastspice netlist SHEET.asc`: the netlist of a schematic (fs-cli `netlist`).
+    Netlist(Vec<String>),
     /// `fastspice ibis list|check FILE`: IBIS buffer models (fs-cli `ibis`).
     Ibis(Vec<String>),
     /// `fastspice snp FILE.sNp -o OUT`: the `.tran` model of a file (fs-cli `snp_model`).
@@ -323,6 +333,20 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
     if args.first().is_some_and(|a| a == "tol") {
         return Ok(Cmd::Tol(args[1..].to_vec()));
     }
+    if args.first().is_some_and(|a| a == "emc") {
+        return Ok(Cmd::Emc(args[1..].to_vec()));
+    }
+    if args.first().is_some_and(|a| a == "ddr") {
+        return Ok(Cmd::Ddr(args[1..].to_vec()));
+    }
+    if args.first().is_some_and(|a| a == "link") {
+        return Err(JobError::Unavailable(
+            "link: this source build does not contain the eye of a data link; the released fastspice programs do".into(),
+        ));
+    }
+    if args.first().is_some_and(|a| a == "level") {
+        return Ok(Cmd::Level(args[1..].to_vec()));
+    }
     if args.first().is_some_and(|a| a == "emi") {
         return Ok(Cmd::Emi(args[1..].to_vec()));
     }
@@ -338,8 +362,14 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
     if args.first().is_some_and(|a| a == "pulses") {
         return Ok(Cmd::Pulses(args[1..].to_vec()));
     }
+    if args.first().is_some_and(|a| a == "networks") {
+        return Ok(Cmd::Networks(args[1..].to_vec()));
+    }
     if args.first().is_some_and(|a| a == "ibis") {
         return Ok(Cmd::Ibis(args[1..].to_vec()));
+    }
+    if args.first().is_some_and(|a| a == "netlist") {
+        return Ok(Cmd::Netlist(args[1..].to_vec()));
     }
     if args.first().is_some_and(|a| a == "snp") {
         return Ok(Cmd::Snp(args[1..].to_vec()));
@@ -385,6 +415,8 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
         spill_dir: None,
         remote: None,
         swaps: Default::default(),
+        smooth_all: false,
+        unsmoothed: false,
         fra_old: None,
     };
     let mut decks: Vec<PathBuf> = vec![];
@@ -705,11 +737,12 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
             pool::WORKER_FLAG
         )));
     }
-    if o.remote.is_some() && !jobs.worker {
+    if o.remote.is_some() && !jobs.worker && !jobs.run_worker {
         return Err(JobError::Usage(format!(
-            "{} needs {}",
+            "{} needs {} or {}",
             bundle::RUN_FLAG,
-            pool::WORKER_FLAG
+            pool::WORKER_FLAG,
+            study::RUN_WORKER_FLAG
         )));
     }
     if !jobs.hosts.is_empty() && (jobs.explicit || jobs.worker || jobs.step_worker) {
@@ -799,6 +832,7 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
 fn study_engine(
     args: &[String],
     deck: &std::path::Path,
+    several: bool,
 ) -> Result<fs_cli::tol::cmd::Engine, fs_cli::tol::run::Failure> {
     let failed = |e: JobError| fs_cli::tol::run::Failure::new(e.exit_code(), e.message());
     let mut all = args.to_vec();
@@ -815,12 +849,17 @@ fn study_engine(
     if jobs.worker
         || jobs.step_worker
         || jobs.step_split != StepSplit::None
-        || !jobs.hosts.is_empty()
+        || (!several && (!jobs.hosts.is_empty() || jobs.ssh.is_some()))
         || jobs.report.is_some()
         || opts.raw_stream.is_some()
     {
         return Err(failed(JobError::Usage(
-            "a study does not take --hosts, --jobs-report or --raw-stream".into(),
+            if several {
+                "a study does not take --jobs-report or --raw-stream"
+            } else {
+                "this command does not take --hosts, --jobs-report or --raw-stream"
+            }
+            .into(),
         )));
     }
     let workers = pool::profile(jobs.spec).workers;
@@ -830,6 +869,8 @@ fn study_engine(
         jobs: workers,
         mem: jobs.mem,
         pass,
+        hosts: jobs.hosts,
+        ssh: study::hosts::ssh_command(jobs.ssh.as_deref()),
     })
 }
 
@@ -882,6 +923,7 @@ fn real_main(args: &[String]) -> i32 {
     if let Cmd::Batch(_, _, jobs, _) = &cmd {
         fs_cli::notices::set_summary(jobs.notices_summary);
     }
+    let mut code = 0;
     let r = match cmd {
         Cmd::Help(h) => {
             let w = cli::help_width();
@@ -898,7 +940,7 @@ fn real_main(args: &[String]) -> i32 {
                 env!("CARGO_PKG_VERSION"),
                 SpecVersion::LATEST.name()
             );
-            // platform line: which fma the engine uses (D34: on wasm the startup probe decides)
+            // platform line: which fma the engine uses (D34: the gate in `main` checked it on wasm)
             println!(
                 "{}-{}, fma {}",
                 std::env::consts::ARCH,
@@ -913,7 +955,40 @@ fn real_main(args: &[String]) -> i32 {
         Cmd::Tol(a) => {
             let (mut out, mut err) = (String::new(), String::new());
             let exe = std::env::current_exe().ok();
-            let code = fs_cli::tol::cmd::main(&a, &study_engine, exe, &mut out, &mut err);
+            let code = fs_cli::tol::cmd::main(
+                &a,
+                &|a, d| study_engine(a, d, true),
+                exe,
+                &mut out,
+                &mut err,
+            );
+            print!("{out}");
+            cli::eprint(&err);
+            return code;
+        }
+        Cmd::Emc(a) => {
+            let (mut out, mut err) = (String::new(), String::new());
+            let code =
+                fs_cli::emc::cmd::main(&a, &|a, d| study_engine(a, d, false), &mut out, &mut err);
+            print!("{out}");
+            cli::eprint(&err);
+            return code;
+        }
+        Cmd::Ddr(a) => {
+            drop(a);
+            eprintln!("{}", usage::DDR.about);
+            return 6;
+        }
+        Cmd::Level(a) => {
+            let (mut out, mut err) = (String::new(), String::new());
+            let exe = std::env::current_exe().ok();
+            let code = fs_cli::level::main(
+                &a,
+                &|a, d| study_engine(a, d, false),
+                exe,
+                &mut out,
+                &mut err,
+            );
             print!("{out}");
             cli::eprint(&err);
             return code;
@@ -930,7 +1005,9 @@ fn real_main(args: &[String]) -> i32 {
         }
         Cmd::Fft(a) => return fs_cli::fft::main(&a),
         Cmd::Pulses(a) => return fs_cli::pulses::main(&a),
+        Cmd::Networks(a) => return fs_cli::emcnet::main(&a),
         Cmd::Ibis(a) => return fs_cli::ibis::main(&a),
+        Cmd::Netlist(a) => return fs_cli::netlist::main(&a),
         Cmd::Snp(a) => return fs_cli::snp_model::main(&a),
         Cmd::Ir(deck, libs, dialect) => {
             job::dump_ir(&deck, &libs, dialect).map(|j| println!("{j}"))
@@ -1018,12 +1095,13 @@ fn real_main(args: &[String]) -> i32 {
                     let _ = std::fs::write(p, step_report_line(&decks[0], &s));
                 }
                 eprintln!("{}", done_line(&s));
+                code = done_code(&s);
             })
         }
         Cmd::Batch(decks, o, jobs, pass) => return run_decks(&decks, &o, &jobs, &pass),
     };
     match r {
-        Ok(()) => 0,
+        Ok(()) => code,
         Err(e) => {
             eprintln!("fastspice: {}", e.message());
             e.exit_code()
@@ -1100,13 +1178,26 @@ fn step_report_line(deck: &std::path::Path, s: &job::Summary) -> String {
 }
 
 fn done_line(s: &job::Summary) -> String {
-    format!(
+    let mut t = format!(
         "fastspice: {} step(s), {} measurement(s), {} failed; log {}",
         s.steps,
         s.meas,
         s.failed,
         s.log.display()
-    )
+    );
+    if s.unsolved > 0 {
+        t += &format!(
+            "\nfastspice: simulation failed at {} of {} steps (.hb: no solution); the other steps \
+             are complete",
+            s.unsolved, s.steps
+        );
+    }
+    t
+}
+
+/// The exit code of a run that wrote its outputs.
+fn done_code(s: &job::Summary) -> i32 {
+    i32::from(s.unsolved > 0)
 }
 
 /// Several decks (`fastspice -b a.net b.net ...`): each runs as it would alone (its `.step`
@@ -1156,10 +1247,7 @@ fn run_hosts(decks: &[PathBuf], o: &Opts, jobs: JobsArg, pass: &[String]) -> i32
             return 4;
         }
     };
-    let ssh: Vec<String> = match &jobs.ssh {
-        Some(c) => c.split_whitespace().map(String::from).collect(),
-        None => vec!["ssh".into()],
-    };
+    let ssh = study::hosts::ssh_command(jobs.ssh.as_deref());
     let local = |i: usize| -> (Vec<u8>, i32) {
         let budget = MemBudget::new(jobs.mem);
         let sj = job::StepJobs {
@@ -1174,7 +1262,7 @@ fn run_hosts(decks: &[PathBuf], o: &Opts, jobs: JobsArg, pass: &[String]) -> i32
         let code = match job::run_batch_with(&decks[i], o, &sj, &mut err) {
             Ok(s) => {
                 err.extend_from_slice(format!("{}\n", done_line(&s)).as_bytes());
-                0
+                done_code(&s)
             }
             Err(x) => {
                 err.extend_from_slice(
@@ -1197,6 +1285,7 @@ fn run_hosts(decks: &[PathBuf], o: &Opts, jobs: JobsArg, pass: &[String]) -> i32
     }
     let code = fs_cli::dist::run(&fs_cli::dist::Dist {
         decks,
+        texts: &[],
         args: pass,
         lib_dirs: &o.lib_dirs,
         dialect: o.dialect,
@@ -1208,6 +1297,7 @@ fn run_hosts(decks: &[PathBuf], o: &Opts, jobs: JobsArg, pass: &[String]) -> i32
         local: &local,
         sink: None,
         estimates: None,
+        in_process: None,
     });
     // `--snp`: from the `.raw` files that came back (a failed deck has none)
     let mut snp_code = 0;
@@ -1351,6 +1441,9 @@ fn run_decks_in_process(
             match r {
                 Ok(s) => {
                     let _ = writeln!(e, "{}", done_line(&s));
+                    if code == 0 {
+                        code = done_code(&s);
+                    }
                 }
                 Err(x) => {
                     let _ = writeln!(e, "fastspice: {}: {}", decks[i].display(), x.message());
@@ -1374,8 +1467,9 @@ fn main() -> std::process::ExitCode {
 
 // `main` returns the code instead of calling `std::process::exit`. On
 // Windows that is `ExitProcess`, which skips the C runtime's atexit handlers of a static-CRT
-// exe, so an instrumented (FS_PGO=gen) build wrote no LLVM profile. Returning runs the CRT's normal exit path on every platform; on Unix both end in
-// libc `exit`. Every code fits a byte (0-6, 70, 75, 124, 130); a value outside 0-255 keeps its
+// exe, so an instrumented (FS_PGO=gen) build wrote no LLVM profile.
+// Returning runs the CRT's normal exit path on every platform; on Unix both end in
+// libc `exit`. Every code fits a byte (0-7, 70, 75, 124, 130); a value outside 0-255 keeps its
 // low byte, as the Unix exit status always did. A worker's `exit(70)` when its parent's pipe
 // closes or fails (`watch_parent`, `admit_watched`, `pool::worker_admit`, steppool's
 // `ParentWatch`) stays: the parent is gone, nobody reads this process's results or profile,

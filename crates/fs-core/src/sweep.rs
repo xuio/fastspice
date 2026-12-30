@@ -259,6 +259,7 @@ fn run_dc_points<E: Engine>(
                 stats.dc_point_paths.push(path);
             }
         }
+        crate::bias::at_dc(p, &lv.values, k, e.x(), stats);
         if k == 0 && p.circuit.dc_drop_first {
             // solved (the next point continues from it) but not written: LTspice's nested
             // `.dc` plotwinsize rule (fs-ir `Circuit::dc_drop_first`)
@@ -325,6 +326,7 @@ pub(crate) fn run_tf<E: Engine>(
     let mut cyc = Cycle::new(p.n_unk, p.n_decisions);
     cyc.g7_off = diag.g7_off;
     stats.op_path = op_checked(e, &sc, Phase::DcOp, stats, &mut cyc)?;
+    crate::bias::at_op(p, e.x(), stats);
     let ic = fs_dev::api::IterCx {
         step: &sc,
         mode: Mode {

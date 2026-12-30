@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import os
 import shutil
+import warnings
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Optional, Sequence, Union
 
-from . import _native
+from . import _circuit, _native
+from ._circuit import Circuit
 from ._errors import FastspiceError, classify
+from ._hb import HbSteps, Sidebands, Spectrum, sidebands, spectrum
 from ._sparam import SParams, only, step_sparams
 
 try:  # numpy is optional: vectors are numpy arrays when it is importable, else lists
@@ -18,6 +21,11 @@ except ImportError:  # pragma: no cover - depends on the environment
 SPEC_VERSION: str = _native.SPEC_VERSION
 
 PathLike = Union[str, "os.PathLike[str]"]
+#: the path of a deck, or a `Circuit`
+Deck = Union[str, "os.PathLike[str]", Circuit]
+
+#: `Result.hb_steps`: this many different warnings one by one
+_MOST_SAID = 8
 
 _DTYPES = {"f8": ("=f8", "d"), "f4": ("=f4", "f"), "c16": ("=c16", "d")}
 
@@ -109,7 +117,8 @@ class Step(_Counters):
     stats: dict = field(default_factory=dict)
     #: the line `fastspice -b --stats` prints for this point
     summary: str = ""
-    #: run messages (OP status, Def Con lines), as in the `.log`
+    #: run messages (OP status, Def Con lines), as in the `.log`, and what harmonic balance says
+    #: about this point
     messages: list = field(default_factory=list)
     #: `.fra` decks: device name -> `Fra` (this point's margins and response)
     fra: dict = field(default_factory=dict)
@@ -124,6 +133,20 @@ class Step(_Counters):
     def sparam(self) -> SParams:
         """The only network of `sparams`; ValueError if there is none or more than one."""
         return only(self.sparams)
+
+    @property
+    def hb(self) -> Spectrum:
+        """The lines of this point of a `.hb` run: run with `vectors="all"`. The WARNINGs of the
+        run about this solution come as Python warnings too."""
+        return spectrum(self.messages, self.vectors, self.params, self._powers)
+
+    @property
+    def sidebands(self) -> Sidebands:
+        """The columns of `.ac ... hb` or `.noise ... hb` by sideband."""
+        return sidebands(self.messages, self.vectors)
+
+    #: `P(name)` of a `.hb` deck: name -> voltage column, current column, sign per terminal
+    _powers: list = field(default_factory=list, repr=False, compare=False)
 
 
 @dataclass
@@ -185,6 +208,9 @@ class Result(_Counters):
     #: `raw_dir=`: the `.raw` this run wrote (`<raw_dir>/<deck stem>.raw`); None otherwise and
     #: for a failed run
     raw_path: Optional[str] = None
+    #: of a run that started from a `State`: the state at its end. Its times count from the start,
+    #: whose own time is `tstart`
+    state: object = None
 
     def __bool__(self) -> bool:
         return self.ok
@@ -207,6 +233,54 @@ class Result(_Counters):
     def sparam(self) -> SParams:
         """The only network of `sparams`; ValueError if there is none or more than one."""
         return only(self.sparams)
+
+    def _only_step(self, what: str) -> Step:
+        if self.stepped:
+            raise ValueError(f"a stepped deck has one per point: use result.steps[i].{what}")
+        if not self.steps:
+            raise ValueError("this run has no result")
+        return self.steps[0]
+
+    @property
+    def hb(self) -> Spectrum:
+        """The lines of an unstepped `.hb` run, `Step.hb`; stepped: `hb_steps`."""
+        st = self._only_step("hb, or result.hb_steps")
+        return spectrum(st.messages, st.vectors, st.params, st._powers)
+
+    @property
+    def hb_steps(self) -> HbSteps:
+        """The lines of every `.step` point of a `.hb` run, and the measures that need several
+        levels (`p1db`, the slope of `ip3`)."""
+        # one Python warning per text, not per point
+        return HbSteps(_all_points(self.steps))
+
+    @property
+    def sidebands(self) -> Sidebands:
+        """The sidebands of an unstepped `.ac ... hb` or `.noise ... hb`, `Step.sidebands`."""
+        st = self._only_step("sidebands")
+        return sidebands(st.messages, st.vectors)
+
+    def minus(self, other: "Result") -> "Result":
+        """What `self` has more than `other`: the vectors both have, as differences on the times of
+        both, each interpolated linearly (so its error is that of the two runs). For two runs from
+        one `State`: what the disturbance alone does. Needs numpy."""
+        if _np is None:
+            raise ImportError("Result.minus needs numpy")
+        a, b = (r.raise_for_error()._only_step("vectors").vectors for r in (self, other))
+        if "time" not in a or "time" not in b:
+            raise ValueError("both runs need the vector \"time\"")
+        if self.tstart != other.tstart:
+            raise ValueError("the runs start at different times")
+        end = min(a["time"][-1], b["time"][-1])
+        t = _np.union1d(a["time"], b["time"])
+        t = t[t <= end]
+        d = {"time": t}
+        for n in a:
+            if n != "time" and n in b:
+                d[n] = _np.interp(t, a["time"], a[n]) - _np.interp(t, b["time"], b[n])
+        return Result(deck=self.deck, ok=True, vectors=d, steps=[Step(index=0, vectors=d)],
+                      mode=self.mode, spec_version=self.spec_version, raw_double=True,
+                      tstart=self.tstart)
 
     def raise_for_error(self) -> "Result":
         """Raise the matching exception if the deck failed; return self otherwise."""
@@ -233,6 +307,17 @@ class Result(_Counters):
         return d
 
     _info: dict = field(default_factory=dict, repr=False, compare=False)
+
+
+def _all_points(steps: list) -> list:
+    points = [Spectrum(s.messages, s.vectors, s.params, s._powers) for s in steps]
+    said = [m for m in dict.fromkeys(w for p in points for w in p.warnings)]
+    for m in said[:_MOST_SAID]:
+        warnings.warn(m[len("WARNING: "):], stacklevel=3)
+    if len(said) > _MOST_SAID:
+        warnings.warn(f"{len(said) - _MOST_SAID} more warnings of this .hb run: see the `warnings` "
+                      "of every point", stacklevel=3)
+    return points
 
 
 def _finding_keys(findings: list) -> list:
@@ -278,8 +363,10 @@ def _result0(deck: str, d: dict, mode: str, spec: Optional[str]) -> Result:
                       spec_version=spec_version, decline_keys=_finding_keys(findings),
                       declines=findings, notices=list(d["notices"]), _info=info)
     steps = [_step(k, s) for k, s in enumerate(d["steps"])]
+    for st in steps:
+        st._powers = d["powers"]
     stepped = bool(d["stepped"])
-    r = Result(deck=deck, ok=True, steps=steps, stepped=stepped, mode=mode,
+    r = Result(deck=deck, ok=True, exit_code=d["exit_code"], steps=steps, stepped=stepped, mode=mode,
                spec_version=spec_version, warnings=list(d["warnings"]),
                meas_diags=list(d["meas_diags"]), notices=list(d["notices"]),
                raw_double=d["raw_double"],
@@ -322,16 +409,20 @@ def _run(paths: Sequence, jobs: Optional[int], mode: str, spec: Optional[str], v
          timeout: Optional[float], lib_dirs: Iterable, meas_precision: Optional[str],
          raw_double: bool, log: bool, notices: str = "all", raw_dir=None, **hosts) -> list:
     names, all_vectors = _vector_args(vectors)
-    decks = [os.fspath(p) for p in paths]
+    decks = [_circuit.deck(p) for p in paths]
+    texts = [t for _, t, _ in decks]
+    if any(t is not None for t in texts):
+        hosts["texts"] = texts
     raw = _native.run_many(
-        decks, jobs=jobs, mode=mode, spec=spec, vectors=names, all_vectors=all_vectors,
+        [p for p, _, _ in decks], jobs=jobs, mode=mode, spec=spec, vectors=names, all_vectors=all_vectors,
         timeout=None if timeout is None else float(timeout),
         lib_dirs=[os.fspath(p) for p in lib_dirs], meas_precision=meas_precision,
         raw_double=bool(raw_double), log=bool(log), notices=str(notices),
         raw_dir=None if raw_dir is None else os.fspath(raw_dir), **hosts)
     # each native dict goes as soon as its result is made
     raw.reverse()
-    return [_result(deck, raw.pop(), mode, spec) for deck in decks]
+    return [_result(name, _circuit.explain(p, raw.pop()), mode, spec)
+            for p, (_, _, name) in zip(paths, decks)]
 
 
 def _host_args(decks: list, hosts, ssh_cmd, exe, estimates, progress, cancel) -> dict:
@@ -357,13 +448,19 @@ def _host_args(decks: list, hosts, ssh_cmd, exe, estimates, progress, cancel) ->
                 estimates=est, progress=progress, cancel=cancel)
 
 
-def run(path: PathLike, *, mode: str = "run", spec: Optional[str] = None, vectors=None,
+def _study_hosts(hosts, ssh_cmd, exe):
+    """`hosts=` of `Study`, `tolerance` and `optimize` for the native call."""
+    h = _host_args([], hosts, ssh_cmd, exe, None, None, None)
+    return (h["hosts"], h["ssh_cmd"], h["exe"]) if h else None
+
+
+def run(path: Deck, *, mode: str = "run", spec: Optional[str] = None, vectors=None,
         timeout: Optional[float] = None, lib_dirs: Iterable[PathLike] = (),
         meas_precision: Optional[str] = None, raw_double: bool = False, log: bool = False,
         raise_on_error: bool = True, notices: str = "all",
         raw_dir: Optional[PathLike] = None) -> Result:
-    """Simulate one deck like `fastspice -b` (no files written unless `raw_dir`) and return
-    its `Result`.
+    """Simulate one deck, a file or a `Circuit`, like `fastspice -b` (no files written unless
+    `raw_dir`) and return its `Result`.
 
     mode      "run" (fast tier), "ref" (reference tier T0) or "check" (both in lockstep).
     spec      spec version name (default: the latest, `fastspice.SPEC_VERSION`).
@@ -404,7 +501,7 @@ class Results(list):
     hosts: Optional[list] = None
 
 
-def run_many(paths: Iterable[PathLike], jobs: Optional[int] = None, *, mode: str = "run",
+def run_many(paths: Iterable[Deck], jobs: Optional[int] = None, *, mode: str = "run",
              spec: Optional[str] = None, vectors=None, timeout: Optional[float] = None,
              lib_dirs: Iterable[PathLike] = (), meas_precision: Optional[str] = None,
              raw_double: bool = False, log: bool = False,
@@ -435,7 +532,9 @@ def run_many(paths: Iterable[PathLike], jobs: Optional[int] = None, *, mode: str
               `.hosts` holds that end summary (see `Results`).
     ssh_cmd   the ssh command (string or argv list; the CLI's --ssh-cmd), default "ssh".
     exe       the `fastspice` executable of this build for a "local" host (default:
-              $FASTSPICE_EXE, else `fastspice` on PATH).
+              $FASTSPICE_EXE, else `fastspice` on PATH). Without one the host's decks run on
+              threads of this process, as with `jobs=`: same results, 5 to 25 % slower than
+              with `exe=`; `qos=`, `mem=` and `cache=` on that entry then raise ValueError.
     estimates {deck path: expected seconds}: decks with an estimate start first, longest first
               (the rest by size as the CLI orders them).
     progress  callable(event: dict) called on this thread: {"event": "start"|"end", "index",
@@ -445,8 +544,8 @@ def run_many(paths: Iterable[PathLike], jobs: Optional[int] = None, *, mode: str
               come back as `cancelled` results. Ctrl-C stops it too and raises KeyboardInterrupt.
     """
     paths = list(paths)
-    extra = _host_args([os.fspath(p) for p in paths], hosts, ssh_cmd, exe, estimates, progress,
-                       cancel)
+    names = [p.name if isinstance(p, Circuit) else os.fspath(p) for p in paths]
+    extra = _host_args([] if hosts is None else names, hosts, ssh_cmd, exe, estimates, progress, cancel)
     summary = []
     if extra:
         # the native "host" / "summary" events stay here: `progress` gets start/end only
@@ -507,7 +606,7 @@ class Plan:
         return self.ok
 
 
-def plan(path: PathLike, *, spec: Optional[str] = None,
+def plan(path: Deck, *, spec: Optional[str] = None,
          lib_dirs: Iterable[PathLike] = ()) -> Plan:
     """Load and plan a deck (front end + fs-core S1 per `.step` point) without simulating.
 
@@ -515,8 +614,9 @@ def plan(path: PathLike, *, spec: Optional[str] = None,
     `DeckNotFoundError`/`FastspiceIOError` for unreadable decks and `InternalError` for bugs;
     parse errors and declines are results (`ok=False`), not exceptions.
     """
-    deck = os.fspath(path)
-    d = _native.plan(deck, spec=spec, lib_dirs=[os.fspath(p) for p in lib_dirs])
+    file, text, deck = _circuit.deck(path)
+    d = _native.plan(file, spec=spec, lib_dirs=[os.fspath(p) for p in lib_dirs], text=text)
+    _circuit.explain(path, d)
     if d.get("error"):
         info = dict(d["error"])
         cls, _, _ = classify(info)

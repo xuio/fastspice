@@ -291,9 +291,10 @@ impl Spec {
         self.b.p.len() - 1
     }
     /// Claims the unclaimed bins of the lobe around `c`: (power, peak bin power), None when
-    /// the lobe reaches past Nyquist.
+    /// the lobe reaches Nyquist: at half the sample rate a sine is one number per point, whose
+    /// size depends on the phase (0 to sqrt(2) times the amplitude), not a measurement.
     fn claim(&mut self, c: usize) -> Option<(f64, f64)> {
-        if c + self.lobe > self.half() {
+        if c + self.lobe >= self.half() {
             return None;
         }
         let lo = c.saturating_sub(self.lobe);
@@ -424,6 +425,13 @@ fn sine(
             ));
         }
     }
+    let regular = cycles.regular_from();
+    if regular > 0 {
+        notes.push(format!(
+            "{}: the period changes: only cycles of {:e} s, from t = {:e} s on, are analysed",
+            s.name, cycles.period, cycles.bounds[regular]
+        ));
+    }
     let nc = w.n_cycles;
     let win = o.window.unwrap_or(Win::Rect);
     let lobe = spectral::lobe(win);
@@ -465,7 +473,7 @@ fn sine(
     let f0 = nc as f64 * sp.df;
     sp.claim(0);
     let Some((p1, pk1)) = sp.claim(nc) else {
-        let m = format!("the fundamental is above the Nyquist frequency of {n} points");
+        let m = format!("the fundamental is at or above the Nyquist frequency of {n} points");
         notes.push(format!("{}: {m}", s.name));
         s.error = Some(m);
         return;
@@ -514,13 +522,18 @@ fn sine(
     }
     if let Some(k) = above {
         notes.push(format!(
-            "{}: harmonics from order {k} are above the Nyquist frequency of {n} points: THD \
-             holds orders 2..{} only (raise --points)",
+            "{}: harmonics from order {k} are at or above the Nyquist frequency of {n} points: \
+             {}, and THD+N, SINAD, SNR and SFDR are not reliable (raise --points)",
             s.name,
-            k - 1
+            if k > 2 {
+                format!("THD holds orders 2..{} only", k - 1)
+            } else {
+                "no THD".into()
+            }
         ));
     }
-    s.thd = Some((ph / p1).sqrt());
+    // without a single harmonic there is no sum to give
+    s.thd = (above != Some(2)).then(|| (ph / p1).sqrt());
     // band sums: everything outside the DC and fundamental lobes, and the harmonic lobes
     let half = sp.half();
     let (blo, bhi) = band_bins(o.band, sp.df, half);
@@ -531,7 +544,7 @@ fn sine(
     let mut harm = vec![false; half + 1];
     for k in 2..=o.harmonics {
         let c = k * nc;
-        if c + lobe > half {
+        if c + lobe >= half {
             break;
         }
         for v in harm

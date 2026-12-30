@@ -1,6 +1,7 @@
 //! The tolerance study `fastspice tol` end to end (fs-cli `tol`): circuits with known
 //! budget, yield and worst case; the journal is the same for every number of jobs, engine mode
 //! and restart; every run is a deck with the values typed in.
+#![allow(clippy::disallowed_methods)] // f64::min / max of numbers known to be finite
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -72,6 +73,63 @@ V1 = \"2%\"
 [goal]
 vout = { min = 2.4, max = 2.6 }
 ";
+
+const LINE: &str = "* lossy line
+V1 s 0 PULSE(0 1 0.1n 50p 50p 1n)
+R1 s a 50
+W1 a c 0 b d 0 N=2 L=0.1 RLGCMODEL=m
+.model m W MODELTYPE=RLGC N=2 Lo=0.35u 0.07u 0.35u Co=120p -9p 120p Ro=5 0.5 5 Go=0 0 0
++ Rs=1.1m 0.1m 1.1m Gd=9p -1p 9p
+R2 b 0 50
+R3 c 0 50
+R4 d 0 50
+.tran 3n
+.meas tran vout max V(b)
+.end
+";
+
+/// The first run gives its fit of the line to all worker processes, without a cache too; the result is the one of a
+/// single worker.
+#[test]
+fn run_workers_fit_nothing_again() {
+    let d = Dir::new("line");
+    d.put("a.cir", LINE);
+    let study =
+        "deck = \"a.cir\"\n[tolerance]\n\"R*\" = \"5%\"\n[goal]\nvout = { min = 0.3, max = 0.6 }\n";
+    d.put("a.toml", study);
+    let run = |jobs: &str| {
+        let o = Command::new(fs_spec::bin_exe!("fastspice"))
+            .args([
+                "tol",
+                "a.toml",
+                "--no-ltspice-lib",
+                "--restart",
+                "--json",
+                "--jobs",
+                jobs,
+            ])
+            .env("FASTSPICE_MODEL_CACHE", "off")
+            .env("FASTSPICE_PHASES", "1")
+            .current_dir(&d.0)
+            .output_timeout()
+            .unwrap();
+        let s = |b: Vec<u8>| String::from_utf8(b).unwrap();
+        (s(o.stdout), s(o.stderr))
+    };
+    let (many, told) = run("3");
+    let mut fits = std::collections::BTreeMap::new();
+    for l in told.lines() {
+        if let Some((_, l)) = l.split_once("phases run worker ") {
+            let (id, n) = l.split_once(": fits ").unwrap();
+            fits.insert(id.to_string(), n.parse::<u32>().unwrap());
+        }
+    }
+    assert!(fits.len() > 1, "{told}");
+    assert_eq!(fits.values().sum::<u32>(), 1, "{fits:?}");
+    let goals = |s: &str| serde_json::from_str::<Json>(s).unwrap()["goals"].clone();
+    assert!(!goals(&many).is_null(), "{many}");
+    assert_eq!(goals(&many), goals(&run("1").0));
+}
 
 #[test]
 fn divider_budget_yield_and_worst_case() {
@@ -346,6 +404,47 @@ fn a_run_is_the_deck_with_its_values_typed_in() {
     assert_eq!(d.tol("--print 100000").0, 2);
 }
 
+/// The yield against an area. Two resistors with even spreads of 5 % fill a square, and
+/// `out = V1 r2/(r1 + r2) >= 2.475 V` cuts a triangle off it: the bad boards are those with
+/// `r1 > m r2`, `m = V1/2.475 - 1`. In parts of the nominal value the legs of that triangle are
+/// `1.05/m - 0.95` and `1.05 - 0.95 m`, and the square has the area 0.1 x 0.1. With a second supply
+/// voltage as condition the triangles lie inside each other: the lower voltage alone decides.
+#[test]
+fn the_yield_is_an_area() {
+    let d = Dir::new("area");
+    d.put("a.cir", DIVIDER);
+    d.put(
+        "a.toml",
+        "deck = \"a.cir\"\nruns = 4000\n[tolerance]\n\"R*\" = \"5%\"\n[condition]\nV1 = [5, 5.05]\n\
+         [goal]\nvout = { min = 2.475 }\n",
+    );
+    let (_, j) = d.json("--only mc --jobs 2");
+    let good = |v1: f64| {
+        let m = v1 / 2.475 - 1.0;
+        1.0 - (1.05 / m - 0.95) * (1.05 - 0.95 * m) / (2.0 * 0.1 * 0.1)
+    };
+    let (low, high) = (good(5.0), good(5.05)); // 0.680 and 0.818
+    assert!(
+        (low - 0.68).abs() < 1e-3 && (high - 0.818).abs() < 1e-3,
+        "{low} {high}"
+    );
+    // three standard deviations of 4000 boards
+    let near = |v: &Json, want: f64| {
+        close(
+            v,
+            4000.0 * want,
+            3.0 * (4000.0 * want * (1.0 - want)).sqrt(),
+        )
+    };
+    let y = &j["yield"];
+    near(&y["good"], low);
+    near(&y["per_condition"][0], low);
+    near(&y["per_condition"][1], high);
+    assert_eq!(y["good"], y["per_condition"][0]);
+    let end = |k: &str| y[k].as_f64().unwrap();
+    assert!(end("lower") < low && low < end("upper"), "{y}");
+}
+
 #[test]
 fn required_yield() {
     let d = Dir::new("yield");
@@ -380,10 +479,20 @@ fn a_range_is_searched_but_not_drawn() {
     assert_eq!(code, 7);
     assert_eq!(j["yield"]["good"], 20);
     close(&j["goals"][0]["worst"][0]["value"], 6.0 * 1.01 / 2.0, 1e-6);
-    // 6 V alone is enough
+    // more than 5.8 V alone is enough: 2.9 V behind two equal resistors
     let k = j["nearest_fail"].as_u64().unwrap();
     let (_, out, _) = d.tol(&format!("--print {k}"));
-    assert!(out.contains("v1 = 6") && !out.contains("r1"), "{out}");
+    assert!(!out.contains("r1"), "{out}");
+    let v1: f64 = out
+        .split_once("v1 = ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(v1 > 5.8 && v1 < 5.8 + 2.0 / 1024.0, "{out}");
 }
 
 #[test]
@@ -909,4 +1018,439 @@ fn a_random_source_is_the_same_on_every_board() {
         close(&w["value"], v, 1e-6);
     }
     close(&goal("vout")["cases"][0]["nominal"], 2.5, 1e-9);
+}
+
+/// A MAX over nothing usable is written -inf, as LTspice does; the board has no value and
+/// is not good. sqrt(V) with V = -1 or +1: a board is good when it draws +1.
+#[test]
+fn a_board_without_a_value_is_not_good() {
+    let d = Dir::new("novalue");
+    let deck = |op: &str| format!("* t\nV1 a 0 0\nR1 a 0 1k\n.op\n.meas op x {op}\n.end\n");
+    let toml = |limit: &str| {
+        format!(
+            "deck = \"a.cir\"\nseed = 19\nruns = 64\n[tolerance]\n\
+             V1 = {{ tol = 1, dist = \"corner\" }}\n[goal]\nx = {{ {limit} }}\n[yield]\nmin = 0.9\n"
+        )
+    };
+    // the draws as the documentation gives them: board b is at the lower limit when u < 0.5
+    let good = (1..=64u64)
+        .filter(|b| fs_analysis::draw::uniform("fs-draw-1", &[&19u64, &"v1", b]) >= 0.5)
+        .count() as u64;
+    assert_eq!(good, 29);
+    for (op, limit) in [
+        ("max sqrt(V(a))", "max = 1.1"),
+        ("min sqrt(V(a))", "min = -0.1"),
+        ("max log(V(a)+0.5)", "max = 1.1"),
+        ("max sqrt(V(a))", "min = -1, max = 1.1"),
+        ("max 1/(V(a)+1)", "min = 0.1"),
+    ] {
+        d.put("a.cir", &deck(op));
+        d.put("a.toml", &toml(limit));
+        let (code, j) = d.json("--only mc");
+        assert_eq!(
+            (code, &j["yield"]["good"]),
+            (7, &good.into()),
+            "{op} {limit}"
+        );
+        assert_eq!(j["yield"]["bad"]["missing"], 64 - good, "{op}");
+        let (_, out, _) = d.tol("--only mc --restart");
+        for want in ["35 without a value", "boards with a value (29 of 64)"] {
+            assert!(out.contains(want), "{op}: {want}\n{out}");
+        }
+    }
+}
+
+/// a: V1 = 0 +-1 V over a divider; R1 alone changes nothing at 0 V, but at 1 V its lower
+/// limit gives 1k / 1.5k.
+#[test]
+fn a_part_without_effect_at_nominal_is_in_the_corners() {
+    let d = Dir::new("idle");
+    d.put(
+        "a.cir",
+        "* t\nV1 a 0 0\nR1 a out 1k\nR2 out 0 1k\n.op\n.meas op x max V(out)\n.end\n",
+    );
+    let toml = "deck = \"a.cir\"\nruns = 8\n[tolerance]\nV1 = 1\nR1 = \"50%\"\n[goal]\n\
+                x = { max = 0.6 }\n";
+    d.put("a.toml", toml);
+    let (code, j) = d.json("--only worst");
+    assert_eq!(code, 7);
+    close(&j["goals"][0]["worst"][0]["value"], 2.0 / 3.0, 1e-9);
+    // too many parts for all corners: the search still tries R1 at the point it found, and says
+    // which parts it left out elsewhere
+    let mut deck = String::from("* t\nV1 a 0 0\nR1 a out 1k\nR2 out 0 1k\n");
+    for i in 1..=12 {
+        deck += &format!("Vd{i} d{i} 0 1\nRd{i} d{i} 0 1k\n");
+    }
+    deck += ".op\n.meas op x max V(out)\n.end\n";
+    d.put("a.cir", &deck);
+    d.put(
+        "a.toml",
+        &toml.replace("V1 = 1", "V1 = 1\n\"Vd*\" = \"1%\""),
+    );
+    let (code, j) = d.json("--only worst");
+    assert_eq!(code, 7);
+    close(&j["goals"][0]["worst"][0]["value"], 2.0 / 3.0, 1e-9);
+    let n = j["notices"].to_string();
+    assert!(n.contains("not all corners") && n.contains("r1"), "{n}");
+}
+
+/// Every corner of every condition runs while there are few. 24 random functions
+/// a + b x + c y + d x y + m (e x + f y + g x y + h x x) of two or three tolerances against the
+/// same formula over all levels.
+#[test]
+fn all_corners_at_all_conditions() {
+    let d = Dir::new("grid");
+    let study = |goal: &str, m: &str, three: bool| {
+        format!(
+            "deck = \"a.cir\"\nruns = 2\n[tolerance]\nVx = 1\nVy = {{ plus = 1, minus = 0.5 }}\n\
+             {}[condition]\nVm = {m}\n[goal]\nr = {goal}\n",
+            if three { "Vz = 0.25\n" } else { "" }
+        )
+    };
+    let deck = |f: &str| {
+        format!(
+            "* t\nVx x 0 0\nVy y 0 0\nVz z 0 0\nVm m 0 0\nB1 out 0 V={f}\nR1 out 0 1k\n.op\n\
+             .meas op r max V(out)\n.end\n"
+        )
+    };
+    // the case of the finding: 1 + x + y at m = 0, x + y - 10 x y at m = 1
+    d.put("a.cir", &deck("V(x)+V(y)+1-V(m)*(1+10*V(x)*V(y))"));
+    let s = study("{ max = 9.9 }", "[0, 1]", false).replace("{ plus = 1, minus = 0.5 }", "1");
+    d.put("a.toml", &s);
+    let (code, j) = d.json("--only worst");
+    assert_eq!(code, 7);
+    close(&j["goals"][0]["worst"][0]["value"], 10.0, 1e-9);
+
+    let u = |k: usize, i: usize| {
+        let u = fs_analysis::draw::uniform("grid", &[&k, &i]);
+        ((2.0 * u - 1.0) * 800.0).round() / 100.0
+    };
+    for k in 0..24 {
+        let c: Vec<f64> = (0..9).map(|i| u(k, i)).collect();
+        let f = |x: f64, y: f64, z: f64, m: f64| {
+            c[0] + c[1] * x
+                + c[2] * y
+                + c[3] * x * y
+                + m * (c[4] * x + c[5] * y + c[6] * x * y + c[7] * x * x)
+                + c[8] * z * x * y
+        };
+        let text = format!(
+            "({})+({})*V(x)+({})*V(y)+({})*V(x)*V(y)+V(m)*(({})*V(x)+({})*V(y)+({})*V(x)*V(y)\
+             +({})*V(x)*V(x))+({})*V(z)*V(x)*V(y)",
+            c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8]
+        );
+        let three = k % 2 == 1;
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for m in [-1.0, 0.5, 2.0] {
+            for x in [-1.0, 0.0, 1.0] {
+                for y in [-0.5, 0.0, 1.0] {
+                    for z in if three {
+                        vec![-0.25, 0.0, 0.25]
+                    } else {
+                        vec![0.0]
+                    } {
+                        let v = f(x, y, z, m);
+                        (lo, hi) = (lo.min(v), hi.max(v));
+                    }
+                }
+            }
+        }
+        d.put("a.cir", &deck(&text));
+        d.put(
+            "a.toml",
+            &study("{ min = -1000, max = 1000 }", "[-1, 0.5, 2]", three),
+        );
+        let (code, j) = d.json("--only worst");
+        assert_eq!(code, 0, "{k}");
+        let w = &j["goals"][0]["worst"];
+        close(&w[0]["value"], lo, 1e-6);
+        close(&w[1]["value"], hi, 1e-6);
+    }
+}
+
+/// A percentage belongs to the set point, whether the condition is a range or a list:
+/// 4 V - 10 % to 6 V + 10 %.
+#[test]
+fn a_range_is_a_list_of_set_points() {
+    let d = Dir::new("setpoint");
+    d.put(
+        "a.cir",
+        "* t\n.param vin=5\nV1 out 0 {vin}\nR1 out 0 1k\n.op\n.meas op x max V(out)\n.end\n",
+    );
+    for tolerance in ["V1", "vin"] {
+        for range in ["V1", "vin"] {
+            // a tolerance of vin does not reach a V1 that the condition sets
+            let (lo, hi) = match (tolerance, range) {
+                ("vin", "V1") => (4.0, 6.0),
+                _ => (3.6, 6.6),
+            };
+            for (what, limit, want) in [
+                ("{ min = 4, max = 6 }", hi - 0.05, 7),
+                ("{ min = 4, max = 6 }", hi + 0.05, 0),
+                ("[4, 5, 6]", hi - 0.05, 7),
+                ("[4, 5, 6]", hi + 0.05, 0),
+            ] {
+                d.put(
+                    "a.toml",
+                    &format!(
+                        "deck = \"a.cir\"\nruns = 4\n[tolerance]\n{tolerance} = \"10%\"\n\
+                         [condition]\n{range} = {what}\n[goal]\nx = {{ min = 3, max = {limit} }}\n"
+                    ),
+                );
+                let (code, j) = d.json("--only worst");
+                let w = &j["goals"][0]["worst"];
+                close(&w[0]["value"], lo, 1e-9);
+                close(&w[1]["value"], hi, 1e-9);
+                assert_eq!(code, want, "{tolerance} {range} {what}");
+            }
+        }
+    }
+}
+
+/// The level of a 9k / 1k divider is -20 dB however the card writes it.
+#[test]
+fn a_level_is_not_taken_twice() {
+    let d = Dir::new("level");
+    let deck = "* t\n.param one=1\n.func lev(x) {20*log10(x)}\n.func pick(c,a,b) {if(c,a,b)}\n\
+         V1 a 0 AC 1\nR1 a b 9k\nR2 b 0 1k\n.ac list 1k\n\
+         .meas ac g1 find if(1,db(V(b)),db(V(a))) at=1k\n\
+         .meas ac g2 find db(V(b)) at=1k\n\
+         .meas ac g3 find IF(one,2*dB(V(b))/2,0) at=1k\n\
+         .meas ac g4 find lev(V(b)) at=1k\n\
+         .meas ac g5 find pick(0,db(V(a)),db(V(b))) at=1k\n\
+         .meas ac g6 find 20*log10(V(b)) at=1k\n\
+         .meas ac g7 param if(1,g2,g1)\n\
+         .meas ac g8 max if(1,db(V(b)),db(V(a)))\n\
+         .meas ac g9 find V(b)*db(10)/20 at=1k\n\
+         .meas ac h1 find if(1,V(b),V(a)) at=1k\n\
+         .meas ac h2 find if(db(V(b))<0,V(b),V(a)) at=1k\n\
+         .meas ac ma find mag(V(a)) at=1k\n.meas ac mb find mag(V(b)) at=1k\n\
+         .meas ac k1 find abs(db(V(b))) at=1k\n.meas ac k2 find max(db(V(b)),30) at=1k\n\
+         .meas ac k3 param ma/mb\n.meas ac k4 find abs(ph(-V(b))) at=1k\n\
+         .meas ac k5 find re(V(b)) at=1k\n.meas ac k6 param 2*3\n\
+         .meas ac o1 find max(db(V(b)),-60) at=1k\n.meas ac o2 find min(db(V(b)),-10) at=1k\n\
+         .meas ac o3 find limit(db(V(b)),-30,30) at=1k\n.meas ac o4 find im(V(b)) at=1k\n.end\n";
+    // numbers are read as they are, no dB is taken of them
+    let own = [
+        ("ma", 1.0),
+        ("mb", 0.1),
+        ("k1", 20.0),
+        ("k2", 30.0),
+        ("k3", 10.0),
+        ("k4", 180.0),
+        ("k5", 0.1),
+        ("k6", 6.0),
+        // ordered with their sign
+        ("o1", -20.0),
+        ("o2", -20.0),
+        ("o3", -20.0),
+        ("o4", 0.0),
+    ];
+    d.put("a.cir", deck);
+    let names = [
+        "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8", "g9", "h1", "h2",
+    ];
+    let mut toml = String::from("deck = \"a.cir\"\nruns = 2\n[tolerance]\nR1 = \"1%\"\n[goal]\n");
+    for n in names.into_iter().chain(own.iter().map(|x| x.0)) {
+        toml += &format!("{n} = {{ max = 1000 }}\n");
+    }
+    d.put("a.toml", &toml);
+    let (code, j) = d.json("--only budget");
+    assert_eq!(code, 0);
+    for (i, n) in names.iter().enumerate() {
+        assert_eq!(j["goals"][i]["name"], **n);
+        close(&j["goals"][i]["cases"][0]["nominal"], -20.0, 1e-9);
+    }
+    for (i, (n, v)) in own.iter().enumerate() {
+        let g = &j["goals"][names.len() + i];
+        assert_eq!(g["name"], **n);
+        close(&g["cases"][0]["nominal"], *v, 1e-9);
+    }
+}
+
+/// Goals on the dB of a negative voltage of a transient.
+#[test]
+fn a_level_of_a_negative_voltage() {
+    let d = Dir::new("neglevel");
+    let own = [
+        ("d", "db(V(a))", -20.0),
+        ("hi", "max(db(V(a)),-60)", -20.0),
+        ("lo", "min(db(V(a)),-60)", -60.0),
+        ("ma", "abs(db(V(a)))", 20.0),
+        ("pr", "V(b)*db(V(a))", -2.0),
+    ];
+    let mut deck = String::from("* t\nV1 a 0 -0.1\nV2 b 0 0.1\nR1 a 0 1k\nR2 b 0 1k\n.tran 1m\n");
+    let mut toml = String::from("deck = \"a.cir\"\nruns = 2\n[tolerance]\nR1 = \"1%\"\n[goal]\n");
+    for (n, e, _) in own {
+        deck += &format!(".meas tran {n} find {e} at=0.5m\n");
+        toml += &format!("{n} = {{ max = 1000 }}\n");
+    }
+    d.put("a.cir", &(deck + ".end\n"));
+    d.put("a.toml", &toml);
+    let (code, j) = d.json("--only budget");
+    assert_eq!(code, 0);
+    for (i, (n, _, v)) in own.iter().enumerate() {
+        assert_eq!(j["goals"][i]["name"], **n);
+        close(&j["goals"][i]["cases"][0]["nominal"], *v, 1e-9);
+    }
+}
+
+/// V(out) = min(V1 - drop, 5.3): at least 5.2 V needs V1 >= 5.2 + drop.
+const DROPOUT: &str = "* dropout\nV1 in 0 8\nR1 in 0 1k\nVr ref 0 5.3\nVd d 0 {drop}\n\
+                       B1 out 0 V=min(V(in)-V(d),V(ref))\n.op\n.meas op vout max V(out)\n.end\n";
+
+/// Where a range stops working is searched, not only its ends: the list of bad
+/// boards has no value of a range, which stood at nominal on every board.
+#[test]
+fn the_edge_of_a_range_is_found() {
+    let d = Dir::new("edge");
+    let mut x = 7u64;
+    let mut next = || {
+        x = x
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (x >> 11) as f64 / (1u64 << 53) as f64
+    };
+    for k in 0..20 {
+        // the first case is the one of the report
+        let (drop, lo) = match k {
+            0 => (1.2, 4.0),
+            _ => (0.5 + 2.0 * next(), 3.0 + 2.0 * next()),
+        };
+        let edge = 5.2 + drop;
+        d.put("a.cir", &DROPOUT.replace("{drop}", &drop.to_string()));
+        d.put(
+            "a.toml",
+            &format!(
+                "deck = \"a.cir\"\nruns = 50\n[tolerance]\nVr = \"2.5%\"\n[condition]\n\
+                 V1 = {{ min = {lo}, max = 12 }}\n[goal]\nvout = {{ min = 5.2, max = 5.6 }}\n"
+            ),
+        );
+        let (code, j) = d.json("");
+        assert_eq!(code, 7);
+        let e = &j["range_limits"];
+        assert_eq!(e.as_array().unwrap().len(), 1, "{e}");
+        let (good, bad) = (
+            e[0]["good"].as_f64().unwrap(),
+            e[0]["bad"].as_f64().unwrap(),
+        );
+        assert!(bad < edge && edge <= good, "{bad} {edge} {good}");
+        assert!(
+            (good - bad - (8.0 - lo) / 1024.0).abs() < 1e-9,
+            "{good} {bad}"
+        );
+        assert!(e[0]["others_as_in_run"].is_null());
+        // what is printed was simulated
+        let run = e[0]["bad_run"].as_u64().unwrap();
+        let (_, out, _) = d.tol(&format!("--print {run}"));
+        assert!(out.contains("v1 = "), "{out}");
+        if k == 0 {
+            let (_, out, _) = d.tol("--restart");
+            assert!(out.contains("where a range stops working"), "{out}");
+            assert!(out.contains("all else at nominal"), "{out}");
+            let boards: Vec<&str> = out.lines().filter(|l| l.starts_with("  board ")).collect();
+            assert!(!boards.is_empty(), "{out}");
+            assert!(
+                boards.iter().all(|l| !l.to_lowercase().contains("v1 ")),
+                "{out}"
+            );
+        }
+    }
+    // the range alone is good at both ends, 6.5 - 1.2 = 5.3; with 10 % more drop it fails
+    // below 5.2 + 1.32 = 6.52
+    d.put("a.cir", &DROPOUT.replace("{drop}", "1.2"));
+    d.put(
+        "a.toml",
+        "deck = \"a.cir\"\nruns = 5\n[tolerance]\nVd = \"10%\"\n[condition]\n\
+         V1 = { min = 6.5, max = 12 }\n[goal]\nvout = { min = 5.2 }\n",
+    );
+    let (code, j) = d.json("");
+    assert_eq!(code, 7);
+    let e = &j["range_limits"][0];
+    let (good, bad) = (e["good"].as_f64().unwrap(), e["bad"].as_f64().unwrap());
+    assert!(
+        bad < 6.52 && 6.52 <= good && good - bad < 0.002,
+        "{bad} {good}"
+    );
+    assert!(e["others_as_in_run"].is_u64(), "{e}");
+    // with every end good there is nothing to search
+    d.put(
+        "a.toml",
+        "deck = \"a.cir\"\nruns = 5\n[tolerance]\nVd = \"1%\"\n[condition]\n\
+         V1 = { min = 7, max = 12 }\n[goal]\nvout = { min = 5.2 }\n",
+    );
+    let (code, j) = d.json("");
+    assert_eq!((code, j["range_limits"].as_array().unwrap().len()), (0, 0));
+}
+
+/// V(out) = V1 + V2 has no numerical noise; 10 % of 10 V must not hide 0.2 % of 1 mV. The
+/// worst value is 11 + 1.002e-3.
+#[test]
+fn a_large_part_is_no_noise() {
+    let d = Dir::new("noise");
+    d.put(
+        "a.cir",
+        "* n\nV1 a 0 10\nV2 b 0 1m\nB1 out 0 V = V(a) + V(b)\n.op\n.end\n",
+    );
+    d.put(
+        "a.toml",
+        "deck = \"a.cir\"\nruns = 20\n[tolerance]\nV1 = \"10%\"\nV2 = \"0.2%\"\n[goal]\n\
+         \"V(out)\" = { min = 9.0, max = 11.001001 }\n",
+    );
+    let (code, j) = d.json("--only worst");
+    assert_eq!(code, 7, "{j}");
+    let worst = j["goals"][0]["worst"].as_array().unwrap();
+    let top = worst
+        .iter()
+        .filter_map(|w| w["value"].as_f64())
+        .fold(0.0, f64::max);
+    assert!((top - 11.001002).abs() < 1e-9, "{top}");
+    let (_, out, _) = d.tol("--restart");
+    assert!(!out.contains("within the numerical noise"), "{out}");
+}
+
+/// A range stands at nominal on every board, so holding it there tells nothing.
+#[test]
+fn the_freeze_test_leaves_ranges_out() {
+    let d = Dir::new("freeze");
+    d.put(
+        "a.cir",
+        "* f\nVin in 0 8\nR1 in out 10k\nR2 out 0 10k\n.op\n.end\n",
+    );
+    d.put(
+        "a.toml",
+        "deck = \"a.cir\"\nruns = 40\n[tolerance]\nR1 = \"1%\"\nR2 = \"1%\"\n[condition]\n\
+         Vin = { min = 4.0, max = 12.0 }\n[goal]\n\"V(out)\" = { min = 3.98 }\n",
+    );
+    for (n, want) in [(1, 1), (5, 2)] {
+        let (_, j) = d.json(&format!("--freeze {n}"));
+        let q = j["freeze"]["quantities"].as_array().unwrap();
+        assert_eq!(q.len(), want, "{q:?}");
+        for x in q {
+            assert!(
+                x["name"].as_str().unwrap().to_lowercase().starts_with('r'),
+                "{q:?}"
+            );
+        }
+    }
+}
+
+/// At m = 0 the output is 1.1 + a, at m = 1 it is 1 + (a + b) / 2 - 50 a b (a, b the
+/// deviations of V1 and V2, 0.1 at most): 1.5 at a = -b, although m = 0 looks worse alone.
+#[test]
+fn the_condition_that_looks_harmless_is_searched() {
+    let d = Dir::new("harmless");
+    d.put(
+        "a.cir",
+        "* c\n.param m=0\nV1 a 0 1\nV2 b 0 1\nB1 out 0 V = if(m < 0.5, 1.10 + (V(a)-1), \
+         1.00 + 0.5*(V(a)-1) + 0.5*(V(b)-1) - 50*(V(a)-1)*(V(b)-1))\n.op\n.end\n",
+    );
+    d.put(
+        "a.toml",
+        "deck = \"a.cir\"\nruns = 10\n[tolerance]\nV1 = \"10%\"\nV2 = \"10%\"\n[condition]\n\
+         m = [0, 1]\n[goal]\n\"V(out)\" = { max = 1.30 }\n",
+    );
+    let (code, j) = d.json("--only worst");
+    assert_eq!(code, 7);
+    close(&j["goals"][0]["worst"][0]["value"], 1.5, 1e-9);
 }

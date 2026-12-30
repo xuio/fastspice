@@ -157,6 +157,20 @@ pub fn ordered<T: Send>(
     bytes: &AtomicU64,
     job: impl Fn(usize, Option<&AtomicBool>) -> T + Sync,
     failed: impl Fn(&T) -> bool + Sync,
+    consume: impl FnMut(usize, T) -> ControlFlow<()>,
+) {
+    ordered_each(n, threads, budget, |_| bytes, job, failed, consume);
+}
+
+/// [`ordered`] for jobs that differ in size: `bytes(i)` is the estimate of job `i`. A large job
+/// that waits for memory cannot starve: the reorder window stops the small ones behind it.
+pub fn ordered_each<'b, T: Send>(
+    n: usize,
+    threads: usize,
+    budget: &MemBudget,
+    bytes: impl Fn(usize) -> &'b AtomicU64 + Sync,
+    job: impl Fn(usize, Option<&AtomicBool>) -> T + Sync,
+    failed: impl Fn(&T) -> bool + Sync,
     mut consume: impl FnMut(usize, T) -> ControlFlow<()>,
 ) {
     if threads <= 1 || n <= 1 {
@@ -180,6 +194,7 @@ pub fn ordered<T: Send>(
     let spawned = std::thread::scope(|s| {
         let (tx, rx) = mpsc::channel::<(usize, Result<T, Panic>)>();
         let (next, stop_at, cancel, job, failed) = (&next, &stop_at, &cancel, &job, &failed);
+        let bytes = &bytes;
         let (consumed, advanced) = (&consumed, &advanced);
         let mut spawned = 0;
         for w in 0..threads.min(n) {
@@ -200,7 +215,7 @@ pub fn ordered<T: Send>(
                     if i >= stop_at.load(Ordering::SeqCst) {
                         break;
                     }
-                    let lease = budget.acquire_current(bytes);
+                    let lease = budget.acquire_current(bytes(i));
                     if i >= stop_at.load(Ordering::SeqCst) {
                         break;
                     }
@@ -282,6 +297,38 @@ pub fn ordered<T: Send>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jobs_of_different_size_share_one_budget() {
+        let size = |i: usize| if i % 7 == 3 { 90 } else { 20 };
+        let bytes: Vec<AtomicU64> = (0..50).map(|i| AtomicU64::new(size(i))).collect();
+        for limit in [1, 50, 100, 1000] {
+            let budget = MemBudget::new(limit);
+            let (now, most) = (AtomicU64::new(0), AtomicU64::new(0));
+            let mut seen = Vec::new();
+            ordered_each(
+                50,
+                8,
+                &budget,
+                |i| &bytes[i],
+                |i, _| {
+                    let u = now.fetch_add(size(i), Ordering::SeqCst) + size(i);
+                    most.fetch_max(u, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                    now.fetch_sub(size(i), Ordering::SeqCst);
+                    i
+                },
+                |_| false,
+                |_, i| {
+                    seen.push(i);
+                    ControlFlow::Continue(())
+                },
+            );
+            assert_eq!(seen, (0..50).collect::<Vec<_>>());
+            // a job larger than the budget runs alone
+            assert!(most.into_inner() <= limit.max(90), "{limit}");
+        }
+    }
 
     fn collect(
         n: usize,

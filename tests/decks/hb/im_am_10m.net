@@ -1,0 +1,19 @@
+* im_am_10m: 10 MHz with 80 % amplitude modulation of 1 kHz (carrier and two sidebands) into a detector
+*# purpose: 10 MHz with 80 % amplitude modulation of 1 kHz (carrier and two sidebands) into a detector
+*# kind: solved
+*# out: V(pin) V(det)
+*# period: 0.001
+*# settle: 2
+*# steps: 1000000
+*# grid: 81,25
+V1 src m1 SINE(0 1 10Meg)
+V2 m1 m2 SINE(0 0.4 9.999Meg 0 0 90)
+V3 m2 0 SINE(0 0.4 10.001Meg 0 0 -90)
+R1 src pin 150
+D1 pin det DDET
+CD det 0 1n
+RD det 0 20k
+RP pin 0 1k
+.model DDET D(IS=1e-9 N=1.05 CJO=0.5p VJ=0.5 M=0.4)
+.hb 10Meg 1k order=15,13 maxorder=20
+.end

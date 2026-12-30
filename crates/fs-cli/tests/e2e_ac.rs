@@ -642,7 +642,7 @@ fn laplace_non_rational_dc_trouble_warns() {
     assert_eq!(op("V(a)"), 0.5, "{log}");
 }
 
-/// `.tran` with a non-rational Laplace H(s) is a loud decline.
+/// `.tran` with a non-rational Laplace H(s) is a loud decline (delays run: `e2e_lap_delay`).
 #[test]
 fn laplace_non_rational_tran_declines() {
     let dir = std::env::temp_dir().join(format!("fs-e2e-ac-lapnr-{}", common::tmp_tag()));
@@ -650,7 +650,7 @@ fn laplace_non_rational_tran_declines() {
     let deck = dir.join("nr.net");
     std::fs::write(
         &deck,
-        "* nr\nV1 a 0 1\nE1 b 0 a 0 Laplace=exp(-s*1u)\nR1 b 0 1k\n.tran 1u\n.end\n",
+        "* nr\nV1 a 0 1\nE1 b 0 a 0 Laplace=sqrt(s*1u)\nR1 b 0 1k\n.tran 1u\n.end\n",
     )
     .unwrap();
     let out = Command::new(fs_spec::bin_exe!("fastspice"))

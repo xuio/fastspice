@@ -246,7 +246,7 @@ pub(crate) fn ic_start_fluxes(p: &Plan, x: &[f64], s0: &mut [f64]) {
 }
 
 /// Flux of inductor k: `L*x[br]`, then `+ M*x[other]` per mutual in canonical order.
-fn flux(p: &Plan, x: &[f64], k: usize) -> f64 {
+pub(crate) fn flux(p: &Plan, x: &[f64], k: usize) -> f64 {
     let l = &p.inds;
     let mut phi = l.l[k] * x[l.br[k] as usize];
     for j in l.mptr[k] as usize..l.mptr[k + 1] as usize {

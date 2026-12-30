@@ -1,0 +1,18 @@
+* Diode clipper with two tones: harmonic balance
+* What it is: 1 MHz and 1.05 MHz, 0.7 V each, into two antiparallel diodes behind 1 kohm.
+* What to look at: the lines of V(out). The clipper is symmetric, so only products with an odd sum
+*   of the indices appear: 2f1-f2 and 2f2-f1 at 0.95 and 1.1 MHz beside the tones, 3f1 at 3 MHz ...
+*   Pick "Waveform from the lines" in the plot list for the beat of the two tones over 20 us.
+V1 a 0 SINE(0 0.7 1Meg)
+V2 in a SINE(0 0.7 1.05Meg)
+R1 in out 1k
+D1 out 0 DX
+D2 0 out DX
+C1 out 0 20p
+.model DX D(IS=4n N=1.9 CJO=4p TT=4n)
+.hb 1Meg 1.05Meg order=19 maxorder=19
+.print hb V(out)
+.meas hb tone FIND mag(V(out)) AT=1Meg
+.meas hb im3 FIND mag(V(out)) AT=0.95Meg
+.meas hb imratio PARAM 20*log10(im3/tone)
+.end

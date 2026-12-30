@@ -1,0 +1,32 @@
+# fastspice emc rf_sensor.toml
+# Conducted RF (IEC 61000-4-6) on the cable of a sensor. The clamp diodes rectify it: a filter in
+# front of them is missing.
+deck = "rf_sensor.cir"
+
+[board]
+plane = { C = "50p" }
+
+[port.sensor]
+wires = ["sig"]
+outside = ["Vs", "Rs"]
+kind = "signal"
+cdn = "cdn_af2"                 # an unscreened cable; 'fastspice networks list' has them all
+
+[port.supply]                   # its cable ends in 150 ohm during the test
+wires = ["vsup"]
+outside = ["Vdd"]
+
+[pass.reading]
+signal = "V(adc)"
+shift = "20m"
+
+[test.rf]
+type = "conducted-rf"
+ports = ["sensor"]
+freq = { from = "150k", to = "80meg", step = "100%" }
+levels = [1, 3, 10]
+needed = 3
+find = "lowest"
+
+[variant.filter]
+add = ["Cf sig 0 100n"]

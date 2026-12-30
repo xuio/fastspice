@@ -164,6 +164,7 @@ pub fn env_for(d: &Deck, steps: &[Vec<(String, f64)>], k: usize) -> MeasEnv {
         params: d.params.clone(),
         funcs: d.funcs.clone(),
         probe_map: vec![],
+        powers: vec![],
     };
     for (n, v) in steps.get(k).into_iter().flatten() {
         env.params.retain(|(p, _)| p != n);

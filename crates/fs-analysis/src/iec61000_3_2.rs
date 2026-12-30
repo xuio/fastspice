@@ -1,9 +1,8 @@
 //! IEC 61000-3-2 harmonic current limits (equipment <= 16 A per phase) and their evaluation on
 //! the harmonic currents of a settled, whole-cycle window.
 //!
-//! Every limit and rule here is taken from the project's standards note
-//! (IEC 61000-3-2:2018 + AMD1:2020 + AMD2:2024): the
-//! section named at each item. Nothing is guessed: where the note has no value, the order is
+//! Every limit and rule here is that of IEC 61000-3-2:2018 + AMD1:2020 + AMD2:2024, with the clause
+//! or table named at each item. Nothing is guessed: where the text has no value, the order is
 //! reported without a limit (`no_limit`) or the case is reported in a notice.
 //!
 //! Simulation vs measurement: the standard averages 1.5 s smoothed DFT values (IEC 61000-4-7)
@@ -469,9 +468,8 @@ pub fn evaluate(i: &IecInput) -> IecReport {
                 if i.power > 25.0 && usable {
                     if i.pf.is_some_and(|pf| pf < 0.90) {
                         notices.push(format!(
-                            "Class C h3 limit 27 % assumes PF >= 0.90 (Table 2 footnote); the \
-                             measured PF is {:.4}: the h3 limit for this PF is not in the \
-                             standards note",
+                            "Class C: the h3 limit of 27 % assumes PF >= 0.90 (Table 2 footnote) and \
+                             the measured PF is {:.4}; the standard has no other limit, 27 % is used",
                             i.pf.unwrap_or(f64::NAN)
                         ));
                     }
@@ -560,8 +558,10 @@ pub fn evaluate(i: &IecInput) -> IecReport {
 /// samples of the input current over `n` whole cycles (periodic: sample m would be sample 0);
 /// `theta_v` is the phase (rad) of the voltage fundamental, cos reference at the first sample.
 /// From every zero crossing of the fundamental voltage, with the threshold 5 % of the highest
-/// |i| of the window: |i| reaches the threshold at or before 60 deg, peaks at or before 65 deg,
-/// and does not fall below the threshold before 90 deg.
+/// |i| of the window: the current reaches the threshold at or before 60 deg, peaks at or before
+/// 65 deg, and does not fall below the threshold before 90 deg. It counts in the direction of the
+/// voltage of that half cycle: the end of a current that lags is still that of the half cycle
+/// before, and no pulse that falls.
 pub fn waveform_rule(y: &[f64], n: usize, theta_v: f64) -> Result<WaveformCheck, String> {
     let m = y.len();
     if n == 0 || m < 360 * n {
@@ -587,6 +587,10 @@ pub fn waveform_rule(y: &[f64], n: usize, theta_v: f64) -> Result<WaveformCheck,
     while k0 >= half {
         k0 -= half;
     }
+    // a load takes power: its current has the sign of the voltage, whichever way it was measured
+    let power: f64 = (y.iter().enumerate())
+        .map(|(k, i)| i * fs_libm::cos(tau * (k as f64 / per).fract() + theta_v))
+        .sum();
     let (mut thr_worst, mut peak_worst, mut fall_first) = (0.0f64, 0.0f64, 180.0f64);
     let mut pass = true;
     let deg = |s: f64| s / per * 360.0;
@@ -594,7 +598,9 @@ pub fn waveform_rule(y: &[f64], n: usize, theta_v: f64) -> Result<WaveformCheck,
         let start = k0 + c as f64 * half;
         let first = start.ceil() as usize;
         let last = (start + half).floor() as usize; // inclusive end of the half cycle
-        let at = |k: usize| y[k % m].abs();
+        let middle = fs_libm::cos(tau * (start / per + 0.25) + theta_v);
+        let sign = if middle * power < 0.0 { -1.0 } else { 1.0 };
+        let at = |k: usize| sign * y[k % m];
         let mut reach: Option<usize> = None;
         let mut pk = (first, 0.0);
         let mut fall: Option<usize> = None;

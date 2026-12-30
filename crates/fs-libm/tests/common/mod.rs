@@ -5,6 +5,10 @@
 #![allow(dead_code, unsafe_code, clippy::disallowed_methods)]
 
 use fs_libm as m;
+#[cfg(target_arch = "aarch64")]
+use fs_libm::neon as pair;
+#[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+use fs_libm::wasm as pair;
 
 pub mod acc;
 
@@ -51,32 +55,42 @@ fn all(_: f64, _: f64) -> bool {
     true
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(any(
+    target_arch = "aarch64",
+    all(target_family = "wasm", target_feature = "relaxed-simd")
+))]
 macro_rules! v1 {
     ($name:ident) => {
-        |x: [f64; 2], _: [f64; 2]| {
-            m::neon::to_lanes(m::neon::$name(m::neon::from_lanes(x[0], x[1])))
-        }
+        |x: [f64; 2], _: [f64; 2]| pair::to_lanes(pair::$name(pair::from_lanes(x[0], x[1])))
     };
 }
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(not(any(
+    target_arch = "aarch64",
+    all(target_family = "wasm", target_feature = "relaxed-simd")
+)))]
 macro_rules! v1 {
     ($name:ident) => {
         |x: [f64; 2], _: [f64; 2]| [m::$name(x[0]), m::$name(x[1])]
     };
 }
-#[cfg(target_arch = "aarch64")]
+#[cfg(any(
+    target_arch = "aarch64",
+    all(target_family = "wasm", target_feature = "relaxed-simd")
+))]
 macro_rules! v2 {
     ($name:ident) => {
         |x: [f64; 2], y: [f64; 2]| {
-            m::neon::to_lanes(m::neon::$name(
-                m::neon::from_lanes(x[0], x[1]),
-                m::neon::from_lanes(y[0], y[1]),
+            pair::to_lanes(pair::$name(
+                pair::from_lanes(x[0], x[1]),
+                pair::from_lanes(y[0], y[1]),
             ))
         }
     };
 }
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(not(any(
+    target_arch = "aarch64",
+    all(target_family = "wasm", target_feature = "relaxed-simd")
+)))]
 macro_rules! v2 {
     ($name:ident) => {
         |x: [f64; 2], y: [f64; 2]| [m::$name(x[0], y[0]), m::$name(x[1], y[1])]
@@ -126,16 +140,22 @@ macro_rules! f2 {
     };
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(any(
+    target_arch = "aarch64",
+    all(target_family = "wasm", target_feature = "relaxed-simd")
+))]
 fn powi_v(x: [f64; 2], y: [f64; 2]) -> [f64; 2] {
     let (n0, n1) = (y[0] as i32, y[1] as i32);
     if n0 == n1 {
-        m::neon::to_lanes(m::neon::powi(m::neon::from_lanes(x[0], x[1]), n0))
+        pair::to_lanes(pair::powi(pair::from_lanes(x[0], x[1]), n0))
     } else {
         [m::powi(x[0], n0), m::powi(x[1], n1)]
     }
 }
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(not(any(
+    target_arch = "aarch64",
+    all(target_family = "wasm", target_feature = "relaxed-simd")
+)))]
 fn powi_v(x: [f64; 2], y: [f64; 2]) -> [f64; 2] {
     [m::powi(x[0], y[0] as i32), m::powi(x[1], y[1] as i32)]
 }

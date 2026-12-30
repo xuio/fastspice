@@ -121,3 +121,126 @@ fn capacitor_lser_is_not_damped() {
         "ring amplitude ours {ours:e} LTspice {lt:e}"
     );
 }
+
+/// The largest `|sum of sign * column|` of a plot.
+fn residual(p: &Plot, sum: &[(f64, &str)]) -> f64 {
+    let cols: Vec<_> = sum.iter().map(|(s, n)| (*s, real(p, n))).collect();
+    (0..cols[0].1.len())
+        .map(|k| cols.iter().map(|(s, c)| s * c[k]).sum::<f64>().abs())
+        // a NaN stays and fails the caller's comparison
+        .fold(0.0, |m, d| if d > m || d.is_nan() { d } else { m })
+}
+
+/// Every reported current of an inductor contains the current of its default damping, a B
+/// source reads the branch without it. LTspice 17.2.4 (macOS, 2026-12-29) on the same circuits, a
+/// 10 ps edge on 1 nH: `I(L)` minus the series resistor's current at most 4e-16 A for a plain, a
+/// coupled and an `m=2` inductor and for `Rpar=`, `Cpar=`, `Rpar=0`, `ic=`; `Ix` of ports at an
+/// inductor 3e-16 A; `V(x) - I(L1)` of `B1 x 0 V=I(L1)` 0.98811 mA with 0.98811 V across 1 kohm.
+/// Up to 1.1.0 `I(L)` was those 0.99 mA (of 505 mA) off.
+#[test]
+fn reported_currents_contain_the_damping() {
+    const EDGE: &str = "V1 in 0 PULSE(0 1 1n 10p 10p 5n 20n)\n";
+    let go = |name: &str, body: &str| {
+        let text = format!("* {name}\n{body}.tran 0 6n 0 1p\n.end\n");
+        let r = common::try_run_text(name, &text, &["--raw-double"]);
+        r.unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let mut bad = Vec::new();
+    let mut check = |name: &str, body: &str, sums: &[&[(f64, &str)]]| {
+        let r = go(name, body);
+        for s in sums {
+            let d = residual(&r.plots[0], s);
+            if d > 1e-12 || d.is_nan() {
+                bad.push(format!("{name} {s:?}: {d:e}"));
+            }
+        }
+    };
+    let one = |l: &str| format!("{EDGE}R1 in a 1\nL1 a b 1n {l}\nR2 b 0 1\n");
+    for l in [
+        "Rser=0",
+        "",
+        "m=2",
+        "Rpar=1k",
+        "Rpar=0",
+        "Cpar=10f",
+        "Rpar=1k Cpar=10f",
+        "ic=0.2 Rser=0.1",
+        "ic=0.2 Rser=0",
+        "ic=0.2 Rpar=1k",
+    ] {
+        check(
+            "one",
+            &one(l),
+            &[
+                &[(1.0, "i(l1)"), (-1.0, "i(r1)")],
+                &[(1.0, "i(l1)"), (-1.0, "i(r2)")],
+            ],
+        );
+        check(
+            "saved",
+            &(one(l) + ".save I(L1) I(R1)\n"),
+            &[&[(1.0, "i(l1)"), (-1.0, "i(r1)")]],
+        );
+    }
+    check(
+        "off",
+        &(one("") + ".options fs_lrpar=0\n"),
+        &[&[(1.0, "i(l1)"), (-1.0, "i(r1)")]],
+    );
+    check(
+        "coupled",
+        &(one("Rser=0") + "L2 c d 4n Rser=0\nR3 c 0 5\nR4 d 0 5\nK1 L1 L2 0.9\n"),
+        &[
+            &[(1.0, "i(l1)"), (-1.0, "i(r1)")],
+            &[(1.0, "i(l2)"), (1.0, "i(r3)")],
+            &[(1.0, "i(l2)"), (-1.0, "i(r4)")],
+        ],
+    );
+    // ports at an inductor: alone, beside the global ground, two of them on one net, nested
+    check(
+        "ports",
+        &format!(
+            "{EDGE}R1 in a 1\nX1 a b coil\nR2 b 0 1\nR3 in c 1\nX2 c 0 gcoil\nR4 in d 1\n\
+             X3 d d e two\nR5 e 0 1\nR6 in f 1\nX4 f g outer\nR7 g 0 1\n\
+             .subckt coil p q\nL1 p q 1n Rser=0\n.ends\n\
+             .subckt gcoil p q\nL1 p 0 1n Rser=1\nR1 q 0 1k\n.ends\n\
+             .subckt two p q s\nL1 p s 1n Rser=0\nR1 q s 50\n.ends\n\
+             .subckt outer p q\nX1 p q coil\n.ends\n"
+        ),
+        &[
+            &[(1.0, "ix(1:p)"), (-1.0, "i(r1)")],
+            &[(1.0, "ix(1:q)"), (1.0, "i(r2)")],
+            &[(1.0, "ix(2:p)"), (-1.0, "i(r3)")],
+            &[(1.0, "ix(3:p)"), (1.0, "ix(3:q)"), (-1.0, "i(r4)")],
+            &[(1.0, "ix(3:s)"), (1.0, "i(r5)")],
+            &[(1.0, "ix(4:p)"), (-1.0, "i(r6)")],
+        ],
+    );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    // the B source and .meas
+    let r = go(
+        "bsource",
+        &(one("Rser=0")
+            + "B1 x 0 V=I(L1)\nRx x 0 1k\n.meas tran d MAX abs(I(L1)-I(R1))\n\
+               .meas tran v MAX abs(V(a,b))\n.meas tran b MAX abs(V(x)-I(L1))\n"),
+    );
+    let d = residual(
+        &r.plots[0],
+        &[
+            (1.0, "v(x)"),
+            (-1.0, "i(l1)"),
+            (1e-3, "v(a)"),
+            (-1e-3, "v(b)"),
+        ],
+    );
+    assert!(d <= 1e-12, "the B source reads the branch: {d:e}");
+    let m = common::meas_lines(r.log.lines());
+    let m = |n: &str| {
+        (m.iter().find(|x| x.0 == n))
+            .unwrap_or_else(|| panic!("{n}: {}", r.log))
+            .1
+    };
+    assert!(m("d") <= 1e-12, "{:e}", m("d"));
+    assert!(rel(m("v"), 0.98811) < 1e-3, "{:e}", m("v"));
+    assert!(rel(m("b"), 0.98811e-3) < 1e-3, "{:e}", m("b"));
+}

@@ -1,0 +1,18 @@
+* RF on the supply lead of a transistor stage shifts its DC output (user guide 4.8)
+* fastspice level rf_shift.cir --param lvl --levels 1m,10m,100m,1,3 --meas vc --change 50m
+.param lvl=0.1
+.param f=80Meg
+V1 s 0 TONE({f} v={lvl}) Rser=50
+CC s b 100p
+VCC vcc 0 5
+RB1 vcc b 47k
+RB2 b 0 10k
+Q1 c b e NGP
+RE e 0 470
+RC vcc c 2.2k
+CL c 0 10p
+.model NGP NPN(IS=1e-14 BF=200 VAF=80 CJE=8p CJC=3p TF=300p)
+.step param f list 10Meg 80Meg 400Meg
+.hb {f} order=31
+.meas hb vc FIND V(c) AT=0
+.end

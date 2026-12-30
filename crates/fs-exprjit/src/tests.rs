@@ -18,8 +18,40 @@ fn describe(o: &EvalOut) -> String {
     )
 }
 
+/// `ExprJit::compile` for VMs of capacity `cap`; None for a program the generator of a
+/// WebAssembly build leaves to the VM (tables; native: never).
+fn compile(p: &Program, opts: &Options, cap: usize) -> Option<ExprJit> {
+    #[cfg(target_family = "wasm")]
+    fs_jit::wasm::reset_for_tests();
+    let r = ExprJit::compile(p, &opts.for_cap(cap));
+    #[cfg(target_family = "wasm")]
+    if p.code().iter().any(|i| {
+        matches!(
+            i,
+            fs_expr::t1::Ins::Table { .. } | fs_expr::t1::Ins::Slope { .. }
+        )
+    }) {
+        assert!(matches!(r, Err(crate::JitError::Program(_))));
+        return None;
+    }
+    Some(r.unwrap_or_else(|e| panic!("{e}")))
+}
+
+/// The next random program that is compiled.
+fn random_program(r: &mut Rng, opts: &Options, cap: usize) -> Program {
+    loop {
+        let (pool, roots) = random_case(r);
+        let p = Program::compile(&Canon::new(&pool, &roots).unwrap());
+        if compile(&p, opts, cap).is_some() {
+            return p;
+        }
+    }
+}
+
 struct Counts {
     cases: usize,
+    /// Programs the generator does not take (WebAssembly: tables).
+    skipped: usize,
     lanes: usize,
     flagged: usize,
     decisions: usize,
@@ -42,6 +74,7 @@ fn differential_gen(
     let mut r = Rng::new(seed);
     let mut n = Counts {
         cases: 0,
+        skipped: 0,
         lanes: 0,
         flagged: 0,
         decisions: 0,
@@ -53,9 +86,12 @@ fn differential_gen(
         let (pool, roots) = case_gen(&mut r);
         let c = Canon::new(&pool, &roots).expect("supported");
         let p = Program::compile(&c);
-        let j = ExprJit::compile(&p, opts).unwrap_or_else(|e| panic!("case {case}: {e}"));
         n.tables += p.const_tables().len();
         let nl = 1 + r.below(9);
+        let Some(j) = compile(&p, opts, nl) else {
+            n.skipped += 1;
+            continue;
+        };
         let lc = lane_consts(&mut r, &c.consts, nl);
         let canons: Vec<Canon> = lc
             .iter()
@@ -140,6 +176,8 @@ fn t2_equals_vm_random() {
         tot.0, tot.1, tot.2, tot.3, tot.4, tot.5
     );
     assert!(tot.1 > 20_000 && tot.2 > 1000 && tot.3 > 10_000 && tot.4 > 20);
+    #[cfg(target_family = "wasm")]
+    assert!(crate::wasm::ran().1 > 1000, "{:?}", crate::wasm::ran());
 }
 
 /// T0 ≡ VM ≡ T2 bitwise for `uplim`/`dnlim` (T2 calls `prim`'s own function), nested in
@@ -149,7 +187,7 @@ fn t2_equals_vm_uplim_dnlim() {
     let n = differential_gen(0x7e57_0011, 1500, &Options::default(), random_lim_case);
     eprintln!("cases {} lanes {} flagged {}", n.cases, n.lanes, n.flagged);
     assert!(
-        n.cases == 1500 && n.lanes > 10_000 && n.flagged > 100,
+        n.cases + n.skipped == 1500 && n.lanes > 10_000 && n.flagged > 100,
         "{} {}",
         n.lanes,
         n.flagged
@@ -163,6 +201,7 @@ fn options_do_not_change_bits() {
         speed: true,
         verifier: false,
         disasm: false,
+        cap: 0,
     };
     let n = differential(0x7e57_0004, 300, &o);
     assert!(n.lanes > 2000);
@@ -171,6 +210,7 @@ fn options_do_not_change_bits() {
 /// No fused multiply-add in the emitted code (no implicit FMA), at both opt levels,
 /// on programs full of `a*b + c` derivative chains.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "reads machine code")]
 fn no_fused_ops() {
     let mut r = Rng::new(0x7e57_0005);
     let mut muls = 0;
@@ -205,13 +245,10 @@ fn no_fused_ops() {
 #[test]
 fn cache_drop_frees_worker_and_code() {
     let mut r = Rng::new(0x7e57_0007);
-    let (pool, roots) = random_case(&mut r);
-    let p = Program::compile(&Canon::new(&pool, &roots).unwrap());
+    let o = Options::default().for_cap(1);
+    let p = random_program(&mut r, &o, 1);
     let cache = Arc::new(Cache::new(8));
-    let j = cache
-        .compile_background(&p, Options::default())
-        .wait()
-        .unwrap();
+    let j = cache.compile_background(&p, o).wait().unwrap();
     let (wc, wj) = (Arc::downgrade(&cache), Arc::downgrade(&j));
     drop((cache, j));
     // the worker may still hold its per-job reference for a moment after replying
@@ -228,13 +265,8 @@ fn cache_drop_frees_worker_and_code() {
 fn cache_keys_and_background() {
     let mut r = Rng::new(0x7e57_0006);
     let cache = Arc::new(Cache::new(8));
-    let o = Options::default();
-    let mut progs = Vec::new();
-    for _ in 0..12 {
-        let (pool, roots) = random_case(&mut r);
-        let c = Canon::new(&pool, &roots).unwrap();
-        progs.push(Program::compile(&c));
-    }
+    let o = Options::default().for_cap(1);
+    let progs: Vec<Program> = (0..12).map(|_| random_program(&mut r, &o, 1)).collect();
     let a = cache.get_or_compile(&progs[0], &o).unwrap();
     let b = cache.get_or_compile(&progs[0].clone(), &o).unwrap();
     assert!(Arc::ptr_eq(&a, &b));
@@ -268,6 +300,7 @@ fn cache_keys_and_background() {
 
 /// `run_lanes` refuses a VM or program it was not compiled for.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "a panic ends the program")]
 #[should_panic(expected = "another program")]
 fn refuses_other_program() {
     let mut r = Rng::new(0x7e57_0007);
@@ -287,4 +320,111 @@ fn refuses_other_program() {
     let consts = Consts::new(&q, &[&vec![0.0; q.n_consts][..]]);
     let mut vm = Vm::with_consts(&q, 1, &consts);
     j.run_lanes(&mut vm, &q, &consts, &[0], &mut TableScratch::default());
+}
+
+/// WebAssembly: whenever the generated function accepts a slot, its outputs are the VM's bits and
+/// the VM raises no flag; every column stride and slot; inputs around every limit of the check.
+#[cfg(target_family = "wasm")]
+#[test]
+fn wasm_accepted_slots_are_the_vm() {
+    const EDGE: [f64; 16] = [
+        0.0,
+        -0.0,
+        1e200,
+        -1e200,
+        1.000_000_1e200,
+        -1.1e200,
+        1.7e308,
+        -1.7e308,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+        5e-324,
+        1e-200,
+        0.5,
+        1.0,
+        -1.0,
+    ];
+    let (mut yes, mut no, mut lost) = (0, 0, 0);
+    for seed in 0..1200u64 {
+        let mut r = Rng::new(0x7e57_1000 + seed);
+        let (pool, roots) = random_case(&mut r);
+        let c = Canon::new(&pool, &roots).unwrap();
+        let p = Program::compile(&c);
+        let cap = 1 + r.below(4);
+        let Some(j) = compile(&p, &Options::default(), cap) else {
+            continue;
+        };
+        let lc = lane_consts(&mut r, &c.consts, cap);
+        let refs: Vec<&[f64]> = lc.iter().map(|v| v.as_slice()).collect();
+        let consts = Consts::new(&p, &refs);
+        let lanes: Vec<u32> = (0..cap as u32).collect();
+        for round in 0..12 {
+            // fresh VMs: no memory of earlier flags
+            let mut vm = Vm::with_consts(&p, cap, &consts);
+            let mut vj = Vm::with_consts(&p, cap, &consts);
+            let input = |r: &mut Rng| match round % 3 {
+                0 => EDGE[r.below(EDGE.len())],
+                1 => value(r),
+                _ => (r.below(4001) as f64 - 2000.0) / 512.0,
+            };
+            for slot in 0..cap {
+                for k in 0..c.n_vars() {
+                    let v = input(&mut r);
+                    vm.var_col(k)[slot] = v;
+                    vj.var_col(k)[slot] = v;
+                }
+                for k in 0..c.pars.len() {
+                    let v = input(&mut r);
+                    vm.par_col(&p, k)[slot] = v;
+                    vj.par_col(&p, k)[slot] = v;
+                }
+            }
+            vm.run_lanes(&p, &consts, &lanes);
+            vj.gather_consts(&p, &consts, &lanes);
+            for (slot, lane) in refs.iter().enumerate() {
+                let (val, _, _) = vj.regs_mut();
+                let mut a = EvalOut::default();
+                vm.read(&p, slot, &mut a);
+                let mut b = EvalOut::default();
+                // the VM asks the generated function only if no constant carries a flag
+                let ok = lane.iter().all(|v| v.is_finite()) && j.code.run(val, slot);
+                if !ok {
+                    no += 1;
+                    lost += (!a.flags.contains(&true)) as usize;
+                    continue;
+                }
+                yes += 1;
+                vj.read(&p, slot, &mut b);
+                assert!(
+                    a.bit_eq_nan(&b),
+                    "seed {seed} round {round} slot {slot} of {cap}\nVM {}\nT2 {}\n{:?}",
+                    describe(&a),
+                    describe(&b),
+                    p.code()
+                );
+            }
+        }
+    }
+    eprintln!("accepted {yes}, left to the VM {no}, of these without a flag {lost}");
+    assert!(yes > 3000 && no > 1000);
+}
+
+/// WebAssembly: a host whose slot holds another function (here: another tag) is refused, and not
+/// asked again; an engine without a compile file stays on the VM.
+#[cfg(target_family = "wasm")]
+#[test]
+fn wasm_wrong_function_is_refused() {
+    let mut r = Rng::new(0x7e57_0009);
+    let p = random_program(&mut r, &Options::default(), 2);
+    let (m, ..) = crate::wasm::emit(&p, 2, 77);
+    assert!(crate::wasm::Code::install(&m, 78, p.n_regs(), 2).is_err());
+    assert!(!crate::wasm::Code::can_install());
+    assert!(ExprJit::compile(&p, &Options::default().for_cap(2)).is_err());
+    fs_jit::wasm::reset_for_tests();
+    let c = crate::wasm::Code::install(&m, 77, p.n_regs(), 2).unwrap();
+    assert!(c.usable(2) && !c.usable(1));
+    // half a module: the host refuses, nothing is called
+    assert!(crate::wasm::Code::install(&m[..m.len() / 2], 77, p.n_regs(), 2).is_err());
+    fs_jit::wasm::reset_for_tests();
 }

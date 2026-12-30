@@ -10,8 +10,8 @@
 #![allow(unsafe_code)]
 // Generated-code entry points; every unsafe block has a SAFETY comment.
 // WebAssembly (D34): wasm cannot map executable memory, so cranelift-jit is not built there and
-// every compile returns `JitError::Unsupported` (the engine stays on T1). T2 in wasm will emit
-// WebAssembly modules instead (D34); until then the emitter is dead code there.
+// the Cranelift emitter is dead code; `wasm.rs` emits a WebAssembly module instead, which the host
+// compiles if it can (else `JitError::Unsupported`, the engine stays on T1).
 #![cfg_attr(target_family = "wasm", allow(dead_code, unused_imports))]
 
 use std::sync::Arc;
@@ -27,6 +27,8 @@ mod cache;
 pub mod cost;
 mod emit;
 mod plan;
+#[cfg(target_family = "wasm")]
+pub mod wasm;
 
 pub use cache::{BackgroundCompile, JitCache, JitCacheStats};
 pub use plan::Kernel;
@@ -71,14 +73,25 @@ pub struct JitOptions {
     pub disasm: bool,
 }
 
+/// [`JitOptions::chunk_ops`] and [`JitOptions::window`] by default. WebAssembly (V8 on
+/// the M4 Pro): chunks of 150 to 300 ops are as fast as larger ones (500 to 16000) or faster by up
+/// to 20 % (above 7000 ops), 80 is slower again; window 16 to 24 is as fast as 48 or faster by up to
+/// 10 %, without (0) up to a third of the gain is lost.
+const DEFAULT_CHUNK_OPS: usize = if cfg!(target_family = "wasm") {
+    300
+} else {
+    16000
+};
+const DEFAULT_WINDOW: usize = if cfg!(target_family = "wasm") { 24 } else { 48 };
+
 impl Default for JitOptions {
     fn default() -> Self {
         JitOptions {
             opt_level: OptLevel::None,
             regalloc: Regalloc::Backtracking,
             verifier: true,
-            chunk_ops: 16000,
-            window: 48,
+            chunk_ops: DEFAULT_CHUNK_OPS,
+            window: DEFAULT_WINDOW,
             disasm: false,
         }
     }
@@ -294,6 +307,8 @@ pub struct LuJit {
     // last: owns the code the pointers above point into
     #[cfg(not(target_family = "wasm"))]
     _code: Code,
+    #[cfg(target_family = "wasm")]
+    installed: wasm::Installed,
 }
 
 impl std::fmt::Debug for LuJit {
@@ -416,12 +431,7 @@ impl LuJit {
         which: &[Kernel],
     ) -> Result<LuJit, JitError> {
         #[cfg(target_family = "wasm")]
-        {
-            let _ = (prog, opts, which);
-            Err(JitError::Unsupported(
-                "no Cranelift JIT on WebAssembly (T2 is native only)".into(),
-            ))
-        }
+        return Self::compile_wasm(prog, opts, which);
         #[cfg(not(target_family = "wasm"))]
         Self::compile_native(prog, opts, which)
     }
@@ -541,7 +551,88 @@ impl LuJit {
         })
     }
 
+    /// The kernels as a WebAssembly module, compiled by the host (`wasm.rs`).
+    #[cfg(target_family = "wasm")]
+    fn compile_wasm(
+        prog: &ProgramExport,
+        opts: &JitOptions,
+        which: &[Kernel],
+    ) -> Result<LuJit, JitError> {
+        if !wasm::thread_can_install() {
+            return Err(JitError::Unsupported(
+                "no run-time compiler in this WebAssembly host".into(),
+            ));
+        }
+        let t_all = Instant::now();
+        check_program(prog)?;
+        let bounds = plan::bounds(prog);
+        if bounds
+            .iter()
+            .any(|b| b.saturating_mul(8) >= i32::MAX as usize)
+        {
+            return Err(JitError::Program("array too large for i32 offsets".into()));
+        }
+        let mut ks = Vec::with_capacity(which.len());
+        for &k in which {
+            let st = plan::kernel_stmts(prog, k);
+            plan::validate(&st, &bounds).map_err(JitError::Program)?;
+            plan::check_access(&st, k).map_err(JitError::Program)?;
+            ks.push((k, st));
+        }
+        let tags: Vec<i32> = which
+            .iter()
+            .map(|&k| {
+                let h = fnv1a(prog.hash ^ FNV_OFFSET, &[k as u8, which.len() as u8]);
+                (h ^ (h >> 32)) as i32
+            })
+            .collect();
+        let (module, emitted) = wasm::emit_module(&ks, &tags, &bounds, opts.chunk_ops, opts.window);
+        let installed = wasm::install(&module, which, &tags)?;
+        let mut report = CompileReport::default();
+        for ((k, st), e) in ks.iter().zip(&emitted) {
+            report.kernels.push((
+                *k,
+                KernelReport {
+                    stmts: st.len(),
+                    ops: st.iter().map(Stmt::ops).sum(),
+                    fma: e.fma,
+                    chunks: e.chunks,
+                    code_bytes: e.code_bytes,
+                    code_hash: e.code_hash,
+                    loads: e.loads,
+                    forwarded: e.forwarded,
+                    ..Default::default()
+                },
+            ));
+        }
+        report.total_ns = t_all.elapsed().as_nanos() as u64;
+        Ok(LuJit {
+            prog: prog.clone(),
+            opts: *opts,
+            fns: Default::default(),
+            segmap: SegMap::new(&bounds),
+            bounds,
+            access: Kernel::ALL.map(|k| {
+                let (rd, wr) = plan::access(k);
+                rd | wr
+            }),
+            compiled: which.iter().fold(0u32, |m, &k| m | 1 << k as u32),
+            cache: CallSlot::new(),
+            report,
+            disasm: Vec::new(),
+            installed,
+        })
+    }
+
     /// Kernel `k` was compiled (the others fall back to T1 inside `Numeric`).
+    #[cfg(target_family = "wasm")]
+    #[inline(always)]
+    pub fn has(&self, k: Kernel) -> bool {
+        self.installed.get(k).is_some() && self.installed.usable()
+    }
+
+    /// Kernel `k` was compiled (the others fall back to T1 inside `Numeric`).
+    #[cfg(not(target_family = "wasm"))]
     pub fn has(&self, k: Kernel) -> bool {
         self.compiled & (1 << k as u32) != 0
     }
@@ -602,12 +693,48 @@ impl LuJit {
         self.disasm.iter().find(|x| x.0 == k).map(|x| x.1.as_str())
     }
 
+    /// `run` below for WebAssembly: the lengths are checked and the current addresses passed at
+    /// every call.
+    #[cfg(target_family = "wasm")]
+    #[inline]
+    fn run(
+        &self,
+        k: Kernel,
+        bufs: [*mut u8; N_ARR],
+        lens: [usize; N_ARR],
+        pivtol: f64,
+    ) -> Result<(), u32> {
+        let f = match self.installed.get(k) {
+            Some(f) if self.installed.usable() => f,
+            _ => panic!("fs-jit: kernel {} not compiled", k.name()),
+        };
+        let mut m = self.access[k as usize];
+        while m != 0 {
+            let a = m.trailing_zeros() as usize;
+            m &= m - 1;
+            self.check_len(k, a, lens[a]);
+        }
+        let (lo, range) = piv_bounds(pivtol);
+        let b = bufs.map(|p| p.cast::<f64>());
+        // SAFETY: the code of kernel `k` addresses only arrays of `access(k)`
+        // (plan::check_access) at indices below `self.bounds` (plan::validate), and those arrays
+        // were passed with at least that many elements; the callers hold them as slices for the
+        // call, `&mut` where the kernel writes. The slot belongs to this thread's table
+        // (`usable`) and answered as this module's kernel when it was installed.
+        let r = unsafe { f(b[0], b[1], b[2], b[3], b[4], b[5], b[6], lo, range, 0.0) };
+        if r != 0 {
+            return Err((r - 1) as u32);
+        }
+        Ok(())
+    }
+
     /// Run kernel `k` on the given buffers. `Err(step)`: the pivot of elimination step `step`
     /// failed (the first one in T0 order: the kernels are emitted in T0 order).
     ///
     /// Every array of the kernel's access set (checked against its statements at compile time)
     /// must be passed with at least the compiled length; arrays outside it are never addressed
     /// by the kernel's code, so their slots are neither checked nor filled.
+    #[cfg(not(target_family = "wasm"))]
     #[allow(clippy::too_many_arguments)]
     fn run(
         &self,
@@ -1034,6 +1161,5 @@ impl fs_lu::LuKernels for LuJit {
     }
 }
 
-#[cfg(all(test, not(target_family = "wasm")))]
-// T2 is native only: no Cranelift JIT on wasm32
+#[cfg(test)]
 mod tests;

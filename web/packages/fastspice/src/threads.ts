@@ -69,6 +69,22 @@ export function moduleCandidates(f: { threads: boolean; relaxed: boolean; engine
 }
 
 /**
+ * The order for the normal build of an instance: the relaxed one before the threads one. The
+ * threads build costs a worker start, a 4 GiB memory reservation and its helper workers per
+ * run (~13 ms), so it only runs the decks the engine wants threads for (EXIT_FOR_THREADS).
+ */
+export function normalOrder(kinds: ModuleKind[]): ModuleKind[] {
+  return kinds.includes("relaxed") ? ["relaxed", ...kinds.filter((k) => k !== "relaxed")] : kinds;
+}
+
+/**
+ * Exit code of a build without threads that was asked (`FASTSPICE_MT_DEFER=1` next to
+ * `FASTSPICE_MT_THREADS=<n>`) and whose gate would run this deck on more than one thread
+ * (fs-cli engine.rs `MT_DEFER_EXIT`): nothing was computed, the threads build runs the deck.
+ */
+export const EXIT_FOR_THREADS = 76;
+
+/**
  * Loads the first candidate that loads (a missing file or a failed compile moves on to the
  * next); the last candidate's error is thrown.
  */
@@ -154,11 +170,23 @@ export function registerEngine(m: WebAssembly.Module, bytes: Uint8Array): void {
   memoryOf.set(m, lim);
 }
 
+/** Custom section with the shared memory limits (scripts/copy-wasm.mjs): initial, maximum as two u32. */
+export const LIMITS_SECTION = "fastspice.memory";
+
+/** The limits written into the module by the package's build: no need to read its bytes. */
+export function limitsSection(m: WebAssembly.Module): MemoryLimits | undefined {
+  const [s] = WebAssembly.Module.customSections(m, LIMITS_SECTION);
+  if (!s || s.byteLength !== 8) return undefined;
+  const dv = new DataView(s);
+  return { initial: dv.getUint32(0, true), maximum: dv.getUint32(4, true) };
+}
+
 /** Shared memory limits a run of `m` needs: undefined unless `m` is the threads build. */
 export function memoryLimits(m: WebAssembly.Module): MemoryLimits | undefined {
   if (!isThreadsModule(m)) return undefined;
-  const lim = memoryOf.get(m);
-  if (!lim) throw new Error("fastspice: compile a threads build with compileEngine (it records its memory limits)");
+  const lim = memoryOf.get(m) ?? limitsSection(m);
+  if (lim) memoryOf.set(m, lim);
+  else throw new Error("fastspice: compile a threads build with compileEngine (it records its memory limits)");
   return lim;
 }
 

@@ -1,0 +1,29 @@
+* im_esd_80m_30v: 80 MHz, 30 V over 150 ohm and 220 pF: hard clipping
+*# purpose: 80 MHz, 30 V over 150 ohm and 220 pF: hard clipping
+*# kind: solved
+*# out: V(pin) V(out) V(vdd)
+*# period: 1.25e-08
+*# settle: 1950
+*# steps: 2000
+*# grid: 511
+V1 src 0 SINE(0 30 80Meg)
+R1 src s1 150
+CC s1 pin 220p
+RB1 vdd pin 22k
+RB2 pin 0 10k
+RE1 pin e1 2
+RE2 pin e2 2
+D1 e1 vdd DESD
+D2 0 e2 DESD
+RF pin out 1k
+CF out 0 100p
+RL out 0 100k
+VS vs 0 3.3
+LS vs vs1 5n Rser=0
+RS vs1 vdd 20m
+CD vdd cd1 100n
+LD cd1 cd2 0.5n Rser=0
+RD cd2 0 10m
+.model DESD D(IS=1e-14 N=1.05 CJO=2p VJ=0.7 M=0.4 TT=1n)
+.hb 80Meg order=255
+.end

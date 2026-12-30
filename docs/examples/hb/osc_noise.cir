@@ -1,0 +1,19 @@
+* Phase noise of a Colpitts oscillator near 19 MHz, 100 Hz to 1 MHz above its line
+* V(ssb): all noise over the power of the line; V(pn): the part of the phase; both in dBc/Hz.
+Vcc vcc 0 5
+L1 vcc c 1u Rser=0.2
+R1 vcc c 5k
+C1 c e 100p
+C2 e 0 220p
+RE e 0 4.7k
+RB1 vcc b 20k
+RB2 b 0 10k
+CB b 0 100n
+Q1 c b e NX
+.model NX NPN(IS=1e-15 BF=150 VAF=80 CJE=1p CJC=0.5p TF=50p KF=3e-14 AF=1)
+.hb 19Meg osc=V(c) order=31
+.noise V(c) Vcc dec 10 100 1Meg hb
+.meas noise l1k FIND V(ssb) AT=1k
+.meas noise l100k FIND V(ssb) AT=100k
+.meas noise p100k FIND V(pn) AT=100k
+.end

@@ -1,0 +1,30 @@
+* rf_gilbert: Gilbert cell mixer, 100 MHz LO and 90 MHz input
+*# purpose: Gilbert cell mixer, 100 MHz LO and 90 MHz input
+*# kind: solved
+*# out: V(op) V(om)
+*# period: 1e-07
+*# settle: 6
+*# steps: 20000
+*# grid: 31,9
+VCC vcc 0 5
+VLB lb 0 3
+V1 lp lb SINE(0 0.1 100Meg)
+V2 lb lm SINE(0 0.1 100Meg)
+VRB rb 0 1.6
+V3 rp rb SINE(0 10m 90Meg)
+Q1 op lp x NRF
+Q2 om lm x NRF
+Q3 op lm y NRF
+Q4 om lp y NRF
+Q5 x rp e5 NRF
+Q6 y rb e6 NRF
+RE5 e5 t 50
+RE6 e6 t 50
+RT t 0 400
+RC1 vcc op 500
+RC2 vcc om 500
+CC1 op 0 1p
+CC2 om 0 1p
+.model NRF NPN(IS=1e-15 BF=120 VAF=60 CJE=1p CJC=0.4p TF=20p)
+.hb 100Meg 90Meg order=15,3 maxorder=16
+.end

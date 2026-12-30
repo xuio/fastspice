@@ -25,6 +25,16 @@ fn poles() -> Fit {
         points: 400,
         error: 1.25e-4,
         passive: true,
+        noise: Some(
+            [1e6, 3e9]
+                .map(|f| NoisePoint {
+                    f,
+                    nfmin_db: 0.4,
+                    gopt: C64::new(0.3, -0.1),
+                    rn: 12.5,
+                })
+                .to_vec(),
+        ),
         source: [7; 32],
         options: "S(0) from the data".into(),
         log: vec!["order 3, µ".into(), String::new()],
@@ -70,7 +80,11 @@ fn sealed(mut v: Vec<u8>) -> Vec<u8> {
 
 #[test]
 fn models_come_back_bit_for_bit() {
-    for m in [poles(), delayed()] {
+    let none = Fit {
+        noise: None,
+        ..poles()
+    };
+    for m in [poles(), delayed(), none] {
         let b = encode(&Ok(m.clone()));
         assert!(is_model(&b));
         let back = decode(&b).unwrap();
@@ -155,6 +169,22 @@ fn wrong_content_is_named() {
         *ports = vec![0, 0];
     }
     assert!(why(twice).contains("ports"));
+    let mut back = poles();
+    if let Some(n) = &mut back.noise {
+        n[1].f = 1e5;
+    }
+    assert!(why(back).contains("do not rise"));
+    // format 1 ends before the noise data
+    let mut old = encode(&Ok(Fit {
+        noise: None,
+        ..poles()
+    }));
+    old.drain(old.len() - SUM - 8..old.len() - SUM);
+    old[8] = 1;
+    let n = (old.len() - HEAD - SUM) as u64;
+    old[16..24].copy_from_slice(&n.to_le_bytes());
+    let old = decode(&sealed(old)).unwrap();
+    assert!(old.noise.is_none() && old.s0 == poles().s0);
     let mut newer = encode(&Ok(poles()));
     newer[8] = FORMAT as u8 + 1;
     assert!(decode(&sealed(newer)).unwrap_err().msg.contains("newer"));

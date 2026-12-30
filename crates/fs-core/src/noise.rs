@@ -28,6 +28,7 @@
 //! components in column order, hidden ones after), the same in every tier; check mode compares
 //! the adjoint solutions and every listed source.
 
+use fs_dev::api::noise::Psd;
 use fs_dev::api::{Decline, Init, IterCx, Mode, Phase};
 use fs_ir::output::{RowFlags, RowMeta, RowSink};
 use fs_ir::{Analysis, Circuit};
@@ -35,6 +36,7 @@ use fs_lu::{C64, Scalar};
 
 use crate::ac::{Fold, dc_step, engine_err, fold_slots, freq_list};
 use crate::engine::{Engine, IterOut};
+use crate::hb::Difference;
 use crate::newton::Cycle;
 use crate::op::op_checked;
 use crate::plan::Plan;
@@ -51,6 +53,10 @@ pub(crate) struct NoiseSpec {
     /// Input source instance.
     pub input: u32,
     pub input_is_i: bool,
+    /// `.noise ... hb`: the sideband of the input.
+    pub hb: Option<Vec<i32>>,
+    /// ... and the option `fs_hbside`.
+    pub limit: u32,
 }
 
 fn bad(key: &str, msg: impl Into<String>) -> Decline {
@@ -66,6 +72,7 @@ pub(crate) fn resolve(c: &Circuit, a: &Analysis) -> Result<NoiseSpec, Decline> {
         fstart,
         fstop,
         list,
+        hb,
     } = a
     else {
         return Err(bad("core:noise:internal", "not a .noise analysis"));
@@ -105,21 +112,27 @@ pub(crate) fn resolve(c: &Circuit, a: &Analysis) -> Result<NoiseSpec, Decline> {
         out,
         input: src,
         input_is_i: is_i,
+        hb: hb.clone(),
+        limit: if hb.is_some() {
+            crate::hb::side_option(c)?
+        } else {
+            0
+        },
     })
 }
 
 /// Where each declared noise component goes (module docs).
-struct Layout {
+pub(crate) struct Layout {
     /// Device column names (between `gain` and `V(onoise)`).
-    names: Vec<String>,
+    pub names: Vec<String>,
     /// Per plan group: first declaration index.
-    goff: Vec<usize>,
+    pub goff: Vec<usize>,
     /// Per declaration: its power slot.
-    slot: Vec<usize>,
-    nslots: usize,
+    pub slot: Vec<usize>,
+    pub nslots: usize,
     /// Per device column: the power slots it sums, a contiguous range `start..end` (one
     /// component, or all components of an element; summed in slot order).
-    cols: Vec<(usize, usize)>,
+    pub cols: Vec<(usize, usize)>,
 }
 
 /// LTspice's position of a device type in its `.noise` columns (probes
@@ -164,7 +177,7 @@ struct Elem {
     comps: Vec<(&'static str, Vec<usize>)>,
 }
 
-fn layout(p: &Plan) -> Layout {
+pub(crate) fn layout(p: &Plan) -> Layout {
     let c = &p.circuit;
     let mut by_name: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for (i, inst) in c.instances.iter().enumerate() {
@@ -208,7 +221,7 @@ fn layout(p: &Plan) -> Layout {
                     rank: type_rank(letter, (!x.flags.synthetic).then_some(key)),
                     model_first: pm.map_or(parent, |m| first_use[m as usize]),
                     order: parent,
-                    hidden: base.contains('.'),
+                    hidden: fs_ir::inside(&base),
                     base: base.clone(),
                     comps: Vec::new(),
                 });
@@ -268,6 +281,8 @@ pub(crate) struct Listed {
     pub a: usize,
     pub b: usize,
     pub psd: fs_dev::api::noise::Psd,
+    /// The density of LTspice's formula where `psd` is another (`fs_noiselin=1`).
+    pub plain: Option<Psd>,
     /// The declaration and both unknowns exist.
     pub ok: bool,
 }
@@ -287,7 +302,7 @@ impl Listed {
 /// call order: the order of every sum over them.
 pub(crate) fn list_sources<E: Engine>(p: &Plan, e: &mut E) -> Vec<Listed> {
     let mut v = Vec::new();
-    e.ac_noise(&mut |gi, k, a, b, psd| {
+    let mut add = |gi: usize, k: u32, a: u32, b: u32, psd: Psd, plain: Option<Psd>| {
         let (k, a, b) = (k as usize, a as usize, b as usize);
         let ok = k < p.groups[gi].noise_names.len() && a < p.n_unk && b < p.n_unk;
         v.push(Listed {
@@ -296,9 +311,15 @@ pub(crate) fn list_sources<E: Engine>(p: &Plan, e: &mut E) -> Vec<Listed> {
             a,
             b,
             psd,
+            plain,
             ok,
         });
-    });
+    };
+    if p.opts.noise_linear {
+        e.noise_moving(&mut |gi, m| add(gi, m.k, m.a, m.b, m.psd, m.plain));
+    } else {
+        e.ac_noise(&mut |gi, k, a, b, psd| add(gi, k, a, b, psd, None));
+    }
     v
 }
 
@@ -339,6 +360,11 @@ struct NoiseSrc {
     a: usize,
     b: usize,
     psd: fs_dev::api::noise::Psd,
+}
+
+/// The device columns of a `.noise` run: the elements that make noise in this circuit.
+pub fn noise_names(p: &Plan) -> Vec<String> {
+    layout(p).names
 }
 
 /// The raw column names of a `.noise` run (gain, device columns, onoise, inoise).
@@ -392,11 +418,20 @@ pub(crate) fn run_noise<E: Engine>(
     let Some(spec) = &p.ss.noise else {
         return Err(SimError::NoAnalysis("noise"));
     };
+    if let Some(k) = &spec.hb {
+        let run = if (p.ss.hb.as_ref()).is_some_and(|h| h.osc.is_some()) {
+            crate::hb::run_noise_osc
+        } else {
+            crate::hb::run_noise_hb
+        };
+        return run(p, (spec, k), e, sink, stats, diag);
+    }
     let sc = dc_step(p);
     e.s2(Phase::DcOp).map_err(SimError::Internal)?;
     let mut cyc = Cycle::new(p.n_unk, p.n_decisions);
     cyc.g7_off = diag.g7_off;
     stats.op_path = op_checked(e, &sc, Phase::DcOp, stats, &mut cyc)?;
+    crate::bias::at_op(p, e.x(), stats);
     let ic = IterCx {
         step: &sc,
         mode: Mode {
@@ -502,6 +537,11 @@ pub(crate) fn run_noise<E: Engine>(
             .collect()
     };
     let src_psd: Vec<fs_dev::api::noise::Psd> = srcs.iter().map(|s| s.psd).collect();
+    // `fs_noiselin=1`: the sources that are not those of LTspice's formula
+    let moved: Vec<(&Listed, Psd)> = (listed.iter())
+        .filter_map(|s| Some((s, s.plain.filter(|_| s.ok)?)))
+        .collect();
+    let mut most = Difference::default();
     let mut pw = vec![0.0; lay.nslots];
     let mut row = vec![0.0; cols.len()];
     sink.begin("noise", &cols);
@@ -629,6 +669,14 @@ pub(crate) fn run_noise<E: Engine>(
                     reason: format!("non-finite noise density at {f:e} Hz (G1)"),
                 });
             }
+            if !moved.is_empty() {
+                let mut plain = tot;
+                for (s, psd) in &moved {
+                    let d = z[s.a].sub(z[s.b]);
+                    plain += (d.re * d.re + d.im * d.im) * (psd.at(f) - s.psd.at(f));
+                }
+                most.see(tot, plain, f);
+            }
             let n = row.len();
             row[n - 2] = onoise;
             // LTspice: inf when the gain is 0 (probe nz_adev)
@@ -653,6 +701,11 @@ pub(crate) fn run_noise<E: Engine>(
         }
     }
     sink.end();
+    let mut linear: Vec<u32> = (moved.iter())
+        .map(|(s, _)| p.groups[s.gi].noise_names[s.k].0)
+        .collect();
+    linear.dedup();
+    most.say(p, (".noise", "", "LTspice"), &linear, stats);
     (stats.loads, stats.solves, stats.lu_fallbacks) = e.work();
     (stats.lu_branch_moved, stats.lu_branch_risk) = e.lu_branch();
     e.diagnostics(&mut stats.diagnostics);

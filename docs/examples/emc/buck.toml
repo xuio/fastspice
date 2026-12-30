@@ -1,0 +1,20 @@
+# fastspice emc buck.toml --filter dcin
+# Conducted emission of a converter without an input filter, and the filter it needs.
+deck = "buck.cir"
+settle = "4m"
+
+[board]
+plane = { C = "100p" }
+strays = { sw = "2p" }
+
+[port.dcin]
+wires = ["vin"]
+outside = ["V1"]
+
+[test.supply]
+type = "conducted-emission"
+limits = "cispr32b"
+period = "2u"
+
+[filter.dcin]
+y = { max = "2.2n", to = "plane" }

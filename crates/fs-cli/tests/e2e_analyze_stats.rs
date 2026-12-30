@@ -9,6 +9,7 @@
 //! * an RC Monte Carlo (`mc()` on R and C, 25 runs): `.meas FIND V(out) AT 100u` against the
 //!   trace metric `final(V(out))` of the raw, and the closed-form bounds 1 - exp(-T / (R C)) for
 //!   R, C within +-10 %.
+#![allow(clippy::disallowed_methods)] // closed forms from std, not from the code under test
 
 mod common;
 use fs_spec::OutputTimeout as _;
@@ -237,5 +238,103 @@ fn monte_carlo_rc() {
     assert_eq!(f(&v["limits"]["yield"]), pass as f64 / 25.0);
     assert!(v["limits"]["cpk"].is_number());
     assert_eq!(j["options"]["percentile_rule"], "linear_closest_ranks_r7");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The `.log` of an `.ac` shows every result as a complex number; the statistics are of
+/// the number the measurement means. An RC low pass at w R C = x: |H| = 1 / sqrt(1 + x^2), phase
+/// -atan(x); x = 1 and 2 (R = 1k, 2k at 1 kHz).
+#[test]
+fn ac_results_keep_their_kind() {
+    let dir = tmp("acsort");
+    let c = 1.0 / (2.0 * std::f64::consts::PI * 1e6);
+    let want = |x: f64| {
+        let (m, ph) = (1.0 / (1.0 + x * x).sqrt(), -x.atan().to_degrees());
+        let db = 20.0 * m.log10();
+        [
+            ("g_db", db, "dB"),
+            ("g_ph", ph, ""),
+            ("g_mg", m, ""),
+            ("pm", 180.0 + ph, ""),
+            ("two", 2.0, ""),
+            ("mx", m, ""),
+            ("diff", db + 3.0, ""),
+            ("own", db, ""),
+            ("top", db, "dB"),
+            ("sig", db, "dB"),
+        ]
+    };
+    for fmt in ["bode", "polar", "cartesian"] {
+        let deck = dir.join(format!("{fmt}.cir"));
+        std::fs::write(
+            &deck,
+            format!(
+                "* ac kinds\n.param R=1k\n.func lev(x) {{20*log10(x)}}\nV1 in 0 AC 1\n\
+                 R1 in out {{R}}\nC1 out 0 {c:e}\n.step param R list 1k 2k\n\
+                 .ac dec 20 1k 100k\n.meas ac g_db FIND db(V(out)) AT=1k\n\
+                 .meas ac g_ph FIND ph(V(out)) AT=1k\n.meas ac g_mg FIND mag(V(out)) AT=1k\n\
+                 .meas ac pm PARAM 180+g_ph\n.meas ac two PARAM 1+1\n\
+                 .meas ac mx MAX mag(V(out))\n.meas ac diff PARAM g_db+3\n\
+                 .meas ac own FIND lev(V(out)) AT=1k\n.meas ac top FIND max(db(V(out)),-60) AT=1k\n\
+                 .meas ac sig FIND V(out) AT=1k\n\
+                 .options meascplxfmt={fmt}\n.end\n"
+            ),
+        )
+        .unwrap();
+        let check = |j: &Value, sig_phase: bool| {
+            let (a, b) = (want(1.0), want(2.0));
+            for ((name, x, unit), (_, y, _)) in a.into_iter().zip(b) {
+                let phase = sig_phase && name == "sig";
+                let (x, y, unit) = if phase {
+                    (-45.0, -2f64.atan().to_degrees(), "deg")
+                } else {
+                    (x, y, unit)
+                };
+                let q = quantity(j, name);
+                let mid = 0.5 * (x + y);
+                assert!(
+                    (f(&q["mean"]) - mid).abs() < 1e-4 * mid.abs().max(1.0),
+                    "{fmt} {name}: {} for {mid}",
+                    q["mean"]
+                );
+                assert_eq!(q["unit"].as_str().unwrap_or(""), unit, "{fmt} {name}");
+            }
+        };
+        let d = deck.to_str().unwrap();
+        let (code, j, err) = json(&[d, "--no-ltspice-lib"]);
+        assert_eq!(code, 0, "{err}");
+        assert!(!err.contains("does not tell"), "{err}");
+        check(&j, false);
+        let (_, j, _) = json(&[d, "--complex", "phase", "--no-ltspice-lib"]);
+        check(&j, true);
+        // the .log alone does not tell what lev() is
+        let log = deck.with_extension("log");
+        let (code, j, err) = json(&[log.to_str().unwrap()]);
+        assert_eq!(code, 0, "{err}");
+        assert!(
+            err.contains("own: the .log does not tell what lev() of the deck gives"),
+            "{err}"
+        );
+        assert!(
+            (f(&quantity(&j, "pm")["min"]["value"]) - (180.0 - 2f64.atan().to_degrees())).abs()
+                < 1e-3
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The statistics of a transient's dB of a negative voltage.
+#[test]
+fn levels_of_negative_voltages() {
+    let dir = tmp("negdb");
+    let deck = dir.join("a.cir");
+    let text = "* t\n.param A=1\nV1 a 0 {A}\nR1 a 0 1k\n.step param A list -0.1 -0.01 -1e-4\n\
+                .tran 1m\n.meas tran hi FIND max(db(V(a)),-60) AT=0.5m\n.end\n";
+    std::fs::write(&deck, text).unwrap();
+    let (code, j, err) = json(&[deck.to_str().unwrap(), "--no-ltspice-lib"]);
+    assert_eq!(code, 0, "{err}");
+    let q = quantity(&j, "hi");
+    assert!((f(&q["mean"]) + 40.0).abs() < 1e-4, "{}", q["mean"]);
+    assert!((f(&q["max"]["value"]) + 20.0).abs() < 1e-4);
     std::fs::remove_dir_all(&dir).ok();
 }

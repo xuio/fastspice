@@ -174,6 +174,9 @@ impl DeviceKind for TInd {
     }
 }
 impl Group for IndGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn eval_const(&self, out: &mut [f64]) {
         for (k, c) in self.cells.iter().enumerate() {
             out[c[0] as usize] = 1.0;
@@ -258,6 +261,9 @@ impl DeviceKind for TVsrc {
     }
 }
 impl Group for VGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn eval_const(&self, out: &mut [f64]) {
         for c in &self.cells {
             out[c[0] as usize] = 1.0;
@@ -311,6 +317,9 @@ impl DeviceKind for TIsrc {
     }
 }
 impl Group for IGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn eval_step(&mut self, cx: &StepCx, _st: &mut States, out: &mut [f64]) {
         for (k, w) in self.wave.iter().enumerate() {
             let v = cx.src_fact * w.value(cx.t);
@@ -417,6 +426,9 @@ impl DeviceKind for TDiode {
     }
 }
 impl Group for DGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn eval_iter(
         &mut self,
         _tier: Tier,
@@ -613,6 +625,7 @@ impl B {
                     ncycles: None,
                     pwl: vec![],
                     pwl_repeat: None,
+                    samples: None,
                 }),
             ),
             TWave::Sin(vo, va, f) => (
@@ -623,6 +636,7 @@ impl B {
                     ncycles: None,
                     pwl: vec![],
                     pwl_repeat: None,
+                    samples: None,
                 }),
             ),
         };

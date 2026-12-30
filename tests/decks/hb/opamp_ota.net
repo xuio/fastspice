@@ -1,0 +1,21 @@
+* .hb: op amp of two transconductance stages as in vendor models, amplifier with gain 5 driven into its limits
+V1 in 0 SINE(0.1 0.5 100k)
+VP p 0 5
+VN n 0 -5
+RG fb 0 1k
+RF out fb 4k
+CF out fb 5p
+A1 in fb 0 0 0 0 x1 0 OTA G=200u Iout=20u Cout=2p Rout=5Meg Vhigh=1.5 Vlow=-1.5 Epsilon=0.1
+A2 x1 0 0 0 0 0 g2 0 OTA G=1m Isource=2m Isink=-1.5m Asym Rout=20k Cout=1p Vhigh=5 Vlow=-5
+CC x1 g2 4p
+A3 g2 p g2 0 0 0 aux 0 OTA G=10u Linear Rout=100k Vhigh=1e308 Vlow=-1e308
+Q1 p g2 e NX
+Q2 n g2 e PX
+RE e out 20
+RB g2 e 2k
+RL out 0 2k
+CL out 0 100p
+.model NX NPN(IS=1e-15 BF=150 CJE=5p CJC=3p TF=0.5n)
+.model PX PNP(IS=1e-15 BF=120 CJE=5p CJC=3p TF=0.8n)
+.hb 100k order=63
+.end

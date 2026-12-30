@@ -1,0 +1,16 @@
+* cf_rlc: linear RLC with two sources: must equal .ac and .op
+*# purpose: linear RLC with two sources: must equal .ac and .op
+*# kind: closed
+*# out: V(b) V(c) I(L1)
+*# period: 1e-06
+*# settle: 40
+*# steps: 4000
+*# grid: 9
+V1 a 0 SINE(1 2 1Meg 0 0 30)
+R1 a b 50
+L1 b c 10u Rser=0
+C1 c 0 2.2n
+R2 c 0 220
+I1 0 b SINE(1m 5m 2Meg)
+.hb 1Meg order=3
+.end

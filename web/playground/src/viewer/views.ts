@@ -9,6 +9,7 @@ import type { SeriesInfo } from "./adapter";
 import { areaZoomOpts, attachAreaZoom, isViewZoomed } from "./areazoom";
 import { planSeries } from "./selection";
 import { watchFit } from "../plot";
+import { isHb } from "../hb";
 import { exactXRange } from "../zoom";
 import { cursors, type CursorChart } from "../cursorbox";
 import { groupDelay, unwrappedPhase } from "./math";
@@ -271,7 +272,7 @@ export function viewTraces(ctx: ViewerCtx): readonly string[] {
   return ctx.traces ?? ctx.h.scope.traces;
 }
 
-export const isAc = (p: RawPlot) => p.complex && !!p.imag && p.variables[0]?.type === "frequency";
+export const isAc = (p: RawPlot) => !isHb(p) && p.complex && !!p.imag && p.variables[0]?.type === "frequency";
 
 /** Per-run arrays computed from frequency, re and im of one run. */
 function perRunComplex(ctx: ViewerCtx, p: RawPlot, f: (fr: Float64Array, re: Float64Array, im: Float64Array) => ArrayLike<number>): PerRun {

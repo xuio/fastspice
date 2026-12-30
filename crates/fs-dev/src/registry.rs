@@ -46,6 +46,7 @@ static KINDS: &[&dyn DeviceKind] = &[
     &crate::ltmachine::LtMachine,
     &crate::bjt::BjtKind,
     &crate::jfet::JfetKind,
+    &crate::igbt::IgbtKind,
     &crate::mos23::MOS2,
     &crate::mos23::MOS3,
     &crate::bsim3::Bsim3,

@@ -80,12 +80,13 @@ impl ScratchFile {
                 .custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
         }
         let file = o.open(&path)?;
-        mark_created();
         let remove_on_drop = if cfg!(unix) {
             std::fs::remove_file(&path).is_err()
         } else {
             !cfg!(windows)
         };
+        // after the unlink: a kill at the mark must find no path
+        mark_created();
         Ok(ScratchFile {
             path,
             file,

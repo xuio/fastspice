@@ -19,6 +19,7 @@ use std::collections::VecDeque;
 use fs_expr::{Call, CallKind, Canon};
 
 use crate::api::StateId;
+use crate::memory::{Pack, Unpack};
 
 /// Lower bound of the delay step bound, relative to tstop (module docs).
 pub(crate) const STEP_FLOOR_REL: f64 = 1e-12;
@@ -266,6 +267,57 @@ impl StateX {
         }
     }
 
+    /// The delay histories of lane `l` (`Group::memory_save`).
+    pub(crate) fn memory_save(&self, l: usize, p: &mut Pack) {
+        p.u(self.ndl as u64);
+        for h in &self.hist[l * self.ndl..(l + 1) * self.ndl] {
+            p.u(h.len() as u64);
+            for &(t, x) in h {
+                p.f(t).f(x);
+            }
+        }
+    }
+
+    pub(crate) fn memory_load(&mut self, l: usize, w: &mut Unpack) -> Result<(), String> {
+        if w.u()? != self.ndl as u64 {
+            return Err("the saved expression has another number of delays".into());
+        }
+        for h in &mut self.hist[l * self.ndl..(l + 1) * self.ndl] {
+            h.clear();
+            for _ in 0..w.count()? {
+                h.push_back((w.f()?, w.f()?));
+            }
+        }
+        // (a history that begins with the run is complete)
+        let short = |(d, h): (usize, &VecDeque<(f64, f64)>)| match (h.front(), h.back()) {
+            (Some(a), Some(b)) => a.0 > 0.0 && !(b.0 - self.td_const[l * self.ndl + d] >= a.0),
+            _ => false,
+        };
+        if (self.hist[l * self.ndl..(l + 1) * self.ndl].iter())
+            .enumerate()
+            .any(short)
+        {
+            return Err(crate::memory::SHORT.into());
+        }
+        Ok(())
+    }
+
+    /// The longest delay at the accepted point (`s0`).
+    pub(crate) fn longest_delay(&self, s0: &[f64]) -> f64 {
+        let mut m = 0.0;
+        for &base in &self.sbase {
+            for (c, &off) in self.calls.iter().zip(&self.soff) {
+                if c.kind == CallKind::Delay {
+                    let td = s0[(base + off) as usize + 1];
+                    if td.is_finite() {
+                        m = fs_spec::fmax(m, td);
+                    }
+                }
+            }
+        }
+        m
+    }
+
     /// Step bound of the delays at the accepted point (`s0`): `td/20` for `td > 0`, not below
     /// the floor (module docs).
     pub(crate) fn max_step(&self, s0: &[f64], tstop: f64) -> f64 {
@@ -452,6 +504,15 @@ mod tests {
         }
     }
 
+    /// The bits of a value. WebAssembly does not fix the sign of a NaN: the two compilers of V8 give
+    /// different ones, so there every NaN counts as the same.
+    fn bits_of(v: &f64) -> u64 {
+        match cfg!(target_family = "wasm") && v.is_nan() {
+            true => f64::NAN.to_bits(),
+            false => v.to_bits(),
+        }
+    }
+
     /// The core's view of a group set: four state vectors (s0 written, hist read-only),
     /// rotated after each committed point; `s0` is garbage (NaN) at every attempt.
     struct TSim {
@@ -508,7 +569,7 @@ mod tests {
                     g.eval_step(sc, st, &mut out);
                 }
             });
-            log.extend(out.iter().map(|v| v.to_bits()));
+            log.extend(out.iter().map(bits_of));
         }
         fn iter(
             &mut self,
@@ -547,9 +608,9 @@ mod tests {
             });
             // cell 0 is the discard cell (ground contributions; never folded): it holds
             // whatever lane wrote it last, and a T1 load writes only its evaluated lanes
-            log.extend(out.get(1..).unwrap_or(&[]).iter().map(|v| v.to_bits()));
+            log.extend(out.get(1..).unwrap_or(&[]).iter().map(bits_of));
             log.extend(bits.iter().map(|&b| b as u64));
-            log.extend(cross.iter().map(|v| v.to_bits()));
+            log.extend(cross.iter().map(bits_of));
             log.extend(errs);
             (self.out, self.bits, self.cross) = (out, bits, cross);
         }
@@ -591,9 +652,9 @@ mod tests {
                     m = fs_spec::fmin(m, g.max_step(sc, x, &st));
                 }
             }
-            log.extend(self.s[0].iter().map(|v| v.to_bits()));
-            log.extend(cur.iter().map(|v| v.to_bits()));
-            log.push(m.to_bits());
+            log.extend(self.s[0].iter().map(bits_of));
+            log.extend(cur.iter().map(bits_of));
+            log.push(bits_of(&m));
             self.s.rotate_right(1);
             self.s[0] = self.s[1].clone();
             self.s[0].fill(f64::NAN);

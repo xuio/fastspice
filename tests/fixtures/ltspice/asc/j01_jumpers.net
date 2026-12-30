@@ -1,0 +1,17 @@
+RL0 N002 0 1k
+RR0 N002 0 1k
+RL1 N003 0 1k
+RR1 N003 0 1k
+RL2 b1 0 1k
+RR2 b1 0 1k
+RL3 a2 0 1k
+RR3 a2 0 1k
+RL4 a3 0 1k
+RR4 a3 0 1k
+RL5 b4 0 1k
+RR5 b4 0 1k
+RL6 0 0 1k
+RR6 0 0 1k
+.op
+.backanno
+.end

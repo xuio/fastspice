@@ -1,0 +1,22 @@
+* rf_bjt_amp: bipolar amplifier at 100 MHz near compression
+*# purpose: bipolar amplifier at 100 MHz near compression
+*# kind: solved
+*# out: V(b) V(out)
+*# period: 1e-08
+*# settle: 550
+*# steps: 1000
+*# grid: 61
+VCC vcc 0 5
+V1 s 0 SINE(0 0.5 100Meg)
+RS s bb 50
+CI bb b 100p
+RB1 vcc b 15k
+RB2 b 0 4.7k
+Q1 c b e NRF
+RE e 0 47
+RC vcc c 220
+CO c out 100p
+RL out 0 500
+.model NRF NPN(IS=1e-15 BF=120 VAF=60 CJE=1p CJC=0.4p TF=20p)
+.hb 100Meg order=15
+.end

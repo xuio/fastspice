@@ -50,7 +50,7 @@
 //! [`INTERP_NOTICE`] of the TIE RMS (or the period jitter RMS) a notice says the jitter may be
 //! the time step's (a transient's numerical edge jitter is no circuit jitter).
 
-use crate::cycles::{clip_window, rising_crossings, value_at};
+use crate::cycles::{clip_window, extent, rising_crossings, value_at};
 use crate::input::{RunSet, check_axis, first_non_finite};
 use crate::json::{self, Obj};
 use crate::settle::{self, SettleOptions};
@@ -582,19 +582,7 @@ fn fit_two_phases(k: &[f64], u: &[f64], g: &[bool], fixed: Option<f64>) -> (f64,
 /// Default crossing level / hysteresis over the last half of [lo, hi]: None for a constant
 /// signal.
 pub(crate) fn default_level(x: &[f64], y: &[f64], lo: f64, hi: f64) -> Option<(f64, f64)> {
-    let mid = lo + 0.5 * (hi - lo);
-    let a = x.partition_point(|&v| v < mid);
-    let b = x.partition_point(|&v| v <= hi);
-    let v0 = value_at(x, y, mid);
-    let (mut mx, mut mn) = (v0, v0);
-    for &v in &y[a..b] {
-        if v > mx {
-            mx = v;
-        }
-        if v < mn {
-            mn = v;
-        }
-    }
+    let (mn, mx) = extent(x, y, lo + 0.5 * (hi - lo), hi);
     if mx == mn {
         None
     } else {

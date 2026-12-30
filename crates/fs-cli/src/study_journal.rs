@@ -89,7 +89,10 @@ impl Header {
             if !seen.insert(canonical) {
                 continue;
             }
-            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let bytes = match &o.swaps.text {
+                Some(t) if path == deck => t.to_vec(),
+                _ => std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+            };
             let below = |d: Option<&Path>| d.and_then(|d| path.strip_prefix(d).ok());
             let inside = below(here).or_else(|| below(full.as_deref()));
             let name = match inside {
@@ -426,6 +429,17 @@ pub fn read_for(path: &Path, head: &Header) -> Result<Vec<Entry>, JournalError> 
         path.display(),
         changes.join("; ")
     )))
+}
+
+/// The runs of a journal of `study`, whatever they were made from: they may give an order, never a result.
+pub fn read_any(path: &Path, study: &str) -> Vec<Entry> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut lines = text.lines();
+    let head: Option<Json> = lines.next().and_then(|l| serde_json::from_str(l).ok());
+    match head.is_some_and(|h| h["format"] == FORMAT && h["study"] == study) {
+        true => lines.filter_map(Entry::from_line).collect(),
+        false => Vec::new(),
+    }
 }
 
 fn io_error(path: &Path, e: std::io::Error) -> JournalError {

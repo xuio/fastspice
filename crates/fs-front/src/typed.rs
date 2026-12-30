@@ -18,6 +18,9 @@ use crate::diag::Diags;
 use crate::lex::{kv, split_tokens};
 use crate::library::{self, Lib, Loader, model_at};
 use crate::source::{self, SplitFile};
+pub mod pieces;
+pub mod rewire;
+
 use crate::vary::{Catalog, Op, Resolved, Slot, VaryError, is_main_key, new_text};
 
 /// The deck at `path` with the values `set` (all of them [`Op::Set`]) and the parts of
@@ -30,6 +33,7 @@ pub fn deck(
     catalog: &Catalog,
     note: &str,
 ) -> Result<Vec<u8>, VaryError> {
+    let opts = &opts.netlisted(path);
     let io = |p: &Path, e: std::io::Error| VaryError(vec![format!("{}: {e}", p.display())]);
     let mut diags = Diags::default();
     let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
@@ -52,18 +56,11 @@ pub fn deck(
     if !errors.is_empty() {
         return Err(VaryError(errors));
     }
-    let raw = std::fs::read(path).map_err(|e| io(path, e))?;
-    let (text, encoding) = source::decode(&raw);
-    let (mut lines, _) = t
-        .file(0, &text, &dir, None)
-        .map_err(|e| VaryError(vec![e]))?;
-    lines.insert(1.min(lines.len()), format!("* {note}"));
-    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    Ok(encode(&lines.join(end), encoding))
+    t.text(path, opts, &dir, note)
 }
 
 /// `text` in the encoding the deck had.
-fn encode(text: &str, encoding: &str) -> Vec<u8> {
+pub fn encode(text: &str, encoding: &str) -> Vec<u8> {
     let wide = |f: fn(u16) -> [u8; 2]| text.encode_utf16().flat_map(f).collect::<Vec<u8>>();
     match encoding {
         "utf-16le-bom" => [vec![0xff, 0xfe], wide(u16::to_le_bytes)].concat(),
@@ -98,6 +95,28 @@ struct Typed<'a> {
 }
 
 impl Typed<'_> {
+    /// The whole deck as it is now, with the comment `note` below its title.
+    fn text(
+        &self,
+        path: &Path,
+        opts: &FrontOptions,
+        dir: &Path,
+        note: &str,
+    ) -> Result<Vec<u8>, VaryError> {
+        let raw = match &opts.swaps.text {
+            Some(t) => t.to_vec(),
+            None => std::fs::read(path)
+                .map_err(|e| VaryError(vec![format!("{}: {e}", path.display())]))?,
+        };
+        let (text, encoding) = source::decode(&raw);
+        let (mut lines, _) = self
+            .file(0, &text, dir, None)
+            .map_err(|e| VaryError(vec![e]))?;
+        lines.insert(1.min(lines.len()), format!("* {note}"));
+        let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        Ok(encode(&lines.join(end), encoding))
+    }
+
     /// Where the loader found the file `target` of a card in file `from`.
     fn resolved(&self, target: &str, from: u32) -> Option<PathBuf> {
         let from = &self.lib.files[from as usize].path;
@@ -351,7 +370,12 @@ impl Typed<'_> {
             // before `.end` and the empty lines above it
             let blank = out.iter().rev().take_while(|l| l.trim().is_empty()).count();
             let at = out.len() - blank;
-            out.splice(at..at, self.tail.iter().map(|t| wrap(t)));
+            // several cards in one text (a subcircuit) stay as they are
+            let card = |t: &String| match t.contains('\n') {
+                true => t.clone(),
+                false => wrap(t),
+            };
+            out.splice(at..at, self.tail.iter().map(card));
         }
         if !ended || inside.is_none() {
             out.extend(lines[next..].iter().map(|l| l.to_string()));

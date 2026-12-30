@@ -813,6 +813,15 @@ impl Kernel for Bjt {
         }
     }
 
+    /// Flicker noise follows the base current.
+    fn noise_moving(
+        _p: &BjtP<f64>,
+        s0: &[f64],
+        _temp: f64,
+    ) -> (Option<f64>, Option<(usize, crate::api::noise::Psd)>) {
+        (Some(1f64.copysign(s0[S_CB])), None)
+    }
+
     fn pack(a: &BjtP<f64>, b: &BjtP<f64>) -> BjtP<F2> {
         BjtP::pack2(a, b)
     }

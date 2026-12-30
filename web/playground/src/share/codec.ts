@@ -93,7 +93,7 @@ export function validateState(o: unknown): ShareState {
   const traces = strList(r.traces, 256, 256);
   if (traces?.length) s.traces = traces;
   const complex = str(r.complex, 8);
-  if (complex && ["db", "phase", "re", "im"].includes(complex)) s.complex = complex;
+  if (complex && ["db", "mag", "phase", "re", "im"].includes(complex)) s.complex = complex;
   return s;
 }
 

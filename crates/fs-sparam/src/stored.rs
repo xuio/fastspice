@@ -9,7 +9,8 @@
 //!
 //! Kinds: 1 a model of S-parameter data ([`Fit`]), 2 the reason why there is none, 3 the model of a
 //! lossy line or the reason why there is none. Only kind 1 is a model file; 2 and 3 are for the
-//! cache. A list is its length (u64) and its items, a text a list of UTF-8 bytes.
+//! cache. A list is its length (u64) and its items, a text a list of UTF-8 bytes. Format 1 (up to 1.1.0) had
+//! no noise data; such files are still read.
 //!
 //! **Untrusted input.** Nothing is allocated before its length was compared with the bytes that are
 //! left. Every number must be finite, every size must fit the others, every pole must be stable, and
@@ -31,11 +32,12 @@ use crate::delay;
 use crate::delay::Correction;
 use crate::model::Model;
 use crate::rational::{Rational, order};
-use crate::{C64, Error, NPort, convert, work};
+use crate::{C64, Error, NPort, NoisePoint, convert, work};
 
 const MAGIC: &[u8; 8] = b"FSMODEL\n";
 /// Version of the layout. A reader refuses newer ones.
-pub const FORMAT: u32 = 1;
+/// 1: without [`Fit::noise`].
+pub const FORMAT: u32 = 2;
 const HEAD: usize = 8 + 4 + 4 + 8;
 const SUM: usize = 32;
 
@@ -77,6 +79,10 @@ pub struct Fit {
     pub error: f64,
     /// Checked and, if needed, made passive; `false` = data with gain.
     pub passive: bool,
+    /// The noise parameters of the data, which every noise analysis with the model uses (without
+    /// them a cold part got the noise of the temperature of the deck); `None`: not known, as in the entries of
+    /// the cache and in files of format 1.
+    pub noise: Option<Vec<NoisePoint>>,
     /// Digest of the data ([`data_digest`]) and what was asked for, as on the card.
     pub source: [u8; 32],
     pub options: String,
@@ -241,6 +247,15 @@ pub fn encode(r: &Result<Fit, String>) -> Vec<u8> {
             o.delay(model);
         }
     }
+    o.int(usize::from(m.noise.is_some()));
+    if let Some(noise) = &m.noise {
+        o.int(noise.len());
+        for p in noise {
+            for v in [p.f, p.nfmin_db, p.gopt.re, p.gopt.im, p.rn] {
+                o.num(v);
+            }
+        }
+    }
     o.seal(FIT)
 }
 
@@ -375,7 +390,8 @@ pub fn is_model(bytes: &[u8]) -> bool {
     bytes.starts_with(MAGIC)
 }
 
-fn open(bytes: &[u8]) -> Read<(u32, In<'_>)> {
+/// Format, kind and content.
+fn open(bytes: &[u8]) -> Read<(u32, u32, In<'_>)> {
     if !is_model(bytes) {
         return Err(Error::new("this is no model file of fastspice"));
     }
@@ -399,10 +415,31 @@ fn open(bytes: &[u8]) -> Read<(u32, In<'_>)> {
     if format == 0 || n != rest.0.len() {
         return damaged("its length is wrong");
     }
-    Ok((word(12), rest))
+    Ok((format, word(12), rest))
 }
 
-fn fit(i: &mut In) -> Read<Fit> {
+fn noise(i: &mut In, ports: usize) -> Read<Vec<NoisePoint>> {
+    let n = i.int(i.0.len() / 40)?;
+    let mut v: Vec<NoisePoint> = Vec::with_capacity(n);
+    for _ in 0..n {
+        let p = NoisePoint {
+            f: i.num()?,
+            nfmin_db: i.num()?,
+            gopt: C64::new(i.num()?, i.num()?),
+            rn: i.num()?,
+        };
+        if !(p.f >= 0.0) || v.last().is_some_and(|q| q.f >= p.f) {
+            return damaged("the frequencies of the noise data do not rise");
+        }
+        v.push(p);
+    }
+    if n > 0 && ports != 2 {
+        return damaged("noise data without two ports");
+    }
+    Ok(v)
+}
+
+fn fit(format: u32, i: &mut In) -> Read<Fit> {
     let mut source = [0; 32];
     source.copy_from_slice(i.bytes(32)?);
     let options = i.text()?;
@@ -444,6 +481,11 @@ fn fit(i: &mut In) -> Read<Fit> {
             Form::Delay { model, ports }
         }
     };
+    let noise = if format > 1 && i.int(1)? == 1 {
+        Some(noise(i, n)?)
+    } else {
+        None
+    };
     i.end()?;
     Ok(Fit {
         form,
@@ -453,6 +495,7 @@ fn fit(i: &mut In) -> Read<Fit> {
         points,
         error,
         passive,
+        noise,
         source,
         options,
         log,
@@ -465,7 +508,7 @@ fn fit(i: &mut In) -> Read<Fit> {
 /// The model in a file.
 pub fn decode(bytes: &[u8]) -> Result<Fit, Error> {
     match open(bytes)? {
-        (FIT, mut i) => fit(&mut i),
+        (format, FIT, mut i) => fit(format, &mut i),
         _ => damaged("it holds no model of S-parameter data"),
     }
 }
@@ -473,11 +516,11 @@ pub fn decode(bytes: &[u8]) -> Result<Fit, Error> {
 /// An entry of the cache: a model or the reason why there is none. `cached`: what the log says about it.
 pub fn decode_entry(bytes: &[u8], cached: bool) -> Result<Result<Fit, String>, Error> {
     match open(bytes)? {
-        (FIT, mut i) => fit(&mut i).map(|mut m| {
+        (format, FIT, mut i) => fit(format, &mut i).map(|mut m| {
             m.cached = cached;
             Ok(m)
         }),
-        (REFUSAL, mut i) => {
+        (_, REFUSAL, mut i) => {
             let why = i.text()?;
             i.end()?;
             Ok(Err(why))
@@ -528,7 +571,7 @@ pub fn encode_line(r: &LineFit, extra: (f64, usize)) -> Vec<u8> {
 
 /// See [`encode_line`].
 pub fn decode_line(bytes: &[u8]) -> Result<(LineFit, (f64, usize)), Error> {
-    let (LINE, mut i) = open(bytes)? else {
+    let (_, LINE, mut i) = open(bytes)? else {
         return damaged("it holds something else");
     };
     let extra = (i.any()?, i.int(usize::MAX)?);
@@ -627,10 +670,29 @@ pub fn handed(from: usize) -> Vec<Handed> {
     all.get(from..).map_or(Vec::new(), <[Handed]>::to_vec)
 }
 
-/// A worker takes a fit from the process that started it.
+/// The number of fits [`handed`] knows.
+pub fn handed_count() -> usize {
+    HANDED.lock().unwrap_or_else(|e| e.into_inner()).len()
+}
+
+/// Has this process a cache? Then its workers have the same one.
+pub fn has_disk() -> bool {
+    DISK.get().is_some()
+}
+
+/// Most bytes of all fits that are kept for workers: many runs can each have a line of their own.
+const MOST_HANDED: usize = 64 << 20;
+
+/// Is there room for a fit? The first one always has it.
+fn fits_in(all: &[Handed], bytes: usize) -> bool {
+    let used: usize = all.iter().map(|h| h.bytes.len()).sum();
+    all.is_empty() || used + bytes <= MOST_HANDED
+}
+
+/// Takes a fit from another process: a worker from the one that started it, or that one from a worker.
 pub fn take_over(h: Handed) {
     let mut all = HANDED.lock().unwrap_or_else(|e| e.into_inner());
-    if all.iter().all(|x| x.key != h.key) {
+    if all.iter().all(|x| x.key != h.key) && fits_in(&all, h.bytes.len()) {
         all.push(h);
     }
 }

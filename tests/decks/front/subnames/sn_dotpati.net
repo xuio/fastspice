@@ -1,0 +1,23 @@
+* patterns with a dot: parts and nodes inside devices
+V1 v.in 0 10
+R1 v.in v.out.1 1k
+R.1 v.out.1 v.out.2 1k
+R.2 v.out.2 c.1 1k
+R_a.b c.1 c 1k
+R_ab c c1 1k
+C.1 c1 0 1n
+Rcx c1 cx 1k
+Q.1 cx v.out 0 QN
+D.1 v.out d DM
+R9 d 0 1k
+RB v.in v.out 10k
+X1 v.in c.1 S
+.subckt S a c.1
+R.1 a m 1k
+R2 m c.1 1k
+.ends
+.model QN NPN(RB=10 RC=1)
+.model DM D(Rs=1)
+.op
+.save I(R_a.*) V(q.*) V(D.1#*)
+.end

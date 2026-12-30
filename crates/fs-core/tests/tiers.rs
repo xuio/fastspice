@@ -187,6 +187,9 @@ impl DeviceKind for Divergent {
     }
 }
 impl Group for DivGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn eval_iter(
         &mut self,
         tier: Tier,
@@ -233,7 +236,11 @@ impl DeviceKind for Lazy {
         Ok(Some(Box::new(LazyGroup)))
     }
 }
-impl Group for LazyGroup {}
+impl Group for LazyGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
+}
 
 static REG_DIV: &[&dyn DeviceKind] = &[&fs_dev::resistor::Resistor, &TVsrc, &TCap, &Divergent];
 static REG_LAZY: &[&dyn DeviceKind] = &[&fs_dev::resistor::Resistor, &TVsrc, &TCap, &Lazy];
@@ -303,6 +310,7 @@ fn planner_declines_with_keys() {
     assert_eq!(d.inst, Some(3));
     let mut c2 = rc_pulse();
     c2.analyses.push(fs_ir::Analysis::Ac {
+        hb: false,
         sweep: fs_ir::Sweep::Dec,
         points: 10.0,
         fstart: 1.0,

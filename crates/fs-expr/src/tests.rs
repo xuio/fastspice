@@ -395,6 +395,34 @@ fn semantics() {
     assert_eq!(prim::clamp_output(1e203), BIG);
 }
 
+/// A clamp or a saturating function can pass an edge that no comparison shows; a smooth
+/// function without two flat parts and a comparison are none.
+#[test]
+fn steep_functions() {
+    let steep = |op: Op, n: usize| {
+        let mut pool = ExprPool::default();
+        let x = pool.push(ExprNode::Leaf(Leaf::V(1)));
+        let c = pool.push(ExprNode::Const(1.0));
+        let args = [vec![x], vec![c; n - 1]].concat();
+        let e = pool.push(ExprNode::Op(op, args));
+        Canon::new(&pool, &[e]).unwrap().steep()
+    };
+    for (op, n) in [
+        (Op::Limit, 3),
+        (Op::Uramp, 1),
+        (Op::Min, 2),
+        (Op::Max, 2),
+        (Op::Tanh, 1),
+        (Op::Atan, 1),
+        (Op::Table, 5),
+    ] {
+        assert!(steep(op, n), "{op:?}");
+    }
+    for (op, n) in [(Op::Add, 2), (Op::Sin, 1), (Op::Exp, 1), (Op::Gt, 2)] {
+        assert!(!steep(op, n), "{op:?}");
+    }
+}
+
 /// Unsupported constructs decline with a key.
 #[test]
 fn declines() {
@@ -1124,6 +1152,7 @@ fn t1_slot_major_equals_lane_loops() {
     use crate::t1::SLOT_MAJOR_MAX;
     let mut r = Rng::new(0x5eed_e5c1);
     let (mut checked, mut nan_payload, mut flagged) = (0usize, 0usize, 0usize);
+    let mut fused = 0usize;
     for case in 0..2000 {
         let mut pool = ExprPool::default();
         let mut leaves = Vec::new();
@@ -1140,6 +1169,7 @@ fn t1_slot_major_equals_lane_loops() {
         let mut vm = Vm::new(&p, lanes);
         let small = 1 + r.below(SLOT_MAJOR_MAX);
         let mut one = Vm::new(&p, small);
+        fused += one.n_fused();
         let mut inputs = Vec::new();
         for lane in 0..lanes {
             let vars: Vec<f64> = (0..c.n_vars()).map(|_| value(&mut r)).collect();
@@ -1188,6 +1218,7 @@ fn t1_slot_major_equals_lane_loops() {
     eprintln!("checked {checked}, NaN-payload-only differences {nan_payload}");
     assert!(checked > 5000, "{checked}");
     assert!(flagged > 50, "flagged {flagged}");
+    assert!(fused > 500, "fused {fused}");
 }
 
 /// `Canon::condition_only` (G4): comparisons that reach the value only through an

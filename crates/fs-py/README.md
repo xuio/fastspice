@@ -84,6 +84,14 @@ methods `exception()`, `raise_for_error()`, `to_dict()`, `bool(r) == r.ok`.
   Tools (User guide 5.7, `sparam`), each change gives a new object: `deembed`, `embed`, `cascade`, `flip`,
   `renormalize`, `mixed`, `single_ended`, `select`, `window`; `quantities(gs, gl)` (return loss, delay,
   stability, gains, circles by name), `noise(gs, circles)` and `check()`.
+- **Harmonic balance:** `result.hb` (`steps[k].hb`) of a `.hb` run with `vectors="all"` is a `Spectrum`: `tones`,
+  `f`, `index`, `names`, `phasor(signal, line)` (complex PEAK value, cosine reference), `amplitude`, `dbv` (from
+  the RMS value), `dbm(signal, line, z)`, `dc`, `waveform(signal)`, `table(signal)` and the functions of `.meas hb`
+  (`thd`, `gain`, `ip3`, `ip2`; same code, same numbers). `result.hb_steps` has all points and `p1db`. `result.sidebands`
+  has the columns of `.ac ... hb` and `.noise ... hb` by sideband. The names of the lines come from the `.hb: tones ...`
+  line in `messages`, which the engine writes. WARNINGs of the run about its solution are Python warnings too. A stepped
+  run with points without a solution has `ok` True and `exit_code` 1, as the CLI. `.net ... hb`: `sparam` with
+  `large_signal` (the levels); operations on linear networks warn. User guide 4.8.
 - **Notices:** `notices` lists what the engine reported while it ran (the `NOTICE` and `WARNING`
   lines of stderr and the `.log`), whatever `notices=` prints. `warnings` holds the findings on
   the netlist; they are not repeated in `notices`. A value or card that was read differently than
@@ -162,7 +170,19 @@ given: then the hosts return each `.raw` as the CLI fetches it. `run_many(raw_di
 deck processes at a lower priority (nice 10 / 19, macOS QoS utility / background, Windows below
 normal / idle; results do not change).
 
-### `Study(deck, *, jobs=None, mode="run", spec=None, lib_dirs=(), max_steps=None, goals=None)`
+### `Circuit(name="circuit", folder=".")`
+
+A netlist built by methods (user guide 8.3). Every function that takes the path of a deck takes it (with `hosts=`
+too) and reads its text from memory, as it is at the time of the call; `Result.deck` and the `.raw` have its name.
+
+- Parts: `R C L K D Q J M Z S B E G F H T V I X`, each returns a `Part` (`name`, `nodes`, `value`, `model`, `params`); cards: `param
+  model lib include options ic meas tran ac op subckt`; `card(text)` for any other line.
+- `node(name)`: a new name for a node; `c["R1"]`, `"R1" in c`, iteration over the parts; `remove`, `cut(pin)`, `copy(name)`.
+- `Circuit.load(path, name=None)`: a deck or schematic to change; what is not changed keeps its bytes.
+- `str(c)`: the netlist; `save(path)`.
+- Findings of the reader get `python`: `"file.py:12"`, the line that made the card; the message has it too.
+
+### `Study(deck, *, jobs=None, mode="run", spec=None, lib_dirs=(), max_steps=None, goals=None, hosts=None, ssh_cmd=None, exe=None)`
 
 A deck opened once, to run it many times with changed values. The workers (threads)
 keep the parsed deck and the compiled code between batches.
@@ -176,6 +196,9 @@ keep the parsed deck and the compiled code between batches.
   of the deck (`None`: no number there that a factor could change).
 - `goals={"gain": (9.5, 10.5), "ripple": (None, 0.02), "z": (40, None, "mag")}`: limits of `.meas`
   results; the third entry says how a complex `.ac` value is read (default `"db"`).
+- `hosts=[...]` (with `ssh_cmd=`, `exe=`) in place of `jobs=`: the runs on several machines, with the
+  host entries of `run_many`; the results are the same. The connections last as long as the
+  `Study`. `tolerance` and `optimize` take it too.
 - `max_steps`: ends a run after that many accepted steps plus Newton iterations, at the same place
   on every machine.
 
@@ -187,6 +210,16 @@ keep the parsed deck and the compiled code between batches.
 | `points` | per `.step` point `{"step", "values", "missing"}` |
 | `applied` | the changed values with 15 digits: typed into the deck they give the same run |
 | `steps`, `notices` | accepted steps plus Newton iterations; notices of the run |
+
+### `settle(deck, tstop=None, *, at=None, tmax=None, params=None, mode="run", spec=None, lib_dirs=(), timeout=None) -> State`
+
+Runs a deck once until it has settled (or to the time `at`) and keeps the complete state; user guide 8.2.
+
+- `State`: `time`, `period` (or None), `v(node)`, `i(part)`; `run(tstop, params=, sources=, tmax=, vectors="all", timeout=, log=)` ->
+  `Result`; `run_many(runs, tstop=, tmax=, jobs=)` -> list of `Result` in the order of `runs`; `advance(dt)` -> `State`;
+  `phases(n)` -> list of `State`; `save(path)`, and `load_state(path, deck, params=)` -> `State`. A state never changes and can be used by several threads.
+- `Result` of such a run: times count from the state, `tstart` is the state's own time, `state` the state at the end;
+  `minus(other)` the difference of two runs.
 
 ### `plan(path, *, spec=None, lib_dirs=()) -> Plan`
 
@@ -231,6 +264,14 @@ A negative result (closed eye, mask hit, not settled) is in the dict, never an e
 or I/O error raises `AnalysisError` (`exit_code`).
 
 Also: `fastspice.SPEC_VERSION`, `SPEC_VERSIONS`, `__version__`.
+
+### `emc(deck, *, port, test, passed, board=None, variant=None, condition=None, preset=None, ...) -> EmcResult`
+
+An EMC test plan (`fastspice emc`, user guide 5.12) without files: test networks at the ports of a board, every
+test at every level. `emc("board.toml")` reads a plan file instead. `r.ok` is True, False or None (nothing failed,
+but something is incomplete); `r.tests`, `r.failed`, `r.table()`, `r.left_out` and `r.not_covered` have the details,
+`r.save_run(n, "x.raw")` and `r.save_deck(n, "x.cir")` give one run again. A wrong plan raises ValueError, a deck
+that cannot be used StudyError.
 
 ### `ibis.load(path) -> File`
 

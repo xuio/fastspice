@@ -15,7 +15,6 @@ fn options(method: Method, seed: u64) -> Options {
         method,
         seed,
         max_designs: None,
-        limits_only: false,
     }
 }
 
@@ -37,12 +36,21 @@ fn goals(g: &[(&str, Want)]) -> Goals {
 /// Run a search to its end; the search and the hash of all designs in their order.
 fn run(
     params: Vec<Param>,
-    mut o: Options,
+    o: Options,
     g: &Goals,
     f: impl Fn(&[f64]) -> Vec<Option<f64>>,
 ) -> (Search, String) {
-    o.limits_only = g.limits_only();
-    let mut s = Search::new(Space::new(params).unwrap(), o);
+    run_at(params, o, g, |v| vec![f(v)])
+}
+
+/// The same with the values of several operating conditions.
+fn run_at(
+    params: Vec<Param>,
+    o: Options,
+    g: &Goals,
+    f: impl Fn(&[f64]) -> Vec<Vec<Option<f64>>>,
+) -> (Search, String) {
+    let mut s = Search::new(Space::new(params).unwrap(), o, g);
     let mut h = Sha256::default();
     let mut seen = 0;
     loop {
@@ -57,9 +65,10 @@ fn run(
             for v in &d.values {
                 h.update(&v.to_bits().to_be_bytes());
             }
-            scores.push(g.judge(&[f(&d.values)]).0);
+            let rows = f(&d.values);
+            scores.push((g.judge(&rows).0, rows.concat()));
         }
-        s.tell(&scores);
+        s.tell(scores);
     }
     assert_eq!(s.designs().1, seen);
     assert!(s.stop().is_some());
@@ -387,7 +396,7 @@ fn small_grid_is_run_completely() {
             .is_some_and(|n| n.iter().all(|x| x.score > score))
     );
     // start design first
-    let mut s = Search::new(Space::new(p()).unwrap(), options(Method::Auto, 1));
+    let mut s = Search::new(Space::new(p()).unwrap(), options(Method::Auto, 1), &g);
     assert_eq!(s.next_batch()[0].values, [1.8e3, 1.8e3]);
 }
 
@@ -540,36 +549,48 @@ fn edges_are_reported() {
 /// Stopping and replaying the known scores continues with the same designs.
 #[test]
 fn replay_continues_the_path() {
-    let g = goals(&[("f", MIN)]);
-    let new = || {
-        let p = (0..6).map(|i| cont(&format!("p{i}"), -2.0, 2.0, None));
-        Search::new(Space::new(p.collect()).unwrap(), options(Method::Auto, 3))
-    };
-    let score = |d: &Design| g.judge(&[valley(&d.values)]).0;
-    let mut s = new();
-    let mut log = vec![];
-    loop {
-        let b = s.next_batch();
-        if b.is_empty() {
-            break;
+    let window = goals(&[
+        ("a", limits(Some(0.9), Some(0.91))),
+        ("f", limits(None, Some(3.0))),
+    ]);
+    for g in [goals(&[("f", MIN)]), window] {
+        let new = || {
+            let p = (0..6).map(|i| cont(&format!("p{i}"), -2.0, 2.0, None));
+            let space = Space::new(p.collect()).unwrap();
+            Search::new(space, options(Method::Auto, 3), &g)
+        };
+        let score = |d: &Design| {
+            let mut v = valley(&d.values);
+            if g.goals().len() == 2 {
+                v.insert(0, Some(d.values[0] * d.values[5]));
+            }
+            (g.judge(std::slice::from_ref(&v)).0, v)
+        };
+        let mut s = new();
+        let mut log = vec![];
+        loop {
+            let b = s.next_batch();
+            if b.is_empty() {
+                break;
+            }
+            let sc: Vec<_> = b.iter().map(score).collect();
+            s.tell(sc.clone());
+            log.extend(b.into_iter().zip(sc));
         }
-        let sc: Vec<_> = b.iter().map(score).collect();
-        s.tell(&sc);
-        log.extend(b.into_iter().zip(sc));
-    }
-    let mut s = new();
-    let mut at = 0;
-    loop {
-        let b = s.next_batch();
-        if b.is_empty() {
-            break;
+        let mut s = new();
+        let mut at = 0;
+        loop {
+            let b = s.next_batch();
+            if b.is_empty() {
+                break;
+            }
+            let known = &log[at..at + b.len()];
+            assert!(b.iter().zip(known).all(|(d, k)| *d == k.0));
+            s.tell(known.iter().map(|k| k.1.clone()).collect());
+            at += b.len();
         }
-        let known = &log[at..at + b.len()];
-        assert!(b.iter().zip(known).all(|(d, k)| *d == k.0));
-        s.tell(&known.iter().map(|k| k.1).collect::<Vec<_>>());
-        at += b.len();
+        assert_eq!(at, log.len());
     }
-    assert_eq!(at, log.len());
 }
 
 #[test]
@@ -590,4 +611,169 @@ fn a_start_set_later_acts_like_a_given_one() {
     assert_eq!((p.start_value(), p.start_moved), (1e3, None));
     let mut l = Param::list("N", &[1.0, 2.0, 5.0], None).unwrap();
     assert!(l.start_at(4.0) && l.start_value() == 5.0 && !l.start_at(6.0));
+}
+
+/// Level in dB behind two RC sections, the second one loading the first: the closed form.
+fn rc2(v: &[f64], f: f64) -> f64 {
+    let w = 2.0 * std::f64::consts::PI * f;
+    let (a, b) = (v[0] * v[2], v[1] * v[3]);
+    let re = 1.0 - w * w * a * b;
+    let im = w * (a + b + v[0] * v[3]);
+    -10.0 * fs_libm::log10(re * re + im * im)
+}
+
+const POINTS: [(&str, f64); 4] = [("a", 300.0), ("b", 1e3), ("c", 3e3), ("d", 1e4)];
+
+/// The level of a known filter at four frequencies, each within 0.05 dB.
+fn rc2_goals() -> Goals {
+    let known = [2.2e3, 6.8e3, 4.7e-8, 1e-8];
+    let near = |f: f64| limits(Some(rc2(&known, f) - 0.05), Some(rc2(&known, f) + 0.05));
+    goals(&POINTS.map(|(n, f)| (n, near(f))))
+}
+
+fn rc2_params(start: [f64; 4]) -> Vec<Param> {
+    let [a, b, c, d] = start;
+    vec![
+        cont("r1", 1e2, 1e5, Some(a)),
+        cont("r2", 1e2, 1e5, Some(b)),
+        cont("c1", 1e-10, 1e-6, Some(c)),
+        cont("c2", 1e-10, 1e-6, Some(d)),
+    ]
+}
+
+/// Smooth values with limits: a few designs, where the simplex takes many times as many.
+#[test]
+fn slopes_meet_limits_in_few_designs() {
+    let g = rc2_goals();
+    let f = |v: &[f64]| POINTS.iter().map(|p| Some(rc2(v, p.1))).collect();
+    let mut sum = [0, 0];
+    for start in [
+        [1e3, 1e4, 1e-7, 3.3e-9],
+        [1e4, 1e4, 1e-8, 1e-8],
+        [4.7e3, 2.2e3, 1e-8, 4.7e-8],
+        [1e3, 1e3, 1e-7, 1e-8],
+    ] {
+        for (m, sum) in [Method::Auto, Method::Simplex].into_iter().zip(&mut sum) {
+            let (s, _) = run(rc2_params(start), options(m, 1), &g, f);
+            let want = [Slopes::No, Slopes::All][usize::from(m == Method::Auto)];
+            assert_eq!(s.slopes(), want, "{start:?}");
+            *sum += s.designs().0;
+            if m == Method::Auto {
+                assert_eq!(s.stop(), Some(Stop::LimitsMet), "{start:?}");
+            }
+        }
+    }
+    assert!(sum[0] <= 100 && sum[1] > 4 * sum[0], "{sum:?}");
+}
+
+/// The worst condition changes along the way: each one has its own line.
+#[test]
+fn slopes_at_every_operating_condition() {
+    let g = goals(&[("v", limits(Some(0.99), Some(1.01)))]);
+    let p = || {
+        vec![
+            cont("a", 0.0, 2.0, Some(0.2)),
+            cont("b", 0.0, 2.0, Some(1.8)),
+        ]
+    };
+    let f = |v: &[f64]| vec![vec![Some(v[0] + v[1])], vec![Some(v[0] - 2.0 * v[1] + 1.0)]];
+    let (s, _) = run_at(p(), options(Method::Auto, 1), &g, f);
+    assert_eq!((s.stop(), s.slopes()), (Some(Stop::LimitsMet), Slopes::All));
+    assert!(s.designs().0 <= 6, "straight lines: {}", s.designs().0);
+}
+
+/// Parts of a series: the forecast walks over the grid. By hand: 5 V * b / (a + b).
+#[test]
+fn slopes_on_a_grid_and_at_an_edge() {
+    let g = goals(&[
+        ("v", limits(Some(1.235), Some(1.245))),
+        ("i", limits(None, Some(5e-5))),
+    ]);
+    let e96 = |n, start| series(n, 1e3, 1e6, start, Series::E96);
+    let mut sum = [0, 0];
+    for (a, b) in [(1e5, 3.3e4), (1e6, 1e6), (1e3, 1e3), (1e6, 1e3)] {
+        for (m, sum) in [Method::Auto, Method::Simplex].into_iter().zip(&mut sum) {
+            let (s, _) = run(vec![e96("a", a), e96("b", b)], options(m, 1), &g, divider);
+            assert_eq!(s.stop(), Some(Stop::LimitsMet), "{a} {b}");
+            let r = divider(&s.best().unwrap().0.values);
+            let (v, i) = (r[0].unwrap(), r[1].unwrap());
+            assert!((1.235..=1.245).contains(&v) && i <= 5e-5);
+            *sum += s.designs().0;
+        }
+    }
+    assert!(sum[0] < sum[1], "{sum:?}");
+}
+
+/// Where no line leads on, the other methods take over with the same limit of designs.
+#[test]
+fn slopes_hand_over() {
+    let p = || {
+        vec![
+            cont("a", 0.0, 1.0, Some(0.2)),
+            cont("b", 0.0, 1.0, Some(0.2)),
+        ]
+    };
+    let go = |g: &Goals, f: &dyn Fn(&[f64]) -> Vec<Option<f64>>| {
+        run(p(), options(Method::Auto, 1), g, f).0
+    };
+    let g = goals(&[("x", limits(Some(0.9), None))]);
+    // a jump: no slope at the start
+    let s = go(&g, &|v| vec![Some(f64::from(u8::from(v[0] > 0.3)))]);
+    assert_eq!(
+        (s.slopes(), s.stop()),
+        (Slopes::Until(3), Some(Stop::LimitsMet))
+    );
+    // no value beside the start
+    let s = go(&g, &|v| {
+        vec![(v[0] <= 0.2 || v[0] > 0.3).then_some(v[0] + v[1])]
+    });
+    assert_eq!(
+        (s.slopes(), s.stop()),
+        (Slopes::Until(3), Some(Stop::LimitsMet))
+    );
+    // no value at the end of the first steps: shorter ones get there
+    let s = go(&goals(&[("x", limits(Some(0.9), Some(0.92)))]), &|v| {
+        let x = 1.5 * v[0] + v[0] * v[0];
+        vec![(x < 0.94).then_some(x)]
+    });
+    assert_eq!((s.slopes(), s.stop()), (Slopes::All, Some(Stop::LimitsMet)));
+    // nothing anywhere
+    let s = go(&g, &|_| vec![None]);
+    assert_eq!(
+        (s.slopes(), s.stop()),
+        (Slopes::Until(3), Some(Stop::NoResult))
+    );
+    // limits that contradict each other
+    let g = goals(&[
+        ("a", limits(Some(0.8), None)),
+        ("b", limits(None, Some(0.5))),
+    ]);
+    let s = go(&g, &|v| vec![Some(v[0]), Some(v[0])]);
+    assert!(
+        matches!(s.slopes(), Slopes::Until(4..40)),
+        "{:?}",
+        s.slopes()
+    );
+    assert_eq!((s.designs().0, s.stop()), (400, Some(Stop::MaxDesigns)));
+    // something to minimize: no slopes
+    let s = go(&goals(&[("f", MIN)]), &sphere);
+    assert_eq!(s.slopes(), Slopes::No);
+}
+
+/// The path along slopes, continuous and on a grid: the same bits everywhere.
+#[test]
+fn stored_paths_along_slopes() {
+    let f = |v: &[f64]| POINTS.iter().map(|p| Some(rc2(v, p.1))).collect();
+    let start = rc2_params([1e3, 1e4, 1e-7, 3.3e-9]);
+    let free = run(start, options(Method::Auto, 1), &rc2_goals(), f).1;
+    let g = goals(&[("v", limits(Some(1.2399), Some(1.2401)))]);
+    let grid = vec![
+        series("a", 1e2, 1e6, 2e3, Series::E96),
+        series("b", 1e2, 1e6, 2e3, Series::E96),
+    ];
+    let grid = run(grid, options(Method::Auto, 1), &g, |v| {
+        divider(v)[..1].to_vec()
+    })
+    .1;
+    assert_eq!([free, grid], ["a9e8aa4ff1026f6a", "6f9e1ccbabdfd37e"]);
 }

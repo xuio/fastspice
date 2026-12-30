@@ -1,11 +1,12 @@
-//! Breakpoints of `table(time, ...)` in B sources.
+//! Breakpoints of B sources whose expression has corners at known times.
 //!
-//! A table of the time is a waveform like PWL: without breakpoints at its points the steps are
-//! chosen from the circuit's response alone, and a pulse shorter than the present step is passed
-//! without a trace. LTspice 17.2.4 posts none (probe: a 3 us table pulse in a 10 ms run is lost,
-//! the same pulse as a PWL source is exact); fastspice posts them, so both forms give the same
-//! waveform. Only tables whose argument is linear in `time` with constant coefficients count:
-//! the corners of any other argument are not known in advance.
+//! A table of the time is a waveform like PWL, and `if(time>a & time<b, ...)` or `u(time-a)` one
+//! like PULSE: without breakpoints at its corners the steps are chosen from the circuit's response
+//! alone, and a pulse shorter than the present step is passed without a trace. LTspice 17.2.4
+//! posts none (probe: a 3 us table pulse in a 10 ms run is lost, the same pulse as a PWL source is
+//! exact); fastspice posts them, so all forms give the same waveform. Only arguments linear in
+//! `time` with constant coefficients count: the corners of any other argument are not known in
+//! advance.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,8 +15,61 @@ use fs_ir::{ExprId, ExprNode, ExprPool, Leaf, Op};
 /// `(a, b)` of a node equal to `a*time + b` with constant `a`, `b`.
 type Linear = Option<(f64, f64)>;
 
-/// The times at which a table of `root` with an argument `a*time + b` reaches one of its points,
-/// ascending, without repeats, only finite times > 0. The pool is topologically ordered.
+/// The value of node `i` at `time`, by the operations that make it linear in the time.
+fn value(pool: &ExprPool, i: ExprId, time: f64) -> f64 {
+    node(pool, i, time, &mut BTreeMap::new())
+}
+
+/// [`value`]; `known`: the nodes done, a shared one is computed once.
+fn node(pool: &ExprPool, i: ExprId, time: f64, known: &mut BTreeMap<ExprId, f64>) -> f64 {
+    if let Some(v) = known.get(&i) {
+        return *v;
+    }
+    let v = match pool.get(i) {
+        ExprNode::Const(c) => *c,
+        ExprNode::Leaf(Leaf::Time) => time,
+        ExprNode::Leaf(_) => f64::NAN,
+        ExprNode::Op(op, args) => {
+            let mut x = |k: usize| (args.get(k)).map_or(f64::NAN, |a| node(pool, *a, time, known));
+            match op {
+                Op::Neg => -x(0),
+                Op::Add => x(0) + x(1),
+                Op::Sub => x(0) - x(1),
+                Op::Mul => x(0) * x(1),
+                Op::Div => x(0) / x(1),
+                _ => f64::NAN,
+            }
+        }
+    };
+    known.insert(i, v);
+    v
+}
+
+/// The last time at which `side` still has its value of before the jump at about `t`. As at a
+/// vertical PWL edge the step that lands there integrates the value before the jump, and
+/// the short step after it carries the jump. `t` itself when rounding hides the place.
+fn before(side: &dyn Fn(f64) -> f64, t: f64) -> f64 {
+    const NEAR: usize = 8;
+    let mut lo = t;
+    for _ in 0..NEAR {
+        lo = lo.next_down();
+    }
+    let old = side(lo);
+    let mut last = lo;
+    for _ in 0..2 * NEAR {
+        let next = last.next_up();
+        if side(next) != old {
+            return last;
+        }
+        last = next;
+    }
+    t
+}
+
+/// The times at which `root` has a corner that is known in advance, ascending, without repeats,
+/// only finite times > 0: a table whose argument is `a*time + b` reaches one of its points; the
+/// sides of a comparison, of `min`, `max` or `limit`, linear in the time, meet; the argument of
+/// `u`, `stp`, `sgn`, `uramp` or `abs` goes through 0. The pool is topologically ordered.
 pub(crate) fn corners(pool: &ExprPool, root: ExprId) -> Vec<f64> {
     let mut seen = BTreeSet::from([root]);
     let mut stack = vec![root];
@@ -43,6 +97,43 @@ pub(crate) fn corners(pool: &ExprPool, root: ExprId) -> Vec<f64> {
                             }
                         }
                     }
+                }
+                // where the difference of two operands goes through 0
+                let meet = |j: usize, k: usize| {
+                    let ((a, b), (c, d)) = (of(j, args)?, of(k, args)?);
+                    (a != c).then(|| (d - b) / (a - c))
+                };
+                let zero = || of(0, args).filter(|l| l.0 != 0.0).map(|(a, b)| -b / a);
+                let at = |k: usize, t: f64| value(pool, args[k], t);
+                match op {
+                    Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                        let side = |t: f64| {
+                            let (x, y) = (at(0, t), at(1, t));
+                            f64::from(u8::from(match op {
+                                Op::Lt => x < y,
+                                Op::Le => x <= y,
+                                Op::Gt => x > y,
+                                _ => x >= y,
+                            }))
+                        };
+                        out.extend(meet(0, 1).map(|t| before(&side, t)));
+                    }
+                    Op::U | Op::Stp => {
+                        let side = |t: f64| f64::from(u8::from(at(0, t) > 0.0));
+                        out.extend(zero().map(|t| before(&side, t)));
+                    }
+                    Op::Sgn => {
+                        let side = |t: f64| match at(0, t) {
+                            x if x > 0.0 => 1.0,
+                            x if x < 0.0 => -1.0,
+                            _ => 0.0,
+                        };
+                        out.extend(zero().map(|t| before(&side, t)));
+                    }
+                    Op::Uramp | Op::Abs => out.extend(zero()),
+                    Op::Min | Op::Max => out.extend(meet(0, 1)),
+                    Op::Limit => out.extend([1, 2].into_iter().filter_map(|k| meet(0, k))),
+                    _ => {}
                 }
                 match (op, of(0, args), of(1, args)) {
                     (Op::Neg, Some((a, b)), _) => Some((-a, -b)),
@@ -96,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn no_corners_without_a_linear_time_argument() {
+    fn corners_only_of_linear_time_arguments() {
         let pts = [(1.0, 0.0), (2.0, 5.0)];
         let mut p = ExprPool::default();
         let t = p.push(ExprNode::Leaf(Leaf::Time));
@@ -110,5 +201,63 @@ mod tests {
         let of_c = table(&mut p, c, &pts);
         assert!(corners(&p, of_c).is_empty());
         assert!(corners(&p, t).is_empty());
+        // comparisons with something that is not linear in the time, or that never meet
+        for (x, y) in [(v, t), (sq, c), (c, c), (t, t)] {
+            let e = p.push(ExprNode::Op(Op::Lt, vec![x, y]));
+            assert!(corners(&p, e).is_empty());
+        }
+        // shared operands: 60 times doubled
+        let mut x = t;
+        for _ in 0..60 {
+            x = p.push(ExprNode::Op(Op::Add, vec![x, x]));
+        }
+        let e = p.push(ExprNode::Op(Op::Gt, vec![x, c]));
+        assert_eq!(corners(&p, e).len(), 1);
+    }
+
+    /// A jump is posted at the last time that has the value of before it.
+    #[test]
+    fn corners_of_comparisons() {
+        let mut p = ExprPool::default();
+        let t = p.push(ExprNode::Leaf(Leaf::Time));
+        let a = p.push(ExprNode::Const(3e-3));
+        let mut one = |op, x: Vec<ExprId>| {
+            let e = p.push(ExprNode::Op(op, x));
+            (e, corners(&p, e))
+        };
+        let (at, below) = (3e-3, 3e-3f64.next_down());
+        assert_eq!(one(Op::Gt, vec![t, a]).1, [at]);
+        assert_eq!(one(Op::Le, vec![t, a]).1, [at]);
+        assert_eq!(one(Op::Ge, vec![t, a]).1, [below]);
+        assert_eq!(one(Op::Lt, vec![t, a]).1, [below]);
+        // the sides the other way round
+        assert_eq!(one(Op::Gt, vec![a, t]).1, [below]);
+        assert_eq!(one(Op::Le, vec![a, t]).1, [below]);
+        let rise = one(Op::Sub, vec![t, a]).0;
+        let fall = one(Op::Sub, vec![a, t]).0;
+        assert_eq!(one(Op::U, vec![rise]).1, [at]);
+        assert_eq!(one(Op::U, vec![fall]).1, [below]);
+        assert_eq!(one(Op::Sgn, vec![rise]).1, [below]);
+        assert_eq!(one(Op::Uramp, vec![rise]).1, [at]);
+        assert_eq!(one(Op::Abs, vec![fall]).1, [at]);
+        assert_eq!(one(Op::Min, vec![t, a]).1, [at]);
+        let k = one(Op::Add, vec![a, a]).0;
+        assert_eq!(one(Op::Limit, vec![t, a, k]).1, [at, 3e-3 + 3e-3]);
+    }
+
+    /// The place of the jump is that of the expression as it is computed, not of its closed form.
+    #[test]
+    fn the_jump_of_a_scaled_time() {
+        let mut p = ExprPool::default();
+        let t = p.push(ExprNode::Leaf(Leaf::Time));
+        for (k, b) in [(1e6, 3000.0), (0.1, 3e-4), (1.0 / 3.0, 1e-3), (7.0, 0.021)] {
+            let k = p.push(ExprNode::Const(k));
+            let b = p.push(ExprNode::Const(b));
+            let m = p.push(ExprNode::Op(Op::Mul, vec![k, t]));
+            let e = p.push(ExprNode::Op(Op::Ge, vec![m, b]));
+            let c = corners(&p, e)[0];
+            assert!(value(&p, m, c) < value(&p, b, c));
+            assert!(value(&p, m, c.next_up()) >= value(&p, b, c));
+        }
     }
 }

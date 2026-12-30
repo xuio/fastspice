@@ -462,3 +462,46 @@ fn zero_suspects_are_reported() {
         "{n:?}"
     );
 }
+
+/// Equal results have sigma 0 and that value as their mean, bit for bit, and no index:
+/// 0.1 three times has the sum 0.30000000000000004. So has a spread of a few last bits.
+#[test]
+fn equal_results_have_no_capability_index() {
+    let u = |k: usize, i: usize| crate::draw::uniform("equal", &[&k, &i]);
+    for k in 0..60usize {
+        let v = match k {
+            0 => 0.1,
+            _ => (2.0 * u(k, 0) - 1.0) * fs_libm::pow(10.0, 20.0 * u(k, 1) - 10.0),
+        };
+        let n = if k == 0 {
+            3
+        } else {
+            2 + (400.0 * u(k, 2)) as usize
+        };
+        let mut x = vec![v; n];
+        let bits = k % 3 == 2;
+        if bits {
+            x[n / 2] = f64::from_bits(v.to_bits() + 2);
+        }
+        let o = StatsOptions {
+            limits: vec![Limit {
+                name: "v".into(),
+                lo: Some(v - v.abs()),
+                hi: Some(v),
+            }],
+            ..Default::default()
+        };
+        let r = analyze(&input(vec![q("v", nums(&x))]), &o).unwrap();
+        let s = &r.quantities[0];
+        if !bits {
+            assert_eq!((s.mean, s.sigma), (Some(v), Some(0.0)), "{k}");
+        }
+        let l = s.limits.as_ref().unwrap();
+        assert_eq!((l.cp, l.cpk, l.cpu, l.cpl), (None, None, None, None), "{k}");
+        assert!(
+            s.notices.iter().any(|n| n.contains("no Cp")),
+            "{k}: {:?}",
+            s.notices
+        );
+    }
+}

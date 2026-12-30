@@ -9,8 +9,10 @@ use std::io::{self, Read, Write};
 pub use fs_analysis::sha256::{Sha256, hex, sha256};
 
 /// Protocol revision (in the handshake; both ends must agree). `fsbatch-2` adds the heartbeat
-/// (`PING` / `R_PONG`).
-pub const PROTO: &str = "fsbatch-2";
+/// (`PING` / `R_PONG`), `fsbatch-3` the places of a machine shared by several batches (u32 runs,
+/// u32 other batches) at the end of `R_PROBED`, `R_DONE` and `R_PONG`, `fsbatch-4` the workers of
+/// a study (`TALK`, `LINE`, `R_LINE`).
+pub const PROTO: &str = "fsbatch-4";
 
 /// The coordinator sends `PING` after this long without other traffic to a worker.
 pub const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
@@ -28,8 +30,13 @@ pub const BLOB: u8 = 4;
 pub const RUN: u8 = 5;
 pub const CANCEL: u8 = 6;
 pub const BYE: u8 = 7;
-/// Heartbeat; the worker answers `R_PONG` (empty payloads).
+/// Heartbeat; the worker answers `R_PONG`.
 pub const PING: u8 = 8;
+/// Starts a study's worker (`study`): unit, bundle, bytes of one run, its first lines. Its end is
+/// an `R_DONE` without files, of kind 3 when there is no room for it now.
+pub const TALK: u8 = 9;
+/// Unit and further lines for it.
+pub const LINE: u8 = 10;
 // worker host -> coordinator
 pub const R_HELLO: u8 = 101;
 pub const R_PROBED: u8 = 102;
@@ -38,6 +45,8 @@ pub const R_DONE: u8 = 104;
 pub const R_FILE: u8 = 105;
 pub const R_FAIL: u8 = 106;
 pub const R_PONG: u8 = 107;
+/// Unit, a line of its answer, places.
+pub const R_LINE: u8 = 108;
 
 /// A frame header: kind and payload length.
 pub fn write_head(w: &mut impl Write, kind: u8, len: u64) -> io::Result<()> {

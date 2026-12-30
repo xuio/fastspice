@@ -13,10 +13,11 @@
 //!   value (a DC-only source inside a subcircuit under `startup` too). AC, `Rser`, `.param`
 //!   values do not matter;
 //! - (d) K(e) = 0 for every behavioral V/I output expression (B `V=`/`I=`, E/G `value=`,
-//!   `table`, `poly`), see [`k`].
+//!   `table`, `poly`) and every Laplace input (LTspice 17.2.4 solves `E LAPLACE {V(a)+1}`
+//!   and `B V=V(a)+1 laplace=`; before, their transient started from 0), see [`k`].
 //!
 //! Every other element never matters (R, C, L, K, linear E/G/F/H, D, ideal D, BJT, JFET, MOS
-//! levels 1/2/3/8, VDMOS, S, W, B `R=`, C `Q=`, L `Flux=`, Laplace, T lines; probed).
+//! levels 1/2/3/8, VDMOS, S, W, B `R=`, C `Q=`, L `Flux=`, T lines; probed).
 //!
 //! The effect (op.rs [`crate::op::inspection`]): x = 0 and all states 0 (switches OFF), no
 //! Newton and no load; the reported currents follow from that vector (a switch with `Vser`
@@ -52,6 +53,9 @@ pub(crate) fn holds(c: &Circuit, tran: bool) -> bool {
                 Some(Value::Num(v)) => *v == 0.0,
                 _ => false,
             }
+        }
+        InstKind::Laplace => {
+            (i.laplace.as_ref()).is_some_and(|l| k(c, l.input).is_some_and(|(v, _)| v == 0.0))
         }
         _ => true,
     })
@@ -90,6 +94,8 @@ fn source_t0(i: &fs_ir::Instance, tran: bool, startup: bool) -> Option<f64> {
             WaveKind::Pwl => Waveform::pwl(&w.pwl).ok()?,
             WaveKind::Sffm => Waveform::sffm(&w.args).ok()?,
             WaveKind::Fra => Waveform::fra(&w.args).ok()?,
+            WaveKind::Tones => Waveform::tones(&w.args).ok()?,
+            WaveKind::File => Waveform::file(w).ok()?,
         }),
     };
     Some(match (wave, tran) {

@@ -1,0 +1,29 @@
+* im_opamp_27m: 27 MHz on an op-amp input (macro model: ESD diodes, tanh stage with unequal halves)
+*# purpose: 27 MHz on an op-amp input (macro model: ESD diodes, tanh stage with unequal halves)
+*# kind: solved
+*# out: V(inp) V(out)
+*# period: 3.7037037037e-08
+*# settle: 1500
+*# steps: 1000
+*# grid: 501
+VDD vdd 0 5
+V1 src 0 SINE(0 3 27Meg)
+R1 src s1 150
+CC s1 inp 47p
+VB vb 0 1.0
+RB vb inp 1k
+D1 inp vdd DESD
+D2 0 inp DESD
+CIN inp 0 3p
+B1 0 x I=1e-4*(tanh(V(inp,inm)/0.05)+0.3*tanh(V(inp,inm)/0.05)**2)
+RX x 0 10Meg
+CX x 0 32p
+E1 o 0 x 0 1
+RO o out 50
+CO out 0 100p
+RF1 out inm 10k
+RF2 inm 0 20k
+CINM inm 0 2p
+.model DESD D(IS=1e-14 N=1.05 CJO=2p VJ=0.7 M=0.4 TT=1n)
+.hb 27Meg order=15 oversample=32
+.end

@@ -1,0 +1,21 @@
+* hd_stack: stack of four stiff diodes with 60 V over 100 ohm at 1 MHz
+*# purpose: stack of four stiff diodes with 60 V over 100 ohm at 1 MHz
+*# kind: solved
+*# out: V(a) V(n2)
+*# period: 1e-06
+*# settle: 60
+*# steps: 16000
+*# grid: 401
+V1 s 0 SINE(0 60 1Meg)
+RS s a 100
+D1 a n1 DSI
+D2 n1 n2 DSI
+D3 n2 n3 DSI
+D4 n3 0 DSI
+R1 a n1 1Meg
+R2 n1 n2 1Meg
+R3 n2 n3 1Meg
+R4 n3 0 1Meg
+.model DSI D(IS=1e-16 N=1 CJO=4p VJ=0.75 M=0.4 TT=5n)
+.hb 1Meg order=127
+.end

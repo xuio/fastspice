@@ -83,6 +83,10 @@ enum Shape {
 /// A finished fit; `Err` = why there is no model.
 pub type Fitted = Result<Fit, String>;
 
+/// The core whose time the line before a long fit names ([`work::PER_SECOND`]): the 32 ports announced with 40 s take
+/// 17 s on an Apple M4.
+pub(crate) const OLD_CORE: &str = "on one core of a PC of 2019, about half of that on a new one";
+
 /// The line before a long fit; work of the fit at least and at most.
 fn long_fit(least: f64, most: f64) -> Option<String> {
     let s = least / work::PER_SECOND;
@@ -97,10 +101,10 @@ fn long_fit(least: f64, most: f64) -> Option<String> {
         }
     };
     let time = if most >= ENOUGH_WORK {
-        format!("at least {} on one core", time(s))
+        format!("at least {} {OLD_CORE}", time(s))
     } else {
         format!(
-            "about {} to {} on one core",
+            "about {} to {} {OLD_CORE}",
             time(s),
             time(most / work::PER_SECOND)
         )
@@ -174,10 +178,14 @@ fn finish(m: Shape, source: [u8; 32], options: String) -> Fit {
                 points: r.points,
                 error: r.after.as_ref().map_or(0.0, |e| e.max),
                 passive: r.passivity.is_some(),
+                noise: None,
                 source,
                 options,
                 log: r.log(),
-                warnings: bad.map(|f| f.text.clone()).chain(note).collect(),
+                warnings: (bad.map(|f| f.text.clone()))
+                    .chain(r.hidden())
+                    .chain(note)
+                    .collect(),
                 cached: false,
                 long: None,
                 form: Form::Poles(*m),
@@ -188,7 +196,7 @@ fn finish(m: Shape, source: [u8; 32], options: String) -> Fit {
             if let Some(first) = log.first_mut() {
                 *first += &format!(" ({why})");
             }
-            let warnings = m.warnings();
+            let warnings = m.warnings().into_iter().chain(m.hidden(from)).collect();
             let r = m.report;
             Fit {
                 z0: r.z0,
@@ -197,6 +205,7 @@ fn finish(m: Shape, source: [u8; 32], options: String) -> Fit {
                 points: r.points,
                 error: r.error,
                 passive: true,
+                noise: None,
                 source,
                 options,
                 log,
@@ -535,10 +544,10 @@ pub enum Fast {
     Sine(f64),
 }
 
-/// The fastest edge and the highest sine frequency of the independent sources, with their names.
-pub fn fastest(c: &Circuit) -> Vec<(String, Fast)> {
-    let mut edge: Option<(&str, f64)> = None;
-    let mut sine: Option<(&str, f64)> = None;
+/// Every edge (0: a vertical step of a PWL) and every highest frequency of the independent sources.
+pub(crate) fn speeds(c: &Circuit) -> Vec<(&str, Fast)> {
+    let exp_h = crate::source::run_exp_scale(c);
+    let mut out = vec![];
     for i in &c.instances {
         if !matches!(i.kind, InstKind::Vsource | InstKind::Isource) {
             continue;
@@ -546,35 +555,70 @@ pub fn fastest(c: &Circuit) -> Vec<(String, Fast)> {
         let Some(w) = i.source.as_ref().and_then(|s| s.wave.as_ref()) else {
             continue;
         };
-        let mut quick = |t: f64| {
-            if edge.is_none_or(|(_, e)| t < e) {
-                edge = Some((&i.name, t));
-            }
-        };
+        let mut edge = |t: f64| out.push((i.name.as_str(), Fast::Edge(t)));
         match w.kind {
             WaveKind::Pulse => {
                 if let Ok(Waveform::Pulse(p)) = Waveform::pulse(&w.args, w.ncycles)
                     && p.v1 != p.v2
                 {
-                    quick(p.tr);
-                    quick(p.tf);
+                    edge(p.tr);
+                    edge(p.tf);
+                }
+            }
+            // starts with the slope of an edge of one time constant
+            WaveKind::Exp => {
+                if let Ok(Waveform::Exp(x)) = Waveform::exp(&w.args, exp_h)
+                    && x.v1 != x.v2
+                {
+                    edge(x.tau1);
+                    edge(x.tau2);
                 }
             }
             WaveKind::Pwl => {
                 for q in w.pwl.windows(2) {
                     if q[0].1 != q[1].1 {
-                        quick(q[1].0 - q[0].0);
+                        edge(q[1].0 - q[0].0);
                     }
                 }
             }
             WaveKind::Sin => {
-                if let Ok(Waveform::Sin(s)) = Waveform::sin(&w.args, w.ncycles)
-                    && sine.is_none_or(|(_, f)| s.freq > f)
-                {
-                    sine = Some((&i.name, s.freq));
+                if let Ok(Waveform::Sin(s)) = Waveform::sin(&w.args, w.ncycles) {
+                    out.push((&i.name, Fast::Sine(s.freq)));
                 }
             }
-            WaveKind::Exp | WaveKind::Sffm | WaveKind::Fra => {}
+            // the carrier at its highest
+            WaveKind::Sffm => {
+                if let Ok(Waveform::Sffm(s)) = Waveform::sffm(&w.args) {
+                    let f = s.fc.abs() + (s.mdi * s.fs).abs();
+                    out.push((&i.name, Fast::Sine(f)));
+                }
+            }
+            WaveKind::Tones => {
+                let tones = w.args.iter().skip(2).step_by(3);
+                out.extend(tones.map(|f| (i.name.as_str(), Fast::Sine(*f))));
+            }
+            // every line between two samples
+            WaveKind::File => edge(1.0 / w.args.first().copied().unwrap_or(1.0)),
+            WaveKind::Fra => {
+                if let Ok(s) = fs_spec::fra::Schedule::decode(&w.args) {
+                    let tones = s.segs.iter().map(|g| Fast::Sine(1.0 / g.t_hi()));
+                    out.extend(tones.map(|t| (i.name.as_str(), t)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The fastest edge and the highest sine frequency of the independent sources, with their names.
+pub fn fastest(c: &Circuit) -> Vec<(String, Fast)> {
+    let mut edge: Option<(&str, f64)> = None;
+    let mut sine: Option<(&str, f64)> = None;
+    for (name, x) in speeds(c) {
+        match x {
+            Fast::Edge(t) if edge.is_none_or(|(_, e)| t < e) => edge = Some((name, t)),
+            Fast::Sine(f) if sine.is_none_or(|(_, e)| f > e) => sine = Some((name, f)),
+            _ => {}
         }
     }
     let edge = edge.map(|(n, t)| (n.to_string(), Fast::Edge(t)));

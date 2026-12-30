@@ -3,8 +3,8 @@
 //!
 //! A kernel is written once, generic over `L: Lanes`, and runs at any width: [`S1`] (one lane,
 //! plain `f64`/`bool`: the T0 reference and every target), [`W2`] (two lanes: NEON `2 x f64` on
-//! AArch64, a portable `[f64; 2]` elsewhere; AVX2 `4 x f64` and wasm SIMD128 `2 x f64` map onto
-//! the same trait later). Every operation is lane-wise and IEEE-exact, so a lane's result does
+//! AArch64, `v128` in WebAssembly modules with `relaxed-simd`, SSE2/FMA `2 x f64` on x86-64, a
+//! portable `[f64; 2]` elsewhere). Every operation is lane-wise and IEEE-exact, so a lane's result does
 //! not depend on the width or on the other lanes:
 //!
 //! - arithmetic `+ - * /` and `-x` (operators on [`Lanes::F`]), [`Lanes::sqrt`] (= [`crate::sqrt`],
@@ -243,11 +243,14 @@ impl Lanes for S1 {
     }
 }
 
-/// Two lanes: NEON on AArch64, a portable pair elsewhere (same bits).
+/// Two lanes: NEON on AArch64, `__m128d` on x86-64, `v128` in WebAssembly with `relaxed-simd`, a
+/// portable pair elsewhere (same bits).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct W2;
 
 mod w4;
+#[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+mod wasm2;
 pub use w4::{F4, M4, W4};
 
 #[cfg(all(
@@ -265,9 +268,12 @@ pub use neon2::{F2, M2};
         target_arch = "x86_64",
         target_feature = "avx2",
         target_feature = "fma"
-    )
+    ),
+    all(target_family = "wasm", target_feature = "relaxed-simd")
 )))]
 pub use port2::{F2, M2};
+#[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+pub use wasm2::{F2, M2};
 #[cfg(all(
     target_arch = "x86_64",
     target_feature = "avx2",
@@ -486,15 +492,16 @@ mod neon2 {
     }
 }
 
-/// Portable backend of [`W2`]: two scalar lanes (targets without NEON or AVX2+FMA; x86-64
-/// builds use [`x2`]). Same bits as NEON and as [`S1`] per lane.
+/// Portable backend of [`W2`]: two scalar lanes (targets without NEON, AVX2+FMA or relaxed
+/// SIMD; x86-64 builds use [`x2`]). Same bits as NEON and as [`S1`] per lane.
 #[cfg(not(any(
     target_arch = "aarch64",
     all(
         target_arch = "x86_64",
         target_feature = "avx2",
         target_feature = "fma"
-    )
+    ),
+    all(target_family = "wasm", target_feature = "relaxed-simd")
 )))]
 mod port2 {
     use core::ops::{Add, Div, Mul, Neg, Sub};

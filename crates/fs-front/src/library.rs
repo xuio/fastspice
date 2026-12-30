@@ -100,6 +100,7 @@ pub fn model_class(type_name: &str) -> &str {
         "nmos" | "pmos" | "vdmos" => "m",
         "npn" | "pnp" | "lpnp" => "q",
         "njf" | "pjf" => "j",
+        "nigbt" | "pigbt" | "nmf" | "pmf" => "z",
         "res" | "r" => "r",
         "cap" | "c" => "c",
         "ind" | "l" => "l",
@@ -209,6 +210,17 @@ pub struct Lib {
     pub hdl: Vec<HdlFile>,
     /// Table files of lossy lines (`W ... N= FILE=`), read with the deck.
     pub line_files: Vec<crate::elab::line::LineFile>,
+    /// The files of `wavefile=` sources.
+    pub wave_files: Vec<WaveFile>,
+    /// The files that `.hb ... start=` names: file of the card, name as written, content.
+    pub hb_starts: Vec<HbStartFile>,
+    /// The files that `.tran ... start=` names.
+    pub tran_starts: Vec<TranStartFile>,
+    /// The files that `.loadbias` cards read: from the first to behind the last file id of each, the
+    /// name as written, the card.
+    pub bias_files: Vec<(std::ops::Range<u32>, String, SrcLoc)>,
+    /// The files of `.step ... file=`.
+    pub step_files: Vec<StepFile>,
     /// `.snp` cards (and `.model .. LIN TSTONEFILE=`) with their data, in card order.
     pub snps: Vec<crate::elab::snp::SnpCard>,
     /// `.ibis` cards with their files.
@@ -241,6 +253,38 @@ pub struct HdlFile {
 struct Loaded {
     id: u32,
     split: Rc<SplitFile>,
+}
+
+/// A file named by `.tran ... start=`: as [`HbStartFile`].
+pub type TranStartFile = (
+    u32,
+    String,
+    Result<std::sync::Arc<fs_ir::transtate::TranFile>, String>,
+);
+
+/// A file named by `.hb ... start=`: the deck file of the card, the name as written, the content.
+pub type HbStartFile = (
+    u32,
+    String,
+    Result<std::sync::Arc<fs_ir::hbfile::HbFile>, String>,
+);
+
+/// The file of a `wavefile=` source: file of the card, name as written, canonical path and content.
+pub type WaveFile = (
+    u32,
+    String,
+    Result<(String, std::sync::Arc<fs_ir::pcm::Pcm>), String>,
+);
+
+/// A file named by `.step ... file=`: the deck file of the card, the name as written, its words
+/// with their line numbers.
+pub type StepFile = (u32, String, Result<Vec<(usize, String)>, String>);
+
+/// The file name in the word `start=<file>` of a `.hb` card.
+pub(crate) fn start_of(word: &str) -> Option<&str> {
+    let (key, v) = word.split_once('=')?;
+    let v = v.trim_matches(['"', '\'']);
+    (key.eq_ignore_ascii_case("start") && !v.is_empty()).then_some(v)
 }
 
 pub struct Loader<'a> {
@@ -313,7 +357,7 @@ const NG_CONTROL_ANALYSES: [&str; 11] = [
 /// Dialect of the main deck: ngspice if it has a `.control` block (a card neither LTspice nor
 /// PSpice reads; ngspice's own example and test decks and xschem output carry one), else the
 /// library rule [`detect_dialect`].
-fn detect_deck_dialect(text: &str) -> Dialect {
+pub fn detect_deck_dialect(text: &str) -> Dialect {
     let control = text.lines().any(|l| {
         let t = l.trim_start();
         t.len() >= 8
@@ -327,6 +371,15 @@ fn detect_deck_dialect(text: &str) -> Dialect {
     }
 }
 
+/// A file name of a deck with the separators of this system (rule of [`resolve_ci`]).
+pub fn separators(name: &str) -> String {
+    if cfg!(windows) {
+        name.to_string()
+    } else {
+        name.replace('\\', "/")
+    }
+}
+
 /// Resolve a path case-insensitively, component by component (the corpus
 /// was written on case-insensitive file systems; backslashes are separators). On Windows the
 /// text is kept as written (both separators are native there, and `\\server\share` stays a UNC
@@ -334,11 +387,7 @@ fn detect_deck_dialect(text: &str) -> Dialect {
 /// ignores `base`.
 pub fn resolve_ci(base: &Path, rel: &str) -> Option<PathBuf> {
     use std::path::Component;
-    let rel = if cfg!(windows) {
-        rel.to_string()
-    } else {
-        rel.replace('\\', "/")
-    };
+    let rel = separators(rel);
     let relp = Path::new(&rel);
     let direct = base.join(relp);
     if direct.is_file() {
@@ -440,7 +489,7 @@ pub(crate) fn model_at(lib: &Lib, name: &str, toks: &[String]) -> Result<usize, 
     };
     let p = match name.chars().next().unwrap_or(' ') {
         'd' => 3,
-        'w' | 'j' => 4,
+        'w' | 'j' | 'z' => 4,
         's' => 5,
         'm' if mos(4) && mos(5) => 5,
         'm' | 'q' if is_model(4) => 4,
@@ -532,6 +581,130 @@ pub fn split_assignments(rest: &str) -> Vec<(String, String)> {
     out
 }
 
+/// Symbols and sheets of blocks on disk, or from the replay table of a batch worker.
+struct Folders<'a> {
+    opts: &'a FrontOptions,
+    deck_dir: &'a Path,
+    lib: &'a mut Lib,
+    /// Every symbol below the library folders by its lower-case file name, first path first.
+    tree: Option<HashMap<String, PathBuf>>,
+}
+
+impl Folders<'_> {
+    /// Folders with symbols: each library folder's `sym`, then the folder itself.
+    fn roots(&self) -> Vec<PathBuf> {
+        (self.opts.lib_dirs.iter())
+            .flat_map(|d| [d.join("sym"), d.clone()])
+            .filter(|d| d.is_dir())
+            .collect()
+    }
+
+    fn in_tree(&mut self, file: &str) -> Option<PathBuf> {
+        if self.tree.is_none() {
+            let mut t = HashMap::new();
+            for d in &self.opts.lib_dirs {
+                // the folder given may be the symbol folder itself
+                let sym = d.join("sym");
+                symbols_below(if sym.is_dir() { &sym } else { d }, 0, &mut t);
+            }
+            self.tree = Some(t);
+        }
+        self.tree.as_ref()?.get(&file.to_lowercase()).cloned()
+    }
+
+    fn open(
+        &mut self,
+        target: &str,
+        from: &str,
+        find: impl FnOnce(&mut Self) -> Option<PathBuf>,
+    ) -> Option<crate::asc::Page> {
+        let from = PathBuf::from(from);
+        let path = match &self.opts.vfs {
+            Some(v) => v.resolve(target, &from),
+            None => {
+                let r = find(self);
+                (self.lib.resolved).push((target.to_string(), from, r.clone()));
+                r
+            }
+        }?;
+        let raw = match &self.opts.vfs {
+            Some(v) => v.read(&path).ok()?,
+            None => {
+                self.lib.opened.push((path.clone(), canonical(&path)));
+                std::fs::read(&path).ok()?
+            }
+        };
+        Some(crate::asc::Page {
+            path: path.to_string_lossy().into_owned(),
+            text: source::decode(&raw).0.into_owned(),
+        })
+    }
+}
+
+/// The symbol files below `dir`, folders in the order of their names.
+fn symbols_below(dir: &Path, depth: u32, out: &mut HashMap<String, PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let (mut dirs, mut files) = (Vec::new(), Vec::new());
+    for e in rd.flatten() {
+        // the listing knows the type; only a link has to be followed
+        let folder = match e.file_type() {
+            Ok(t) if !t.is_symlink() => t.is_dir(),
+            _ => e.path().is_dir(),
+        };
+        if folder { &mut dirs } else { &mut files }.push(e.path());
+    }
+    dirs.sort();
+    files.sort();
+    for p in files {
+        if let Some(n) = p.file_name().and_then(|n| n.to_str()) {
+            let n = n.to_lowercase();
+            if n.ends_with(".asy") {
+                out.entry(n).or_insert(p);
+            }
+        }
+    }
+    if depth < 8 {
+        for d in dirs {
+            symbols_below(&d, depth + 1, out);
+        }
+    }
+}
+
+impl crate::asc::Shelf for Folders<'_> {
+    /// Beside the sheet, beside the deck, then the library folders with the symbol's own folder;
+    /// after that by the file name alone, as sheets often leave the folder out.
+    fn symbol(&mut self, name: &str, from: &str) -> Option<crate::asc::Page> {
+        let target = format!("{name}.asy");
+        self.open(&target, from, |s| {
+            let beside = Path::new(from).parent().map(Path::to_path_buf);
+            let mut bases = vec![beside.unwrap_or_default(), s.deck_dir.to_path_buf()];
+            let file = target.rsplit('/').next().unwrap_or(&target);
+            bases.extend(s.roots());
+            (bases.iter().find_map(|b| resolve_ci(b, &target)))
+                .or_else(|| bases.iter().find_map(|b| resolve_ci(b, file)))
+                .or_else(|| s.in_tree(file))
+        })
+    }
+
+    fn sheet(&mut self, name: &str, symbol: &str, from: &str) -> Option<crate::asc::Page> {
+        let target = format!("{name}.asc");
+        self.open(&target, from, |s| {
+            let dirs = [Path::new(from).parent(), Path::new(symbol).parent()];
+            (dirs.into_iter().flatten())
+                .chain([s.deck_dir])
+                .find_map(|b| resolve_ci(b, &target))
+        })
+    }
+
+    fn searched(&self) -> String {
+        let mut v = vec!["the folder of the schematic".to_string()];
+        v.extend(self.roots().iter().map(|d| d.display().to_string()));
+        v.join(", ")
+    }
+}
+
 impl<'a> Loader<'a> {
     pub fn new(opts: &'a FrontOptions, diags: &'a mut Diags, deck_dir: &Path) -> Self {
         Loader {
@@ -600,10 +773,12 @@ impl<'a> Loader<'a> {
                 split: l.split.clone(),
             });
         }
-        let raw = match &self.opts.vfs {
-            Some(v) => v.read(path)?,
-            None => std::fs::read(path)?,
+        let raw = match (&self.opts.swaps.text, &self.opts.vfs) {
+            (Some(t), _) if is_deck => t.to_vec(),
+            (_, Some(v)) => v.read(path)?,
+            (_, None) => std::fs::read(path)?,
         };
+        let mut included_sheet = false;
         let (split, dialect) = if source::is_lt_binary(&raw) {
             let s = SplitFile {
                 binary: true,
@@ -612,9 +787,17 @@ impl<'a> Loader<'a> {
             };
             (s, Dialect::LtSpice)
         } else {
-            let (text, _enc) = source::decode(&raw);
+            let (mut text, _enc) = source::decode(&raw);
+            let sheet = crate::asc::is_sheet(&text);
+            if sheet && is_deck {
+                text = self.schematic(path, &text).into();
+            } else if sheet {
+                included_sheet = true;
+                text = "".into();
+            }
             let dialect = match (self.run_dialect, is_deck) {
                 (Some(d), _) => d,
+                (None, true) if sheet => self.opts.dialect.unwrap_or(Dialect::LtSpice),
                 (None, true) => self
                     .opts
                     .dialect
@@ -637,6 +820,14 @@ impl<'a> Loader<'a> {
             path: canon.clone(),
             dialect,
         });
+        if included_sheet {
+            self.diags.push(
+                Severity::Unsupported,
+                "asc:include",
+                Some(SrcLoc { file: id, line: 1 }),
+                "this is a schematic, which cannot be included; `fastspice netlist` writes its netlist",
+            );
+        }
         for (l, sev, key, msg) in &split.ps_rules {
             self.diags
                 .push(*sev, *key, Some(SrcLoc { file: id, line: *l }), msg.clone());
@@ -657,6 +848,34 @@ impl<'a> Loader<'a> {
             },
         );
         Ok(Loaded { id, split })
+    }
+
+    /// The netlist of the schematic `text` ([`crate::asc`]); only its title if it cannot be read
+    /// (the messages say why).
+    pub(crate) fn schematic(&mut self, path: &Path, text: &str) -> String {
+        let page = crate::asc::Page {
+            path: path.to_string_lossy().into_owned(),
+            text: text.to_string(),
+        };
+        let title = format!("* {}", page.path);
+        let mut shelf = Folders {
+            opts: self.opts,
+            deck_dir: &self.deck_dir,
+            lib: &mut self.lib,
+            tree: None,
+        };
+        let n = crate::asc::netlist(&page, &title, &mut shelf);
+        let failed = n.failed();
+        for m in n.messages {
+            let loc = SrcLoc {
+                file: 0,
+                line: m.line,
+            };
+            self.diags.push(m.severity, m.key, Some(loc), m.text);
+        }
+        // from here on messages about a card name the line of the schematic
+        self.diags.sheet = Some(std::sync::Arc::new(n.lines));
+        if failed { title } else { n.text }
     }
 
     /// Load the deck (top-level file) and everything it includes.
@@ -926,12 +1145,14 @@ impl<'a> Loader<'a> {
             } else {
                 "lt:include:missing"
             };
-            self.diags.push(
-                Severity::Error,
-                key,
-                Some(card_loc),
-                format!(".{word} target not found: {target}"),
-            );
+            let mut sev = Severity::Error;
+            let mut m = format!(".{word} target not found: {target}");
+            // LTspice's netlist of a schematic always names these, also with no model from them
+            if self.diags.sheet.is_some() && crate::asc::STANDARD.iter().any(|s| s.2 == target) {
+                sev = Severity::Note;
+                m += " (LTspice's models; not needed when the schematic has its own)";
+            }
+            self.diags.push(sev, key, Some(card_loc), m);
             return;
         };
         if self.stack.iter().any(|p| p == &path) || self.stack.len() > 64 {
@@ -1055,6 +1276,9 @@ impl<'a> Loader<'a> {
         if let Some(name) = crate::elab::line::table_name(&card.text) {
             self.line_file(card.loc.file, name);
         }
+        if let Some(name) = crate::files::wavefile_of(&card.text) {
+            self.wave_file(card.loc.file, name);
+        }
         if self.lib.scopes[sc].sx.is_some() {
             self.sx_push(sc, sx::Node::Card(card));
         } else {
@@ -1095,6 +1319,68 @@ impl<'a> Loader<'a> {
         let data = self.data_file(from, &name);
         let line = crate::elab::line::LineFile { from, name, data };
         self.lib.line_files.push(line);
+    }
+
+    /// Reads the file of a `wavefile=` source.
+    fn wave_file(&mut self, from: u32, name: String) {
+        if (self.lib.wave_files.iter()).any(|l| l.0 == from && l.1 == name) {
+            return;
+        }
+        let file = (self.data_file(from, &name))
+            .and_then(|(path, raw)| Ok((path, fs_ir::pcm::Pcm::read(raw)?.into())));
+        self.lib.wave_files.push((from, name, file));
+    }
+
+    /// Reads the file of `.tran ... start=`.
+    fn tran_start(&mut self, from: u32, rest: &str) {
+        for name in split_tokens(rest).iter().filter_map(|t| start_of(t)) {
+            if (self.lib.tran_starts.iter()).any(|s| s.0 == from && s.1 == name) {
+                continue;
+            }
+            let file = self.data_file(from, name).and_then(|(_, raw)| {
+                let text = String::from_utf8(raw).map_err(|_| "it is damaged".to_string())?;
+                fs_ir::transtate::TranFile::parse(&text, fs_ir::PRODUCT_VERSION)
+            });
+            let file = file.map(std::sync::Arc::new);
+            self.lib.tran_starts.push((from, name.to_string(), file));
+        }
+    }
+
+    /// Reads the file of `.step ... file=`.
+    fn step_file(&mut self, from: u32, rest: &str) {
+        let Some(name) = crate::step::file_of(&split_tokens(rest)) else {
+            return;
+        };
+        if (self.lib.step_files.iter()).any(|s| s.0 == from && s.1 == name) {
+            return;
+        }
+        let file = (self.data_file(from, &name))
+            .map(|(_, raw)| crate::step::file_words(&source::decode(&raw).0));
+        self.lib.step_files.push((from, name, file));
+    }
+
+    /// Reads the file of `.hb ... start=`.
+    fn hb_start(&mut self, from: u32, rest: &str) {
+        for name in crate::elab::hb_words(rest)
+            .iter()
+            .filter_map(|t| start_of(t))
+        {
+            if (self.lib.hb_starts.iter()).any(|s| s.0 == from && s.1 == name) {
+                continue;
+            }
+            let file = self.data_file(from, name).and_then(|(_, raw)| {
+                let text = std::str::from_utf8(&raw).map_err(|e| {
+                    let line = raw[..e.valid_up_to()]
+                        .iter()
+                        .filter(|b| **b == b'\n')
+                        .count();
+                    format!("line {} is damaged", line + 1)
+                })?;
+                fs_ir::hbfile::HbFile::parse(name, text)
+            });
+            let file = file.map(std::sync::Arc::new);
+            self.lib.hb_starts.push((from, name.to_string(), file));
+        }
     }
 
     /// A card that names an S-parameter file ([`crate::elab::snp`]): the file is read here.
@@ -1564,6 +1850,15 @@ impl<'a> Loader<'a> {
                 );
                 continue;
             }
+            if word == ".hb" {
+                self.hb_start(file, &rest);
+            }
+            if word == ".tran" {
+                self.tran_start(file, &rest);
+            }
+            if word == ".step" {
+                self.step_file(file, &rest);
+            }
             match word.as_str() {
                 ".end" => {
                     ended = true;
@@ -1738,6 +2033,7 @@ impl<'a> Loader<'a> {
                         "include"
                     };
                     let toks = split_tokens(&rest);
+                    let before = self.lib.files.len() as u32;
                     match toks.first() {
                         Some(_) if toks.len() >= 2 => {
                             // the rest of the card is the file name: `.include file sec` and
@@ -1770,6 +2066,11 @@ impl<'a> Loader<'a> {
                             Some(loc),
                             format!("{word} without a file"),
                         ),
+                    }
+                    if word == ".loadbias" {
+                        let ids = before..self.lib.files.len() as u32;
+                        let name = rest.trim().trim_matches(['"', '\'']).to_string();
+                        self.lib.bias_files.push((ids, name, loc));
                     }
                 }
                 ".ibis" => self.ibis_card(file, &rest, loc),
@@ -2117,14 +2418,11 @@ impl<'a> Loader<'a> {
                     Some(loc),
                     ".net (network parameters) is not supported",
                 ),
-                ".savebias" | ".wave" => self.diags.push(
-                    // no effect on this run's results, but LTspice writes a file
-                    Severity::Notice,
+                ".savestate" | ".loadstate" => self.diags.push(
+                    Severity::Unsupported,
                     format!("{dprefix}:dot:{}", &word[1..]),
                     Some(loc),
-                    format!(
-                        "{word} ignored: fastspice does not write the file (results of this run are unaffected)"
-                    ),
+                    format!("{word}: {}", crate::elab::STATE_WORDS),
                 ),
                 ".backanno" | ".probe" | ".probe64" | ".net" | ".text" | ".width" | ".lib_end" | ".alias" | ".endalias" | ".plot" => {
                     // `.plot` (probe fe/pr_plot): the raw keeps every vector, results unchanged
@@ -2665,7 +2963,7 @@ mod path_tests {
 /// Number of calls of the random functions `mc`, `flat`, `gauss` (`fs_spec::random`) in an
 /// expression text: an identifier of that name (any case) followed by `(`.
 ///
-/// Allocation-free (startup1): identifier bytes are ASCII, so the identifier is lowercased into
+/// Allocation-free: identifier bytes are ASCII, so the identifier is lowercased into
 /// a stack buffer (longer ones, rare, take the old allocating path). Without a `(` in the text no
 /// call is possible.
 pub fn random_calls(text: &str) -> usize {

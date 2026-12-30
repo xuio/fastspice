@@ -495,3 +495,76 @@ fn loopgain_probe_next_to_a_stepped_fra() {
         }
     }
 }
+
+/// T = A / (1 + jf/1k)^3 with A = 0.5 and 0.8 stays below 0 dB; its phase crosses -180 deg at
+/// 1732 Hz with the gain A / 8: 24.08 and 20 dB. LTspice 17.2.4 writes `inf` in both
+/// tables, so the tables stay and a NOTICE per step gives the number.
+#[test]
+fn a_gain_margin_without_a_crossover() {
+    let mut text =
+        String::from("* t\n@1 x in fstart=500 fend=4k oct=12 tsettle=4m pp0=20m\nRin in 0 1meg\n");
+    for (i, (from, gain)) in [("in", "{av}"), ("p1", "1"), ("p2", "1")]
+        .iter()
+        .enumerate()
+    {
+        let i = i + 1;
+        text += &format!(
+            "E{i} d{i} 0 {from} 0 {gain}\nR{i} d{i} p{i} 1k\nC{i} p{i} 0 159.154943091895n\n"
+        );
+    }
+    text += "E4 x 0 p3 0 -1\n.step param av list 0.5 0.8\n.fra dTmax=2u\n.end\n";
+    let d = Dir::new("gm");
+    run(&d, "x", &text, &[]);
+    let l = log(&d.file("x.log"));
+    assert_eq!(l.matches("\tinf\tinf").count(), 4, "{l}");
+    let gm: Vec<f64> = (l.lines())
+        .filter(|l| l.starts_with("NOTICE: FRA Instance 1:"))
+        .map(|l| {
+            let v = l.split_once("Gain Margin = ").unwrap().1;
+            assert!(v.contains("1.73") && v.contains("kHz"), "{l}");
+            v.split_once(" dB").unwrap().0.parse().unwrap()
+        })
+        .collect();
+    assert_eq!(gm.len(), 2, "{l}");
+    for (gm, a) in gm.iter().zip([0.5, 0.8]) {
+        assert!((gm - 20.0 * fs_libm::log10(8.0 / a)).abs() < 0.15, "{gm}");
+    }
+}
+
+/// `@2` is off in the first step, and a device that is off stands elsewhere in the list: every
+/// step's currents are under their own names in the one `.raw` of the run.
+#[test]
+fn currents_keep_their_names_when_the_devices_change_places() {
+    let Some(text) = deck("fra_st_en") else {
+        return;
+    };
+    for jobs in ["1", "4"] {
+        let d = Dir::new("names");
+        run(&d, "x", &text, &["--jobs", jobs]);
+        let p = plots(&d.file("x.raw"));
+        assert_eq!(p.len(), 2);
+        for (k, p) in p.iter().enumerate() {
+            let col = |n: &str| {
+                let c = (p.names.iter()).position(|m| m.eq_ignore_ascii_case(n));
+                &p.cols[c.unwrap_or_else(|| panic!("{n} in {:?}", p.names))]
+            };
+            let mut top = [0.0f64; 2];
+            for (n, (a, b, i)) in [("V(n1)", "V(n2)", "I(R1)"), ("V(m1)", "V(m2)", "I(R11)")]
+                .into_iter()
+                .enumerate()
+            {
+                let (a, b, i) = (col(a), col(b), col(i));
+                for j in 0..p.x().len() {
+                    let (v, i) = (z(a, j).0 - z(b, j).0, z(i, j).0);
+                    assert!(
+                        (v / 1e3 - i).abs() < 1e-9 + 1e-5 * i.abs(),
+                        "--jobs {jobs}, step {k}, point {j}: {v} V over 1k, {i} A"
+                    );
+                    top[n] = fs_spec::fmax(top[n], i.abs());
+                }
+            }
+            // (the second loop only moves with its own source)
+            assert!(top[0] > 1e-6 && (top[1] > 1e-6) == (k == 1), "{top:?}");
+        }
+    }
+}

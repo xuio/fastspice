@@ -486,7 +486,7 @@ impl Trigger {
 }
 
 /// Calls `f(t0, v0, t1, v1)` for the straight pieces of the waveform over [a, b].
-fn pieces(x: &[f64], y: &[f64], a: f64, b: f64, mut f: impl FnMut(f64, f64, f64, f64)) {
+pub(crate) fn pieces(x: &[f64], y: &[f64], a: f64, b: f64, mut f: impl FnMut(f64, f64, f64, f64)) {
     let i0 = x.partition_point(|&v| v <= a);
     let i1 = x.partition_point(|&v| v < b);
     let (mut pt, mut pv) = (a, value_at(x, y, a));
@@ -922,10 +922,16 @@ fn measure(
             .iter()
             .map(|&c| value_at(x, y, c + o.sample * ui))
             .collect();
-        let d = eq::decide(&v, thr, &o.dfe).ok_or(
-            "the DFE decisions never become independent of the unknown bits before the window: the \
-             taps are too large for the signal (or --level is off), the feedback holds itself",
-        )?;
+        let d = eq::decide(&v, thr, &o.dfe).map_err(|e| match e {
+            eq::Lost::Holds => {
+                "the DFE decisions never become independent of the unknown bits before the window: \
+                 the taps are too large for the signal (or --level is off), the feedback holds itself"
+            }
+            eq::Lost::TooMany => {
+                "it cannot be shown that the DFE decisions become independent of the unknown bits \
+                 before the window: too many histories are left (many taps, large for the signal)"
+            }
+        })?;
         if cells.len() < d.first + MIN_BITS {
             return Err(format!(
                 "too few bits: {} in the window, {} of them bring the DFE in step, need \
@@ -1076,7 +1082,12 @@ fn measure(
         }
     }
     if r.dfe.is_some() && undecided == 0 {
-        r.open_width = Some(ui * opening_width(x, y, (&cells, &ones), ui, o.sample, thr));
+        r.open_width = opening_width(x, y, (&cells, &ones), ui, o.sample, thr).map(|w| ui * w);
+        if r.open_width.is_none() {
+            notices.push(format!(
+                "{name}: eye opening closed: the shortest bit ends before the sampling point"
+            ));
+        }
     }
     // horizontal numbers: every bit boundary has exactly the crossing its bits need
     if r.crossing.is_some() {
@@ -1182,7 +1193,7 @@ fn measure(
         r.mask = Some(test_mask(x, y, &cells, ui, (l0, l1), m, o.margin)?);
         if r.mask.as_ref().is_some_and(|m| m.max_margin.is_none()) {
             notices.push(format!(
-                "{name}: no mask margin: a top / bottom limit does not clear the mean level"
+                "{name}: no mask margin: a top limit is not above level 1 or a bottom limit not below level 0"
             ));
         }
     }
@@ -1222,6 +1233,8 @@ fn measure(
 
 /// The part of the bit (UI) around the sampling point in which every bit is on its side of the
 /// threshold, inside the bit (up to where the feedback switches); all are at the sampling point.
+/// The next bit's feedback ends a bit, so the opening ends with the shortest one; `None`
+/// when that is before the sampling point.
 fn opening_width(
     x: &[f64],
     y: &[f64],
@@ -1229,8 +1242,18 @@ fn opening_width(
     ui: f64,
     sample: f64,
     thr: f64,
-) -> f64 {
+) -> Option<f64> {
     let (mut left, mut right) = (0.0, 1.0);
+    for w in cells.windows(2) {
+        let u = (w[1] - w[0]) / ui;
+        // an even grid differs by rounding
+        if u < 1.0 - eq::SWITCH && u < right {
+            right = u;
+        }
+    }
+    if right <= sample {
+        return None;
+    }
     for (i, (&c, &one)) in cells.iter().zip(ones).enumerate() {
         let t = c + sample * ui;
         let end = match cells.get(i + 1) {
@@ -1250,7 +1273,7 @@ fn opening_width(
             }
         }
     }
-    right - left
+    Some(right - left)
 }
 
 /// Every bit's trace against the mask; the limits see each instant once (up to the next bit's
@@ -1272,6 +1295,8 @@ fn test_mask(
         v.clear();
         let end = match cells.get(i + 1) {
             Some(&n) if n > c + ui && n < c + 1.5 * ui => n,
+            // early: from there on it is the next bit's (an even grid differs by rounding)
+            Some(&n) if n > c && n < c + ui * (1.0 - 1e-9) => n,
             _ => c + ui,
         };
         for (a, b, own) in [

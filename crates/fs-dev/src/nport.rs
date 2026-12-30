@@ -51,6 +51,7 @@ use crate::api::{
     AcCx, AcFreq, AcProbe, AcStamp, AcSupport, CellId, Class, Diagnostic, EvalError, Group,
     PhaseCx, PlanCx, StateId, States, StepCx, class_index, noise,
 };
+use crate::memory::{Pack, Unpack};
 
 const ZERO: C64 = C64::new(0.0, 0.0);
 
@@ -154,6 +155,10 @@ pub trait Source: Send {
 pub trait Transient: Send {
     /// Number of state slots.
     fn states(&self) -> u32;
+    /// As [`Group::memory_save`]: what it remembers besides its slots (no default, on purpose).
+    fn memory_save(&self, p: &mut Pack);
+    /// As [`Group::memory_load`].
+    fn memory_load(&mut self, t: f64, w: &mut Unpack) -> Result<(), String>;
     fn begin_phase(&mut self, _cx: &PhaseCx) {}
     /// Start of an attempt (also a repeated one, and of an OP solve with `ag = 0`): `rows` (imaginary
     /// parts are ignored) and `e`. Nobody else changes `rows`, so what is the same as at the last call
@@ -171,6 +176,10 @@ pub trait Transient: Send {
     /// Bound on the next step as [`Group::max_step`].
     fn max_step(&self, _cx: &StepCx, _st: [&[f64]; 4]) -> f64 {
         f64::INFINITY
+    }
+    /// The longest delay, as [`Group::longest_delay`].
+    fn longest_delay(&self) -> f64 {
+        0.0
     }
     /// The committed point lies on a breakpoint, as [`Group::on_breakpoint`].
     fn on_breakpoint(&mut self, _cx: &StepCx) {}
@@ -379,6 +388,31 @@ fn write_rows(at: &[[CellId; 3]], m: &Rows, out: &mut [f64]) {
 }
 
 impl Group for NPortGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::Own
+    }
+    fn memory_save(&self, sink: &mut dyn FnMut(InstId, Pack)) {
+        for b in &self.blocks {
+            let mut p = Pack::default();
+            if let Some(t) = &b.tran {
+                t.model.memory_save(&mut p);
+            }
+            sink(b.inst, p);
+        }
+    }
+    fn memory_load(
+        &mut self,
+        inst: InstId,
+        t: f64,
+        w: &mut Unpack,
+        _s0: &mut [f64],
+    ) -> Result<(), String> {
+        let b = (self.blocks.iter_mut().find(|b| b.inst == inst)).ok_or("no such block")?;
+        if let Some(m) = &mut b.tran {
+            m.model.memory_load(t, w)?;
+        }
+        w.end()
+    }
     fn eval_const(&self, out: &mut [f64]) {
         for b in &self.blocks {
             for c in &b.kcl {
@@ -445,6 +479,11 @@ impl Group for NPortGroup {
 
     fn max_step(&self, cx: &StepCx, _x: &[f64], st: &States) -> f64 {
         self.bound(st, |m, own| m.max_step(cx, own))
+    }
+
+    fn longest_delay(&self, _st: &States) -> f64 {
+        let t = self.blocks.iter().filter_map(|b| b.tran.as_ref());
+        t.fold(0.0, |a, t| fs_spec::fmax(a, t.model.longest_delay()))
     }
 
     fn current_probes(&self, sink: &mut dyn FnMut(InstId, &'static str)) {

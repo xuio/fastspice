@@ -1,0 +1,16 @@
+V1 N001 0 PULSE(0 1 0 1u 1u 1m 2m)
+XX1 N001 N002 blk2 params: Rv=1k
+XU2 N002 N003 blk2 params: Rv=2k Cv=5n Q=1
+Rload N003 0 10k
+
+* block symbol definitions
+.subckt blk2 IN OUT
+R1 IN N001 {Rv}
+R2 N001 OUT 2k
+C1 N001 0 {Cv}
+.param Cv=3n
+.ends blk2
+
+.tran 1m
+.backanno
+.end

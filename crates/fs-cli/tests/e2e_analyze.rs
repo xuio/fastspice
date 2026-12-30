@@ -313,10 +313,13 @@ fn jitter_of_oscillator_decks_matches_trig_targ() {
             .map(|c| c.as_u64().unwrap())
             .sum();
         assert_eq!(h, s["edges"].as_u64().unwrap());
-        assert!(
-            (h as usize) < t.len() && h >= 5,
-            "{name}: {h} edges after settling"
-        );
+        // all edges of the run from the settle time on; that time is itself one of them
+        let from = s["settle_time"].as_f64().unwrap();
+        let near = |a: f64| (a - from).abs() <= 1e-9 * mean;
+        assert!(t.iter().any(|t| near(*t)), "{name}: {from:e} is no edge");
+        let after = t.iter().filter(|t| **t > from || near(**t)).count();
+        assert_eq!(h as usize, after, "{name}: edges after settling");
+        assert!(h >= 5, "{name}: {h} edges after settling");
         // text output: .meas-style lines
         let (code, txt, _) = analyze(&["jitter", raw.to_str().unwrap(), sig, "--level", level]);
         assert_eq!(code, 0);

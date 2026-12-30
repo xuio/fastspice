@@ -1012,7 +1012,7 @@ fn col<T>(lo: &[T], r: Reg, cap: usize, n: usize) -> &[T] {
 /// Lane counts up to this run slot-major ([`Vm::exec_slot`]: the whole program per slot, scalar
 /// ops); above it instruction-major over lane columns ([`Vm::exec_ins`], array cores). Either
 /// order gives the same bits (element-wise ops); this only picks the cheaper dispatch.
-pub(crate) const SLOT_MAJOR_MAX: usize = 4;
+pub const SLOT_MAJOR_MAX: usize = 4;
 
 /// One lane loop per op: `$m!(Op::X)` for each listed op (a constant op, so `prim`'s match
 /// folds away).
@@ -1133,22 +1133,90 @@ pub struct Vm {
     /// offsets do not fit `u32` (the lane loops run instead).
     sm_all: Vec<SIns>,
     sm_live: Vec<SIns>,
+    /// Instructions of the program `sm_all` was made from (None: it could not be decoded).
+    sm_of: Option<usize>,
+    /// A constant slot or a hoisted result may carry the error flag (set per slot, uniform or
+    /// hoisted / gathered per lane): every evaluation then keeps the flags.
+    fl_in: bool,
+    fl_vary: bool,
+    /// A result register may still carry a flag of an earlier evaluation.
+    fl_dirty: bool,
+    /// Evaluations that go straight to the pass with flags (after a non-finite value).
+    fl_hold: u32,
+    /// Evaluations that do not ask the generated code ([`Vm::run_lanes_with`]; after a refusal).
+    fast_hold: u32,
 }
 
-/// Operation of a decoded slot-major instruction (see [`Vm::exec_slot`]).
-#[derive(Clone, Copy, Debug)]
-enum SOp {
-    V1(Op),
-    V2(Op),
-    V3(Op),
-    If,
-    PowInt,
-    /// Table value/slope: index of the instruction in [`Program::code`].
-    Table(u32),
-    H1(H1),
-    H2(H2),
-    Sel,
+/// The value ops, tangent helpers and special forms of the slot-major code as one flat list, so
+/// that an instruction is dispatched by a single jump: `$m!` gets the lists of unary, binary and
+/// ternary value ops and of the unary and binary helpers.
+macro_rules! slot_ops {
+    ($m:ident) => {
+        $m! {
+            v1: Exp, Ln, Log10, Sin, Cos, Tan, Asin, Acos, Atan, Sinh, Cosh, Tanh, Asinh, Acosh, Atanh, Neg, Not, Abs, Sqrt, Sgn, U, Uramp, Int, Floor, Ceil, Round, Buf, Inv, Stp;
+            v2: Pow, Atan2, Hypot, Pwr, Pwrs, Add, Sub, Mul, Div, Eq, Ne, Lt, Le, Gt, Ge, And, Or, Xor, Min, Max;
+            v3: Limit, Uplim, Dnlim;
+            h1: H1Neg = Neg, H1Sgn = Sgn, H1Abs = Abs, H1Sqrt = Sqrt, H1Log = Log, H1Exp = Exp,
+                H1Sin = Sin, H1Cos = Cos, H1Sinh = Sinh, H1Cosh = Cosh;
+            h2: H2Add = Add, H2Sub = Sub, H2Mul = Mul, H2Div = Div, H2Pow = Pow, H2Gt = Gt,
+                H2Lt = Lt, H2Eq = Eq;
+        }
+    };
 }
+
+macro_rules! def_sop {
+    (v1: $($a:ident),*; v2: $($b:ident),*; v3: $($c:ident),*;
+     h1: $($d:ident = $do:ident),*; h2: $($e:ident = $eo:ident),*;) => {
+        /// Operation of a decoded slot-major instruction (see [`Vm::exec_slot`]).
+        #[derive(Clone, Copy, Debug)]
+        #[repr(u32)]
+        enum SOp {
+            $($a,)* $($b,)* $($c,)* $($d,)* $($e,)*
+            If,
+            PowInt,
+            /// Table value/slope: `a` = index of the instruction in [`Program::code`].
+            Table,
+            Sel,
+            // two or three helpers in one instruction ([`fuse`]); every step rounds as before
+            /// `a*b + c`
+            MulAdd,
+            /// `c + a*b`
+            AddMul,
+            /// `a*b + c*e`
+            Mul2Add,
+            /// `a*b - c`
+            MulSub,
+            /// `c - a*b`
+            SubMul,
+            /// `(a*b) * c`
+            MulMul,
+            /// `c * (a*b)`
+            MulMulR,
+            /// `a == b ? c : e`, `a > b ? c : e`, `a < b ? c : e`
+            EqSel,
+            GtSel,
+            LtSel,
+        }
+        impl SOp {
+            /// The value op `op` (with the operand count its instruction has); `If` is not here.
+            fn value(op: Op) -> SOp {
+                match op {
+                    $(Op::$a => SOp::$a,)*
+                    $(Op::$b => SOp::$b,)*
+                    $(Op::$c => SOp::$c,)*
+                    other => unreachable!("op {other:?} is not a plain value op"),
+                }
+            }
+            fn h1(op: H1) -> SOp {
+                match op { $(H1::$do => SOp::$d,)* }
+            }
+            fn h2(op: H2) -> SOp {
+                match op { $(H2::$eo => SOp::$e,)* }
+            }
+        }
+    };
+}
+slot_ops!(def_sop);
 
 /// One decoded instruction: destination and operand column offsets (`r * cap`; unused
 /// operands 0). `Sel`: `a` = condition, `b`/`c` = arms; `If`: `a`/`b`/`c` = cond/then/else.
@@ -1159,10 +1227,46 @@ struct SIns {
     a: u32,
     b: u32,
     c: u32,
+    /// Fourth operand of a fused instruction.
+    e: u32,
 }
 
-/// [`SIns`] of the instructions `k` of `p` with `keep(k)`, offsets for column stride `cap`;
-/// empty if an offset does not fit `u32`.
+/// The fused form of the helper `ins` (operand offsets set) whose first (`p0`) and second (`p1`)
+/// value operands, or for `Sel` the condition (`p0`), are results of the given helpers that
+/// nothing else reads; and which of the two it takes in. The shapes are those of the derivative
+/// rules ([`rule`]): products summed or subtracted, a comparison that selects.
+fn fuse(ins: &SIns, p0: Option<&SIns>, p1: Option<&SIns>) -> Option<(SIns, bool, bool)> {
+    let mul = |p: Option<&SIns>| p.filter(|p| matches!(p.op, SOp::H2Mul)).copied();
+    let f = |op, x: SIns, c, e| SIns {
+        op,
+        d: ins.d,
+        a: x.a,
+        b: x.b,
+        c,
+        e,
+    };
+    Some(match (ins.op, mul(p0), mul(p1)) {
+        (SOp::H2Add, Some(x), Some(y)) => (f(SOp::Mul2Add, x, y.a, y.b), true, true),
+        (SOp::H2Add, Some(x), None) => (f(SOp::MulAdd, x, ins.b, 0), true, false),
+        (SOp::H2Add, None, Some(y)) => (f(SOp::AddMul, y, ins.a, 0), false, true),
+        (SOp::H2Sub, Some(x), _) => (f(SOp::MulSub, x, ins.b, 0), true, false),
+        (SOp::H2Sub, None, Some(y)) => (f(SOp::SubMul, y, ins.a, 0), false, true),
+        (SOp::H2Mul, Some(x), _) => (f(SOp::MulMul, x, ins.b, 0), true, false),
+        (SOp::H2Mul, None, Some(y)) => (f(SOp::MulMulR, y, ins.a, 0), false, true),
+        (SOp::Sel, _, _) => {
+            let c = p0?;
+            let op = match c.op {
+                SOp::H2Eq => SOp::EqSel,
+                SOp::H2Gt => SOp::GtSel,
+                SOp::H2Lt => SOp::LtSel,
+                _ => return None,
+            };
+            (f(op, *c, ins.b, ins.c), true, false)
+        }
+        _ => return None,
+    })
+}
+
 /// One decision of a program as a direct kernel: the arm of [`Vm::decision_cols`] with its
 /// operands' register offsets (`register * capacity`) in the VM's register file.
 #[derive(Clone, Copy, Debug)]
@@ -1206,45 +1310,91 @@ impl DecPlan {
     }
 }
 
-fn decode_slot_major(p: &Program, cap: usize, keep: impl Fn(usize) -> bool) -> Vec<SIns> {
+/// [`SIns`] of the instructions `k` of `p` with `keep(k)`, offsets for column stride `cap`, pairs
+/// joined ([`fuse`]; the register between them is then not written); None if an offset does not
+/// fit `u32`.
+fn decode_slots(p: &Program, cap: usize, keep: impl Fn(usize) -> bool) -> Option<Vec<SIns>> {
     if p.n_regs
         .checked_mul(cap)
         .is_none_or(|m| m > u32::MAX as usize)
     {
-        return Vec::new();
+        return None;
     }
     let o = |r: Reg| (r as usize * cap) as u32;
-    let mut out = Vec::with_capacity(p.code.len());
+    let mut out: Vec<SIns> = Vec::with_capacity(p.code.len());
+    // readers of each register (one read by the caller counts as two), and where in `out` the
+    // register is written by a helper that is not fused itself
+    let mut reads = vec![0u32; p.n_regs];
+    for r in p.code.iter().flat_map(|i| i.operands(&p.args)) {
+        reads[r as usize] += 1;
+    }
+    for r in p.output_regs() {
+        reads[r as usize] += 2;
+    }
+    let mut made: Vec<Option<usize>> = vec![None; p.n_regs];
+    let mut dead: Vec<bool> = Vec::with_capacity(p.code.len());
     for (k, ins) in p.code.iter().enumerate() {
         if !keep(k) {
             continue;
         }
         let (op, d, a, b, c) = match *ins {
             Ins::V { op, d, a, n } => {
-                let sop = match (n, op) {
-                    (1, _) => SOp::V1(op),
-                    (2, _) => SOp::V2(op),
-                    (_, Op::If) => SOp::If,
-                    _ => SOp::V3(op),
+                let sop = if op == Op::If {
+                    SOp::If
+                } else {
+                    assert_eq!(prim::arity(op), Some(n as usize), "operand count of {op:?}");
+                    SOp::value(op)
                 };
                 let a2 = |i: usize| if i < n as usize { o(a[i]) } else { 0 };
                 (sop, d, a2(0), a2(1), a2(2))
             }
             Ins::PowInt { d, a, b } => (SOp::PowInt, d, o(a), o(b), 0),
-            Ins::Table { d, .. } | Ins::Slope { d, .. } => (SOp::Table(k as u32), d, 0, 0, 0),
-            Ins::H1 { op, d, a } => (SOp::H1(op), d, o(a), 0, 0),
-            Ins::H2 { op, d, a, b } => (SOp::H2(op), d, o(a), o(b), 0),
+            Ins::Table { d, .. } | Ins::Slope { d, .. } => {
+                (SOp::Table, d, u32::try_from(k).ok()?, 0, 0)
+            }
+            Ins::H1 { op, d, a } => (SOp::h1(op), d, o(a), 0, 0),
+            Ins::H2 { op, d, a, b } => (SOp::h2(op), d, o(a), o(b), 0),
             Ins::Sel { d, c, a, b } => (SOp::Sel, d, o(c), o(a), o(b)),
         };
-        out.push(SIns {
+        let mut new = SIns {
             op,
             d: o(d),
             a,
             b,
             c,
-        });
+            e: 0,
+        };
+        let mut plain = false;
+        if let Ins::H2 { a, b, .. } | Ins::Sel { c: a, a: b, .. } = *ins {
+            let once = |r: Reg| made[r as usize].filter(|_| reads[r as usize] == 1);
+            let (ka, kb) = (once(a), once(b));
+            match fuse(&new, ka.map(|k| &out[k]), kb.map(|k| &out[k])) {
+                Some((x, ta, tb)) => {
+                    new = x;
+                    for k in [ka.filter(|_| ta), kb.filter(|_| tb)].into_iter().flatten() {
+                        dead[k] = true;
+                    }
+                }
+                None => plain = true,
+            }
+        }
+        if plain {
+            made[d as usize] = Some(out.len());
+        }
+        out.push(new);
+        dead.push(false);
     }
-    out
+    let mut dead = dead.into_iter();
+    out.retain(|_| dead.next() != Some(true));
+    // what `exec_slot` relies on for its unchecked register accesses
+    let end = p.n_regs * cap;
+    let col = |o: u32| o as usize + cap <= end;
+    out.iter()
+        .all(|i| {
+            col(i.d)
+                && (matches!(i.op, SOp::Table) || (col(i.a) && col(i.b) && col(i.c) && col(i.e)))
+        })
+        .then_some(out)
 }
 
 impl Vm {
@@ -1259,9 +1409,18 @@ impl Vm {
             scratch: Vec::new(),
             tmp: vec![0.0; cap],
             hoisted: Vec::new(),
-            sm_all: decode_slot_major(p, cap, |_| true),
+            sm_of: None,
+            sm_all: Vec::new(),
             sm_live: Vec::new(),
+            fl_in: false,
+            fl_vary: false,
+            fl_dirty: false,
+            fl_hold: 0,
+            fast_hold: 0,
         };
+        if let Some(c) = decode_slots(p, cap, |_| true) {
+            (vm.sm_all, vm.sm_of) = (c, Some(p.code.len()));
+        }
         for &(r, v) in &p.imm {
             vm.val[r as usize * cap..(r as usize + 1) * cap].fill(v);
         }
@@ -1297,8 +1456,9 @@ impl Vm {
                 vm.exec_ins(p, ins, cap, None);
             }
         }
-        vm.sm_live = decode_slot_major(p, cap, |k| !hoisted[k]);
+        vm.sm_live = decode_slots(p, cap, |k| !hoisted[k]).unwrap_or_default();
         vm.hoisted = hoisted;
+        vm.fl_in = vm.flag.contains(&true);
         vm
     }
 
@@ -1328,6 +1488,7 @@ impl Vm {
         let r = p.n_vars + p.n_pars + slot;
         self.val[r * self.cap + lane] = v;
         self.flag[r * self.cap + lane] = !v.is_finite();
+        self.fl_in |= !v.is_finite();
     }
 
     /// Input column of variable `var` (all `cap` slots).
@@ -1354,6 +1515,7 @@ impl Vm {
         assert!(lanes.len() <= self.cap, "lane count above capacity");
         assert!(c.fits(p), "fs-expr: constant table of another program");
         let cap = self.cap;
+        let mut any = false;
         for (s, vals) in &c.vary {
             let o = (p.const_base() + *s as usize) * cap;
             let (vc, fc) = (&mut self.val[o..o + cap], &mut self.flag[o..o + cap]);
@@ -1361,8 +1523,10 @@ impl Vm {
                 let x = vals[l as usize];
                 *v = x;
                 *f = !x.is_finite();
+                any |= *f;
             }
         }
+        self.fl_vary = any;
     }
 
     /// Evaluate lanes `lanes` (lane indices into `c`) into slots `0..lanes.len()`: gather the
@@ -1375,6 +1539,52 @@ impl Vm {
     /// [`Vm::run_lanes`] without the constant gather (already done).
     pub fn exec_lanes(&mut self, p: &Program, c: &Consts, lanes: &[u32]) {
         self.exec(p, lanes.len(), Some((c, lanes)));
+    }
+
+    /// [`Vm::run_lanes`] with `fast` in place of the flag-free pass of a slot ([`Vm::exec_slots`]):
+    /// `fast(val, slot)` gets the register file (stride [`Vm::capacity`]), writes the output
+    /// registers ([`Program::output_regs`]) that are results of instructions and no others, and
+    /// returns whether they are this VM's bits and no value op gave a non-finite value; else the
+    /// slot is evaluated here again.
+    /// Where the flags are needed from the start, for more than [`SLOT_MAJOR_MAX`] lanes and for some
+    /// evaluations after a refusal `fast` is not called.
+    pub fn run_lanes_with(
+        &mut self,
+        p: &Program,
+        c: &Consts,
+        lanes: &[u32],
+        mut fast: impl FnMut(&mut [f64], usize) -> bool,
+    ) {
+        self.gather_consts(p, c, lanes);
+        let n = lanes.len();
+        let held = self.fast_hold > 0;
+        self.fast_hold = self.fast_hold.saturating_sub(1);
+        if n == 0
+            || n > SLOT_MAJOR_MAX
+            || held
+            || self.sm_of != Some(p.code.len())
+            || self.fl_in | self.fl_vary | (self.fl_hold > 0)
+        {
+            return self.exec_lanes(p, c, lanes);
+        }
+        assert!(n <= self.cap, "lane count above capacity");
+        assert_eq!(self.n_regs, p.n_regs, "fs-expr: VM of another program");
+        if self.fl_dirty {
+            self.flag.fill(false);
+            self.fl_dirty = false;
+        }
+        for slot in 0..n {
+            if !fast(&mut self.val, slot) {
+                // every instruction: `fast` may have written hoisted output registers too
+                // a value that only saturates needs no flags
+                self.fast_hold = 64;
+                if !self.exec_slot::<false>(p, false, Some((c, lanes)), slot) {
+                    self.exec_slot::<true>(p, false, Some((c, lanes)), slot);
+                    self.fl_dirty = true;
+                    self.fl_hold = 64;
+                }
+            }
+        }
     }
 
     /// Execute the program on lanes `0..n` (constants set per slot by the caller).
@@ -1392,17 +1602,45 @@ impl Vm {
             return;
         }
         let hoist = cl.is_some() && self.hoisted.len() == p.code.len();
-        if n <= SLOT_MAJOR_MAX && self.sm_all.len() == p.code.len() {
-            for slot in 0..n {
-                self.exec_slot(p, hoist, cl, slot);
-            }
+        if n <= SLOT_MAJOR_MAX && self.sm_of == Some(p.code.len()) {
+            self.exec_slots(p, hoist, cl, n);
             return;
         }
+        self.fl_dirty = true;
         for (k, ins) in p.code.iter().enumerate() {
             if hoist && self.hoisted[k] {
                 continue;
             }
             self.exec_ins(p, ins, n, cl);
+        }
+    }
+
+    /// Slots `0..n` slot-major. The error flag of a register is an OR over constants' flags and
+    /// "this value is not finite" of value ops, so if no constant carries one and every value op
+    /// gives a finite value, all flags are false: that pass ([`Vm::exec_slot`] with `FLAGS` =
+    /// false) only watches the values. A slot where it sees a non-finite one is evaluated again
+    /// with flags (the same values: the ops are pure).
+    fn exec_slots(&mut self, p: &Program, hoist: bool, cl: Option<(&Consts, &[u32])>, n: usize) {
+        let flags = self.fl_in | self.fl_vary | (self.fl_hold > 0);
+        self.fl_hold = self.fl_hold.saturating_sub(1);
+        if flags {
+            self.fl_dirty = true;
+            for slot in 0..n {
+                self.exec_slot::<true>(p, hoist, cl, slot);
+            }
+            return;
+        }
+        if self.fl_dirty {
+            // only results: no constant of slots `0..n` carries a flag here
+            self.flag.fill(false);
+            self.fl_dirty = false;
+        }
+        for slot in 0..n {
+            if !self.exec_slot::<false>(p, hoist, cl, slot) {
+                self.exec_slot::<true>(p, hoist, cl, slot);
+                self.fl_dirty = true;
+                self.fl_hold = 64;
+            }
         }
     }
 
@@ -1413,84 +1651,132 @@ impl Vm {
     /// [`prim::eval`] (T0's scalar formula: the same fs-libm core + post as the array path, and
     /// fs-libm guarantees scalar == array bits), helpers are [`prim::h1`]/[`prim::h2`], flags
     /// are combined exactly as in the lane loops, tables go through the same [`table_lane`].
-    fn exec_slot(&mut self, p: &Program, hoist: bool, cl: Option<(&Consts, &[u32])>, slot: usize) {
+    ///
+    /// `FLAGS` = false: the flags are neither read nor written (tables excepted); returns false
+    /// if a value op gave a non-finite value or a table raised its flag.
+    fn exec_slot<const FLAGS: bool>(
+        &mut self,
+        p: &Program,
+        hoist: bool,
+        cl: Option<(&Consts, &[u32])>,
+        slot: usize,
+    ) -> bool {
         let cap = self.cap;
+        let end = self.n_regs * cap;
+        assert!(slot < cap && self.val.len() == end && self.flag.len() == end);
         let code = if hoist { &self.sm_live } else { &self.sm_all };
-        let (val, flag) = (&mut self.val[..], &mut self.flag[..]);
+        let mut val = self.val.as_mut_ptr();
+        let mut flag = self.flag.as_mut_ptr();
+        let mut bad = false;
         for ins in code {
-            let (d, a, b, c) = (
-                ins.d as usize + slot,
-                ins.a as usize + slot,
-                ins.b as usize + slot,
-                ins.c as usize + slot,
-            );
+            // SAFETY (all accesses of the macros): `decode_slots` made this code for `n_regs`
+            // registers of stride `cap` and checked `offset + cap <= n_regs * cap` for the
+            // destination and every operand; `slot < cap` and both arrays have `n_regs * cap`
+            // elements (asserted above; only `Vm::new` sizes them).
+            macro_rules! val {
+                ($o:ident) => {
+                    unsafe { *val.add(ins.$o as usize + slot) }
+                };
+            }
+            macro_rules! flag {
+                ($o:ident) => {
+                    unsafe { *flag.add(ins.$o as usize + slot) }
+                };
+            }
+            macro_rules! set {
+                ($v:expr) => {{
+                    let v: f64 = $v;
+                    // SAFETY: as above
+                    unsafe { *val.add(ins.d as usize + slot) = v };
+                }};
+            }
+            // a value op: value, flag = the operands' flags | not finite
+            macro_rules! put {
+                ($v:expr; $($o:ident),*) => {{
+                    let v: f64 = $v;
+                    // SAFETY: as above
+                    unsafe { *val.add(ins.d as usize + slot) = v };
+                    if FLAGS {
+                        let f = $(flag!($o) |)* !v.is_finite();
+                        // SAFETY: as above
+                        unsafe { *flag.add(ins.d as usize + slot) = f };
+                    } else {
+                        bad |= !v.is_finite();
+                    }
+                }};
+            }
             // `prim::eval` per constant op (its op match folds away), as the lane loops
-            macro_rules! sc {
-                ($op:expr; $args:expr; $($o:ident),* $(,)?) => {
-                    match $op {
-                        $(Op::$o => prim::eval(Op::$o, $args),)*
-                        other => unreachable!("op {other:?} with the wrong operand count"),
+            macro_rules! run {
+                (v1: $($v1:ident),*; v2: $($v2:ident),*; v3: $($v3:ident),*;
+                 h1: $($h1:ident = $o1:ident),*; h2: $($h2:ident = $o2:ident),*;) => {
+                    match ins.op {
+                        $(SOp::$v1 => put!(prim::eval(Op::$v1, &[val!(a)]); a),)*
+                        $(SOp::$v2 => put!(prim::eval(Op::$v2, &[val!(a), val!(b)]); a, b),)*
+                        $(SOp::$v3 => {
+                            put!(prim::eval(Op::$v3, &[val!(a), val!(b), val!(c)]); a, b, c)
+                        })*
+                        $(SOp::$h1 => set!(prim::h1(H1::$o1, val!(a))),)*
+                        $(SOp::$h2 => set!(prim::h2(H2::$o2, val!(a), val!(b))),)*
+                        SOp::PowInt => put!(prim::cap(fs_libm::pow(val!(a), val!(b))); a, b),
+                        SOp::Sel => set!(if val!(a) != 0.0 { val!(b) } else { val!(c) }),
+                        SOp::MulAdd => set!(val!(a) * val!(b) + val!(c)),
+                        SOp::AddMul => set!(val!(c) + val!(a) * val!(b)),
+                        SOp::Mul2Add => set!(val!(a) * val!(b) + val!(c) * val!(e)),
+                        SOp::MulSub => set!(val!(a) * val!(b) - val!(c)),
+                        SOp::SubMul => set!(val!(c) - val!(a) * val!(b)),
+                        SOp::MulMul => set!(val!(a) * val!(b) * val!(c)),
+                        SOp::MulMulR => set!(val!(c) * (val!(a) * val!(b))),
+                        SOp::EqSel => set!(if val!(a) == val!(b) { val!(c) } else { val!(e) }),
+                        SOp::GtSel => set!(if val!(a) > val!(b) { val!(c) } else { val!(e) }),
+                        SOp::LtSel => set!(if val!(a) < val!(b) { val!(c) } else { val!(e) }),
+                        SOp::If => {
+                            // flag(cond) | flag(selected arm); never the finiteness test
+                            let arm = if truth(val!(a)) { ins.b } else { ins.c };
+                            // SAFETY: as above (`arm` is one of the operands)
+                            set!(unsafe { *val.add(arm as usize + slot) });
+                            if FLAGS {
+                                // SAFETY: as above
+                                let f = flag!(a) | unsafe { *flag.add(arm as usize + slot) };
+                                // SAFETY: as above
+                                unsafe { *flag.add(ins.d as usize + slot) = f };
+                            }
+                        }
+                        SOp::Table => {
+                            let (Ins::Table { d, at, len, ct } | Ins::Slope { d, at, len, ct }) =
+                                p.code[ins.a as usize]
+                            else {
+                                unreachable!("decoded table of a non-table instruction")
+                            };
+                            let is_val = matches!(p.code[ins.a as usize], Ins::Table { .. });
+                            table_lane(
+                                &p.args[at as usize..(at + len) as usize],
+                                ct,
+                                is_val,
+                                d,
+                                &mut self.val,
+                                &mut self.flag,
+                                cap,
+                                slot,
+                                cl.map(|(c, lanes)| (c, lanes[slot] as usize)),
+                                &mut self.pts,
+                                &mut self.scratch,
+                            );
+                            // the arrays were borrowed: take the pointers again
+                            val = self.val.as_mut_ptr();
+                            flag = self.flag.as_mut_ptr();
+                            if !FLAGS && is_val {
+                                let f = &mut self.flag[d as usize * cap + slot];
+                                bad |= *f;
+                                *f = false;
+                                flag = self.flag.as_mut_ptr();
+                            }
+                        }
                     }
                 };
             }
-            match ins.op {
-                SOp::V1(op) => {
-                    let v = sc!(op; &[val[a]]; Exp, Ln, Log10, Sin, Cos, Tan, Asin, Acos, Atan,
-                        Sinh, Cosh, Tanh, Asinh, Acosh, Atanh, Neg, Not, Abs, Sqrt, Sgn, U, Uramp,
-                        Int, Floor, Ceil, Round, Buf, Inv, Stp);
-                    val[d] = v;
-                    flag[d] = flag[a] | !v.is_finite();
-                }
-                SOp::V2(op) => {
-                    let v = sc!(op; &[val[a], val[b]]; Pow, Atan2, Hypot, Pwr, Pwrs, Add, Sub, Mul,
-                        Div, Eq, Ne, Lt, Le, Gt, Ge, And, Or, Xor, Min, Max);
-                    val[d] = v;
-                    flag[d] = flag[a] | flag[b] | !v.is_finite();
-                }
-                SOp::V3(op) => {
-                    let v = sc!(op; &[val[a], val[b], val[c]]; Limit, Uplim, Dnlim);
-                    val[d] = v;
-                    flag[d] = flag[a] | flag[b] | flag[c] | !v.is_finite();
-                }
-                SOp::If => {
-                    // flag(cond) | flag(selected arm); never the finiteness test
-                    let arm = if truth(val[a]) { b } else { c };
-                    val[d] = val[arm];
-                    flag[d] = flag[a] | flag[arm];
-                }
-                SOp::PowInt => {
-                    let v = prim::cap(fs_libm::pow(val[a], val[b]));
-                    val[d] = v;
-                    flag[d] = flag[a] | flag[b] | !v.is_finite();
-                }
-                SOp::Table(k) => {
-                    let (Ins::Table { d, at, len, ct } | Ins::Slope { d, at, len, ct }) =
-                        p.code[k as usize]
-                    else {
-                        unreachable!("decoded table of a non-table instruction")
-                    };
-                    let is_val = matches!(p.code[k as usize], Ins::Table { .. });
-                    let regs = &p.args[at as usize..(at + len) as usize];
-                    let lane = cl.map(|(c, lanes)| (c, lanes[slot] as usize));
-                    table_lane(
-                        regs,
-                        ct,
-                        is_val,
-                        d,
-                        val,
-                        flag,
-                        cap,
-                        slot,
-                        lane,
-                        &mut self.pts,
-                        &mut self.scratch,
-                    );
-                }
-                SOp::H1(op) => val[d] = prim::h1(op, val[a]),
-                SOp::H2(op) => val[d] = prim::h2(op, val[a], val[b]),
-                SOp::Sel => val[d] = if val[a] != 0.0 { val[b] } else { val[c] },
-            }
+            slot_ops!(run);
         }
+        !bad
     }
 
     /// One instruction over slots `0..n`.
@@ -1694,6 +1980,7 @@ impl Vm {
     /// Raw register file for T2 (fs-exprjit): (values, flags, cap); column `r` is
     /// `[r*cap, (r+1)*cap)`.
     pub fn regs_mut(&mut self) -> (&mut [f64], &mut [bool], usize) {
+        self.fl_dirty = true;
         (&mut self.val, &mut self.flag, self.cap)
     }
 
@@ -2027,5 +2314,16 @@ impl Vm {
             out.bits[k] = b;
             out.cross[k] = c;
         }
+    }
+}
+
+#[cfg(test)]
+impl Vm {
+    /// Fused instructions of the slot-major code (tests).
+    pub(crate) fn n_fused(&self) -> usize {
+        self.sm_all
+            .iter()
+            .filter(|i| i.op as u32 >= SOp::MulAdd as u32)
+            .count()
     }
 }

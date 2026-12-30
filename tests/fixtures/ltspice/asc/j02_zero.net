@@ -1,0 +1,16 @@
+RB0 k0 0 1k
+RZ1 k1 N002 0.0
+RB1 N002 0 1k
+RZ2 k2 N003 0R
+RB2 N003 0 1k
+RZ3 k3 N004 {0}
+RB3 N004 0 1k
+RZ4 k4 N005 0 tol=1
+RB4 N005 0 1k
+RZ5 k5 N006 0m
+RB5 N006 0 1k
+RB6 k6 0 1k
+L1 m m2 0
+.op
+.backanno
+.end

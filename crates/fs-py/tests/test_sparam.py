@@ -147,6 +147,10 @@ def test_mixed_mode(tmp_path):
     r = fastspice.SParams.read(tmp_path / "m.s4p")
     assert r.modes == m.modes and flat(r.s) == flat(m.s)
     near(r.single_ended(), pair, 1e-15)
+    # other references are those of the lines, before or after the modes
+    n = m.renormalize(75)
+    assert n.z0 == [150, 150, 37.5, 37.5]
+    near(n, pair.renormalize(75).mixed("1-2,3-4"), 1e-14)
     d = m.select("d1,d2")
     assert (d.modes, d.ports, d.z0) == (None, ["d1", "d2"], [100, 100])
     with pytest.raises(ValueError):
@@ -177,3 +181,26 @@ def test_noise(tmp_path):
     assert all(math.isinf(x) for x in sp.nf) and all(math.isnan(x) for x in sp.rn)
     sp.write(tmp_path / "i.s2p")
     assert fastspice.SParams.read(tmp_path / "i.s2p").nf is None
+
+
+def test_impossible_noise(tmp_path):
+    # NFmin = -1 dB and Rn < 0; the noise figure was -1.798 dB for a source of 0.5
+    (tmp_path / "b.s2p").write_text("# MHZ S RI R 50\n1000 0 0 2 0 0 0 0 0\n1000 -1.0 0 0 -0.1\n")
+    with pytest.warns(UserWarning, match="no real two-port"):
+        sp = fastspice.SParams.read(tmp_path / "b.s2p")
+    assert math.isnan(sp.nf[0]) and math.isnan(sp.noise(gs=0.5)["NF_db"][0])
+
+
+def test_noise_next_to_a_shunt(tmp_path):
+    # A 32 ohm shunt behind 1 nH at 1 Hz, F = 1 + 64/32 for 64 ohm; NFmin, Gopt and Rn do not hold it
+    p = tmp_path / "s.net"
+    p.write_text("* t\nV1 a 0 AC 1 Rser=64\nV2 b 0 Rser=64\nL1 a b 1n Rser=0\nR1 b 0 32\n.temp 16.85\n"
+                 ".net V1 V2 noise=1\n.ac lin 2 1 2\n.end\n")
+    sp = fastspice.run(p, vectors="all").sparam
+    want = 10 * math.log10(3)
+    assert all(abs(x - want) < 1e-5 for x in sp.nf)
+    assert all(abs(x - want) < 1e-5 for x in sp.noise()["NF_db"])
+    assert all(math.isnan(x) for x in sp.noise(gs=0.5)["NF_db"])
+    with pytest.warns(UserWarning, match="left out"):
+        sp.write(tmp_path / "s.s2p")
+    assert fastspice.SParams.read(tmp_path / "s.s2p").nf is None

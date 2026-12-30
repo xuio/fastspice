@@ -252,3 +252,31 @@ test("reservation retries end: after the last wait the error is reported; Stop d
   assert.ok(Date.now() - t0 < 5000);
   assert.equal(calls, 1);
 });
+
+test("exit code 7 (multiply-add not fused): the instance goes over to the plain build and runs again", async () => {
+  Fake.all = [];
+  const plain = new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+  let loads = 0;
+  let broken = true;
+  const e = engineOn(module, "relaxed", 4, 8, () => new Fake((req, emit) => {
+    emit({ type: "started" });
+    emit(req.module === plain ? ok({ stdout: "plain" }) : ok({ exitCode: 7 }));
+  }), undefined, async () => {
+    loads++;
+    if (broken) throw new Error("offline");
+    return plain;
+  });
+  await assert.rejects(e.run("* a"), /offline/);
+  assert.equal(e.kind, "relaxed");
+  broken = false;
+  const rs = await Promise.all([e.run("* b"), e.run("* c")]);
+  assert.deepEqual(rs.map((r) => [r.exitCode, r.stdout]), [[0, "plain"], [0, "plain"]]);
+  assert.deepEqual([e.kind, e.module === plain, e.threads, loads], ["plain", true, 1, 2]);
+  const q = engineOn(module, "relaxed", 4, 8, () => new Fake((req, emit) => (emit({ type: "started" }), emit(ok({ exitCode: 7 })))), undefined, async () => {
+    q.cancelAll();
+    return plain;
+  });
+  await assert.rejects(q.run("* d"), CancelledError);
+  // no plain build to go to (a custom module): the result says it
+  assert.equal((await engine((req, emit) => (emit({ type: "started" }), emit(ok({ exitCode: 7 })))).run("* e")).exitCode, 7);
+});

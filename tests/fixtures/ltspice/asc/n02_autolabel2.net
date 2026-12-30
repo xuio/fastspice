@@ -1,0 +1,7 @@
+V1 P002 0 1
+R0 P001 P002 1k
+R1 NC_01 NC_02 1k
+R2 NC_03 0 1k
+.op
+.backanno
+.end

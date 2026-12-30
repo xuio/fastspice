@@ -1,0 +1,24 @@
+* clamp currents that are small differences of large terms, behind a filter: rounding is all
+* that moves in the end
+V1 in 0 SINE(0 1 1Meg)
+R1 in g 150
+Cg g 0 30p
+Rg g 0 1k
+Ca a 0 8p
+La a p 1u
+Rb p n 50
+Rn n g 5k
+Cp p g 10n
+Cn n g 10n
+Csa sa g 1p
+Rsa sa g 1000Meg
+Vsa p ca 0
+Bsa g sa I=1e-3*(0.5+0.5*tanh((abs(I(Vsa))-7m+4.6m*max(min(V(sa,g),1),0))/0.24m)-V(sa,g))
+Bta ca g I=0.5*((V(p,g)-9)+sqrt((V(p,g)-9)**2+1e-5))/0.3-0.5*((0-V(p,g)-9)+sqrt((0-V(p,g)-9)**2+1e-5))/0.3
+Csb sb g 1p
+Rsb sb g 1000Meg
+Vsb n cb 0
+Bsb g sb I=1e-3*(0.5+0.5*tanh((abs(I(Vsb))-7m+4.6m*max(min(V(sb,g),1),0))/0.24m)-V(sb,g))
+Btb cb g I=0.5*((V(n,g)-9)+sqrt((V(n,g)-9)**2+1e-5))/0.3-0.5*((0-V(n,g)-9)+sqrt((0-V(n,g)-9)**2+1e-5))/0.3
+.hb 1Meg order=15
+.end

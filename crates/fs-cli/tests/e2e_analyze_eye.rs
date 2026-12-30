@@ -301,3 +301,48 @@ fn eye_behind_the_users_equaliser() {
     assert!(c == 2 && e.contains("--ctle-poles"), "{e}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A stepped deck: every eye belongs to the run it is printed for. The signal is 1010... with an
+/// amplitude of `A` volt, edges of 200 ps and ones that last `d = A x 20 ps` longer than a bit of
+/// 1 ns. The rising edge `x / 200 ps` and the falling one `1 - (x - d) / 200 ps` of the eye meet at
+/// `x = 100 ps + d / 2`, at `1/2 + d / 400 ps = 0.5 + 0.05 A` of the amplitude. There all crossings
+/// fall together (no jitter, the opening is a whole bit wide), and in the middle of the bit the
+/// opening is `A`. LTspice runs the list upwards whatever its order.
+#[test]
+fn eye_of_every_step() {
+    let dir = std::env::temp_dir().join(format!("fs-e2e-eyest-{}", common::tmp_tag()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let deck = write(
+        &dir,
+        "step.net",
+        "* clock\n.param A=1\n.step param A list 3 1 2\n\
+         V1 a 0 PULSE(0 {A} 0.2n 200p 200p {0.8n+A*20p} 2n)\nR1 a 0 1k\n.tran 0 60n 0 25p\n.end\n",
+    );
+    let j = json(&[
+        "analyze",
+        "eye",
+        &deck,
+        "V(a)",
+        "--freq",
+        "1g",
+        "--json",
+        "--no-grid",
+        "--no-ltspice-lib",
+    ]);
+    let runs = j["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 3);
+    for (r, a) in runs.iter().zip([1.0, 2.0, 3.0]) {
+        let s = &r["signals"][0];
+        let near =
+            |v: &Value, want: f64, tol: f64| assert!((f(v) - want).abs() < tol, "{v} {want}");
+        assert_eq!(
+            r["label"].as_str().unwrap().to_lowercase(),
+            format!("a={a}")
+        );
+        near(&s["opening"]["height"], a, 1e-6 * a);
+        near(&s["crossing"]["level"], a * (0.5 + 0.05 * a), 1e-6 * a);
+        near(&s["jitter_pkpk"], 0.0, 1e-14);
+        near(&s["opening"]["width"], 1e-9, 1e-14);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}

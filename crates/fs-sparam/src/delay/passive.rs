@@ -14,7 +14,12 @@ use crate::planes::Planes;
 use crate::rational::log_grid;
 use crate::work;
 
-use super::{Data, Model, Unknowns, feedback, unit};
+use super::{DC_MARGIN, Data, Model, Unknowns, feedback, is_diagonal, unit};
+
+/// A singular value above 1 by up to this is rounding, for a line without loss at 0 Hz: there the
+/// model has exactly 1, and an ideal line has it everywhere. As a conductance next to 50 ohm it is
+/// 1e-14 S, a hundredth of the `gmin` of the engine.
+pub(super) const ROUNDING: f64 = 1e-12;
 
 /// Weight above the band of the size of a change. (1e-2 as for files made the correction spoil the
 /// band: a violation of 0.5 above it is common here and must stay cheap to remove there.)
@@ -60,12 +65,18 @@ const CLOSE: f64 = 0.98;
 struct Look {
     /// Peaks with their true phases are refined from here on.
     close: f64,
+    /// [`worst`] goes up the cheap way for a model of any size.
+    cheap: bool,
 }
 const LINE: Look = Look {
     close: 1.0 - MARGIN,
+    cheap: true,
 };
 /// Points of a file can give narrow resonances whose top lies between two points of the grid.
-const FILE: Look = Look { close: CLOSE };
+const FILE: Look = Look {
+    close: CLOSE,
+    cheap: false,
+};
 
 /// A frequency and `z_g` in place of `e^(-j w T_g)`.
 type Place = (f64, Vec<C64>);
@@ -137,7 +148,7 @@ fn sigma(m: &Model, w: f64, level: f64) -> f64 {
 /// value grows. Starts: a turn of all delays with their true and with equal phases, the best two; or
 /// `from` alone, the phases found nearby.
 ///
-/// For a `large` model the way up goes with one step of the power iteration for `u` and `v` per point,
+/// For a `large` model, and for every line ([`Look::cheap`]), the way up goes with one step of the power iteration for `u` and `v` per point,
 /// some ten times cheaper than all singular vectors: `Re u^H S(z) v` grows in each of `z`, `u` and `v`.
 /// Its end is the start of the steps above, which decide.
 fn worst(m: &Model, w: f64, climbs: usize, large: bool, from: Phases) -> (f64, Vec<C64>) {
@@ -337,8 +348,17 @@ fn all<T: Send>(x: &[f64], flops: f64, f: impl Fn(f64) -> T + Sync) -> Vec<T> {
     .collect()
 }
 
+/// No distance to 1 at 0 Hz: next to it there is no room for a margin, because the value at 0 stays
+/// and everything else comes with the square of the frequency.
+pub(super) fn lossless(m: &Model) -> bool {
+    let (e, o) = m.ends(0.0);
+    let norm = |s: &[C64]| crate::dense::largest_singular_value(m.n, s);
+    norm(&e) > 1.0 - 0.5 * DC_MARGIN || norm(&o) > 1.0 - 0.5 * DC_MARGIN
+}
+
 /// The largest value, and the peaks above 1, largest first.
 fn check(m: &Model, w: &[f64], fine: usize, look: Look, large: bool) -> (f64, Vec<Place>) {
+    let most = if lossless(m) { 1.0 + ROUNDING } else { 1.0 };
     let slowest = m.delays[m.delays.len() - 1];
     let (x, free) = grid(w, slowest, fine);
     let level = look.close - 7.0 * MARGIN;
@@ -389,7 +409,7 @@ fn check(m: &Model, w: &[f64], fine: usize, look: Look, large: bool) -> (f64, Ve
             if v > top {
                 top = v;
             }
-            if v > 1.0 {
+            if v > most {
                 bad.push((v, (w, z)));
             }
         }
@@ -399,6 +419,7 @@ fn check(m: &Model, w: &[f64], fine: usize, look: Look, large: bool) -> (f64, Ve
         (sigma(m, w, level), m.turns(w))
     });
     let climbs = if fine > 1 { CLIMBS_LAST } else { CLIMBS };
+    let large = large || look.cheap;
     let v = all(&free, 40.0 * flops, |w| worst(m, w, climbs, large, None).0);
     peaks(&free, &v, CLOSE, &|w, _, z| worst(m, w, climbs, large, z));
     bad.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.0.total_cmp(&b.1.0)));
@@ -418,6 +439,9 @@ fn metric(d: &Data, m: &Model, u: &Unknowns, large: bool) -> Option<Factor> {
     let mut x = d.w.clone();
     log_grid(d.w[d.w.len() - 1], 1e3 * d.w[d.w.len() - 1], 30, &mut x);
     let np = u.p0.len();
+    if !large && is_diagonal(d, m) {
+        return metric_of_modes(d, m, u, &x);
+    }
     let cols = u.len() * n;
     // the parts one by one: `P` and every `A_g`
     let parts = if large && m.a.len() > 1 {
@@ -483,6 +507,45 @@ fn metric(d: &Data, m: &Model, u: &Unknowns, large: bool) -> Option<Factor> {
     })
 }
 
+/// [`metric`] for diagonal matrices: a change of one mode is no change of the others, so `H` falls into one block per
+/// mode, and `L` as well.
+fn metric_of_modes(d: &Data, m: &Model, u: &Unknowns, x: &[f64]) -> Option<Factor> {
+    let (n, nu, np) = (m.n, u.len(), u.p0.len());
+    let mut l = Mat::zeros(nu * n, nu * n);
+    for j in 0..n {
+        let rows = 4 * x.len();
+        let mut a = Mat::zeros(rows + nu, nu);
+        for (k, w) in x.iter().enumerate() {
+            let wt = match &d.weights {
+                _ if k >= d.w.len() => OUT,
+                Some(w) => w.density[k],
+                None => 1.0,
+            };
+            let phi = u.row(m, *w, &m.turns(*w));
+            let (kp, km) = m.echoes(*w);
+            for (part, (echo, sign)) in [(&kp, 1.0), (&km, -1.0)].into_iter().enumerate() {
+                let row = (k * 2 + part) * 2;
+                for (q, phi) in phi.iter().enumerate() {
+                    let v = if q < np {
+                        *phi
+                    } else {
+                        scale(mul(*phi, echo[j * (n + 1)]), sign)
+                    };
+                    let col = a.col_mut(q);
+                    (col[row], col[row + 1]) = (wt * v.re, wt * v.im);
+                }
+            }
+        }
+        let one = inverse_metric(a, rows)?;
+        for q in 0..nu {
+            for (r, v) in one.col(q)[..=q].iter().enumerate() {
+                l.col_mut(q * n + j)[r * n + j] = *v;
+            }
+        }
+    }
+    Some(Factor { l, copies: 1 })
+}
+
 /// `L` of [`metric`]; with several `copies` every unknown `q` stands for that many in a row, and `L` acts
 /// on each of them alone.
 struct Factor {
@@ -543,6 +606,17 @@ impl Condition {
         }
     }
 
+    /// The same limit with `|y| = 1`. Next to 0 Hz, where the value stays, a condition is smaller than one in the
+    /// band by the square of the frequency, and the quadratic program would take its violation for rounding.
+    fn normalize(&mut self) {
+        let size = self.product(self).sqrt();
+        if size > 0.0 && size.is_finite() {
+            let k = 1.0 / size;
+            self.re.iter_mut().chain(&mut self.im).for_each(|v| *v *= k);
+            self.limit *= k;
+        }
+    }
+
     /// `y' y` of two of them.
     fn product(&self, c: &Condition) -> f64 {
         // sum over the rows of the products of Re u, Im u
@@ -560,7 +634,153 @@ impl Condition {
     }
 }
 
+/// Largest share of the low pass in [`mixed`], relative to 1: what it may add to the error.
+const MOST_MIXED: f64 = 3e-4;
+/// Up to this excess a share is tried before the first round.
+const TINY: f64 = 1e-6;
+/// Largest asymmetry of S that comes from taking out the slopes at 0 Hz, if a pole allows that.
+const MOST_TURNED: f64 = 3e-5;
+/// Tries of [`mixed`], each with what the last one left above 1.
+const MIXES: usize = 4;
+
+/// `(1 - x) S + x Q` with a small `x`, passive, for a line without leakage or resistance at 0 Hz that is above 1 by
+/// little. Next to 0 Hz the change of the residues has nearly nothing to work with there: all its functions
+/// start with the square of the frequency, and what they need in the band is fixed by the data.
+///
+/// `Q` has the values at 0 of `P` and of the sum of the `A_g`, both times `a / (s + a)`, the latter with the delay of
+/// `A_0`: `P(0) + z A(0)` is at most 1 for every `|z| = 1`, because one of `Se(0)`, `So(0)` is `+-1` and the other
+/// one symmetric. So the norm of `Q` is at most `(1 + (w / a)^2)^(-1/2)`, but for the echoes, which are small next to 0 Hz
+/// (a high pass). [`check`] decides. `P` and `A_0` get one more pole. The way of [`crate::passive`] for files
+/// which takes a pole of the model.
+///
+/// `None`: `x` would be above [`MOST_MIXED`].
+fn mixed(d: &Data, m: &Model, bad: &[Place], look: Look, large: bool) -> Option<(Model, f64)> {
+    let nn = m.n * m.n;
+    let room = |a: f64, w: f64| {
+        let q = (w / a) * (w / a);
+        let y = (1.0 + q).sqrt();
+        if q < 1e16 { q / (y * (1.0 + y)) } else { 1.0 }
+    };
+    let above = |(w, z): &Place| {
+        let (e, o) = m.ends_at(*w, z);
+        let norm = |s: &[C64]| crate::dense::largest_singular_value(m.n, s);
+        let (e, o) = (norm(&e), norm(&o));
+        (*w, if e > o { e } else { o } - 1.0)
+    };
+    // twice what is needed: the rest of a peak lies between the points
+    let mut over: Vec<(f64, f64)> = bad.iter().map(above).collect();
+    let mut poles = Vec::new();
+    let (lo, hi) = (0.2 * d.w[0], d.w[d.w.len() - 1]);
+    log_grid(
+        lo,
+        hi,
+        (4.0 * decades(lo, hi)).ceil() as usize + 1,
+        &mut poles,
+    );
+    let mut a0 = vec![0.0; nn];
+    for a in &m.a {
+        a0.iter_mut().zip(a.at_zero()).for_each(|(s, v)| *s += v);
+    }
+    let p0 = m.p.at_zero();
+    // The antisymmetric parts of the slopes of `Se` and `So` at 0 Hz, over `w`. Where all singular values are 1 there
+    // they raise the largest one with the first power of `w`, and nothing that begins with `w^2` makes up for
+    // that. A line has none; they come from the rows, which are fitted one by one.
+    let first = 1e-2 * d.w[0];
+    let (e, o) = m.ends(first);
+    let turned = |s: &[C64], k: usize| {
+        let (i, j) = (k / m.n, k % m.n);
+        0.5 * (s[k].im - s[j * m.n + i].im) / first
+    };
+    let slopes: [Vec<f64>; 2] = [1.0, -1.0].map(|sign| {
+        let one = |k: usize| 0.5 * (turned(&e, k) + sign * turned(&o, k));
+        (0..nn).map(one).collect()
+    });
+    // what that changes above the pole
+    let steepest = slopes
+        .iter()
+        .flatten()
+        .fold(0.0, |a: f64, b| if b.abs() > a { b.abs() } else { a });
+    // S gets that asymmetric above the pole
+    let most = if lo * steepest <= MOST_TURNED {
+        MOST_TURNED
+    } else {
+        MOST_MIXED
+    };
+    poles.retain(|a| a * steepest <= most);
+    let mut last = 0.0;
+    for _ in 0..MIXES {
+        let need = |a: f64| {
+            let x = over.iter().map(|(w, e)| 2.0 * e / room(a, *w));
+            x.fold(0.0, |a: f64, b| if b > a { b } else { a })
+        };
+        let least = poles.iter().map(|a| need(*a));
+        let least = least.fold(f64::INFINITY, |a, b| if b < a { b } else { a });
+        // of the poles that need about as little the highest one: below it S stays
+        let a = *poles.iter().rev().find(|a| need(**a) <= 2.0 * least)?;
+        let mut x = need(a);
+        if x < 2.0 * last {
+            x = 2.0 * last;
+        }
+        if !(x > 0.0 && x <= MOST_MIXED) {
+            return None;
+        }
+        last = x;
+        let mut to = m.clone();
+        for f in std::iter::once(&mut to.p).chain(&mut to.a) {
+            let parts = f.coef.iter_mut().chain(&mut f.d);
+            parts.for_each(|v| *v *= 1.0 - x);
+        }
+        for ((f, zero), slope) in [(&mut to.p, &p0), (&mut to.a[0], &a0)]
+            .into_iter()
+            .zip(&slopes)
+        {
+            f.poles.push(C64::new(-a, 0.0));
+            // a / (s + a) has the slope -1 / a
+            let own = zero.iter().zip(slope);
+            f.coef.extend(own.map(|(z, s)| a * (x * z + a * s)));
+        }
+        // the values at 0 to the last bit
+        let mut rest = a0.clone();
+        for a in &to.a {
+            rest.iter_mut().zip(a.at_zero()).for_each(|(s, v)| *s -= v);
+        }
+        to.a[0].d.iter_mut().zip(&rest).for_each(|(d, v)| *d += v);
+        let now = to.p.at_zero();
+        for ((d, v), z) in to.p.d.iter_mut().zip(now).zip(&p0) {
+            *d += z - v;
+        }
+        let (mut top, mut bad) = check(&to, &d.w, 1, look, large);
+        if bad.is_empty() {
+            (top, bad) = check(&to, &d.w, 3, look, large);
+        }
+        if top.is_nan() {
+            return None;
+        }
+        if bad.is_empty() {
+            return Some((to, top));
+        }
+        // against the model without the share
+        over.extend(bad.iter().map(above).filter(|o| o.1 > 0.0));
+    }
+    None
+}
+
+/// The largest singular value that [`enforce`] would see.
+pub(super) fn top(d: &Data, m: &Model, large: bool) -> f64 {
+    let look = if d.weights.is_some() { FILE } else { LINE };
+    let (a, b) = (
+        check(m, &d.w, 1, look, large).0,
+        check(m, &d.w, 3, look, large).0,
+    );
+    if a > b || a.is_nan() { a } else { b }
+}
+
 pub(super) fn enforce(d: &Data, m: Model, large: bool) -> (Model, Correction) {
+    enforce_in(d, m, large, MAX_ROUNDS)
+}
+
+/// [`enforce`] with at most `most` rounds.
+pub(super) fn enforce_in(d: &Data, m: Model, large: bool, most: usize) -> (Model, Correction) {
     let n = m.n;
     let mut m = m;
     let look = if d.weights.is_some() { FILE } else { LINE };
@@ -581,6 +801,16 @@ pub(super) fn enforce(d: &Data, m: Model, large: bool) -> (Model, Correction) {
     let mut l: Option<Factor> = None;
     let mut points: Vec<Place> = Vec::new();
     let mut excess = vec![now - 1.0];
+    let lossless = lossless(&m);
+    let mut last: Option<(Model, Vec<Place>, f64)> = None;
+    let margin = |w: f64| {
+        let q = (w / d.w[0]) * (w / d.w[0]);
+        if lossless && q.is_finite() {
+            MARGIN * q / (1.0 + q)
+        } else {
+            MARGIN
+        }
+    };
     loop {
         if bad.is_empty() && !now.is_nan() {
             if fine > 1 {
@@ -590,10 +820,31 @@ pub(super) fn enforce(d: &Data, m: Model, large: bool) -> (Model, Correction) {
             (now, bad) = check(&m, &d.w, fine, look, large);
             continue;
         }
+        // a share costs less than a round. Above `TINY` one round may do it, without another pole
+        let slow = if rounds > 0 {
+            now - 1.0 > 0.01 * excess[rounds - 1]
+        } else {
+            now - 1.0 < TINY
+        };
+        if lossless && slow {
+            // a round next to 0 Hz can make 7e-2 out of 2e-9: from the model before it then
+            let worse = last.take().filter(|x| !(now - 1.0 < x.2));
+            let (from, bad, now) = match &worse {
+                Some((m, bad, now)) => (m, bad, *now),
+                None => (&m, &bad, now - 1.0),
+            };
+            if now < MOST_MIXED
+                && let Some((other, top)) = mixed(d, from, bad, look, large)
+            {
+                return (other, done(top, rounds, true));
+            }
+        } else if lossless && now - 1.0 < MOST_MIXED {
+            last = Some((m.clone(), bad.clone(), now - 1.0));
+        }
         let k = excess.len();
         // written so that NaN gives up
         let stuck = k > 8 && !(excess[k - 1] <= 0.5 * excess[k - 9]);
-        if rounds == MAX_ROUNDS || stuck || !now.is_finite() || cols == 0 || work::over() {
+        if rounds >= most || stuck || !now.is_finite() || cols == 0 || work::over() {
             return (m, done(now, rounds, false));
         }
         if l.is_none() {
@@ -613,7 +864,8 @@ pub(super) fn enforce(d: &Data, m: Model, large: bool) -> (Model, Correction) {
             }
         }
         // rows y = L' a of the limits a' dx <= h
-        let parts = each(points.len(), (points.len() * 8 * cols * cols) as f64, |q| {
+        let flops = 8.0 * points.len() as f64 * (cols * cols) as f64;
+        let parts = each(points.len(), flops, |q| {
             let (w, z) = (points[q].0, &points[q].1);
             let phi = u.row(&m, w, z);
             let (kp, km) = m.echoes_at(w, z);
@@ -644,12 +896,16 @@ pub(super) fn enforce(d: &Data, m: Model, large: bool) -> (Model, Correction) {
                         }
                     }
                     work::add((6 * cols * cols / l.copies + 4 * n * cols) as f64);
-                    out.push(Condition {
+                    let mut c = Condition {
                         u: uu.iter().map(|u| conj(*u)).collect(),
                         re: l.through(&re),
                         im: l.through(&im),
-                        limit: 1.0 - MARGIN - sv.s[r],
-                    });
+                        limit: 1.0 - margin(w) - sv.s[r],
+                    };
+                    if lossless {
+                        c.normalize();
+                    }
+                    out.push(c);
                 }
             }
             out

@@ -1,16 +1,9 @@
 // Runs the fastspice CLI (wasm32-wasip1) on an in-memory file system.
 // Used by the Web Worker and directly by `runInThread` (Node, or code that already runs in a worker).
 
-import {
-  ConsoleStdout,
-  Directory,
-  File,
-  Inode,
-  OpenFile,
-  PreopenDirectory,
-  WASI,
-  wasi,
-} from "@bjorn3/browser_wasi_shim";
+import { ConsoleStdout, Directory, File, Inode, OpenFile, PreopenDirectory, WASI, wasi } from "@bjorn3/browser_wasi_shim";
+import { JIT_ENV, JIT_PATH, JitFile, jitTarget } from "./jit.js";
+import { MemDirectory, MemFile } from "./memfs.js";
 import { MemoryReservationError } from "./pool.js";
 import { type HelperInit, type HelperMessage, isThreadsModule, type MemoryLimits, newSlotTable, threadSpawn } from "./threads.js";
 
@@ -23,6 +16,8 @@ export interface CoreInput {
   netlist: string;
   /** Extra files next to the deck (`.lib`, `.include`, ...), paths relative to WORKDIR. */
   files?: Record<string, string | Uint8Array>;
+  /** The arrays of `files` belong to the run (a worker's message): they are read in place, not copied first. */
+  ownFiles?: boolean;
   /** Extra CLI arguments after the deck, e.g. `["--raw-double"]`. */
   args?: string[];
   /**
@@ -70,29 +65,35 @@ function checkRelPath(p: string): string[] {
   return parts;
 }
 
-function put(root: Map<string, Inode>, path: string, data: Uint8Array): File {
+function put(root: Map<string, Inode>, path: string, data: Uint8Array): MemFile {
   const parts = checkRelPath(path);
   let dir = root;
   for (const name of parts.slice(0, -1)) {
     let next = dir.get(name);
     if (next === undefined) {
-      next = new Directory(new Map());
+      next = new MemDirectory(new Map());
       dir.set(name, next);
     }
     if (!(next instanceof Directory)) throw new Error(`${path}: '${name}' is a file, not a directory`);
     dir = next.contents;
   }
-  const f = new File(data);
+  const f = new MemFile(data);
   dir.set(parts[parts.length - 1], f);
   return f;
 }
 
-function collect(dir: Map<string, Inode>, prefix: string, out: Map<string, File>): void {
+function collect(dir: Map<string, Inode>, prefix: string, out: Map<string, MemFile>): void {
   for (const [name, node] of dir) {
     const p = prefix === "" ? name : `${prefix}/${name}`;
-    if (node instanceof File) out.set(p, node);
+    if (node instanceof MemFile) out.set(p, node);
     else if (node instanceof Directory) collect(node.contents, p, out);
   }
+}
+
+function preopen(name: string, contents: Map<string, Inode>): PreopenDirectory {
+  const d = new PreopenDirectory(name, new Map());
+  d.dir = new MemDirectory(contents);
+  return d;
 }
 
 /** WASI path the live waveform stream goes to (intercepted, never stored). */
@@ -112,7 +113,8 @@ class StreamSink extends Inode {
     return new wasi.Filestat(this.ino, wasi.FILETYPE_CHARACTER_DEVICE, 0n);
   }
   path_open(): { ret: number; fd_obj: ConsoleStdout } {
-    // the shim passes a view of wasm memory: copy before it is reused
+    // a copy: the worker transfers the chunk to the page, and the shim still reads the length of
+    // its own array after the call (a transferred array has length 0: a failed write)
     return { ret: 0, fd_obj: new ConsoleStdout((buf: Uint8Array) => this.write(buf.slice())) };
   }
 }
@@ -235,13 +237,13 @@ export async function runCore(
     onMemory(memory.buffer.byteLength);
   };
   const root = new Map<string, Inode>();
-  const given = new Map<string, Uint8Array>();
+  const given = new Map<string, MemFile>();
   for (const [p, v] of Object.entries(input.files ?? {})) {
-    const f = put(root, p, typeof v === "string" ? enc.encode(v) : v);
-    given.set(checkRelPath(p).join("/"), f.data);
+    const f = put(root, p, typeof v === "string" ? enc.encode(v) : input.ownFiles ? v : v.slice());
+    given.set(checkRelPath(p).join("/"), f);
   }
   const deck = put(root, input.deckName, enc.encode(input.netlist));
-  given.set(checkRelPath(input.deckName).join("/"), deck.data);
+  given.set(checkRelPath(input.deckName).join("/"), deck);
 
   const text = { stdout: "", stderr: "" };
   const sink = (stream: OutputStream) => {
@@ -254,7 +256,7 @@ export async function runCore(
       sampleMemory(false);
     });
   };
-  const work = new PreopenDirectory(WORKDIR, root);
+  const work = preopen(WORKDIR, root);
   const tmpFiles = new Map<string, Inode>();
   if (onStream) {
     const sinkStream = (b: Uint8Array) => {
@@ -263,7 +265,9 @@ export async function runCore(
     };
     tmpFiles.set(STREAM_PATH.slice("/tmp/".length), new StreamSink(sinkStream));
   }
-  const tmp = new PreopenDirectory("/tmp", tmpFiles);
+  const jit = new JitFile();
+  tmpFiles.set(JIT_PATH.slice("/tmp/".length), jit);
+  const tmp = preopen("/tmp", tmpFiles);
   const fds = [new OpenFile(new File([])), sink("stdout"), sink("stderr"), work, tmp];
   const args = input.argv
     ? ["fastspice", ...input.argv]
@@ -275,7 +279,7 @@ export async function runCore(
         ...(input.args ?? []),
         ...(onStream ? ["--raw-stream", STREAM_PATH] : []),
       ];
-  const env = ["TMPDIR=/tmp", ...(input.env ?? [])];
+  const env = ["TMPDIR=/tmp", ...(input.env ?? []), JIT_ENV]; // the first of a name counts: a caller can switch it off
   const imports: WebAssembly.Imports = {};
   const tInst = performance.now();
   // threads build: shared memory, engine threads started before the run (threads.ts)
@@ -320,6 +324,7 @@ export async function runCore(
   }
   const mem = instance.exports.memory;
   if (mem instanceof WebAssembly.Memory) memory = mem;
+  jit.target = jitTarget(instance.exports, memory);
   // the shim reads `exports.memory`: the threads build imports it (and may not export it)
   const startee = memory && mem !== memory ? { exports: { ...instance.exports, memory } } : instance;
   sampleMemory(true);
@@ -339,11 +344,11 @@ export async function runCore(
   const tEnd = performance.now();
   sampleMemory(true);
 
-  const all = new Map<string, File>();
+  const all = new Map<string, MemFile>();
   collect(work.dir.contents, "", all);
   const files: Record<string, Uint8Array> = {};
   for (const [p, f] of all) {
-    if (given.get(p) !== f.data) files[p] = f.data;
+    if (given.get(p) !== f || f.changed) files[p] = f.take();
   }
   const out: CoreOutput = { exitCode, stdout: text.stdout, stderr: text.stderr, files, timing: { instantiateMs: tStart - tInst, engineMs: tEnd - tStart } };
   if (trap !== undefined) out.trap = trap;

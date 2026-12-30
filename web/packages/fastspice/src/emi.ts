@@ -18,6 +18,8 @@ export interface EmiOptions {
   /** Analysis window in seconds (default: the whole run). */
   from?: number;
   to?: number;
+  /** The signal repeats after this time (s): the window is cut to whole periods and not faded. */
+  period?: number;
   /** Default `["qp", "avg"]`. */
   detectors?: EmiDetector[];
   /** Default `"cispr32b"`. `"iec61000-6-3-lf"`: IEC 61000-6-3:2026 Table 4 below 150 kHz (9-150 kHz,
@@ -84,6 +86,9 @@ export interface EmiReport {
   format: "fastspice-emi-1";
   raw: string;
   window: [number, number];
+  /** The given period, else null: then `faded` seconds at each end of the window are faded. */
+  period: number | null;
+  faded: number;
   limits: string | null;
   detectors: EmiDetector[];
   verdict: EmiVerdict | null;
@@ -96,6 +101,7 @@ export function emiArgs(rawPath: string, o: EmiOptions): string[] {
   if (o.lisn) a.push("--lisn", `${o.lisn[0]},${o.lisn[1]}`);
   if (o.from != null) a.push("--from", String(o.from));
   if (o.to != null) a.push("--to", String(o.to));
+  if (o.period != null) a.push("--period", String(o.period));
   if (o.detectors) a.push("--det", o.detectors.join(","));
   if (o.limits) a.push("--limits", o.limits);
   if (o.bands) a.push("--band", o.bands === "auto" ? "auto" : o.bands.join(","));

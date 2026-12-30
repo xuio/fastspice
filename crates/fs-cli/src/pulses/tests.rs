@@ -127,42 +127,52 @@ fn cwg_wave(open: bool) -> (Vec<f64>, Vec<f64>) {
     (t, y)
 }
 
-/// The combination-wave generator elements meet IEC 61000-4-5 Table 2 (closed form) with
-/// margin: voltage 1.2 / 50 us within 2 % (+-30 / 20 % allowed), current 8 / 20 us within 10 %
-/// (+-20 %), V/I within 7 % of 2 ohm (peaks +-10 %): the fit trades these against the 18 uF
-/// line-to-line case (checked by simulation in e2e_pulses).
+/// The short-circuit current per volt of charge through 18 uF: steps of the midpoint rule, 1 ns.
+fn cwg_through_18u() -> (Vec<f64>, Vec<f64>) {
+    let slope = |x: [f64; 3]| {
+        // charge, current of the inductor, voltage of the 18 uF
+        let out = x[1] - x[2] / CWG_RS2;
+        [
+            -(x[0] / CWG_RS1 + x[1]) / CWG_CC,
+            (x[0] - CWG_RM * x[1] - x[2]) / CWG_LR,
+            out / 18e-6,
+        ]
+    };
+    let h = 1e-9;
+    let mut x = [1.0, 0.0, 0.0];
+    let (mut t, mut y) = (vec![0.0], vec![0.0]);
+    for i in 1..=200_000 {
+        let a = slope(x);
+        let b = slope(std::array::from_fn(|k| x[k] + 0.5 * h * a[k]));
+        x = std::array::from_fn(|k| x[k] + h * b[k]);
+        t.push(i as f64 * h);
+        y.push(x[1] - x[2] / CWG_RS2);
+    }
+    (t, y)
+}
+
+/// The combination-wave generator elements meet IEC 61000-4-5 Table 2 in closed form, bare and
+/// through the 18 uF line to line: every value within 80 % of its tolerance (voltage 1.2 us
+/// +-30 %, 50 us +-20 %, current 8 and 20 us +-20 %, V/I 2 ohm +-10 %, back swing of the current
+/// at most 30 % of its peak).
 #[test]
 fn cwg_meets_table_2() {
     let (t, i) = cwg_wave(true);
     let v: Vec<f64> = i.iter().map(|x| x * CWG_RS2).collect();
     let wv = wave_params(&t, &v).unwrap();
-    let (t, i) = cwg_wave(false);
-    let wi = wave_params(&t, &i).unwrap();
-    assert!(
-        within(wv.front_voltage(), 1.2e-6, 0.02),
-        "{}",
-        wv.front_voltage()
-    );
-    assert!(
-        within(wv.width_50().unwrap(), 50e-6, 0.02),
-        "{:?}",
-        wv.width_50()
-    );
-    assert!(
-        within(wi.front_current(), 8e-6, 0.10),
-        "{}",
-        wi.front_current()
-    );
-    assert!(
-        within(1.18 * wi.width_50().unwrap(), 20e-6, 0.10),
-        "{:?}",
-        wi.width_50()
-    );
-    assert!(
-        within(wv.peak / wi.peak, 2.0, 0.07),
-        "{}",
-        wv.peak / wi.peak
-    );
+    let near = |what: &str, got: f64, want: f64, tol: f64| {
+        assert!(within(got, want, 0.8 * tol), "{what}: {got:e}");
+    };
+    near("voltage, front", wv.front_voltage(), 1.2e-6, 0.3);
+    near("voltage, duration", wv.width_50().unwrap(), 50e-6, 0.2);
+    for (what, (t, i)) in [("bare", cwg_wave(false)), ("18 uF", cwg_through_18u())] {
+        let wi = wave_params(&t, &i).unwrap();
+        let back = i.iter().copied().fold(0.0, fs_spec::fmin) / wi.peak;
+        near(what, wi.front_current(), 8e-6, 0.2);
+        near(what, 1.18 * wi.width_50().unwrap(), 20e-6, 0.2);
+        near(what, wv.peak / wi.peak, 2.0, 0.1);
+        assert!((-0.27..=0.0).contains(&back), "{what}: back swing {back}");
+    }
     // the closed-form peak used to scale the charge voltage
     assert!(within(cwg_voc_peak_per_volt(), wv.peak, 1e-6));
 }
@@ -424,4 +434,33 @@ fn cli_write_files() {
     ]);
     assert_eq!(c, EXIT_IO, "{e}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The files and the catalogue of `fastspice pulses` keep their bytes (`fastspice emc` has its own
+/// form of the generators): those of 1.1.0, but for the 15 files `surge_cwg_*` and `surge_cdn_*`,
+/// whose generator has new values. SHA-256 of the lines "<sha256 of a file>  <file name>" in
+/// name order, and of `list --json`.
+#[test]
+fn files_keep_their_bytes() {
+    let hex = |b: &[u8]| fs_spec::sha256::hex(&fs_spec::sha256::sha256(b));
+    let mut lines: Vec<(String, String)> = CATALOG
+        .iter()
+        .flat_map(|p| p.levels.iter().map(move |l| (p, l.0)))
+        .map(|(p, l)| {
+            let name = format!("{}.lib", p.subckt(l));
+            let sum = hex(p.lib_text(l).unwrap().as_bytes());
+            (name.clone(), format!("{sum}  {name}\n"))
+        })
+        .collect();
+    lines.sort();
+    assert_eq!(lines.len(), 51);
+    let all: String = lines.into_iter().map(|l| l.1).collect();
+    assert_eq!(
+        hex(all.as_bytes()),
+        "68c7ae8135a680df4d9fd8282ee6da9cd9f4e96554602bda9cf1ccaaf8801fee"
+    );
+    assert_eq!(
+        hex(format!("{}\n", list_json()).as_bytes()),
+        "2631e2c0fdceff39517565c82b5c9959e3d6ad3604d39237f0e53151addf61b2"
+    );
 }

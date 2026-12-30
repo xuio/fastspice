@@ -8,6 +8,7 @@
 //! `accept` and promoted in `commit`.
 
 use crate::api::{FreezeCmd, FreezeTally};
+use crate::memory::{Pack, Unpack};
 use fs_ir::{InstId, InstKind, Method, UnknownId};
 
 use super::config::{
@@ -2826,6 +2827,61 @@ struct Work {
 }
 
 impl Group for ADevGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::Own
+    }
+    /// The transition under way (posted again as a break point), the marks that decline a run, the
+    /// output firings and voltages of the ring damping. The counters of the diagnostics start new.
+    fn memory_save(&self, sink: &mut dyn FnMut(InstId, Pack)) {
+        for k in 0..self.n {
+            let mut p = Pack::default();
+            p.f(self.te_committed[k]);
+            p.b(self.mhit[k]).b(self.mcap[k]).b(self.cskip[k]);
+            p.b(self.tmr_long[k]).b(self.ic1_bad[k]);
+            p.u(u64::from(self.cyc_fail[k])).b(self.cyc_last_bad[k]);
+            if !self.ring.is_empty() {
+                p.u(u64::from(self.ring_fl[k]));
+                for v in &self.ring_v[self.ring_ix[k] as usize..self.ring_ix[k + 1] as usize] {
+                    p.f(v[0]).f(v[1]).f(v[2]);
+                }
+            }
+            sink(self.inst[k], p);
+        }
+    }
+    fn memory_load(
+        &mut self,
+        inst: InstId,
+        t: f64,
+        w: &mut Unpack,
+        _s0: &mut [f64],
+    ) -> Result<(), String> {
+        let k = (self.inst.iter().position(|&i| i == inst)).ok_or("no such A-device")?;
+        let te = w.f()?;
+        (self.te_committed[k], self.staged_te[k]) = (te, te);
+        self.to_post[k] = te > t;
+        let (hit, cap, skip, long) = (w.b()?, w.b()?, w.b()?, w.b()?);
+        (self.mhit[k], self.staged_mhit[k]) = (hit, hit);
+        (self.mcap[k], self.staged_mcap[k]) = (cap, cap);
+        (self.cskip[k], self.staged_cskip[k]) = (skip, skip);
+        (self.tmr_long[k], self.staged_tmr_long[k]) = (long, long);
+        // `begin_phase` saw no load of an operating point: the saved run had its own
+        self.ic1_bad[k] = w.b()?;
+        self.cyc_fail[k] = u8::try_from(w.u()?).map_err(|_| "a mark of the counter is wrong")?;
+        self.cyc_last_bad[k] = w.b()?;
+        if !self.ring.is_empty() {
+            let fl = u8::try_from(w.u()?).map_err(|_| "a mark of the ring damping is wrong")?;
+            (self.ring_fl[k], self.staged_ring_fl[k]) = (fl, fl);
+            for i in self.ring_ix[k] as usize..self.ring_ix[k + 1] as usize {
+                let v = [w.f()?, w.f()?, w.f()?];
+                (self.ring_v[i], self.staged_ring_v[i]) = (v, v);
+            }
+            let full = (1u8 << RING_FLIPS) - 1;
+            if fl & full == full && self.ring_ix[k] < self.ring_ix[k + 1] {
+                self.ring_armed.push(k as u32);
+            }
+        }
+        w.end()
+    }
     fn op_freeze(&mut self, cmd: FreezeCmd) -> FreezeTally {
         let f = &mut self.frz;
         let mut t = FreezeTally::default();
@@ -3717,7 +3773,9 @@ impl Group for ADevGroup {
             // behind a slewing SCHMITT 2.01 ns, reference 1.25; probes mj4)
             if self.interp_te(k) {
                 let s = self.load(k, st.s0);
-                if s.out.pending() && s.out.te <= cx.t {
+                // (no step at all before the first one from a saved state: 0.1·0 would be the operating
+                // point again)
+                if cx.h > 0.0 && s.out.pending() && s.out.te <= cx.t {
                     lim = fs_spec::fmin(lim, 0.1 * cx.h);
                 }
             }

@@ -14,7 +14,7 @@ trace, set the preview window in [plots.py](plots.py) in seconds or Hz.
 Regenerate the previews with a matching native Python package from the repository root.
 
 ```sh
-python -m pip install fastspice==1.1.0 matplotlib numpy
+python -m pip install fastspice==1.2.0 matplotlib numpy
 python web/playground/gallery/plots.py
 cd web
 npm ci
@@ -23,6 +23,8 @@ npm run build
 npm run typecheck
 npm test
 ```
+
+`plots.py` with one or more IDs renders only those circuits and keeps the rest.
 
 Check the output for simulation warnings. Review any changes to the images and
 axis ranges together. The Pages build uses the checked-in plots and needs no

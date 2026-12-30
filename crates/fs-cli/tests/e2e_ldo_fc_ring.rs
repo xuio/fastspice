@@ -89,15 +89,26 @@ fn rectified_trap_ringing_matches_ltspice() {
 /// The deck is `.tran ... UIC`; LTspice's first step after `uic` (the default)
 /// no longer sets up the runaway even without the link, so the link is pinned under FSSPEC-1's
 /// first step (`fs_uicfirst=0`), where it is still the only thing that stops it.
+/// A located edge of the clamp ends the ringing too, so the link is tested without that.
 #[test]
 fn lock_step_clamp_ringing_is_caught_by_g18() {
-    let bad = check(Some("64"), &[]);
+    let bad = check(Some("64"), &["--option", "fs_bedge=0"]);
     assert!(bad.is_empty(), "{bad:#?}");
-    let bad = check(Some("64"), &["--option", "fs_uicfirst=0"]);
+    let bad = check(
+        Some("64"),
+        &["--option", "fs_bedge=0", "--option", "fs_uicfirst=0"],
+    );
     assert!(bad.is_empty(), "fs_uicfirst=0: {bad:#?}");
     let bad = check(
         Some("64"),
-        &["--option", "fs_uicfirst=0", "--option", "fs_ghostb=0"],
+        &[
+            "--option",
+            "fs_bedge=0",
+            "--option",
+            "fs_uicfirst=0",
+            "--option",
+            "fs_ghostb=0",
+        ],
     );
     assert_eq!(
         bad.len(),

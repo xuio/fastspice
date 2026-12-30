@@ -1,0 +1,29 @@
+* im_esd_1g_10v: 1 GHz, 10 V over 150 ohm and 22 pF: diode charge matters
+*# purpose: 1 GHz, 10 V over 150 ohm and 22 pF: diode charge matters
+*# kind: solved
+*# out: V(pin) V(out) V(vdd)
+*# period: 1e-09
+*# settle: 2500
+*# steps: 2000
+*# grid: 101
+V1 src 0 SINE(0 10 1000Meg)
+R1 src s1 150
+CC s1 pin 22p
+RB1 vdd pin 22k
+RB2 pin 0 10k
+RE1 pin e1 2
+RE2 pin e2 2
+D1 e1 vdd DESD
+D2 0 e2 DESD
+RF pin out 1k
+CF out 0 100p
+RL out 0 100k
+VS vs 0 3.3
+LS vs vs1 5n Rser=0
+RS vs1 vdd 20m
+CD vdd cd1 100n
+LD cd1 cd2 0.5n Rser=0
+RD cd2 0 10m
+.model DESD D(IS=1e-14 N=1.05 CJO=2p VJ=0.7 M=0.4 TT=1n)
+.hb 1000Meg order=63
+.end

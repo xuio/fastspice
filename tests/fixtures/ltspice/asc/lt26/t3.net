@@ -1,0 +1,5 @@
+R1 N001 0 1k
+R2 N002 0 1k
+.op
+.backanno
+.end

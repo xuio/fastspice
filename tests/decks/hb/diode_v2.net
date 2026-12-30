@@ -1,0 +1,8 @@
+* .hb: diode driven by two tones (closed form: product of Bessel functions)
+V1 a b SINE(0.2 0.05 1Meg)
+V2 b 0 SINE(0 0.03 1.3Meg 0 0 30)
+D1 a 0 DX
+.model DX D(IS=1e-12 N=1 RS=0 CJO=0 TT=0)
+.options gmin=0
+.hb 1Meg 1.3Meg order=8 maxorder=8
+.end

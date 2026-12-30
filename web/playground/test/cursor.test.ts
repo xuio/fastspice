@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bracket, complexAt, deltas, nearestIndex, nearestPoint, polar, snap, stepIndex, stepSample, wrapDeg } from "../src/cursor.ts";
+import { bracket, complexAt, deltas, nearestIndex, nearestPoint, polar, snap, snapNearest, stepIndex, stepSample, wrapDeg } from "../src/cursor.ts";
 
 const close = (a: number, b: number, tol = 1e-12) => assert.ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${a} != ${b}`);
 
@@ -46,6 +46,15 @@ test("bracket: last sample <= x, clamped", () => {
   assert.equal(bracket(xs, 3), 3);
   assert.equal(bracket(xs, 9), 3);
   assert.equal(bracket([], 1), -1);
+});
+
+test("snapNearest: single lines have nothing between them, missing ones are passed over", () => {
+  const xs = [0, 1e6, 2e6, 3e6], ys = [1, 5, null, 7];
+  assert.deepEqual(snapNearest(xs, ys, 1.4e6), { x: 1e6, y: 5 });
+  assert.deepEqual(snapNearest(xs, ys, 2.1e6), { x: 3e6, y: 7 });
+  assert.deepEqual(snapNearest(xs, ys, 9e6), { x: 3e6, y: 7 });
+  assert.equal(snapNearest(xs, [null, NaN, null, null], 1e6), null);
+  assert.equal(snapNearest(xs, ys, NaN), null);
 });
 
 test("snap: linear interpolation, clamped to the trace", () => {

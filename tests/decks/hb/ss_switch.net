@@ -1,0 +1,9 @@
+* ideal switching mixer: polarity reversed by a hard-limited LO; |V(out@1)| and |V(out@-1)| go to 2/pi
+VLO lo 0 SINE(0 1 100Meg)
+VRF rf 0 0 AC 1
+B1 0 out I=V(rf)*tanh(40*V(lo))
+R1 out 0 1
+.hb 100Meg order=127
+.ac list 110Meg hb
+.meas ac gain FIND mag(V(out@-1)) AT=110Meg
+.end

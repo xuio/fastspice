@@ -1,0 +1,23 @@
+* rf_ip3: two-tone test of the bipolar amplifier (third-order products)
+*# purpose: two-tone test of the bipolar amplifier (third-order products)
+*# kind: solved
+*# out: V(b) V(out)
+*# period: 1e-06
+*# settle: 8
+*# steps: 50000
+*# grid: 15,15
+VCC vcc 0 5
+V1 s s2 SINE(0 50m 100Meg)
+V2 s2 0 SINE(0 50m 101Meg)
+RS s bb 50
+CI bb b 100p
+RB1 vcc b 15k
+RB2 b 0 4.7k
+Q1 c b e NRF
+RE e 0 47
+RC vcc c 220
+CO c out 100p
+RL out 0 500
+.model NRF NPN(IS=1e-15 BF=120 VAF=60 CJE=1p CJC=0.4p TF=20p)
+.hb 100Meg 101Meg order=7,7 maxorder=9
+.end

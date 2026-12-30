@@ -96,6 +96,13 @@ fn tolerance_examples() {
     }
 }
 
+#[test]
+fn emc_examples() {
+    for name in ["buck_input", "converter", "sensor", "usb_device"] {
+        both("emc", "docs/examples/emc", name, "--jobs 2");
+    }
+}
+
 /// The decks of the guide's chapter 10; their outputs land beside them.
 #[test]
 fn decks_of_the_flows() {

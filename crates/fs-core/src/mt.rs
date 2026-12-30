@@ -76,8 +76,9 @@ pub(crate) fn chunk_size(n_inst: usize, work: u64) -> Option<usize> {
 }
 
 /// Threads the gate allows for this plan's device work (the fold and LTE part count: a
-/// gated-off deck keeps one part, the serial layout).
-pub(crate) fn plan_threads(p: &Plan) -> usize {
+/// gated-off deck keeps one part, the serial layout). Public for the WebAssembly CLI, whose build
+/// without threads hands a deck that would use them to the build with threads.
+pub fn plan_threads(p: &Plan) -> usize {
     let work = p
         .groups
         .iter()

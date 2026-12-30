@@ -26,9 +26,244 @@ pub const FLAG: &str = "--snp";
 pub struct RunNet {
     /// The name in the vectors, `S21(<source>)`.
     pub source: String,
-    /// Index of the `.step` point.
+    /// Index of the `.step` point; of large-signal S-parameters that of the network among those of
+    /// the run (its points are the frequencies).
     pub step: usize,
     pub net: NPort,
+}
+
+/// The log line of a `.net ... hb` card: `.net hb v1: 2 ports: 1 v1 50 ohm -30 dBm available at 1e+08 Hz, ...`,
+/// per port its reference impedance, the power that is available from it (from the peak value of its
+/// source, whatever `z=` says) and its own frequency.
+pub(crate) fn large_line(c: &fs_ir::Circuit, n: &fs_ir::NetSpec) -> String {
+    let ports: Vec<String> = (n.ports.iter().enumerate())
+        .map(|(i, p)| {
+            let (a, f) = c.hb_port(n, i).unwrap_or((fs_spec::NAN, fs_spec::NAN));
+            // the source's peak value a behind z0
+            let dbm = 10.0 * fs_libm::log10(a * a / (8.0 * p.z0) / 1e-3);
+            let dbm = format!("{dbm:.9e}").parse().unwrap_or(dbm);
+            let g = |x: f64| fs_out::fmt::c_g(x, 15);
+            format!(
+                "{} {} {} ohm {} dBm available at {} Hz",
+                i + 1,
+                p.name,
+                p.z0,
+                g(dbm),
+                g(f)
+            )
+        })
+        .collect();
+    let s = if ports.len() == 1 { "" } else { "s" };
+    format!(
+        ".net hb {}: {} port{s}: {}",
+        n.source,
+        ports.len(),
+        ports.join(", ")
+    )
+}
+
+/// A [`large_line`]: names, reference impedances, levels in dBm, frequencies.
+struct Large {
+    source: String,
+    names: Vec<String>,
+    z0: Vec<f64>,
+    dbm: Vec<f64>,
+    f: Vec<f64>,
+}
+
+fn large_port_line(l: &str) -> Option<Large> {
+    let (source, rest) = l.strip_prefix(".net hb ")?.split_once(": ")?;
+    let (count, list) = rest.split_once(": ")?;
+    let mut o = Large {
+        source: source.to_string(),
+        names: Vec::new(),
+        z0: Vec::new(),
+        dbm: Vec::new(),
+        f: Vec::new(),
+    };
+    for (i, p) in list.split(", ").enumerate() {
+        let [k, name, z, "ohm", dbm, "dBm", "available", "at", f, "Hz"] =
+            p.split(' ').collect::<Vec<_>>()[..]
+        else {
+            return None;
+        };
+        if k.parse() != Ok(i + 1) {
+            return None;
+        }
+        o.names.push(name.to_string());
+        o.z0.push(z.parse().ok()?);
+        o.dbm.push(dbm.parse().ok()?);
+        o.f.push(f.parse().ok()?);
+    }
+    (count.split(' ').next()?.parse() == Ok(o.names.len())).then_some(o)
+}
+
+/// `name=value` of a `.step` log line.
+fn step_values(l: &str) -> Vec<(&str, &str)> {
+    (l.trim_start_matches(".step ").split(' '))
+        .filter_map(|t| t.split_once('='))
+        .collect()
+}
+
+/// The S-parameters of one plot, row by row per frequency.
+fn matrix(plot: &Plot, source: &str, n: usize, points: usize) -> Result<Vec<C64>, String> {
+    let sep = if n < 10 { "" } else { "_" };
+    let mut s = vec![C64 { re: 0.0, im: 0.0 }; n * n * points];
+    for i in 0..n {
+        for j in 0..n {
+            let name = format!("S{}{sep}{}({source})", i + 1, j + 1);
+            let Some(Column::Complex(v)) = plot.column(&name.to_lowercase()) else {
+                return Err(format!(
+                    "{name} is not in the .raw: a Touchstone file needs every S-parameter of \
+                     the network, so name all of them on .save, or remove the .save card"
+                ));
+            };
+            for (k, z) in v.iter().enumerate() {
+                s[(k * n + i) * n + j] = C64 { re: z.re, im: z.im };
+            }
+        }
+    }
+    Ok(s)
+}
+
+/// Large-signal S-parameters: every `.step` point has one frequency. The step parameters that move
+/// the frequency of a port are the frequency axis of a network, each combination of the others is a
+/// network of its own. Points without a solution are left out.
+fn large_networks(plots: &[Plot], log: &str) -> Result<Vec<RunNet>, String> {
+    let runs: Vec<Large> = log.lines().filter_map(large_port_line).collect();
+    let steps: Vec<Vec<(&str, &str)>> = (log.lines())
+        .filter(|l| l.starts_with(".step "))
+        .map(step_values)
+        .collect();
+    let at = |k: usize| steps.get(k).map_or(&[][..], Vec::as_slice);
+    // a parameter that moves a frequency while all others stand still
+    let moves = |name: &str| {
+        let rest =
+            |k: usize| -> Vec<&(&str, &str)> { at(k).iter().filter(|v| v.0 != name).collect() };
+        let mut first: std::collections::HashMap<Vec<&(&str, &str)>, usize> = Default::default();
+        (0..runs.len()).any(|k| runs[*first.entry(rest(k)).or_insert(k)].f != runs[k].f)
+    };
+    let axis: Vec<&str> = (at(0).iter().map(|v| v.0)).filter(|n| moves(n)).collect();
+    // the values of the other parameters, and the runs with them
+    type Group<'a> = (Vec<(&'a str, &'a str)>, Vec<usize>);
+    let mut groups: Vec<Group> = Vec::new();
+    for k in 0..runs.len() {
+        let key: Vec<_> = (at(k).iter().copied())
+            .filter(|v| !axis.contains(&v.0))
+            .collect();
+        match groups.iter_mut().find(|g| g.0 == key) {
+            Some(g) => g.1.push(k),
+            None => groups.push((key, vec![k])),
+        }
+    }
+    // one point per run, in the order of the runs: how the reader cuts them into plots does not
+    // matter (it starts a new one where the frequency falls)
+    let mut all = Vec::new();
+    for plot in plots {
+        let points = plot.cols.first().map_or(0, Column::len);
+        let (one, n) = (&runs[0], runs[0].names.len());
+        let m = matrix(plot, &one.source, n, points)?;
+        all.extend(m.chunks_exact(n * n).map(<[C64]>::to_vec));
+    }
+    if all.len() != runs.len() {
+        return Err(format!(
+            "large-signal S-parameters: {} points in the .raw, {} in the .log",
+            all.len(),
+            runs.len()
+        ));
+    }
+    let mut out = Vec::new();
+    for (number, (key, mut points)) in groups.into_iter().enumerate() {
+        let one = &runs[points[0]];
+        points.sort_by(|&a, &b| runs[a].f[0].total_cmp(&runs[b].f[0]));
+        if let Some(w) = points
+            .windows(2)
+            .find(|w| runs[w[0]].f[0] == runs[w[1]].f[0])
+        {
+            return Err(format!(
+                "large-signal S-parameters ({}): two .step points have port 1 at {} Hz with other \
+                 frequencies elsewhere; a Touchstone file has one row per frequency",
+                one.source, runs[w[0]].f[0]
+            ));
+        }
+        if let Some(&k) = points.iter().find(|&&k| runs[k].z0 != one.z0) {
+            let i = (0..one.z0.len())
+                .find(|&i| runs[k].z0[i] != one.z0[i])
+                .unwrap_or(0);
+            return Err(format!(
+                "large-signal S-parameters ({}): port {} has {} ohm at {} Hz and {} ohm at {} Hz; a \
+                 Touchstone file has one reference impedance per port, and numbers of a level cannot be \
+                 converted to another one",
+                one.source, one.names[i], one.z0[i], one.f[0], runs[k].z0[i], runs[k].f[0]
+            ));
+        }
+        let solved = |k: &usize| all[*k].iter().all(|z| z.re.is_finite() && z.im.is_finite());
+        let (points, lost): (Vec<usize>, Vec<usize>) = points.into_iter().partition(solved);
+        if points.is_empty() {
+            continue;
+        }
+        let f: Vec<f64> = points.iter().map(|&k| runs[k].f[0]).collect();
+        let s: Vec<C64> = points
+            .iter()
+            .flat_map(|&k| all[k].iter().copied())
+            .collect();
+        let span = |v: &dyn Fn(&Large) -> f64, unit: &str| {
+            let all = || points.iter().map(|&k| v(&runs[k]));
+            let (a, b) = (
+                all().fold(f64::INFINITY, fs_spec::fmin),
+                all().fold(f64::NEG_INFINITY, fs_spec::fmax),
+            );
+            let g = |x: f64| fs_out::fmt::c_g(x, 15);
+            if a == b {
+                format!("{} {unit}", g(a))
+            } else {
+                format!("{} to {} {unit}", g(a), g(b))
+            }
+        };
+        let mut large = vec![format!(
+            "{}: not a linear network, valid only for these levels",
+            fs_sparam::touchstone::LARGE_SIGNAL
+        )];
+        large.extend((0..one.names.len()).map(|i| {
+            format!(
+                "port {} {}: driven alone with {} at {}",
+                i + 1,
+                one.names[i],
+                span(&|r| r.dbm[i], "dBm"),
+                span(&|r| r.f[i], "Hz")
+            )
+        }));
+        if points
+            .iter()
+            .any(|&k| runs[k].f.iter().any(|x| *x != runs[k].f[0]))
+        {
+            large.push(
+                "the ports have different frequencies; the frequency column is that of port 1"
+                    .into(),
+            );
+        }
+        if !lost.is_empty() {
+            let f: Vec<String> = (lost.iter())
+                .map(|&k| fs_out::fmt::c_g(runs[k].f[0], 15))
+                .collect();
+            large.push(format!("no solution, no row: {} Hz", f.join(", ")));
+        }
+        if !key.is_empty() {
+            let t: Vec<String> = key.iter().map(|(n, v)| format!("{n}={v}")).collect();
+            large.push(format!("step: {}", t.join(" ")));
+        }
+        let net = (NPort::new(f, one.z0.clone(), s)).and_then(|p| p.with_names(one.names.clone()));
+        out.push(RunNet {
+            net: (net.map_err(|e| format!("network {}: {e}", one.source))?)
+                .with_large_signal(large),
+            source: one.source.clone(),
+            step: number,
+        });
+    }
+    if out.is_empty() {
+        return Err("large-signal S-parameters: no point has a solution".into());
+    }
+    Ok(out)
 }
 
 /// The ports of a `.net` log line, `.net v1: 2 ports: 1 v1 50, 2 rl 75 ohm`: source, names and
@@ -53,14 +288,18 @@ fn port_line(l: &str) -> Option<(String, Vec<String>, Vec<f64>)> {
 
 /// The noise parameters of the network `source`, from its columns. Frequencies where they do not
 /// exist are left out; empty without all three columns (no `noise=1`, or a `.save` card).
-fn noise_table(plot: &Plot, source: &str, f: &[f64]) -> Vec<NoisePoint> {
+///
+/// With each row the noise figure at the reference of port 1, which the run computes directly; NaN
+/// without its column.
+fn noise_table(plot: &Plot, source: &str, f: &[f64]) -> (Vec<NoisePoint>, Vec<f64>) {
     let col = |name: &str| match plot.column(&format!("{name}({source})")) {
         Some(Column::Complex(v)) => Some(v),
         _ => None,
     };
     let (Some(nf), Some(rn), Some(g)) = (col("nfmin"), col("rn"), col("gopt")) else {
-        return Vec::new();
+        return Default::default();
     };
+    let own = col("nf");
     (0..f.len())
         .map(|k| NoisePoint {
             f: f[k],
@@ -71,17 +310,21 @@ fn noise_table(plot: &Plot, source: &str, f: &[f64]) -> Vec<NoisePoint> {
             },
             rn: rn[k].re,
         })
-        .filter(|p| {
+        .zip((0..f.len()).map(|k| own.map_or(f64::NAN, |v| v[k].re)))
+        .filter(|(p, _)| {
             [p.nfmin_db, p.gopt.re, p.gopt.im, p.rn]
                 .iter()
                 .all(|v| v.is_finite())
         })
-        .collect()
+        .unzip()
 }
 
 /// The networks of a run from its plots (one per `.step` point) and its `.log`, step after step
 /// in the order of the `.net` cards. Empty: the run computed none.
 pub fn networks(plots: &[Plot], log: &str) -> Result<Vec<RunNet>, String> {
+    if log.lines().any(|l| large_port_line(l).is_some()) {
+        return large_networks(plots, log);
+    }
     let mut seen: Vec<(String, usize)> = Vec::new();
     let mut out = Vec::new();
     for (source, names, z0) in log.lines().filter_map(port_line) {
@@ -98,34 +341,19 @@ pub fn networks(plots: &[Plot], log: &str) -> Result<Vec<RunNet>, String> {
         let plot = (plots.get(step))
             .ok_or_else(|| format!("the .log has more .step points than the .raw ({source})"))?;
         let n = names.len();
-        let sep = if n < 10 { "" } else { "_" };
         let f: Vec<f64> = match plot.column("frequency") {
             Some(Column::Complex(v)) => v.iter().map(|z| z.re).collect(),
             Some(Column::Real(v)) => v.clone(),
             None => return Err("the .raw has no frequency axis".into()),
         };
-        let mut s = vec![C64 { re: 0.0, im: 0.0 }; n * n * f.len()];
-        for i in 0..n {
-            for j in 0..n {
-                let name = format!("S{}{sep}{}({source})", i + 1, j + 1);
-                let Some(Column::Complex(v)) = plot.column(&name.to_lowercase()) else {
-                    return Err(format!(
-                        "{name} is not in the .raw: a Touchstone file needs every S-parameter of \
-                         the network, so name all of them on .save, or remove the .save card"
-                    ));
-                };
-                for (k, z) in v.iter().enumerate() {
-                    s[(k * n + i) * n + j] = C64 { re: z.re, im: z.im };
-                }
-            }
-        }
-        let noise = if n == 2 {
+        let s = matrix(plot, &source, n, f.len())?;
+        let (noise, nf) = if n == 2 {
             noise_table(plot, &source, &f)
         } else {
-            Vec::new()
+            Default::default()
         };
         let net = (NPort::new(f, z0, s).and_then(|p| p.with_names(names)))
-            .and_then(|p| p.with_noise(noise));
+            .and_then(|p| p.with_noise(noise)?.with_matched_nf(nf));
         out.push(RunNet {
             net: net.map_err(|e| format!("network {source}: {e}"))?,
             source,
@@ -240,6 +468,28 @@ pub fn clear(deck: &Path) -> Result<(), JobError> {
     Ok(())
 }
 
+/// Why a file has no noise parameters at some frequencies ([`NPort::lost_noise`]).
+pub fn lost_noise(rows: usize) -> String {
+    format!(
+        "the noise parameters at {rows} frequencies are left out: NFmin, Gopt and Rn do not contain the \
+         noise of this network (nearly a short or a shunt at port 1: they are differences of nearly \
+         equal numbers)"
+    )
+}
+
+/// What is said about noise parameters that no two-port can have ([`NPort::impossible_noise`]).
+pub fn impossible_noise(p: &NPort) -> Option<String> {
+    let bad = p.impossible_noise();
+    let &(k, why) = bad.first()?;
+    Some(format!(
+        "the noise parameters at {} of {} frequencies belong to no real two-port (the first at {}: {why}): \
+         no noise figure and no noise circles there",
+        bad.len(),
+        p.noise().len(),
+        fs_sparam::model::hz(p.noise()[k].f)
+    ))
+}
+
 /// Write the Touchstone files of the finished run of `deck`: `<deck>.s2p`; with several networks
 /// `<deck>.<source>.s2p`; `.step` point k `<deck>.step<k>.s2p`. Messages go to `err`.
 pub fn export(deck: &Path, format: Format, err: &mut dyn Write) -> Result<Vec<PathBuf>, JobError> {
@@ -273,7 +523,13 @@ pub fn export(deck: &Path, format: Format, err: &mut dyn Write) -> Result<Vec<Pa
         if several {
             ext += &format!("{}.", n.source);
         }
-        if raw.plots.len() > 1 {
+        let linear = n.net.large_signal().is_empty();
+        let stepped = if linear {
+            raw.plots.len() > 1
+        } else {
+            nets.len() > 1
+        };
+        if stepped {
             ext += &format!("step{}.", n.step + 1);
         }
         let p = deck.with_extension(format!("{ext}s{}p", n.net.n()));
@@ -284,11 +540,16 @@ pub fn export(deck: &Path, format: Format, err: &mut dyn Write) -> Result<Vec<Pa
             )));
         }
         let mut comments = vec![format!("fastspice --snp ({})", env!("CARGO_PKG_VERSION"))];
-        if raw.plots.len() > 1 {
+        if linear && raw.plots.len() > 1 {
             comments.extend(steps.get(n.step).map(|s| format!("step: {s}")));
         }
+        let (net, lost) = (n.net.without_lost_noise())
+            .map_err(|e| JobError::Io(format!("--snp {}: {e}", p.display())))?;
+        if lost > 0 {
+            let _ = writeln!(err, "WARNING: --snp {}: {}", p.display(), lost_noise(lost));
+        }
         let w = write(
-            &n.net,
+            &net,
             &WriteOptions {
                 format,
                 version: None,
@@ -299,6 +560,13 @@ pub fn export(deck: &Path, format: Format, err: &mut dyn Write) -> Result<Vec<Pa
         v2 |= w.version == Version::V2;
         std::fs::write(&p, &w.bytes).map_err(|e| io(&p, &e))?;
         files.push(p);
+    }
+    if nets.iter().any(|n| !n.net.large_signal().is_empty()) {
+        let _ = writeln!(
+            err,
+            "NOTICE: --snp: large-signal S-parameters hold only for their levels; the file says so in \
+             a comment that other programs do not read."
+        );
     }
     if v2 {
         let _ = writeln!(
@@ -322,6 +590,62 @@ pub fn export(deck: &Path, format: Format, err: &mut dyn Write) -> Result<Vec<Pa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Large-signal runs: levels are networks of their own, numbered one by one; a point without a
+    /// solution has no row and is named; a level without any leaves no network.
+    #[test]
+    fn large_signal_runs_and_failed_points() {
+        let run = |f: &str, p: &str| {
+            format!(
+                ".step f={f} p={p}\n.net hb v1: 1 port: 1 v1 50 ohm {p} dBm available at {f} Hz\n"
+            )
+        };
+        let steps = [
+            ("1000", "0"),
+            ("2000", "0"),
+            ("1000", "5"),
+            ("2000", "5"),
+            ("1000", "9"),
+            ("2000", "9"),
+        ];
+        let log: String = steps.iter().map(|(f, p)| run(f, p)).collect();
+        let s = [f64::NAN, f64::NAN, 0.3, f64::NAN, 0.5, 0.6];
+        // as the reader gives them: a new plot where the frequency falls
+        let plots: Vec<Plot> = (s.chunks(2))
+            .map(|s| {
+                let col = |v: Vec<f64>| {
+                    Column::Complex(v.iter().map(|&x| fs_out::plot::C64::new(x, 0.0)).collect())
+                };
+                Plot::new(
+                    fs_out::plot::AnalysisKind::Hb,
+                    Some(0),
+                    vec!["frequency".into(), "S11(v1)".into()],
+                    vec![Column::Real(vec![1000.0, 2000.0]), col(s.to_vec())],
+                )
+                .unwrap()
+            })
+            .collect();
+        let nets = networks(&plots, &log).unwrap();
+        let got: Vec<_> = nets.iter().map(|n| (n.step, n.net.f().to_vec())).collect();
+        assert_eq!(got, [(1, vec![1000.0]), (2, vec![1000.0, 2000.0])]);
+        let text = nets[0].net.large_signal().join("\n");
+        assert!(
+            text.contains("no solution, no row: 2000 Hz") && text.contains("step: p=5"),
+            "{text}"
+        );
+        assert!(
+            text.contains("driven alone with 5 dBm at 1000 Hz"),
+            "{text}"
+        );
+        let none = networks(
+            &plots[..1],
+            &steps[..2]
+                .iter()
+                .map(|(f, p)| run(f, p))
+                .collect::<String>(),
+        );
+        assert!(none.unwrap_err().contains("no point has a solution"));
+    }
 
     #[test]
     fn port_lines() {

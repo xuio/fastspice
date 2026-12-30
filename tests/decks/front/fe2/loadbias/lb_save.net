@@ -1,4 +1,4 @@
-* .savebias writes no file here: a notice
+* Savebias writes out.nds
 Vd d 0 5
 Ra d x 10k
 Rb d y 10k

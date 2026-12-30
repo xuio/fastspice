@@ -6,7 +6,7 @@ use fs_front::vary::{Catalog, Nominal, Op, Override, Slot};
 use fs_out::AnalysisKind;
 use fs_out::meas::parse::{MeasSpec, parse_meas};
 
-use crate::study::{Part, reads_db};
+use crate::study::{Part, reads_real};
 use crate::study_file::{self as file, Data, Entry, Problems, Span, StudyFile};
 
 /// The study as the driver needs it.
@@ -22,6 +22,13 @@ pub struct Input {
     /// Every combination of the operating conditions, at least one (empty).
     pub conditions: Vec<Vec<(String, f64)>>,
     pub warnings: Vec<String>,
+}
+
+/// The cards of the deck that goals need.
+pub struct Cards {
+    /// Texts of the `.meas` cards.
+    pub meas: Vec<String>,
+    pub funcs: Vec<fs_ir::FuncDef>,
 }
 
 /// Where the start value of a parameter comes from.
@@ -45,12 +52,12 @@ pub fn method_name(m: Method) -> &'static str {
 }
 
 /// Reads `[optimize]`, `[param]`, `[goal]` and `[condition]` of `f` for the deck `src` with the
-/// `.meas` cards `meas`.
-pub fn read(f: &StudyFile, src: &mut Source, meas: &[String]) -> Result<Input, Problems> {
+/// cards `of`.
+pub fn read(f: &StudyFile, src: &mut Source, of: &Cards) -> Result<Input, Problems> {
     let cat = &src.catalog();
     let mut p = Problems::new(&f.name);
     let (method, max_designs) = options(f, &mut p);
-    let cards: Vec<MeasSpec> = (meas.iter())
+    let cards: Vec<MeasSpec> = (of.meas.iter())
         .filter_map(|m| parse_meas(m, AnalysisKind::Tran).ok())
         .collect();
 
@@ -174,7 +181,7 @@ pub fn read(f: &StudyFile, src: &mut Source, meas: &[String]) -> Result<Input, P
             },
         ));
         parts.push(match g.part {
-            file::Part::Db if reads_db(card, &cards) => Part::Re,
+            file::Part::Db if reads_real(card, &cards, &of.funcs) => Part::Re,
             file::Part::Db => Part::Db,
             file::Part::Mag => Part::Mag,
             file::Part::Phase => Part::Phase,

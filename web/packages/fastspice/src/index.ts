@@ -4,7 +4,8 @@ import { type CoreInput, type CoreOutput, type OutputStream, runCore } from "./c
 import { type MeasResult, parseMeas } from "./meas.js";
 import { type RawPlot, RawParseError } from "./raw.js";
 import { FsrsReader, type StreamEvent } from "./fsrs.js";
-import { RELAXED_PROBE } from "./probes.js";
+import { EXIT_NOT_FUSED, relaxedFused } from "./probes.js";
+import { emcDeckInput, emcDeckText, emcInput, type EmcOptions, type EmcPlan, type EmcResult, emcResult } from "./emc.js";
 import { type EmiOptions, type EmiReport, emiInput, emiReport } from "./emi.js";
 import { type AnalysisKind, type AnalysisOptionsOf, type AnalysisReports, analyzeInput, analyzeReport } from "./analyze.js";
 import { type FftOptions, type FftReport, fftInput, fftReport } from "./fft.js";
@@ -14,12 +15,16 @@ import { type ParsedRaw, parseOutput, rebuildRaw, stem } from "./post.js";
 import { CancelledError, MAX_USES, MAX_USES_SHARED, MemoryReservationError, retryReservation, type WorkerLike, WorkerPool, workerJob } from "./pool.js";
 import {
   defaultThreads,
+  EXIT_FOR_THREADS,
   hasWasmThreads,
   type HelperMessage,
+  isThreadsModule,
+  limitsSection,
   type MemoryLimits,
   memoryLimits,
   type ModuleKind,
   moduleCandidates,
+  normalOrder,
   registerEngine,
   runThreads,
   selectModule,
@@ -47,6 +52,20 @@ export {
   sharedMemoryImport,
 } from "./threads.js";
 export type { MemoryLimits, ModuleKind } from "./threads.js";
+export { EmcError, emcDeckInThread, emcInThread } from "./emc.js";
+export type {
+  EmcNumber,
+  EmcOptions,
+  EmcPass,
+  EmcPlan,
+  EmcPort,
+  EmcReport,
+  EmcResult,
+  EmcRow,
+  EmcTest,
+  EmcTestReport,
+  EmcWord,
+} from "./emc.js";
 export { EmiError, emiArgs, emiInThread } from "./emi.js";
 export { FftError, fftArgs, fftInThread } from "./fft.js";
 export type { FftOptions, FftReport, FftSeries, FftWindow } from "./fft.js";
@@ -121,9 +140,10 @@ export interface RunOptions {
    */
   onMemory?: (p: { wasmBytes: number; elapsedMs: number }) => void;
   /**
-   * Threads build only: engine threads for this run (MT-1 maximum, the engine thread
-   * included), at most `Fastspice.threads`. Default: `Fastspice.threads` (worker runs), 1
-   * (`runInThread`). The results are the same for every count.
+   * Most engine threads for this run (MT-1 maximum, the engine thread included), at most
+   * `Fastspice.threads`. Default: `Fastspice.threads` (worker runs), 1 (`runInThread`). The engine
+   * uses more than one only on decks with enough transistors; only those run on the threads
+   * build. 1: never. The results are the same for every count.
    */
   threads?: number;
   /** Extra environment variables of the run, `NAME=value` (engine switches, e.g. for tests). */
@@ -199,11 +219,14 @@ export interface Fastspice {
   dispose(): void;
   /** Workers started and runs that reused an idle worker, so far. */
   readonly poolStats: { spawned: number; reused: number; idle: number };
-  /** The compiled engine module. */
+  /** The compiled engine module of the normal runs (large decks: the threads build, see `RunOptions.threads`). */
   readonly module: WebAssembly.Module;
-  /** Which build it is ("custom": `wasmUrl` / `wasmModule`). */
+  /**
+   * Which build it is ("custom": `wasmUrl` / `wasmModule`). `kind`, `module` and `threads` change
+   * only when the engine refuses this host's multiply-add (exit code 7): "plain" from then on.
+   */
   readonly kind: ModuleKind | "custom";
-  /** Most engine threads per run: > 1 only with the threads build. */
+  /** Most engine threads per run: > 1 only where the threads build can run. */
   readonly threads: number;
   /**
    * The engine's EMI receiver (`fastspice emi`, fs-emi) on the bytes of a transient `.raw`, in a
@@ -235,6 +258,17 @@ export interface Fastspice {
    * in a fresh worker; rejects with PulseError on an unknown name or level.
    */
   pulseLib(name: string, level: number, signal?: AbortSignal): Promise<string>;
+  /**
+   * An EMC test plan (`fastspice emc`) on the decks in `opts.files`, all its runs in one worker;
+   * rejects with EmcError on a wrong plan or deck, with CancelledError on `signal` or `cancelAll`.
+   * A board that fails is a result.
+   */
+  emc(plan: EmcPlan, opts: EmcOptions, signal?: AbortSignal): Promise<EmcResult>;
+  /**
+   * Run number `run` of a plan as a deck with the test network in it, to `run` it alone with the
+   * same files; `opts` and `journal` are those of the result.
+   */
+  emcDeck(plan: EmcPlan, run: number, opts: EmcOptions, journal: string, signal?: AbortSignal): Promise<string>;
 }
 
 const dec8 = new TextDecoder();
@@ -340,13 +374,12 @@ export async function runInThread(module: WebAssembly.Module, netlist: string, o
   return toResult(i.deckName, out, performance.now() - t0, reader);
 }
 
-/** True when this host runs WebAssembly relaxed SIMD (then the faster engine build is used). */
+/**
+ * True when this host runs WebAssembly relaxed SIMD with a fused multiply-add (then the faster
+ * engine build is used: same results).
+ */
 export function hasRelaxedSimd(): boolean {
-  try {
-    return WebAssembly.validate(RELAXED_PROBE);
-  } catch {
-    return false;
-  }
+  return relaxedFused();
 }
 
 // Literal `new URL("./x.wasm", import.meta.url)` expressions: bundlers (Vite) find and emit the
@@ -359,47 +392,39 @@ const FILES: Record<ModuleKind, () => URL> = {
 };
 
 /**
- * The engine module. Default, best first (`moduleCandidates`): `fastspice-threads.wasm`
+ * The engine's normal module, and whether the threads build stands by for large decks
+ * (`threaded`; engineOn loads it when the engine asks for it: `normalOrder`). The builds of
+ * `moduleCandidates`: `fastspice-threads.wasm`
  * (relaxed SIMD + WebAssembly threads: the engine's MT-1 threads as Workers) where the page is
- * cross-origin isolated, threads and relaxed SIMD validate and more than one engine thread is
- * available; `fastspice-relaxed.wasm` (relaxed SIMD: hardware fma where a startup probe proves
- * `relaxed_madd` fused, the same bits as the software fma) where relaxed SIMD validates; else
- * `fastspice.wasm` (software fma). A missing file (404, or a dev server's HTML fallback) or a
+ * cross-origin isolated, threads validate, `hasRelaxedSimd` holds and more than one engine
+ * thread is available; `fastspice-relaxed.wasm` (relaxed SIMD: `relaxed_madd` as the fma, the
+ * same bits as the software fma) where `hasRelaxedSimd` holds; else `fastspice.wasm` (software
+ * fma). A missing file (404, or a dev server's HTML fallback) or a
  * failed compile moves on to the next.
  */
-async function compile(opts: CreateOptions, threads: number): Promise<{ module: WebAssembly.Module; kind: ModuleKind | "custom" }> {
+async function compile(
+  opts: CreateOptions,
+  threads: number,
+): Promise<{ module: WebAssembly.Module; kind: ModuleKind | "custom"; threaded?: boolean }> {
   if (opts.wasmModule) return { module: opts.wasmModule, kind: "custom" };
-  if (opts.wasmUrl !== undefined) return { module: await load(opts.wasmUrl, false), kind: "custom" };
-  const kinds = moduleCandidates({ threads: hasWasmThreads(), relaxed: hasRelaxedSimd(), engineThreads: threads });
-  const { kind, value } = await selectModule(kinds, (k) => load(FILES[k](), k === "threads"));
-  return { module: value, kind };
+  if (opts.wasmUrl !== undefined) return { module: await load(opts.wasmUrl), kind: "custom" };
+  const kinds = normalOrder(moduleCandidates({ threads: hasWasmThreads(), relaxed: hasRelaxedSimd(), engineThreads: threads }));
+  const { kind, value } = await selectModule(kinds, (k) => load(FILES[k]()));
+  return { module: value, kind, threaded: kind === "relaxed" && kinds.includes("threads") };
 }
 
-async function load(url: string | URL, threads: boolean): Promise<WebAssembly.Module> {
+async function load(url: string | URL): Promise<WebAssembly.Module> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`fastspice: cannot load ${String(url)}: HTTP ${res.status}`);
-  const type = res.headers.get("content-type") ?? "";
-  if (threads) {
-    // the memory limits come from the bytes; compile from the stream where possible (the
-    // browser's code cache), read the import section from a copy
-    const copy = res.clone();
-    const [m, bytes] = await Promise.all([
-      type.startsWith("application/wasm") && WebAssembly.compileStreaming ? WebAssembly.compileStreaming(res) : copy.clone().arrayBuffer().then((b) => WebAssembly.compile(b)),
-      copy.arrayBuffer().then((b) => new Uint8Array(b)),
-    ]);
-    registerEngine(m, bytes);
-    const lim = memoryLimits(m);
-    if (!lim) throw new Error("fastspice: not a threads build");
-    // a host that cannot reserve the shared memory (e.g. a small device) takes the next build
-    new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true });
-    return m;
-  }
-  if (type.startsWith("application/wasm") && WebAssembly.compileStreaming) {
-    return WebAssembly.compileStreaming(res);
-  }
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  const m = await WebAssembly.compile(bytes);
-  registerEngine(m, bytes);
+  // compiled from the stream where possible: the browser caches the code of such a module
+  const streaming = (res.headers.get("content-type") ?? "").startsWith("application/wasm") && WebAssembly.compileStreaming;
+  const m = await (streaming ? WebAssembly.compileStreaming(res) : res.arrayBuffer().then((b) => WebAssembly.compile(b)));
+  if (!isThreadsModule(m)) return m;
+  // its memory limits: from the section of the package's build, else from the bytes (own builds)
+  if (!limitsSection(m)) registerEngine(m, new Uint8Array(await (await fetch(url)).arrayBuffer()));
+  const lim = memoryLimits(m)!;
+  // a host that cannot reserve the shared memory (e.g. a small device) takes the next build
+  new WebAssembly.Memory({ initial: lim.initial, maximum: lim.maximum, shared: true });
   return m;
 }
 
@@ -410,13 +435,40 @@ async function load(url: string | URL, threads: boolean): Promise<WebAssembly.Mo
 export async function createFastspice(opts: CreateOptions = {}): Promise<Fastspice> {
   const cores = globalThis.navigator?.hardwareConcurrency;
   const maxThreads = Math.max(1, Math.floor(opts.threads ?? defaultThreads(cores)));
-  const { module, kind } = await compile(opts, maxThreads);
+  const { module, kind, threaded } = await compile(opts, maxThreads);
   const spawn = (): WorkerLike =>
     (opts.workerUrl
       ? new Worker(opts.workerUrl, { type: "module" })
       : new Worker(new URL("./worker.js", import.meta.url), { type: "module" })) as unknown as WorkerLike;
-  return engineOn(module, kind, maxThreads, cores, spawn);
+  // an engine that finds its fma unfused after all (EXIT_NOT_FUSED) is replaced by the plain build
+  const plain = kind === "threads" || kind === "relaxed" ? () => load(FILES.plain()) : undefined;
+  return engineOn(module, kind, maxThreads, cores, spawn, undefined, plain, threaded ? () => load(FILES.threads()) : undefined);
 }
+
+/** Netlists remembered as large (they skip the question to the relaxed build). */
+const LARGE_DECKS = 8;
+/**
+ * `emi` and `fft` use the threads build from these .raw sizes on; below, its start (~10 ms) costs
+ * more than it saves. Measured (M4, Chrome, 1 -> 4 jobs, ms): emi 0.12 MiB 1 -> 12, 0.26 MiB
+ * 82 -> 39, 1 MiB 347 -> 125; fft of 8 traces 4 MiB 12 -> 16, 16 MiB 50 -> 42.
+ */
+const LARGE_EMI = 1 << 17;
+const LARGE_FFT = 1 << 24;
+
+/** How `runOnce` runs a deck. */
+interface RunPlan {
+  module: WebAssembly.Module;
+  /** Start of the run as the caller sees it. */
+  t0: number;
+  /** Ask the engine whether the deck is one for the threads build: then the answer is FOR_THREADS. */
+  ask?: boolean;
+  /** Output given to onProgress by the run that asked. */
+  shown?: { stdout: string; stderr: string };
+}
+const FOR_THREADS = Symbol("for the threads build");
+
+/** The engine ended with EXIT_NOT_FUSED and the plain build can take over (internal). */
+class NotFusedError extends Error {}
 
 /**
  * The Fastspice instance on a compiled module with workers from `spawn` (exported for tests:
@@ -429,8 +481,10 @@ export function engineOn(
   cores: number | undefined,
   spawn: () => WorkerLike,
   startTimeoutMs?: number,
+  plain?: () => Promise<WebAssembly.Module>,
+  threaded?: () => Promise<WebAssembly.Module>,
 ): Fastspice {
-  const threads = memoryLimits(module) ? maxThreads : 1;
+  let threads = memoryLimits(module) || threaded ? maxThreads : 1;
   // engine threads of the live runs, against the cores
   const budget = Math.max(maxThreads, (Number.isFinite(cores) && cores! > 0 ? Math.floor(cores!) : 1) - 1);
   let busy = 0;
@@ -449,11 +503,108 @@ export function engineOn(
   const workerError = (m: { message: string; reserve?: boolean }) =>
     m.reserve ? new MemoryReservationError(`fastspice: ${m.message}`) : new Error(`fastspice: ${m.message}`);
 
-  const run = (netlist: string, ro: RunOptions = {}): Promise<RunResult> => retryReservation(() => runOnce(netlist, ro), ro.signal);
+  // EXIT_NOT_FUSED (nothing was computed): this instance goes over to the plain build, once for
+  // all runs, and the job runs again on it
+  let cancels = 0;
+  let toPlain: Promise<void> | undefined;
+  const orPlain = async <T>(job: () => Promise<T>): Promise<T> => {
+    try {
+      return await job();
+    } catch (e) {
+      if (!(e instanceof NotFusedError)) throw e;
+      const c = cancels;
+      toPlain ??= plain!().then((m) => {
+        module = m;
+        kind = "plain";
+        threads = 1;
+        threaded = undefined;
+      });
+      try {
+        await toPlain;
+      } catch (err) {
+        toPlain = undefined; // the next run may try again
+        throw err;
+      }
+      if (c !== cancels) throw new CancelledError();
+      return job();
+    }
+  };
+  const checkFused = (code: number) => {
+    if (code === EXIT_NOT_FUSED && plain) throw new NotFusedError("fastspice: relaxed_madd is not fused here");
+  };
 
-  const runOnce = (netlist: string, ro: RunOptions): Promise<RunResult> => {
-    const granted = runThreads(ro.threads ?? threads, threads, budget, busy);
-    const t0 = performance.now();
+  // `p`, or CancelledError on `signal` / `cancelAll`
+  const cancellable = <T>(p: Promise<T>, signal?: AbortSignal): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const end = () => {
+        live.delete(cancel);
+        signal?.removeEventListener("abort", cancel);
+      };
+      const cancel = () => {
+        end();
+        reject(new CancelledError());
+      };
+      if (signal?.aborted) return cancel();
+      live.add(cancel);
+      signal?.addEventListener("abort", cancel);
+      p.finally(end).then(resolve, reject);
+    });
+
+  // The threads build next to the normal one (`threaded`), loaded when the first job needs it;
+  // undefined when it cannot be loaded (the job then runs on the normal build, the next one tries again).
+  let threadsModule: Promise<WebAssembly.Module | undefined> | undefined;
+  const threadsBuild = (signal?: AbortSignal): Promise<WebAssembly.Module | undefined> => {
+    if (!threaded) return Promise.resolve(undefined);
+    threadsModule ??= threaded().catch(() => (threadsModule = undefined));
+    return cancellable(threadsModule, signal);
+  };
+  // `job` on the threads build, else (not loadable, or its memory cannot be reserved) `other`
+  const onThreads = async <T>(job: (m: WebAssembly.Module) => Promise<T>, other: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
+    const m = await threadsBuild(signal);
+    if (!m) return other();
+    try {
+      return await retryReservation(() => job(m), signal);
+    } catch (e) {
+      if (e instanceof MemoryReservationError) return other();
+      throw e;
+    }
+  };
+
+  // Decks (netlists) whose last run asked for the threads build, newest last: they go there at once.
+  const large: string[] = [];
+  const setLarge = (netlist: string) => {
+    const i = large.indexOf(netlist);
+    if (i >= 0) large.splice(i, 1);
+    large.push(netlist);
+    if (large.length > LARGE_DECKS) large.shift();
+  };
+
+  // One run. On the relaxed build the engine tells before its first result when it would use
+  // more than one thread (EXIT_FOR_THREADS: parse and plan only, few ms); that deck then runs
+  // on the threads build. Every other deck never starts helper workers.
+  const run = (netlist: string, ro: RunOptions = {}): Promise<RunResult> =>
+    orPlain(async () => {
+      const t0 = performance.now();
+      const alone = (how: Partial<RunPlan> = {}) =>
+        retryReservation(() => runOnce(netlist, ro, { module, t0, ...how }), ro.signal) as Promise<RunResult>;
+      if (!threaded || runThreads(ro.threads ?? threads, threads, budget, busy) < 2) return alone();
+      const shown = { stdout: "", stderr: "" };
+      if (!large.includes(netlist)) {
+        const r = await retryReservation(() => runOnce(netlist, ro, { module, t0, shown, ask: true }), ro.signal);
+        if (r !== FOR_THREADS) return r;
+      }
+      setLarge(netlist);
+      const again = (m: WebAssembly.Module) => runOnce(netlist, ro, { module: m, t0, shown }) as Promise<RunResult>;
+      return onThreads(again, () => alone({ shown }), ro.signal);
+    });
+
+  const runOnce = (netlist: string, ro: RunOptions, how: RunPlan): Promise<RunResult | typeof FOR_THREADS> => {
+    const { module, t0, ask } = how;
+    const shared = memoryLimits(module) !== undefined;
+    const want = runThreads(ro.threads ?? threads, threads, budget, busy);
+    const granted = shared ? want : 1;
+    // text an earlier attempt of this run already gave to onProgress (the same text again)
+    const skip = { stdout: how.shown?.stdout.length ?? 0, stderr: how.shown?.stderr.length ?? 0 };
     const reader = ro.onStream ? new FsrsReader() : undefined;
     const ports: MessagePort[] = [];
     // text so far (a trap in an engine thread ends the run with what was written)
@@ -462,7 +613,11 @@ export function engineOn(
     let ctl: { done(v: RunResult, reusable: boolean): void; fail(e: unknown): void } | undefined;
     const output = (stream: OutputStream, s: string) => {
       text[stream] += s;
-      ro.onProgress?.({ stream, text: s, elapsedMs: performance.now() - t0 });
+      const known = Math.min(skip[stream], s.length);
+      skip[stream] -= known;
+      if (known === s.length) return;
+      if (ask && how.shown) how.shown[stream] += s;
+      ro.onProgress?.({ stream, text: s.slice(known), elapsedMs: performance.now() - t0 });
     };
     // engine threads (threads build): their output and traps; the engine thread blocks on a
     // trapped thread forever, so a trap ends the run here as an abort (exit code 134)
@@ -477,13 +632,14 @@ export function engineOn(
         ctl?.fail(e);
       }
     };
-    return workerJob<RunResult>({
+    return workerJob<RunResult | typeof FOR_THREADS>({
       pool,
       signal: ro.signal,
       live,
       reserve: reserve(granted),
       request: () => {
         const i = input(netlist, { ...ro, threads: granted }, module, threads);
+        if (ask) i.env = [...(i.env ?? []), `FASTSPICE_MT_THREADS=${want}`, "FASTSPICE_MT_DEFER=1"];
         deckName = i.deckName;
         const req: WorkerRequest = { module, input: i, stream: reader !== undefined, memory: ro.onMemory !== undefined, parse: true };
         return { req };
@@ -509,6 +665,8 @@ export function engineOn(
         } else if (m.type === "fsrs") {
           if (reader) ro.onStream!({ events: reader.push(m.bytes), reader, elapsedMs: performance.now() - t0 });
         } else if (m.type === "done") {
+          checkFused(m.out.exitCode);
+          if (ask && m.out.exitCode === EXIT_FOR_THREADS) return c.done(FOR_THREADS, true);
           const parsed: ParsedRaw = { plots: m.plots ?? [] };
           if (m.rawError !== undefined) parsed.rawError = m.rawError;
           const r = assemble(deckName, m.out, performance.now() - t0, parsed);
@@ -517,7 +675,7 @@ export function engineOn(
             r.stdout = text.stdout;
             r.stderr = text.stderr;
           }
-          c.done(r, true);
+          c.done(r, !shared);
         } else if (m.type === "error") {
           c.fail(workerError(m));
         }
@@ -530,31 +688,40 @@ export function engineOn(
   // run's: threads build only, the plain builds run one; default 1, the serial tools); settles
   // on error/cancel and releases the thread budget like a run
   const postRun = <T>(
-    make: (jobs: number) => CoreInput,
+    make: (jobs: number, module: WebAssembly.Module) => CoreInput,
     decode: (out: CoreOutput) => T,
     signal?: AbortSignal,
     want = 1,
-  ): Promise<T> =>
-    retryReservation(() => {
-      const granted = runThreads(want, threads, budget, busy);
+    large = false,
+  ): Promise<T> => {
+    const once = (module: WebAssembly.Module) => {
+      const shared = memoryLimits(module) !== undefined;
+      const granted = shared ? runThreads(want, threads, budget, busy) : 1;
       return workerJob<T>({
         pool,
         signal,
         live,
         reserve: reserve(granted),
-        request: () => ({ req: { module, input: make(granted) } }),
+        request: () => ({ req: { module, input: make(granted, module) } }),
         startTimeoutMs,
         onMessage: (m: WorkerMessage, c) => {
-          if (m.type === "done") c.done(decode(m.out), true);
-          else if (m.type === "error") c.fail(workerError(m));
+          if (m.type === "done") {
+            checkFused(m.out.exitCode);
+            c.done(decode(m.out), !shared);
+          } else if (m.type === "error") c.fail(workerError(m));
         },
       });
-    }, signal);
+    };
+    return orPlain(() => {
+      const normal = () => retryReservation(() => once(module), signal);
+      return threaded && large && runThreads(want, threads, budget, busy) > 1 ? onThreads(once, normal, signal) : normal();
+    });
+  };
 
   const emi = (raw: Uint8Array, eo: EmiOptions = {}, signal?: AbortSignal): Promise<EmiReport> =>
-    postRun((jobs) => emiInput(module, raw, { ...eo, jobs }), emiReport, signal, eo.jobs ?? threads);
+    postRun((jobs, m) => emiInput(m, raw, { ...eo, jobs }), emiReport, signal, eo.jobs ?? threads, raw.length >= LARGE_EMI);
   const fft = (raw: Uint8Array, fo: FftOptions = {}, signal?: AbortSignal): Promise<FftReport> =>
-    postRun((jobs) => fftInput(module, raw, { ...fo, jobs }), fftReport, signal, fo.jobs ?? threads);
+    postRun((jobs, m) => fftInput(m, raw, { ...fo, jobs }), fftReport, signal, fo.jobs ?? threads, raw.length >= LARGE_FFT);
 
   const analyze = <K extends AnalysisKind>(
     raw: Uint8Array,
@@ -569,7 +736,13 @@ export function engineOn(
   const pulseLib = (name: string, level: number, signal?: AbortSignal): Promise<string> =>
     postRun(() => pulsesInput(module, pulsesArgs(name, level)), pulsesOutput, signal);
 
+  const emc = (plan: EmcPlan, eo: EmcOptions, signal?: AbortSignal): Promise<EmcResult> =>
+    postRun((_, m) => emcInput(m, plan, eo), emcResult, signal);
+  const emcDeck = (plan: EmcPlan, run: number, eo: EmcOptions, journal: string, signal?: AbortSignal): Promise<string> =>
+    postRun((_, m) => emcDeckInput(m, plan, run, eo, journal), emcDeckText, signal);
+
   const cancelAll = () => {
+    cancels++;
     for (const c of [...live]) c();
   };
   return {
@@ -579,6 +752,8 @@ export function engineOn(
     analyze,
     pulses,
     pulseLib,
+    emc,
+    emcDeck,
     cancelAll,
     dispose: () => {
       cancelAll();
@@ -587,8 +762,14 @@ export function engineOn(
     get poolStats() {
       return { spawned: pool.spawned, reused: pool.reused, idle: pool.idleCount };
     },
-    module,
-    kind,
-    threads,
+    get module() {
+      return module;
+    },
+    get kind() {
+      return kind;
+    },
+    get threads() {
+      return threads;
+    },
   };
 }

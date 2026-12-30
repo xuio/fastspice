@@ -570,15 +570,27 @@ pub struct Target<'a> {
 ///
 /// Gives up when the excess over 1 is not halved within 8 rounds, or after 40 rounds.
 pub fn enforce(r: &Rational, t: &Target) -> (Rational, Correction) {
-    enforce_telling(r, t, &mut |_| {})
+    let (model, c, _) = enforce_for(r, t, None, &mut |_| {});
+    (model, c)
 }
 
-/// [`enforce`]; `tell` gets the work that is expected before a correction by splitting begins.
-pub(crate) fn enforce_telling(
+/// What a correction may cost whose result nobody can use.
+pub(crate) struct Price<'a> {
+    /// A model with the errors of this one is refused in any case. The change only grows from round to
+    /// round, and with it the error.
+    pub lost: &'a dyn Fn(&Rational) -> bool,
+    /// Work from there on ([`work::used`]).
+    pub most: f64,
+}
+
+/// [`enforce`] at a price. `true`: given up because of it; the model then has about the errors that the
+/// passive one would have. `tell` gets the work that is expected before a correction by splitting begins.
+pub(crate) fn enforce_for(
     r: &Rational,
     t: &Target,
+    price: Option<&Price>,
     tell: &mut dyn FnMut(f64),
-) -> (Rational, Correction) {
+) -> (Rational, Correction, bool) {
     let p = ports(r);
     let margin = (8.0 * rounding(r, p, t.w)).clamp(LEAST_MARGIN, MARGIN);
     let mut zero = t.at_zero.map(<[f64]>::to_vec);
@@ -607,7 +619,7 @@ pub(crate) fn enforce_telling(
     // unknowns: the coefficients, and d if S(0) is free
     if before.bad.is_empty() || r.order() == 0 && zero.is_some() {
         let c = done(before.clone(), 0);
-        return (start, c);
+        return (start, c, false);
     }
     let zero = zero.as_deref();
     let roomy = r.order() + ROOM_ORDER <= t.max_order;
@@ -622,18 +634,18 @@ pub(crate) fn enforce_telling(
         let round = split::work_of(PER_POLE * r.order(), ne, r.order() + 1, p);
         tell(USUAL_ROUNDS * (round + work_of_check(r.order(), p, is_symmetric(&start))));
     }
-    match correct(&start, &before, t, zero, margin, limit, split(&start)) {
-        Some((model, after, rounds)) => {
+    let run = |r: &Rational, limit| correct(r, &before, t, zero, margin, limit, price, split(r));
+    match run(&start, limit) {
+        Some((model, after, rounds, given_up)) => {
             let c = done(after, rounds);
-            (model, c)
+            (model, c, given_up)
         }
         None => {
             let wide = with_room(&start, t.w);
-            let (model, after, rounds) =
-                correct(&wide, &before, t, zero, margin, f64::INFINITY, split(&wide))
-                    .unwrap_or_else(|| (start.clone(), before.clone(), 0));
+            let (model, after, rounds, given_up) = run(&wide, f64::INFINITY)
+                .unwrap_or_else(|| (start.clone(), before.clone(), 0, false));
             let c = done(after, rounds);
-            (model, c)
+            (model, c, given_up)
         }
     }
 }
@@ -649,7 +661,7 @@ fn with_room(r: &Rational, w: &[f64]) -> Rational {
     r
 }
 
-type Corrected = Option<(Rational, Check, usize)>;
+type Corrected = Option<(Rational, Check, usize, bool)>;
 
 /// Aiming lower than needed ([`DEPTH`]) is what changes the model, not its passivity.
 ///
@@ -658,9 +670,10 @@ type Corrected = Option<(Rational, Check, usize)>;
 /// instead, by up to 0.4 where the fit is good to 2e-4.
 struct Forced;
 
-/// The corrected model, its check and the number of rounds. `None`: the change of an entry is above
-/// `limit` after the first round (it only grows from there), or there is no metric. `split`: by
+/// The corrected model, its check, the number of rounds and whether `price` ended it. `None`: the change of an
+/// entry is above `limit` after the first round (it only grows from there), or there is no metric. `split`: by
 /// [`crate::split`], for models above [`EIGEN`] and from [`LONG`] on; it looks for the same model, with larger margins.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn correct(
     start: &Rational,
     before: &Check,
@@ -668,14 +681,16 @@ pub(crate) fn correct(
     zero: Option<&[f64]>,
     margin: f64,
     limit: f64,
+    price: Option<&Price>,
     split: bool,
 ) -> Corrected {
     let depth = (SHARE * (before.sigma - 1.0)).clamp(0.0, DEPTH);
-    let run = |depth| correct_to(start, before, t, zero, [margin, depth], limit, split);
+    let run = |depth| correct_to(start, before, t, zero, [margin, depth], limit, price, split);
     run(depth).or_else(|Forced| run(0.0)).unwrap_or(None)
 }
 
 /// [`correct`] to `1 - margin` at 0 and `1 - margin - depth` far above the band.
+#[allow(clippy::too_many_arguments)]
 fn correct_to(
     start: &Rational,
     before: &Check,
@@ -683,6 +698,7 @@ fn correct_to(
     zero: Option<&[f64]>,
     [margin, depth]: [f64; 2],
     limit: f64,
+    price: Option<&Price>,
     mut split: bool,
 ) -> Result<Corrected, Forced> {
     let p = ports(start);
@@ -817,8 +833,14 @@ fn correct_to(
         && depth == 0.0
         && let Some((model, after)) = mixed(start, before, t, zero, margin)
     {
-        return Ok(Some((model, after, 0)));
+        return Ok(Some((model, after, 0, false)));
     }
+    // the work at which it ends, once the result is lost
+    let end = |m: &Rational| match price {
+        Some(x) if (x.lost)(m) => work::used() + x.most,
+        _ => f64::INFINITY,
+    };
+    let mut most = end(start);
     while rounds < MAX_ROUNDS && !work::over() {
         let from = points.len();
         for x in &now.bad {
@@ -889,6 +911,9 @@ fn correct_to(
             if !(worst > 0.0) || inner > 0 && worst <= allowed || long {
                 break;
             }
+            if work::used() > most {
+                break;
+            }
             if worst < best.0 {
                 best = (worst, Some(cur.clone()));
             }
@@ -946,6 +971,12 @@ fn correct_to(
         if now.bad.is_empty() || now.sigma.is_nan() {
             break;
         }
+        if most == f64::INFINITY {
+            most = end(&cur);
+        }
+        if work::used() > most {
+            return Ok(Some((cur, now, rounds, true)));
+        }
         // the splitting ends slowly
         let stuck = full && excess[k - 1] > SLOW * excess[k - 2] || split;
         // written so that NaN gives up
@@ -953,13 +984,13 @@ fn correct_to(
         if (stuck || vain)
             && let Some((model, after)) = mixed(&cur, &now, t, zero, margin)
         {
-            return Ok(Some((model, after, rounds)));
+            return Ok(Some((model, after, rounds, false)));
         }
         if vain {
             break;
         }
     }
-    Ok(Some((cur, now, rounds)))
+    Ok(Some((cur, now, rounds, false)))
 }
 
 /// `(1 - x) S + x Q`, passive with a small `x`, for a model that is so close to it that the conditions one by

@@ -1377,6 +1377,20 @@ fn small_quantities_of_different_size() {
     }
 }
 
+/// A try whose correction was given up never hides a passive one, in either order.
+#[test]
+fn a_lost_try_hides_no_passive_one() {
+    let (passive, lost, failed) = ((true, false), (false, true), (false, false));
+    let t = |(a, b): (bool, bool), score| (a, b, score);
+    assert!(!replaces(t(lost, 0.02), t(passive, 0.03)));
+    assert!(replaces(t(passive, 0.03), t(lost, 0.02)));
+    for kind in [passive, lost] {
+        assert!(replaces(t(kind, 0.02), t(kind, 0.03)) && !replaces(t(kind, 0.03), t(kind, 0.02)));
+        assert!(replaces(t(kind, 0.03), t(failed, f64::INFINITY)));
+        assert!(!replaces(t(failed, f64::INFINITY), t(kind, 0.03)));
+    }
+}
+
 /// Coils and ferrites between two ports, clean data: `S11 + S21 = 1` at all frequencies, and that sum has a weight of
 /// its own. The correction must not ask for more below 1 than that leaves (errors 10 to 1000 times
 /// those of the fit, by rounding up to 0.4).
@@ -2255,4 +2269,34 @@ fn a_smooth_resistor_that_no_passive_part_has() {
             passive_on_a_dense_grid(&m, &f);
         }
     }
+}
+
+/// Ten points per decade of a line of 0.8 ns up to 10 GHz, where the phase turns between two points. The fit
+/// meets the points and swings between them; the refusal says where, not what the correction made of it.
+#[test]
+fn a_grid_too_coarse_for_the_part_is_named() {
+    let f: Vec<f64> = (0..=60)
+        .map(|k| 1e4 * fs_libm::pow(10.0, 0.1 * f64::from(k)))
+        .collect();
+    let els = [
+        R(1, 3, 2.0),
+        T(3, 4, 75.0, 8e-10),
+        R(4, 2, 2.0),
+        C(1, 0, 2e-13),
+        C(2, 0, 3e-13),
+    ];
+    let net = NPort::new(f.clone(), vec![50.0; 2], exact(&els, 2, &f)).unwrap();
+    let r = fit(&net, &Options::default()).unwrap().report;
+    let before = &r.passivity.as_ref().unwrap().correction.before;
+    let at = before.at / std::f64::consts::TAU;
+    assert!(before.sigma > 2.0 && at > 1e9 && at < 1e10, "{before:?}");
+    let text = r
+        .findings
+        .iter()
+        .find(|f| matches!(f.cause, Cause::NotPassive { .. }));
+    let text = &text.expect("no passive model").text;
+    assert!(
+        text.contains(&hz(at)) && text.contains("a file with more points there"),
+        "{text}"
+    );
 }

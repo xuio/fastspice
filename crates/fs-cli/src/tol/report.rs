@@ -190,6 +190,31 @@ impl Report {
                 values(e)
             );
         }
+        for (k, e) in self.edges.iter().enumerate() {
+            if k == 0 {
+                let _ = writeln!(s, "\nwhere a range stops working");
+            }
+            let label = &self.plan.conditions[e.condition].1;
+            let at = if label.is_empty() {
+                String::new()
+            } else {
+                format!(" at {label}")
+            };
+            let others = match e.others {
+                None => "all else at nominal".to_string(),
+                Some(i) => format!("the other values as in run {}", self.runs[i].run),
+            };
+            let _ = writeln!(
+                s,
+                "  {}{at}: good at {} (run {}), not at {} (run {}: {}); {others}",
+                self.plan.model.quantities[e.quantity].name,
+                short(e.good.0),
+                self.runs[e.good.1].run,
+                short(e.bad.0),
+                self.runs[e.bad.1].run,
+                self.why(&self.runs[e.bad.1]),
+            );
+        }
         self.alternatives_text(&mut s);
         if !self.notices.is_empty() {
             let _ = writeln!(s);
@@ -269,7 +294,9 @@ impl Report {
         for b in self.bad_boards.iter().take(BAD_LINES) {
             let e = &self.runs[b.run];
             let dev = self.plan.model.board(self.seed, b.board);
+            // a range stood at nominal on every board: it is no part of the reason
             let parts: Vec<String> = (order.iter())
+                .filter(|q| !self.plan.ranges[**q])
                 .take(BAD_PARTS)
                 .map(|&q| {
                     let name = &self.plan.model.quantities[q].name;
@@ -351,7 +378,12 @@ impl Report {
             let cpk = q.limits.as_ref().and_then(|l| l.cpk);
             let _ = writeln!(
                 s,
-                "  boards: mean {}, sigma {}, {} to {}{}",
+                "  boards{}: mean {}, sigma {}, {} to {}{}",
+                match q.runs - q.valid {
+                    0 => String::new(),
+                    // The numbers say nothing about the others
+                    _ => format!(" with a value ({} of {})", q.valid, q.runs),
+                },
                 short(m),
                 short(g),
                 short(lo.value),
@@ -689,6 +721,21 @@ impl Report {
         o.raw(
             "nearest_fail",
             (self.nearest_fail).map_or("null".into(), |i| self.runs[i].run.to_string()),
+        )
+        .raw(
+            "range_limits",
+            json::arr(self.edges.iter().map(|e| {
+                let run = |i: usize| self.runs[i].run.to_string();
+                Obj::new()
+                    .str("name", &q[e.quantity].name)
+                    .raw("condition", e.condition.to_string())
+                    .num("good", e.good.0)
+                    .raw("good_run", run(e.good.1))
+                    .num("bad", e.bad.0)
+                    .raw("bad_run", run(e.bad.1))
+                    .raw("others_as_in_run", e.others.map_or("null".into(), run))
+                    .finish()
+            })),
         )
         .raw(
             "notices",

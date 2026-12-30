@@ -1,0 +1,19 @@
+* Large-signal S-parameters of a transistor amplifier over the level (user guide 4.8)
+VCC vcc 0 5
+V1 s 0 TONE(100Meg dbm={pin}) Rser=50
+CI s b 1n
+RB1 vcc b 15k
+RB2 b 0 4.7k
+Q1 c b e NRF
+RE e 0 47
+RC vcc c 220
+CO c out 1n
+V2 out 0 TONE(100Meg dbm=0) Rser=50
+.model NRF NPN(IS=1e-15 BF=120 VAF=60 CJE=1p CJC=0.4p TF=20p)
+.step param pin -30 5 5
+.hb 100Meg order=63
+.net V1 V2 hb
+.meas hb s21 FIND db(S21(v1)) AT=100Meg
+.meas hb s11 FIND db(S11(v1)) AT=100Meg
+.meas hb zin FIND mag(Zin(v1)) AT=100Meg
+.end

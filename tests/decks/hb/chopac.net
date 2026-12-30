@@ -1,0 +1,20 @@
+* small signal through a hard switch, an ideal diode, ddt and delay (.ac ... hb)
+VC g 0 SINE(0.3 0.6 1Meg)
+VB b 0 1.2
+R1 b a 200
+CA a 0 200p
+S1 a c g 0 SX
+RC c 0 1k
+CC c 0 100p
+DI a d DZ
+RD d 0 2k
+CD d 0 50p
+B3 0 e I=1m*V(c)+20p*ddt(V(d))+0.5m*delay(V(a),70n)
+RE e 0 1k
+CE e 0 100p
+IRF 0 a AC 1m -90
+.model SX SW(Ron=50 Roff=10Meg Vt=0.4)
+.model DZ D(Ron=100 Roff=10Meg Vfwd=0.6)
+.hb 1Meg order=63
+.ac dec 5 10k 10Meg hb
+.end

@@ -58,7 +58,7 @@ pub struct Causality {
     /// Row and column (0-based) of that entry.
     pub worst: Option<(usize, usize)>,
     /// Entries whose rotation the frequency grid (or the noise) does not resolve. If there are
-    /// any, a value below the PASS limit gives no verdict.
+    /// any, there is no verdict.
     pub undecided: usize,
     pub verdict: Verdict,
 }
@@ -199,9 +199,9 @@ fn causality(p: &NPort, lim: &Limits) -> Causality {
         } else {
             Verdict::Fail
         };
-        // One entry too fast for the grid: another one may turn by more than half a turn per
-        // step and only look reversed.
-        if r.undecided > 0 && r.verdict != Verdict::Pass {
+        // The others say nothing about an entry the grid does not resolve (a constant one is
+        // 100 % and passed for it), and may turn by more than half a turn per step themselves.
+        if r.undecided > 0 {
             r.verdict = Verdict::Undecided;
         }
     }

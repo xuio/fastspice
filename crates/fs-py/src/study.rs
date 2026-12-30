@@ -5,13 +5,17 @@ use std::path::PathBuf;
 
 use fs_cli::job::{JobError, Opts};
 use fs_cli::study::{self, Goal, Part, RunResult, RunSpec, StudyError, StudyOptions};
-use fs_front::vary::{Nominal, Op, Override};
+use fs_front::vary::Nominal;
 use fs_out::meas::eval::Num;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyComplex, PyDict, PyList};
 
-use super::{error_dict, install_panic_hook, parse_mode, parse_spec, watched};
+use super::state::overrides;
+use super::{
+    StudyHosts, Text, error_dict, install_panic_hook, parse_mode, parse_spec, places, watched,
+    with_text,
+};
 
 /// (name, part, min, max)
 type GoalArg = (String, String, Option<f64>, Option<f64>);
@@ -28,7 +32,7 @@ pub enum Number {
 }
 
 impl Number {
-    fn value(&self) -> PyResult<f64> {
+    pub(super) fn value(&self) -> PyResult<f64> {
         match self {
             Number::Num(v) => Ok(*v),
             Number::Text(t) => fs_front::num::signed_value(t)
@@ -61,7 +65,7 @@ pub struct Study {
 impl Study {
     #[new]
     #[pyo3(signature = (deck, *, jobs=None, mode="run", spec=None, lib_dirs=vec![],
-        max_steps=None, goals=vec![]))]
+        max_steps=None, goals=vec![], hosts=None, text=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
@@ -72,19 +76,18 @@ impl Study {
         lib_dirs: Vec<PathBuf>,
         max_steps: Option<u64>,
         goals: Vec<GoalArg>,
+        hosts: Option<StudyHosts>,
+        text: Text,
     ) -> PyResult<Study> {
         install_panic_hook();
-        let mut o = StudyOptions::new(Opts {
+        let opts = Opts {
             mode: parse_mode(mode)?,
             spec: parse_spec(spec)?,
             lib_dirs,
             ..Opts::default()
-        });
-        o.jobs = match jobs {
-            Some(0) => return Err(PyValueError::new_err("jobs must be at least 1")),
-            Some(j) => j,
-            None => std::thread::available_parallelism().map_or(1, |n| n.get()),
         };
+        let mut o = StudyOptions::new(with_text(opts, &text));
+        (o.jobs, o.hosts) = places(jobs, hosts, &o.opts)?;
         o.max_steps = max_steps;
         for (name, part, min, max) in goals {
             let part = match part.as_str() {
@@ -115,19 +118,7 @@ impl Study {
     fn run_batch<'py>(&self, py: Python<'py>, runs: Vec<RunArg>) -> PyResult<Bound<'py, PyList>> {
         let mut specs = Vec::with_capacity(runs.len());
         for (index, point, ovs) in runs {
-            let mut overrides = Vec::with_capacity(ovs.len());
-            for (target, op, v) in ovs {
-                let v = v
-                    .value()
-                    .map_err(|e| PyValueError::new_err(format!("{target}: {}", e.value(py))))?;
-                let op = match op.as_str() {
-                    "=" => Op::Set(v),
-                    "*" => Op::Scale(v),
-                    "+" => Op::Add(v),
-                    o => return Err(PyValueError::new_err(format!("{target}: operation {o:?}"))),
-                };
-                overrides.push(Override { target, op });
-            }
+            let overrides = overrides(py, ovs)?;
             specs.push(RunSpec {
                 index,
                 overrides,

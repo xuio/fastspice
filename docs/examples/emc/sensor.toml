@@ -1,0 +1,24 @@
+# fastspice emc sensor.toml
+# A current from the cable, 10 us long, in both directions. The filter capacitor is missing.
+deck = "sensor.cir"
+
+[port.sensor]
+wires = ["sig"]
+outside = ["Vs", "Rs"]
+kind = "signal"
+
+[pass.reading]
+signal = "V(adc)"
+min = 2.0
+max = 3.0
+
+[test.current]
+type = "own"
+cards = ["Iemc_i 0 sig PWL({emc_t0} 0 {emc_t0+1u} {emc_level*emc_sign} {emc_t0+9u} {emc_level*emc_sign} {emc_t0+10u} 0)"]
+length = "10u"
+levels = ["0.1m", "1m", "10m"]
+needed = "1m"
+find = "lowest"
+
+[variant.filter]
+C1 = "100n"

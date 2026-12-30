@@ -231,6 +231,32 @@ fn hosts_batch_is_the_local_batch() {
     }
 }
 
+/// The run times of a batch stay in the folder of the model cache, 20 bytes per deck; a
+/// damaged file, or `off`, changes nothing.
+#[test]
+fn run_times_are_remembered() {
+    let decks = [("inc", WITH_INC), ("rc", RC), ("op", OP), ("bad", FAILS)];
+    let (one, _) = run("times-one", &decks, &[]);
+    let (_caches, h) = hosts("times", &["local", "hostA"]);
+    let dir = TempDir::new("fs-e2e-hosts-times");
+    let file = dir.path().join("runtimes");
+    let batch = |folder: &str| {
+        let mut args = h.clone();
+        args.extend(["--model-cache".into(), folder.into()]);
+        same(&one, &run("times", &decks, &args).0, folder);
+    };
+    batch("off");
+    assert!(!file.exists());
+    for before in ["none", "good", "damaged"] {
+        if before == "damaged" {
+            std::fs::write(&file, "text").unwrap();
+        }
+        batch(&dir.path().display().to_string());
+        // the three decks that ran, found again by their contents: every run has a new folder
+        assert_eq!(std::fs::read(&file).unwrap().len(), 8 + 3 * 20, "{before}");
+    }
+}
+
 /// The per-host start lines (`<n> slot(s), speed <s> ...`), the per-host end lines
 /// (`<n> deck(s), <s> s wall summed, ...`) and the other lines of host output `w`.
 fn speed_lines(w: &str) -> (Vec<&str>, Vec<&str>, Vec<&str>) {
@@ -274,6 +300,18 @@ fn unreachable_and_lost_hosts() {
         "{}",
         none.stderr
     );
+}
+
+/// A machine whose line goes silent holds the end of a batch for some seconds only.
+#[test]
+fn a_silent_machine_does_not_hold_the_end() {
+    let decks = [("inc", WITH_INC), ("rc", RC), ("op", OP)];
+    let (one, _) = run("one3", &decks, &[]);
+    let (_caches, h) = hosts("mute", &["mute"]);
+    let t = std::time::Instant::now();
+    let (par, w) = run("mute", &decks, &h);
+    same(&one, &par, "--hosts with a host that goes silent");
+    assert!(t.elapsed().as_secs() < 60, "{:?} {w}", t.elapsed());
 }
 
 /// The `fastspice: --hosts summary:` lines of host output `w`.
@@ -416,6 +454,96 @@ fn ctrl_c_on_tcp_hosts_leaves_no_processes_or_run_dirs() {
         .collect();
     let h = ["--hosts".into(), h.join(",")];
     ctrl_c_case("ctrlc-tcp", &h, caches.path(), Some(&tls_c));
+}
+
+/// A listening worker with two coordinators: Ctrl-C of one ends its decks and leaves the other
+/// alone; a killed listener takes the decks of the rest along.
+#[cfg(unix)]
+#[test]
+fn coordinators_of_one_listener_end_apart() {
+    use std::io::BufRead as _;
+    use std::process::{Child, Stdio};
+    use std::time::{Duration, Instant};
+    let t = TempDir::new("fs-e2e-hosts-listener");
+    let exe = || {
+        let mut c = Command::new(fs_spec::bin_exe!("fastspice"));
+        c.env(fs_cli::tls::DIR_ENV, t.path().join("tls"));
+        c.stdin(Stdio::null()).stdout(Stdio::null());
+        c
+    };
+    let cache = t.path().join("cache");
+    let mut listener = exe()
+        .args(["worker", "--listen", "127.0.0.1:0", "--no-auth"])
+        .args(["--jobs", "4", "--cache"])
+        .arg(&cache)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = std::io::BufReader::new(listener.stderr.take().unwrap()).lines();
+    let addr = lines
+        .find_map(|l| {
+            let l = l.unwrap();
+            let (_, a) = l.split_once("listening on ")?;
+            Some(a.split(' ').next()?.to_string())
+        })
+        .expect("listening");
+    std::thread::spawn(move || lines.for_each(drop));
+    let batch = |name: &str, n: usize, tran: &str| -> Child {
+        let mut c = exe();
+        c.arg("-b");
+        for i in 0..n {
+            let p = t.path().join(format!("{name}{i}.net"));
+            let rc = "V1 in 0 PULSE(0 1 0 1n 1n 5u 10u)\nR1 in out 1k\nC1 out 0 1n";
+            std::fs::write(&p, format!("* {name}\n{rc}\n.tran 0 {tran} 0 5n\n.end\n")).unwrap();
+            c.arg(p);
+        }
+        c.args(["--hosts", &format!("tcp://{addr}?auth=none")]);
+        c.stderr(Stdio::null()).spawn().unwrap()
+    };
+    let needle = cache.display().to_string();
+    let decks = || {
+        let p = procs_with(&needle);
+        p.iter().filter(|(_, a)| a.contains("run.spec")).count()
+    };
+    let until = |what: &str, ok: &dyn Fn() -> bool| {
+        let t0 = Instant::now();
+        while !ok() {
+            assert!(t0.elapsed() < Duration::from_secs(60), "{what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let mut slow = batch("slow", 2, "50m");
+    until("the decks of the first run", &|| decks() == 2);
+    let mut other = batch("other", 2, "1m");
+    let folder = |x: &str| {
+        let d = std::fs::read_dir(&cache).into_iter().flatten().flatten();
+        let share = d.filter(|e| e.file_name().to_string_lossy().starts_with("share-1"));
+        let files = share.flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten());
+        let has = |p: &std::path::Path| p.extension().is_some_and(|e| e == x);
+        files.flatten().filter(|e| has(&e.path())).count()
+    };
+    until("two workers know each other", &|| folder("now") == 2);
+    let int = ["-INT", &slow.id().to_string()];
+    let int = Command::new("kill").args(int).output_timeout().unwrap();
+    assert!(int.status.success());
+    slow.wait().unwrap();
+    assert!(other.wait().unwrap().success(), "the other batch");
+    for i in 0..2 {
+        assert!(t.path().join(format!("other{i}.raw")).exists());
+        assert!(!t.path().join(format!("slow{i}.raw")).exists());
+    }
+    until("both workers ended", &|| {
+        decks() == 0 && folder("lock") == 0
+    });
+    let mut last = batch("last", 2, "50m");
+    until("the decks of the last run", &|| decks() == 2);
+    listener.kill().unwrap();
+    listener.wait().unwrap();
+    until("a killed listener leaves nothing", &|| {
+        procs_with(&needle).is_empty()
+    });
+    let _ = last.kill();
+    let _ = last.wait();
 }
 
 /// SIGINT to a `-b` coordinator on the workers `h` (whose caches lie under `caches`) while

@@ -56,6 +56,38 @@ fn a_table_of_the_time_is_followed_like_a_pwl_source() {
     }
 }
 
+/// A window of the time in a comparison, `u()` or `uramp()`, 3 us wide in a 10 ms run. Before
+/// the fix it was lost (LTspice 17.2.4 loses it too). Whether the edge itself belongs to the window
+/// (`>` or `>=`) makes no difference: the step that lands on it has the value of before it.
+#[test]
+fn a_window_of_the_time_is_not_skipped() {
+    for src in [
+        "B1 a 0 V=if(time>3m & time<3.003m, 5, 0)",
+        "B1 a 0 V=if(time>=3m & time<=3.003m, 5, 0)",
+        "B1 a 0 V=if(3m<time, if(time<3.003m, 5, 0), 0)",
+        "B1 a 0 V=5*(u(time-3m)-u(time-3.003m))",
+        "B1 a 0 V=5*u(time-3m)*u(3.003m-time)",
+        "B1 a 0 V=5*(1000*time>=3)*(1000*time<3.003)",
+        "B1 a 0 V=2.5*(sgn(time-3m)-sgn(time-3.003m))",
+        "B1 a 0 V=5meg*(uramp(time-3m)-uramp(time-3.001m)-uramp(time-3.003m)+uramp(time-3.004m))",
+        ".param w=3u\nB1 a 0 V=if(time>3m & time<3m+w, 5, 0)",
+        "B1 0 a I=if(time>3m & time<3.003m, 5, 0)\nR2 a 0 1",
+        "E1 a 0 VALUE={if(time>3m & time<3.003m, 5, 0)}",
+    ] {
+        let m = meas(
+            "window_time",
+            &format!(
+                "* window of the time\n{src}\nR1 a b 1k\nC1 b 0 1n\n.tran 10m\n\
+                 .options plotwinsize=0\n.meas tran area INTEG V(a)\n.meas tran pk MAX V(b)\n.end\n"
+            ),
+        );
+        let (area, pk) = (get(&m, "area"), get(&m, "pk"));
+        // a trapezoid with the same area or a box; the RC (1 us) charges for 3 us
+        assert!((area / 15e-6 - 1.0).abs() < 5e-3, "{src}: {area}");
+        assert!(pk > 4.5 && pk < 5.0, "{src}: {pk}");
+    }
+}
+
 /// `.ic` with `uic` on a bistable without any capacitor. Its equations have three
 /// solutions; fastspice stays on the one `.ic` names, as without `uic`. LTspice 17.2.4 agrees
 /// without `uic`, but with it reads 1.8 V on both sides, the unstable balance point.

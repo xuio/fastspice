@@ -45,14 +45,25 @@
 //! - Isource `load` = 1.0 when given. `m` and `temp` go to [`Instance::m`]/[`Instance::temp`].
 
 pub mod expr;
+pub mod files;
 pub mod fx;
 pub mod hash;
+pub mod hbfile;
 pub mod istr;
 pub mod output;
+pub mod pcm;
 pub mod rnd;
+pub mod transtate;
 
 pub use expr::{ExprId, ExprNode, ExprPool, Leaf, Op};
 pub use istr::IStr;
+
+/// The product (release) version: in `.raw` headers, the `.log` program line and the files
+/// of a saved `.tran` state, which only the same version reads. It is NOT this crate's
+/// `CARGO_PKG_VERSION`: a release may bump only the user-facing crates (fs-cli, fs-py) and keep the
+/// engine crates' versions, so the PGO profiles of the previous release still match (v1.0.3). Bump
+/// it with fs-cli and fs-py: neither builds when they disagree.
+pub const PRODUCT_VERSION: &str = "1.2.0";
 
 use serde::{Deserialize, Serialize};
 
@@ -130,6 +141,8 @@ pub enum InstKind {
     Bsim4,
     Bjt,
     Jfet,
+    /// LTspice `Z` with a NIGBT / PIGBT model: collector, gate, emitter.
+    Igbt,
     TLine,
     /// LTspice A-device: 8 terminals (in1..in5, inverted out, out, common), param `type` = Str.
     LtADevice,
@@ -241,6 +254,12 @@ pub struct Instance {
     pub loc: Option<SrcLoc>,
 }
 
+/// Whether a flattened name is of something inside a subcircuit (`x1.r5`): it starts with the path
+/// of an X line. The dot of `r_a.b` is a letter of the name.
+pub fn inside(name: &str) -> bool {
+    name.starts_with(['x', 'X']) && name.contains('.')
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstFlags {
     /// Created by parasitic expansion (`<element>#<role>`).
@@ -279,6 +298,12 @@ pub enum WaveKind {
     /// The stimulus of an LTspice `@` FRA device: `args` is the encoded segment schedule
     /// (fs-spec `fra::Schedule::encode`).
     Fra,
+    /// The `TONE(...)` words of a source, a sum of sines from t = 0: `args` is the mean value, then
+    /// peak value, frequency (Hz) and phase (degrees) of each.
+    Tones,
+    /// `wavefile=`: the samples of a sound file, `Wave::samples`. `args`: samples per second,
+    /// their number, the channel (from 0) and a checksum of the file in two parts.
+    File,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -289,9 +314,14 @@ pub struct Wave {
     pub args: Vec<f64>,
     /// LTspice Ncycles for PULSE/SIN.
     pub ncycles: Option<f64>,
-    /// PWL points with absolute times (relative `+t` resolved by the front end).
+    /// PWL points with absolute times (relative `+t` resolved by the front end). `Tones`: per tone
+    /// the carrier and the distance from it (0: the carrier itself), which their sum in `args`
+    /// loses beside a large carrier.
     pub pwl: Vec<(f64, f64)>,
     pub pwl_repeat: Option<PwlRepeat>,
+    /// Of `File`; not in the JSON (`args` stands for it).
+    #[serde(skip)]
+    pub samples: Option<pcm::Samples>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -375,13 +405,18 @@ pub enum Method {
 pub enum SteadyStop {
     #[default]
     Off,
-    /// Keep only the last periods (as a `tstart` found by the run).
+    /// `steady wait`: keep only the last periods (as a `tstart` found by the run).
     Window,
     /// `steady nodiscard`: keep every row.
     All,
+    /// `steady jump`: as `Window`, the settled state computed where that is possible.
+    Jump,
 }
 
 impl SteadyStop {
+    /// `steady` without a further word.
+    pub const PLAIN: SteadyStop = SteadyStop::Jump;
+
     pub fn is_off(&self) -> bool {
         *self == SteadyStop::Off
     }
@@ -408,6 +443,10 @@ pub enum Analysis {
         /// `.ac list f1 f2 ...` frequencies as written (`sweep == List`). Additive.
         #[serde(default)]
         list: Vec<f64>,
+        /// `.ac ... hb`: on the solution of the deck's `.hb` card, which then follows in
+        /// [`Circuit::analyses`], instead of the operating point.
+        #[serde(default, skip_serializing_if = "is_false")]
+        hb: bool,
     },
     Dc {
         /// Nested sweeps, outermost first.
@@ -423,11 +462,158 @@ pub enum Analysis {
         /// `.noise ... list f1 f2 ...` frequencies as written (`sweep == List`). Additive.
         #[serde(default)]
         list: Vec<f64>,
+        /// `.noise ... hb [k]`: on the solution of the deck's `.hb` card, as `.ac ... hb`;
+        /// the sideband of the input source (empty: 0).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hb: Option<Vec<i32>>,
     },
     Tf {
         output: String,
         input: String,
     },
+    /// `.hb f1 [f2 ...] [order=n[,n..]] [maxorder=n] [oversample=n[,n..]] [wave[=time]]`
+    /// harmonic balance; the lists are as given (empty: defaults).
+    Hb {
+        tones: Vec<f64>,
+        order: Vec<u32>,
+        maxorder: Option<u32>,
+        oversample: Vec<u32>,
+        /// Also the settled waveform over this time (0: one common period of the tones).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wave: Option<f64>,
+        /// `osc=V(a[,b])`: an oscillator. The tone is where the search for its frequency begins,
+        /// the voltage is the one whose fundamental has phase 0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        osc: Option<String>,
+    },
+}
+
+/// Most points of a `.hb ... wave` waveform.
+const HB_WAVE_POINTS: f64 = 200_000.0;
+
+/// The slowest tone's period times the least number up to 1000 that makes every tone whole.
+fn common_period(tones: &[f64]) -> Option<f64> {
+    let low = (tones.iter().copied()).fold(f64::INFINITY, |a, b| if a < b { a } else { b });
+    // (rounding only, the rule of the set of lines: tones that are two there are two here)
+    let whole = |x: f64| (x - x.round()).abs() <= 16.0 * f64::EPSILON * x;
+    let n = (1..=1000).find(|&n| tones.iter().all(|f| whole(f / low * f64::from(n))))?;
+    Some(f64::from(n) / low)
+}
+
+impl Analysis {
+    /// `.hb`: the order of every tone, defaults filled in (one tone 15, several 7); a list of
+    /// one value holds for every tone, a list of another length is an error (`None`).
+    pub fn hb_orders(&self) -> Option<Vec<u32>> {
+        let Analysis::Hb { tones, order, .. } = self else {
+            return None;
+        };
+        match (order.len(), tones.len()) {
+            (0, n) => Some(vec![if n == 1 { 15 } else { 7 }; n]),
+            (1, n) => Some(vec![order[0]; n]),
+            (l, n) if l == n => Some(order.clone()),
+            _ => None,
+        }
+    }
+
+    /// `.hb ... wave`: the time and the number of steps of the waveform, at least 8 per period
+    /// of the highest line and 256; `None` without `wave`.
+    pub fn hb_wave(&self) -> Option<Result<(f64, usize), String>> {
+        let Analysis::Hb { tones, wave, .. } = self else {
+            return None;
+        };
+        let given = (*wave)?;
+        let time = if given > 0.0 && given.is_finite() {
+            given
+        } else {
+            match common_period(tones) {
+                Some(t) => t,
+                None => {
+                    return Some(Err(
+                        "the tones have no common period within 1000 of the lowest one; give the \
+                         time of the waveform: wave=<time>"
+                            .into(),
+                    ));
+                }
+            }
+        };
+        let steps = (8.0 * time * self.hb_range()?.1).ceil();
+        if steps > HB_WAVE_POINTS {
+            return Some(Err(format!(
+                "a waveform over {time:e} s needs {steps:.0} points, more than {HB_WAVE_POINTS}; \
+                 give a shorter one: wave=<time>"
+            )));
+        }
+        Some(Ok((time, (steps as usize).max(256))))
+    }
+
+    /// `.hb`: the common period of the tones, `None` if it is longer than 1000 of the lowest one.
+    pub fn hb_period(&self) -> Option<f64> {
+        match self {
+            Analysis::Hb { tones, .. } => common_period(tones),
+            _ => None,
+        }
+    }
+
+    /// `.hb ... osc=`: this card with the frequency that was found; any other card as it is.
+    pub fn hb_found(&self, f: Option<f64>) -> Analysis {
+        let mut a = self.clone();
+        if let (
+            Analysis::Hb {
+                tones,
+                osc: Some(_),
+                ..
+            },
+            Some(f),
+        ) = (&mut a, f)
+        {
+            *tones = vec![f];
+        }
+        a
+    }
+
+    /// `.hb`: the lowest tone and a bound of the highest product (Hz).
+    pub fn hb_range(&self) -> Option<(f64, f64)> {
+        let Analysis::Hb {
+            tones, maxorder, ..
+        } = self
+        else {
+            return None;
+        };
+        let orders = self.hb_orders()?;
+        let big = |a: f64, b: f64| if a > b { a } else { b };
+        let single = (tones.iter().zip(&orders)).map(|(f, &o)| f * f64::from(o));
+        let single = single.fold(0.0, big);
+        let top = tones.iter().copied().fold(0.0, big);
+        let mixed = match maxorder.or(orders.iter().copied().max()) {
+            Some(m) if tones.len() > 1 => top * f64::from(m),
+            _ => 0.0,
+        };
+        let low = (tones.iter().copied()).fold(f64::INFINITY, |a, b| if a < b { a } else { b });
+        Some((low, big(single, mixed)))
+    }
+}
+
+fn is_false(v: &bool) -> bool {
+    !v
+}
+
+impl Analysis {
+    /// `.ac ... hb`, `.noise ... hb`: a small signal on the solution of the deck's `.hb` card.
+    pub fn on_hb(&self) -> bool {
+        matches!(
+            self,
+            Analysis::Ac { hb: true, .. } | Analysis::Noise { hb: Some(_), .. }
+        )
+    }
+}
+
+/// `.ac ... hb`, `.noise ... hb`: the largest frequency the sidebands lie above the swept one
+/// (0 without `hb`).
+pub fn sideband_shift(analyses: &[Analysis]) -> f64 {
+    if !analyses.iter().any(Analysis::on_hb) {
+        return 0.0;
+    }
+    (analyses.iter().find_map(Analysis::hb_range)).map_or(0.0, |r| r.1)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -517,6 +703,38 @@ pub enum SaveItem {
     /// multi-terminal device, `Is(Q1)` included) and every port current of a top-level
     /// subcircuit instance (probe devprobe/print_w_istar)
     AllI,
+    /// `.save V(q*)`: the internal nodes of top-level devices whose name (`q1#base`) matches the lower-case
+    /// pattern; the nodes that match are [`SaveItem::V`].
+    LikeV(String),
+}
+
+/// `name` matches the lowercase glob `pat` (`*` = any run of characters, the rest literal).
+pub fn glob_match(pat: &str, name: &str) -> bool {
+    let (p, n) = (pat.as_bytes(), name.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    let mut back: Option<(usize, usize)> = None;
+    while j < n.len() {
+        if i < p.len() && p[i] == b'*' {
+            back = Some((i, j));
+            i += 1;
+        } else if i < p.len() && p[i] == n[j] {
+            i += 1;
+            j += 1;
+        } else if let Some((bi, bj)) = back {
+            back = Some((bi, bj + 1));
+            i = bi + 1;
+            j = bj + 1;
+        } else {
+            return false;
+        }
+    }
+    p[i..].iter().all(|&c| c == b'*')
+}
+
+/// Whether [`glob_match`] can hold for a name that starts with `start`.
+pub fn glob_may(pat: &str, start: &str) -> bool {
+    let head = pat.split('*').next().unwrap_or("");
+    head.starts_with(start) || start.starts_with(head)
 }
 
 /// LTspice's terminal currents of a multi-terminal device kind, in its column order
@@ -528,6 +746,7 @@ pub fn term_currents(kind: InstKind) -> &'static [&'static str] {
             &["Id", "Ig", "Ib", "Is"]
         }
         InstKind::Vdmos | InstKind::Jfet => &["Id", "Ig", "Is"],
+        InstKind::Igbt => &["Ic", "Ig", "Ie"],
         InstKind::Bjt => &["Ic", "Ib", "Is", "Ie"],
         InstKind::TLine | InstKind::Ltra => &["Ia", "Ib", "Ic", "Id"],
         // the A-device com current, then n7 and n6 (each written by LTspice only when the pin
@@ -653,6 +872,33 @@ pub struct Circuit {
     /// `.four` cards in card order (fs-out). Additive (`.four`).
     #[serde(default)]
     pub fours: Vec<FourCard>,
+    /// `.print hb` cards: the items of each table of lines in the log (not serialized when
+    /// empty, so the IR hashes of other circuits are unchanged).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hb_tables: Vec<Vec<String>>,
+    /// `.print parts`: the elements of the table of mean values (names in lower case, `*` and `?`
+    /// stand for any characters); their columns are written even where `.save` leaves them out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<String>,
+    /// `.hb ... save`: write the settled spectrum ([`hbfile`]).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hb_save: bool,
+    /// `.hb ... start=<file>`: the spectra it starts from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hb_start: Option<std::sync::Arc<hbfile::HbFile>>,
+    /// `.tran ... start=`: the saved state it goes on from, shared by all variants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tran_start: Option<std::sync::Arc<transtate::TranState>>,
+    /// `.tran ... save`: the states it keeps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tran_save: Option<transtate::TranSave>,
+    /// `.savebias` cards (all of the deck at every `.step` point).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub savebias: Vec<files::SaveBias>,
+    /// `.wave` cards (all of the deck at every `.step` point); their columns are written even
+    /// where `.save` leaves them out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waves: Vec<files::WaveOut>,
     /// `.dc`: the first point of the sweep is solved but not written (no row: neither in the
     /// raw file nor for `.meas`). Set by the front end on the outer points of a nested `.dc`
     /// after the first, under LTspice's plotwinsize rule (fs-front `nested_dc_drop`).
@@ -664,6 +910,12 @@ pub struct Circuit {
     /// serialized when empty, so the IR hashes of circuits without X instances are unchanged).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<SubcktPort>,
+    /// Pads and ground pins of IBIS parts whose package or termination has elements at the same
+    /// pin: `inst` the part, `port` its current (`I1`, `I6`), `terms` everything at that pin, the
+    /// part itself included. `I1(X1)` is the sum of their currents. Not serialized when
+    /// empty, so the IR hashes of other circuits are unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<SubcktPort>,
     /// The instances in LTspice's netlist order (subcircuit contents in place of their X line),
     /// for the output column order; empty when it equals the instance order
     /// (not serialized when empty).
@@ -856,6 +1108,10 @@ pub struct NetSpec {
     pub noise: bool,
     /// Also the stability factors and the maximum gain (two ports only).
     pub stab: bool,
+    /// `.net ... hb`: large-signal S-parameters on `.hb` solutions, every port driven
+    /// alone by its own `TONE`; such a circuit's `.hb` run gives them instead of the spectrum.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hb: bool,
     pub loc: Option<SrcLoc>,
 }
 
@@ -882,6 +1138,23 @@ pub enum NetQty {
     Gopt,
 }
 
+impl Circuit {
+    /// The network of a `.net ... hb` card.
+    pub fn hb_net(&self) -> Option<&NetSpec> {
+        self.nets.iter().find(|n| n.hb)
+    }
+
+    /// Port `i` of `n` (a [`Circuit::hb_net`]): peak value and frequency of its `TONE`.
+    pub fn hb_port(&self, n: &NetSpec, i: usize) -> Option<(f64, f64)> {
+        let e = n.ports.get(i)?.elem?;
+        let w = (self.instances.get(e as usize)?.source.as_ref()?.wave).as_ref()?;
+        match w.args[..] {
+            [_, a, f, _] if w.kind == WaveKind::Tones => Some((a.abs(), f)),
+            _ => None,
+        }
+    }
+}
+
 impl NetSpec {
     /// The output columns: name and quantity, in LTspice's order for one and two ports (its
     /// matrices run down the columns, S11 S21 S12 S22); more ports: S, Z, Y the same way, then
@@ -899,6 +1172,18 @@ impl NetSpec {
             }
         };
         matrix('S', NetQty::S);
+        if self.hb {
+            // not a linear network: no other matrix follows from S
+            match n {
+                1 => add("Zin".into(), NetQty::Zin(0)),
+                2 => {
+                    add("Zout".into(), NetQty::Zin(1));
+                    add("Zin".into(), NetQty::Zin(0));
+                }
+                _ => (0..n).for_each(|i| add(format!("Zin{}", i + 1), NetQty::Zin(i))),
+            }
+            return v;
+        }
         if n > 1 {
             matrix('Z', NetQty::Z);
             matrix('Y', NetQty::Y);

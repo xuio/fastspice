@@ -1,0 +1,14 @@
+R9 N001 0 1k
+XU1 N001 N002 m9
+Rload N002 0 1k
+
+* block symbol definitions
+.subckt m9 IN OUT
+R1 IN OUT 1k
+XU5 IN OUT chip
+.ends m9
+
+.op
+.lib chip.lib
+.backanno
+.end

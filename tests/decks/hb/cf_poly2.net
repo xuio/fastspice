@@ -1,0 +1,15 @@
+* cf_poly2: square and cubic current source, two tones: exact intermodulation
+*# purpose: square and cubic current source, two tones: exact intermodulation
+*# kind: closed
+*# out: V(out)
+*# period: 1e-06
+*# settle: 2
+*# steps: 10000
+*# grid: 9,9
+V1 a m SINE(0.1 0.5 10Meg)
+V2 m 0 SINE(0 0.4 11Meg)
+B1 0 out I=1e-3*(V(a)+0.5*V(a)**2+0.2*V(a)**3)
+R1 out 0 1k
+C1 out 0 10p
+.hb 10Meg 11Meg order=3 maxorder=3
+.end

@@ -226,6 +226,8 @@ pub(crate) struct Bufs {
     /// Indices into `groups` of the groups that can ask for a B-source trip cut
     /// (`Group::btrip_mindt` finite), in group order; fixed per run.
     pub btrip_g: Vec<u32>,
+    /// The groups with a source that can jump an edge (`Group::edge_arm`).
+    pub edge_g: Vec<u32>,
     pub lu: crate::lublk::RealLu,
     pub ordered: bool,
     /// The current order is a singular recovery's (pivtol 0): its factorizations
@@ -969,6 +971,9 @@ pub(crate) trait Engine {
     fn decisions(&self) -> &[bool];
     /// The decisions' crossing values of the last load (`fs_dev::api::Decisions::cross`).
     fn dec_cross(&self) -> &[f64];
+    /// The located decisions (`Group::start_decisions`) at the current solution and
+    /// `t = 0`, bits and crossing values, after an operating point found by inspection.
+    fn start_decisions(&self) -> (Vec<bool>, Vec<f64>);
     fn zero(&mut self);
     /// The start of a transient after a skipped OP (tran.rs): the outputs of the last
     /// load (STEP/ITER cells as an output row reads them until the next load, device probe
@@ -1011,6 +1016,8 @@ pub(crate) trait Engine {
     fn accept(&mut self, sc: &StepCx);
     /// The point is final (after LTE and the accept decision): groups' `commit`.
     fn commit_point(&mut self, sc: &StepCx);
+    /// The longest of the groups' `longest_delay`, at the transient's first point.
+    fn longest_delay(&mut self) -> f64;
     /// Minimum of the groups' `max_step` bounds after a committed point (before rotation).
     fn max_step(&mut self, sc: &StepCx) -> f64;
     /// Minimum of the groups' `xpred_step` bounds (crossing-cut prediction), called right
@@ -1052,6 +1059,10 @@ pub(crate) trait Engine {
     /// fixed per run; +inf: none). A step at or below it never cuts, so the core asks
     /// [`Engine::btrip_event`] only of longer steps.
     fn btrip_mindt(&self) -> f64;
+    /// ([`fs_dev::api::Group::edge_arm`]): some source can jump an edge.
+    fn edge_arm(&mut self) -> bool;
+    /// The edges the candidate of step `h` jumped over, into `out` (cleared first).
+    fn edges(&mut self, h: f64, out: &mut Vec<fs_dev::api::JumpedEdge>);
     /// Some hard switch is controlled by an A-device output (`Group::xdrv_outputs`,
     /// `Group::xdrv_possible`; fixed per run).
     fn xdrv_possible(&self) -> bool;
@@ -1106,6 +1117,9 @@ pub(crate) trait Engine {
     /// G6 Def Con heightened gmin: forwarded to every group's
     /// `Group::defcon_gmin`.
     fn defcon_gmin(&mut self, gmin: f64);
+    /// The transient goes on without the default inductor damping
+    /// (`Group::drop_damping`).
+    fn drop_damping(&mut self);
     /// The largest `Group::defcon_gmin_vmax` at the current `x` over the groups that
     /// estimate it, and whether every group does (false: some group stamps the heightened gmin
     /// without an estimate).
@@ -1288,6 +1302,9 @@ pub(crate) trait Engine {
     /// `.noise`: every group's noise sources (`Group::ac_noise`) at the converged OP, as
     /// `sink(plan group index, k, a, b, psd)`; once per analysis (`psd.at(f)` per frequency).
     fn ac_noise(&mut self, sink: &mut dyn FnMut(usize, u32, u32, u32, fs_dev::api::noise::Psd));
+    /// `.noise ... hb`: the sources at one instant of the large signal (`Group::noise_moving`),
+    /// after a load and `ac_load` there.
+    fn noise_moving(&mut self, sink: &mut dyn FnMut(usize, fs_dev::api::noise::Moving));
     /// Noise, per frequency after [`Engine::ac_freq`] and the adjoint solves: the output densities
     /// of the frequency-dependent groups (`Group::ac_noise_freq`) as `(group index, column, lower
     /// triangle of the outputs' correlation, V^2/Hz)`; `z[p]` is the adjoint solution of output p
@@ -1305,6 +1322,32 @@ pub(crate) trait Engine {
     /// `.dc`: a point is about to be solved; `Group::dc_point` on every group, with the present
     /// unknowns as the previous point's solution unless `first`.
     fn dc_point(&mut self, sc: &StepCx, first: bool, last: bool);
+    /// `.hb`: the selected groups (by plan group index) enter the transient phase and
+    /// write their CONST cells; the other groups keep the operating point's phase.
+    fn hb_begin(&mut self, sel: &[bool]) -> Result<(), String>;
+    /// `.hb`: STEP and ITER cells of the selected groups at the present x and states (no fold,
+    /// no core cells), with their current probes on request. Returns the limited instances.
+    fn hb_sample(&mut self, sel: &[bool], ic: &IterCx, probes: bool) -> Result<u32, IterOut>;
+    /// The cells per class, and the probe values of the last [`Engine::hb_sample`].
+    fn hb_cells(&self) -> &[Vec<f64>; 3];
+    fn hb_probes(&self) -> &[f64];
+    /// `.hb`: the present states; the history is zero.
+    fn hb_put_state(&mut self, s0: &[f64]);
+    /// The state of the accepted point at `t`, `step` after the one before (transtate.rs).
+    fn tran_state(&self, t: f64, step: f64) -> Result<fs_ir::transtate::TranState, String>;
+    /// `transtate::between`.
+    fn tran_between(
+        &self,
+        t: f64,
+        step: f64,
+        back: &[f64],
+        f: f64,
+    ) -> Result<crate::transtate::Loaded, String>;
+    /// Puts a saved state into an engine that has not solved anything yet.
+    fn tran_load(&mut self, st: &crate::transtate::Loaded) -> Result<(), String>;
+    /// After the first load at the saved solution: its states are put back, but for the charges of
+    /// parts that were changed.
+    fn tran_loaded(&mut self, st: &crate::transtate::Loaded);
     /// The caller's cancellation hook, called once per Newton iteration (`newton.rs`).
     fn interrupt(&self) -> Option<&dyn Fn()> {
         None
@@ -1580,14 +1623,53 @@ macro_rules! hold_vecs2 {
 /// take the inline column match in `output`. Every column gets the value `save_value`
 /// returns for it (a copy), so the split changes no bits; it saves the per-column dispatch
 /// (2.3 % of the Ir on a Tier-1 slice with 167 columns, measured against a call per column).
+/// Neighbouring columns with neighbouring sources are copied as one block ([`Copies`]).
 pub(crate) struct SaveGather {
-    unk: Vec<[u32; 2]>,
-    probe: Vec<[u32; 2]>,
-    state: Vec<[u32; 2]>,
+    unk: Copies,
+    probe: Copies,
+    state: Copies,
     /// The plain port-current columns (`SaveCol::Port` with neither `nan` nor nested `cols`),
     /// flattened into one program ([`PortProg`]).
     port: PortProg,
     rest: Vec<u32>,
+}
+
+/// Copies `out[column] = from[index]`: the single ones `[column, index]`, and the blocks
+/// `[column, index, length]` of at least [`Copies::BLOCK`] neighbours.
+#[derive(Default)]
+struct Copies {
+    single: Vec<[u32; 2]>,
+    block: Vec<[u32; 3]>,
+}
+
+impl Copies {
+    /// A shorter block costs more than its single copies (the call against about 8 instructions
+    /// per column).
+    const BLOCK: usize = 8;
+
+    /// From the pairs `[column, index]` in column order.
+    fn new(pairs: &[[u32; 2]]) -> Copies {
+        let mut c = Copies::default();
+        for run in pairs.chunk_by(|a, b| b[0] == a[0] + 1 && b[1] == a[1] + 1) {
+            if run.len() >= Copies::BLOCK {
+                c.block.push([run[0][0], run[0][1], run.len() as u32]);
+            } else {
+                c.single.extend_from_slice(run);
+            }
+        }
+        c
+    }
+
+    #[inline]
+    fn copy(&self, from: &[f64], out: &mut [f64]) {
+        for &[k, j] in &self.single {
+            out[k as usize] = from[j as usize];
+        }
+        for &[k, j, n] in &self.block {
+            let (k, j, n) = (k as usize, j as usize, n as usize);
+            out[k..k + n].copy_from_slice(&from[j..j + n]);
+        }
+    }
 }
 
 /// The plain port-current output columns as one flat program: per column
@@ -1651,31 +1733,32 @@ impl PortProg {
 
 impl SaveGather {
     fn new(p: &Plan) -> SaveGather {
-        let mut g = SaveGather {
-            unk: Vec::new(),
-            probe: Vec::new(),
-            state: Vec::new(),
-            port: PortProg::default(),
-            rest: Vec::new(),
-        };
+        let (mut unk, mut probe, mut state) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut port, mut rest) = (PortProg::default(), Vec::new());
         for (k, s) in p.saves.iter().enumerate() {
             let k = k as u32;
             match *s {
-                SaveCol::Unk(u) => g.unk.push([k, u]),
-                SaveCol::Probe(j) => g.probe.push([k, j]),
-                SaveCol::State(j) => g.state.push([k, j]),
+                SaveCol::Unk(u) => unk.push([k, u]),
+                SaveCol::Probe(j) | SaveCol::UnkProbe(_, j) => probe.push([k, j]),
+                SaveCol::State(j) => state.push([k, j]),
                 SaveCol::Port(j) => {
                     let col = &p.port_cols[j as usize];
                     if col.nan || !col.cols.is_empty() {
-                        g.rest.push(k);
+                        rest.push(k);
                     } else {
-                        g.port.push(k, col, p.caps.i_base);
+                        port.push(k, col, p.caps.i_base);
                     }
                 }
-                _ => g.rest.push(k),
+                _ => rest.push(k),
             }
         }
-        g
+        SaveGather {
+            unk: Copies::new(&unk),
+            probe: Copies::new(&probe),
+            state: Copies::new(&state),
+            port,
+            rest,
+        }
     }
 }
 
@@ -1856,6 +1939,7 @@ impl<'p, F: TierImpl> Rt<'p, F> {
             #[cfg(any(debug_assertions, test))]
             seal: OwnSeal::default(),
             btrip_g,
+            edge_g: Vec::new(),
             x: vec![0.0; p.n_unk],
             x_new: vec![0.0; p.n_unk],
             a_const: vec![0.0; n_slots],
@@ -2141,10 +2225,8 @@ impl<'p, F: TierImpl> Rt<'p, F> {
         }
     }
 
-    /// First device cell of `class` left unwritten, if any. (Debug and test builds: seals the
-    /// device cells of a STEP or ITER evaluation, [`OwnSeal`].)
-    fn unwritten(&mut self, class: Class) -> Option<u32> {
-        #[cfg(any(debug_assertions, test))]
+    #[cfg(any(debug_assertions, test))]
+    fn seal(&mut self, class: Class) {
         if class != Class::Const {
             let k = class_rank(class);
             let n = self.p.n_dev_cells[k];
@@ -2153,6 +2235,13 @@ impl<'p, F: TierImpl> Rt<'p, F> {
             bits.extend(self.b.cells[k][1..n].iter().map(|v| v.to_bits()));
             self.b.seal.armed[k] = true;
         }
+    }
+
+    /// First device cell of `class` left unwritten, if any. (Debug and test builds: seals the
+    /// device cells of a STEP or ITER evaluation, [`OwnSeal`].)
+    fn unwritten(&mut self, class: Class) -> Option<u32> {
+        #[cfg(any(debug_assertions, test))]
+        self.seal(class);
         if !F::POISON {
             return None;
         }
@@ -3110,6 +3199,18 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         &self.b.dec_cross
     }
 
+    fn start_decisions(&self) -> (Vec<bool>, Vec<f64>) {
+        let (mut bits, mut cross) = (self.b.dec_bits.clone(), self.b.dec_cross.clone());
+        let mut dec = Decisions {
+            bits: &mut bits,
+            cross: &mut cross,
+        };
+        for (_, g) in &self.b.groups {
+            g.start_decisions(0.0, &self.b.x, &mut dec);
+        }
+        (bits, cross)
+    }
+
     fn zero(&mut self) {
         self.b.x.iter_mut().for_each(|v| *v = 0.0);
         self.b.st[0].iter_mut().for_each(|v| *v = 0.0);
@@ -3239,6 +3340,12 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         }
     }
 
+    fn longest_delay(&mut self) -> f64 {
+        let b = &mut self.b;
+        let st = states_mut(&mut b.st);
+        (b.groups.iter()).fold(0.0, |a, (_, g)| fs_spec::fmax(a, g.longest_delay(&st)))
+    }
+
     fn max_step(&mut self, sc: &StepCx) -> f64 {
         let b = &mut self.b;
         let st = states_mut(&mut b.st);
@@ -3357,6 +3464,21 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         b.btrip_g
             .iter()
             .any(|&i| b.groups[i as usize].1.btrip_event(sc, &b.x, &st))
+    }
+
+    fn edge_arm(&mut self) -> bool {
+        let b = &mut self.b;
+        b.edge_g = (0..b.groups.len() as u32)
+            .filter(|&i| b.groups[i as usize].1.edge_arm())
+            .collect();
+        !b.edge_g.is_empty()
+    }
+
+    fn edges(&mut self, h: f64, out: &mut Vec<fs_dev::api::JumpedEdge>) {
+        out.clear();
+        for &i in &self.b.edge_g {
+            self.b.groups[i as usize].1.edges(h, &mut |j| out.push(j));
+        }
     }
 
     fn btrip_mindt(&self) -> f64 {
@@ -3529,6 +3651,19 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         }
     }
 
+    fn drop_damping(&mut self) {
+        let mut any = false;
+        for (_, g) in self.b.groups.iter_mut() {
+            if g.drop_damping() {
+                g.eval_const(&mut self.b.cells[0]);
+                any = true;
+            }
+        }
+        if any {
+            self.f.s2_fold(self.p, &mut self.b);
+        }
+    }
+
     fn solve_unresolved(&mut self) -> bool {
         let (p, b) = (self.p, &mut self.b);
         dd_residual(rows(p), &b.a, &b.x, &b.rhs, &mut b.g17_r);
@@ -3653,6 +3788,100 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
 
     fn ndiag(&mut self) -> Option<&mut crate::ndiag::NewtonDiag> {
         self.nd.as_deref_mut()
+    }
+
+    fn hb_begin(&mut self, sel: &[bool]) -> Result<(), String> {
+        let pc = PhaseCx {
+            phase: Phase::Tran,
+            tier: F::DEV,
+            run: self.p.run,
+        };
+        // the samples are evaluations of their own: what they leave in the cells is no core write
+        // also for an operating point after them (`hb/ports.rs`)
+        #[cfg(any(debug_assertions, test))]
+        {
+            self.b.seal.armed = Default::default();
+        }
+        for (gi, g) in self.b.groups.iter_mut().filter(|g| sel[g.0]) {
+            let _ = gi;
+            g.begin_phase(&pc);
+            g.eval_const(&mut self.b.cells[0]);
+        }
+        Ok(())
+    }
+
+    fn hb_sample(&mut self, sel: &[bool], ic: &IterCx, probes: bool) -> Result<u32, IterOut> {
+        // an evaluation by the devices like any other: `.noise ... hb` has it in turns with
+        // `ac_load`
+        #[cfg(any(debug_assertions, test))]
+        for c in [Class::Step, Class::Iter] {
+            self.seal_check(c);
+        }
+        let b = &mut self.b;
+        let mut st = states_mut(&mut b.st);
+        let mut dec = Decisions {
+            bits: &mut b.dec_bits,
+            cross: &mut b.dec_cross,
+        };
+        let mut limited = 0;
+        for (_, g) in b.groups.iter_mut().filter(|g| sel[g.0]) {
+            g.eval_step(ic.step, &mut st, &mut b.cells[1]);
+            match g.eval_iter(F::DEV, ic, &b.x, &mut st, &mut b.cells[2], &mut dec) {
+                Ok(s) => limited += s.noncon,
+                Err(e) => return Err(IterOut::Eval(e.inst)),
+            }
+        }
+        if probes {
+            for &(pos, first, n) in b.probe_groups.iter().filter(|g| sel[b.groups[g.0].0]) {
+                let (first, n) = (first as usize, n as usize);
+                let o = &mut b.probe_vals[first..first + n];
+                b.groups[pos].1.currents(&b.x, &st, o);
+            }
+        }
+        #[cfg(any(debug_assertions, test))]
+        for c in [Class::Step, Class::Iter] {
+            self.seal(c);
+        }
+        Ok(limited)
+    }
+
+    fn hb_cells(&self) -> &[Vec<f64>; 3] {
+        &self.b.cells
+    }
+
+    fn hb_probes(&self) -> &[f64] {
+        &self.b.probe_vals
+    }
+
+    fn tran_state(&self, t: f64, step: f64) -> Result<fs_ir::transtate::TranState, String> {
+        crate::transtate::take(self.p, &self.b, t, step)
+    }
+
+    fn tran_between(
+        &self,
+        t: f64,
+        step: f64,
+        back: &[f64],
+        f: f64,
+    ) -> Result<crate::transtate::Loaded, String> {
+        crate::transtate::between(self.p, &self.b, t, step, back, f)
+    }
+
+    fn tran_load(&mut self, st: &crate::transtate::Loaded) -> Result<(), String> {
+        self.b.x.copy_from_slice(&st.x);
+        self.f.lin_init(self.p, &mut self.b, false);
+        crate::transtate::put(self.p, &mut self.b, st)
+    }
+
+    fn tran_loaded(&mut self, st: &crate::transtate::Loaded) {
+        crate::transtate::loaded(&mut self.b, st);
+    }
+
+    fn hb_put_state(&mut self, s0: &[f64]) {
+        self.b.st[0].copy_from_slice(s0);
+        for h in &mut self.b.st[1..] {
+            h.fill(0.0);
+        }
     }
 
     fn ac_load(&mut self, ic: &IterCx) -> Result<(), IterOut> {
@@ -4056,6 +4285,19 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         }
     }
 
+    fn noise_moving(&mut self, sink: &mut dyn FnMut(usize, fs_dev::api::noise::Moving)) {
+        let cx = fs_dev::api::AcCx {
+            run: self.p.run,
+            tier: F::DEV,
+        };
+        let b = &mut self.b;
+        let st = states_mut(&mut b.st);
+        for (gi, g) in b.groups.iter_mut() {
+            let gi = *gi;
+            g.noise_moving(&cx, &b.x, &st, &mut |m| sink(gi, m));
+        }
+    }
+
     fn ac_noise_freq(
         &mut self,
         z: &[&[fs_lu::C64]],
@@ -4164,25 +4406,19 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         // not through `save_value` (recursion keeps that out of line, a call per column and
         // point); the same values
         let g = &self.saves_g;
-        for &[k, u] in &g.unk {
-            out[k as usize] = b.x[u as usize];
-        }
-        for &[k, j] in &g.probe {
-            out[k as usize] = b.probe_vals[j as usize];
-        }
+        g.unk.copy(&b.x, out);
+        g.probe.copy(&b.probe_vals, out);
         if snap && !cell_probes {
             swap_port_snap(b);
         }
         let s0 = &b.st[0];
-        for &[k, j] in &g.state {
-            out[k as usize] = s0[j as usize];
-        }
+        g.state.copy(s0, out);
         g.port.run(&b.cells, &b.x, s0, out);
         for &k in &g.rest {
             let s = &self.p.saves[k as usize];
             out[k as usize] = match *s {
                 SaveCol::Unk(u) => b.x[u as usize],
-                SaveCol::Probe(j) => b.probe_vals[j as usize],
+                SaveCol::Probe(j) | SaveCol::UnkProbe(_, j) => b.probe_vals[j as usize],
                 SaveCol::State(j) => s0[j as usize],
                 SaveCol::StateProbe(j, k) => s0[j as usize] + b.probe_vals[k as usize],
                 SaveCol::Nan => fs_spec::NAN,
@@ -4217,7 +4453,7 @@ fn swap_port_snap(b: &mut Bufs) {
 fn save_value(p: &Plan, s: &SaveCol, b: &Bufs) -> f64 {
     match *s {
         SaveCol::Unk(u) => b.x[u as usize],
-        SaveCol::Probe(j) => b.probe_vals[j as usize],
+        SaveCol::Probe(j) | SaveCol::UnkProbe(_, j) => b.probe_vals[j as usize],
         SaveCol::State(j) => b.st[0][j as usize],
         SaveCol::StateProbe(j, k) => b.st[0][j as usize] + b.probe_vals[k as usize],
         SaveCol::Nan => fs_spec::NAN,
@@ -4265,6 +4501,33 @@ fn port_value(p: &Plan, col: &crate::plan::PortCol, b: &Bufs) -> f64 {
         acc += sg * save_value(p, s, b);
     }
     acc
+}
+
+#[cfg(test)]
+mod copies_tests {
+    use super::Copies;
+
+    /// Blocks and single copies give every column the value of its own source; a block ends where
+    /// the column or the source jumps.
+    #[test]
+    fn copies_equal_the_single_ones() {
+        let from: Vec<f64> = (0..60).map(|i| 1.5 * f64::from(i) - 7.0).collect();
+        let mut pairs: Vec<[u32; 2]> = Vec::new();
+        pairs.extend((0..8).map(|i| [1 + i, 20 + i])); // just long enough
+        pairs.extend((0..7).map(|i| [9 + i, 40 + i])); // the source jumps; one too short
+        pairs.extend((0..12).map(|i| [17 + i, 47 + i])); // the column jumps
+        pairs.extend([[29, 5], [31, 4], [32, 4]]);
+        let c = Copies::new(&pairs);
+        assert_eq!(c.block, [[1, 20, 8], [17, 47, 12]]);
+        assert_eq!(c.single.len(), 10);
+        let (mut a, mut b) = (vec![-1.0; 34], vec![-1.0; 34]);
+        c.copy(&from, &mut a);
+        for &[k, j] in &pairs {
+            b[k as usize] = from[j as usize];
+        }
+        assert_eq!(a, b);
+        assert_eq!(Copies::new(&[]).block.len(), 0);
+    }
 }
 
 #[cfg(test)]

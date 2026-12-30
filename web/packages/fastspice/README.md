@@ -6,7 +6,7 @@ declarations and three WebAssembly builds. The engine selects a compatible build
 [Playground](https://xuio.github.io/fastspice/) · [Source and CLI](https://github.com/xuio/fastspice)
 
 ```sh
-npm install https://github.com/xuio/fastspice/releases/download/v1.1.0/fastspice-1.1.0.tgz
+npm install https://github.com/xuio/fastspice/releases/download/v1.2.0/fastspice-1.2.0.tgz
 ```
 
 ```js
@@ -34,7 +34,13 @@ Reuse the engine across a batch. Read `result.measAll` for stepped measurements,
 
 For Vite, set `optimizeDeps: { exclude: ["fastspice"] }` and `worker: { format: "es" }`
 so worker and WebAssembly URLs resolve relative to the module. Serve the built assets
-over HTTP or HTTPS. Multithreading requires cross-origin isolation.
+over HTTP or HTTPS. Multithreading requires cross-origin isolation; decks with many transistors
+then run on up to four threads, all others on the single-thread build, which starts faster.
+
+The engine of the package also has coils on a magnetic core with hysteresis (`Hc=`, `Bs=`,
+`Br=`, ...), the memory interface test (`ddr`) and the eye of a data link (`link`); the package has
+no functions of its own for the last two. An engine built from source with
+`build-wasm.sh` refuses them by name.
 
 To build and install a local tarball, follow the
 [packaging guide](https://github.com/xuio/fastspice/tree/main/.github/packaging).

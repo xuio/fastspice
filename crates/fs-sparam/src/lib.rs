@@ -63,6 +63,7 @@ pub mod mixed;
 pub mod model;
 pub mod noise;
 mod nport;
+pub mod ohms;
 pub mod packed;
 pub mod passive;
 mod planes;
@@ -112,9 +113,13 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 #[cfg(test)]
+mod low_end_tests;
+#[cfg(test)]
 mod model_tests;
 #[cfg(test)]
 mod passive_tests;
+#[cfg(test)]
+mod stability_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

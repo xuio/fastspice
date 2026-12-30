@@ -114,6 +114,9 @@ impl Lane {
 }
 
 impl Group for DaGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::Nothing
+    }
     fn current_probes(&self, sink: &mut dyn FnMut(InstId, &'static str)) {
         self.probes.names(sink);
     }

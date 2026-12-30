@@ -155,6 +155,7 @@ fn probes_follow_ltspice() {
                     Analysis::Dc { .. } => "dc",
                     Analysis::Tf { .. } => "tf",
                     Analysis::Noise { .. } => "noise",
+                    Analysis::Hb { .. } => "hb",
                 })
                 .collect();
             assert_eq!(got, vec![want], "{name}");

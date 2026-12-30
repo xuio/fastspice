@@ -6,7 +6,10 @@
 //! - `dec`/`oct`: a running product `x0 = start`, `x(k+1) = x(k) * r` with
 //!   `r = exp(ln(10 or 2) / points)` (`1/r` when stop < start) while short of stop, then exactly
 //!   `stop` (`oct 1 10 2` ends 8, 10; probes `step_oct_*`: `oct 1 10 2` gives
-//!   1.414213562373095, 1.9999999999999996, ... not the correctly rounded powers);
+//!   1.414213562373095, 1.9999999999999996, ... not the correctly rounded powers). In a deck
+//!   with `.hb`, which LTspice does not have, a whole number of decades or octaves from `start` is
+//!   that power: a tone swept from 1 kHz has to be the tone 10 kHz there (the product is up to
+//!   some hundred rounding steps off, and two tones that far apart are two);
 //! - `list`: the values sorted and repeated values dropped (`list 1 2 1` runs 1, 2; `3 3 1` runs
 //!   3, 1); the FIRST card ascending, a later card descending when its list has more falls
 //!   than rises between neighbours, else ascending (LTspice 17.2.4 probes,
@@ -27,6 +30,13 @@
 //!
 //! The last point is always stop; a point within 1e-9 of stop (lin: 1e-9 |inc|; dec/oct:
 //! relative 1e-9 of stop) is not added before it (tie tolerance not probed).
+//! `.step <item> file=<name>` (also `file <name>`): the values of a text file ([`file_words`]),
+//! ascending and each value once, on every card. LTspice 26.2.1 for macOS is the reference
+//! (35 probe decks); LTspice 17.2.4 for macOS refuses the form ("Expected sweep starting value").
+//! Refused there and here: an empty field at a comma, `{}`, a file without values, `lin` with a
+//! file, a name with a blank without quotes. One value alone is refused there ("only one step")
+//! and runs here, as `list` with one value does.
+//!
 //! `.step` of sources or model parameters is declined (M2).
 //!
 //! Nested `.dc` (LTspice 17.2.4 probes `tests/decks/ac/dc_nest{1,2,3}.net`): the outer levels
@@ -56,7 +66,7 @@ use fs_ir::StepPoint;
 
 use crate::Severity;
 use crate::diag::Diags;
-use crate::elab::{Elab, LErr, ParseCache, decline, err};
+use crate::elab::{Elab, LErr, ParseCache, decline, err, has_hb};
 use crate::lex::split_tokens;
 use crate::library::Lib;
 use crate::num::lt_value;
@@ -77,6 +87,9 @@ pub struct StepSpec {
     pub dc: bool,
 }
 
+/// The parameter that numbers the states of `phases=`.
+pub const PHASE: &str = "phase";
+
 const MAX_POINTS: usize = 100_000;
 /// `.step lin` end rule: `stop` is added after the last grid point only when it lies at least
 /// this fraction of the step beyond it (LTspice 17.2.4 probes).
@@ -84,7 +97,9 @@ const LIN_END_TOL: f64 = 1e-3;
 /// `.step dec/oct` end rule: the same against the next step's width (`last * r - last`).
 const LOG_END_TOL: f64 = 1e-2;
 
-fn sweep(mode: &str, start: f64, stop: f64, inc: f64) -> Result<Vec<f64>, LErr> {
+/// `whole`: a point of `dec` / `oct` a whole number of decades or octaves from `start` is
+/// `start * 10^m` or `start * 2^m`, rounded once (module docs).
+fn sweep(mode: &str, start: f64, stop: f64, inc: f64, whole: bool) -> Result<Vec<f64>, LErr> {
     let mut v = Vec::new();
     match mode {
         "lin" => {
@@ -134,7 +149,19 @@ fn sweep(mode: &str, start: f64, stop: f64, inc: f64) -> Result<Vec<f64>, LErr> 
                 r = 1.0 / r;
             }
             let mut x = start;
+            let mut k = 0u32;
             loop {
+                let m = f64::from(k) / inc;
+                if whole && k > 0 && m.fract() == 0.0 {
+                    let far = fs_libm::powi(base, m as i32);
+                    if far.is_finite() {
+                        x = if stop < start {
+                            start / far
+                        } else {
+                            start * far
+                        };
+                    }
+                }
                 let short = if stop >= start {
                     x < stop * (1.0 - 1e-9)
                 } else {
@@ -145,6 +172,7 @@ fn sweep(mode: &str, start: f64, stop: f64, inc: f64) -> Result<Vec<f64>, LErr> 
                 }
                 v.push(x);
                 x *= r;
+                k += 1;
             }
             // end rule (probes f2log.py: dec/oct x 1/3/10 points, 1 and 3 decades/octaves): `stop`
             // is added only when it lies at least 1e-2 of the next step (last * r - last) beyond
@@ -216,7 +244,7 @@ pub fn plan(
             }
             "step" => {
                 e.diags.feature(format!("{dp}:dot:step"));
-                match parse_step(&mut e, &d.rest) {
+                match parse_step(&mut e, &d.rest, d.loc.file, has_hb(lib)) {
                     Ok((mut s, list)) => {
                         // the first card's values run in ascending order, a list on a later
                         // card by its trend (module docs)
@@ -304,6 +332,27 @@ pub fn plan(
         // the outer `.dc` levels vary fastest (module docs)
         specs.splice(0..0, dc_specs);
     }
+    // `.tran ... then=1m phases=8`: every point of the deck once from each of the states
+    for d in lib.directives.iter().filter(|d| d.word == "tran") {
+        if let Some(n) = e.phases(&split_tokens(&d.rest)) {
+            specs.push(StepSpec {
+                name: PHASE.into(),
+                values: (0..n).map(f64::from).collect(),
+                temperature: false,
+                source: false,
+                dc: false,
+            });
+            if lib.scopes[0].params.contains_key(PHASE) {
+                e.diags.push(
+                    Severity::Unsupported,
+                    "fs:tran:phases",
+                    Some(d.loc),
+                    "phases= sets the parameter phase, which this deck has already: rename that one",
+                );
+            }
+            break;
+        }
+    }
     (specs, temp)
 }
 
@@ -342,8 +391,94 @@ fn order_list(values: &mut Vec<f64>, first: bool) {
     }
 }
 
+/// The words that say how a `.step` card spaces its values.
+fn is_mode(t: &str) -> bool {
+    ["lin", "oct", "dec"]
+        .iter()
+        .any(|m| t.eq_ignore_ascii_case(m))
+}
+
+/// The file of `.step <item> file=<name>` (also `file <name>`, module docs).
+pub(crate) fn file_of(toks: &[String]) -> Option<String> {
+    let i = usize::from(toks.first().is_some_and(|t| is_mode(t)));
+    let item = if toks.get(i)?.eq_ignore_ascii_case("param") {
+        2
+    } else {
+        1
+    };
+    let mut rest = toks.get(i + item..)?;
+    if rest.first().is_some_and(|t| is_mode(t)) {
+        rest = &rest[1..];
+    }
+    let text = rest.join(" ");
+    let name = text
+        .get(..4)
+        .filter(|w| w.eq_ignore_ascii_case("file"))
+        .map(|_| &text[4..])
+        .filter(|n| n.starts_with([' ', '=', '"']))?;
+    let name = name.trim_start_matches([' ', '=']).trim();
+    Some(name.trim_matches(['"', '\'']).to_string())
+}
+
+/// The words of a `.step ... file=` file with their line numbers: separated by blanks, commas and
+/// line ends, comments as in a netlist (a line that begins with `*`, the rest of a line after
+/// `;`), a `+` at the beginning of a line without meaning. An empty field at a comma is an empty
+/// word.
+pub(crate) fn file_words(text: &str) -> Vec<(usize, String)> {
+    let mut v = Vec::new();
+    for (k, l) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        let l = l.trim_start();
+        if l.starts_with('*') {
+            continue;
+        }
+        let l = l.split(';').next().unwrap_or("");
+        for field in l.split(',') {
+            let n = v.len();
+            v.extend(
+                (field.split_whitespace())
+                    .filter(|w| *w != "+")
+                    .map(|w| (k + 1, w.to_string())),
+            );
+            if v.len() == n && l.contains(',') {
+                v.push((k + 1, String::new()));
+            }
+        }
+    }
+    v
+}
+
+/// The values of a `.step ... file=` file in run order (module docs): plain numbers.
+fn file_values(name: &str, words: &[(usize, String)]) -> Result<Vec<f64>, LErr> {
+    let bad = |line: usize, w: &str| {
+        err(
+            "lt:step:file",
+            format!(".step: {name}, line {line}: \"{w}\" is not a number"),
+        )
+    };
+    let mut v = Vec::with_capacity(words.len());
+    for (line, w) in words {
+        if w.is_empty() {
+            let m = format!(".step: {name}, line {line}: a value is missing at a comma");
+            return Err(err("lt:step:file", m));
+        }
+        let (neg, body) = match w.strip_prefix('-') {
+            Some(b) => (true, b),
+            None => (false, w.strip_prefix('+').unwrap_or(w)),
+        };
+        let x = (lt_value(body).filter(|x| x.is_finite())).ok_or_else(|| bad(*line, w))?;
+        v.push(if neg { -x } else { x });
+    }
+    if v.is_empty() {
+        return Err(err("lt:step:file", format!(".step: {name} has no values")));
+    }
+    v.sort_by(f64::total_cmp);
+    v.dedup_by(|a, b| a == b);
+    Ok(v)
+}
+
 /// One `.step` card; `true` with a `list` (its values in the card's order, [`order_list`]).
-fn parse_step(e: &mut Elab, rest: &str) -> Result<(StepSpec, bool), LErr> {
+/// `whole`: [`sweep`].
+fn parse_step(e: &mut Elab, rest: &str, from: u32, whole: bool) -> Result<(StepSpec, bool), LErr> {
     let toks = split_tokens(rest);
     let mut i = 0;
     let mut mode = "lin".to_string();
@@ -386,6 +521,38 @@ fn parse_step(e: &mut Elab, rest: &str) -> Result<(StepSpec, bool), LErr> {
     };
     take_mode(&mut i, &mut mode);
     let rest = &toks[i.min(toks.len())..];
+    if let Some(file) = file_of(&toks) {
+        if toks.iter().take(i).any(|t| is_mode(t)) {
+            return Err(err(
+                "syntax:step",
+                ".step ... file= takes no lin, dec or oct: the file has the values",
+            ));
+        }
+        if file.contains(' ') && !toks.iter().any(|t| t.contains(['"', '\''])) {
+            return Err(err(
+                "syntax:step",
+                format!(".step: a file name with a blank needs quotes: file=\"{file}\""),
+            ));
+        }
+        let read = (e.lib.step_files.iter()).find(|s| s.0 == from && s.1 == file);
+        let words = match read {
+            Some((_, _, Ok(w))) => w,
+            Some((_, _, Err(m))) => {
+                return Err(err("lt:step:file", format!(".step: {file}: {m}")));
+            }
+            None => return Err(err("lt:step:file", format!(".step: {file}: not read"))),
+        };
+        return Ok((
+            StepSpec {
+                name,
+                values: file_values(&file, words)?,
+                temperature,
+                source: false,
+                dc: false,
+            },
+            false,
+        ));
+    }
     if rest.first().is_some_and(|t| t.eq_ignore_ascii_case("list")) {
         let mut values = Vec::new();
         for t in &rest[1..] {
@@ -417,7 +584,7 @@ fn parse_step(e: &mut Elab, rest: &str) -> Result<(StepSpec, bool), LErr> {
     Ok((
         StepSpec {
             name,
-            values: sweep(&mode, a, b, c)?,
+            values: sweep(&mode, a, b, c, whole)?,
             temperature,
             source: false,
             dc: false,
@@ -546,6 +713,49 @@ pub fn points(specs: &[StepSpec]) -> Result<Vec<StepPoint>, LErr> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_file_of_a_card() {
+        let f = |t: &str| file_of(&split_tokens(t));
+        for t in [
+            "param r file=a.txt",
+            "param r file = a.txt",
+            "PARAM r FILE=\"a.txt\"",
+            "param r file a.txt",
+            "temp file=a.txt",
+            "lin param r file=a.txt",
+        ] {
+            assert_eq!(f(t).as_deref(), Some("a.txt"), "{t}");
+        }
+        assert_eq!(f("param r file=\"a b.txt\"").as_deref(), Some("a b.txt"));
+        for t in [
+            "param file 1 2 1",
+            "param r list 1 2",
+            "param r 1 2 1",
+            "",
+            "param",
+        ] {
+            assert_eq!(f(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn the_words_of_a_file() {
+        let w = file_words("\u{feff}* head\n1k, 2.5Meg ; note 9\r\n\n+ 3 -4\t5e-3\n;x\n7");
+        let v = file_values("f", &w).unwrap();
+        assert_eq!(v, [-4.0, 5e-3, 3.0, 7.0, 1e3, 2.5e6]);
+        assert_eq!(w[5].0, 6);
+        let e = file_values("f", &file_words("1\n{2*k}\n")).unwrap_err();
+        assert!(e.msg.contains("line 2"), "{}", e.msg);
+        assert!(file_values("f", &file_words("* nothing\n\n")).is_err());
+        // an empty field, as LTspice 26.2.1
+        for t in ["1k,,2k", "1k,\n2k", "1k\n,2k", "1 , ; note", "1, ,2"] {
+            let e = file_values("f", &file_words(t)).unwrap_err();
+            assert!(e.msg.contains("missing at a comma"), "{t}: {}", e.msg);
+        }
+        let v = file_values("f", &file_words("2 , 1,3 2\n")).unwrap();
+        assert_eq!(v, [1.0, 2.0, 3.0]);
+    }
+
     /// Every `list` order LTspice 17.2.4 ran (probes
     /// `st_*`, `s2_*`, `s3_*`): (given, first card, run order).
     #[test]
@@ -593,18 +803,46 @@ mod tests {
         }
     }
 
+    /// In a deck with `.hb` a whole decade or octave is that number; the rest and all other decks keep
+    /// the running product.
+    #[test]
+    fn whole_decades_in_a_deck_with_hb() {
+        for n in [1usize, 3, 5, 10, 20, 50, 100] {
+            for (mode, a, far) in [("dec", 1e3, 1e3), ("oct", 3.3, 8.0)] {
+                let base = if mode == "dec" { 10.0 } else { 2.0 };
+                let v = sweep(mode, a, a * far, n as f64, true).unwrap();
+                assert_eq!(v.len(), 3 * n + 1);
+                assert_eq!((v[n], v[2 * n]), (a * base, a * base * base), "{mode} {n}");
+                let down = sweep(mode, a * far, a, n as f64, true).unwrap();
+                assert_eq!(down[2 * n], a * far / (base * base), "{mode} {n}");
+                let old = sweep(mode, a, a * far, n as f64, false).unwrap();
+                assert_eq!(old.len(), v.len());
+                assert_eq!(old[..n], v[..n]);
+                for (x, y) in old.iter().zip(&v) {
+                    assert!((x / y - 1.0).abs() < 1e-13);
+                }
+            }
+        }
+        // the product is too far off for two tones that are to be one
+        let old = sweep("dec", 1e3, 1e6, 50.0, false).unwrap();
+        assert!((old[100] / 1e5 - 1.0).abs() > 16.0 * f64::EPSILON);
+    }
+
     #[test]
     fn lin_rules() {
         assert_eq!(
-            sweep("lin", 0.0, 1.0, 0.3).unwrap(),
+            sweep("lin", 0.0, 1.0, 0.3, false).unwrap(),
             vec![0.0, 0.3, 0.6, 0.8999999999999999, 1.0]
         );
-        assert_eq!(sweep("lin", 0.0, 1.0, 0.1).unwrap().len(), 11);
-        assert_eq!(sweep("lin", 1.0, 0.0, -0.5).unwrap(), vec![1.0, 0.5, 0.0]);
-        let o = sweep("oct", 1.0, 10.0, 2.0).unwrap();
+        assert_eq!(sweep("lin", 0.0, 1.0, 0.1, false).unwrap().len(), 11);
+        assert_eq!(
+            sweep("lin", 1.0, 0.0, -0.5, false).unwrap(),
+            vec![1.0, 0.5, 0.0]
+        );
+        let o = sweep("oct", 1.0, 10.0, 2.0, false).unwrap();
         assert_eq!(o.len(), 8);
         assert_eq!(*o.last().unwrap(), 10.0);
-        let d = sweep("dec", 1.0, 100.0, 3.0).unwrap();
+        let d = sweep("dec", 1.0, 100.0, 3.0, false).unwrap();
         assert_eq!(d.len(), 7);
     }
 
@@ -613,30 +851,36 @@ mod tests {
     /// beyond the last grid point.
     #[test]
     fn end_rules_match_ltspice() {
-        let n = |m, a, b, s| sweep(m, a, b, s).unwrap().len();
+        let n = |m, a, b, s| sweep(m, a, b, s, false).unwrap().len();
         // lin: 0 3 6 9 10; 10.001 after 10 not added, 10.002 added; 9.999 replaces 10
         assert_eq!(
-            sweep("lin", 0.0, 10.0, 3.0).unwrap(),
+            sweep("lin", 0.0, 10.0, 3.0, false).unwrap(),
             vec![0.0, 3.0, 6.0, 9.0, 10.0]
         );
         assert_eq!(n("lin", 0.0, 10.001, 1.0), 11);
         assert_eq!(n("lin", 0.0, 10.002, 1.0), 12);
         assert_eq!(
-            *sweep("lin", 0.0, 9.999, 1.0).unwrap().last().unwrap(),
+            *sweep("lin", 0.0, 9.999, 1.0, false)
+                .unwrap()
+                .last()
+                .unwrap(),
             9.999
         );
         assert_eq!(n("lin", 0.0, 9.999, 1.0), 11);
         // the last grid point is kept when stop is within the tolerance (LT: 0.999999999)
-        let v = sweep("lin", 0.0, 1.0, 0.333333333).unwrap();
+        let v = sweep("lin", 0.0, 1.0, 0.333333333, false).unwrap();
         assert_eq!(v.len(), 4);
         assert!(*v.last().unwrap() < 1.0);
         // grid point a hair beyond stop: stop itself (LT: exactly 0.3)
-        assert_eq!(*sweep("lin", 0.0, 0.3, 0.1).unwrap().last().unwrap(), 0.3);
+        assert_eq!(
+            *sweep("lin", 0.0, 0.3, 0.1, false).unwrap().last().unwrap(),
+            0.3
+        );
         // descending: 10.001 .. 0.001 (0 not added), 10 .. 0 then -0.001 added
         assert_eq!(n("lin", 10.001, 0.0, -1.0), 11);
         assert_eq!(n("lin", 10.0, -0.001, -1.0), 12);
         // step_filter shape: last grid point 1e-3 step short of stop: not added
-        let v = sweep("lin", 0.0, 10000.0, 9.009009).unwrap();
+        let v = sweep("lin", 0.0, 10000.0, 9.009009, false).unwrap();
         assert!(*v.last().unwrap() < 10000.0);
         assert_eq!(n("lin", 0.0, 10000.0, 9.009), 1112);
         // dec/oct: 1 10 100 for stop 101 (dec 1); oct 1 2 4 8 for 8.04, 8.08 added

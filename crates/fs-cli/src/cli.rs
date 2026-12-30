@@ -31,11 +31,11 @@ pub enum Comp {
 }
 
 /// Deck files: the extensions a SPICE netlist usually has.
-pub const DECK_GLOB: &str = "*.(net|cir|sp|spi|ckt|NET|CIR|SP|SPI|CKT)";
+pub const DECK_GLOB: &str = "*.(net|cir|sp|spi|ckt|asc|NET|CIR|SP|SPI|CKT|ASC)";
 /// A `.raw` file.
 pub const RAW_GLOB: &str = "*.(raw|RAW)";
 /// A `.raw` file or a deck.
-pub const RAW_OR_DECK_GLOB: &str = "*.(raw|net|cir|sp|spi|ckt|RAW|NET|CIR|SP|SPI|CKT)";
+pub const RAW_OR_DECK_GLOB: &str = "*.(raw|net|cir|sp|spi|ckt|asc|RAW|NET|CIR|SP|SPI|CKT|ASC)";
 
 /// One option: its spellings (`-j, --jobs`), its value placeholder (empty: a flag), the help
 /// text and how the value completes.

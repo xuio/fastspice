@@ -23,7 +23,8 @@ use fs_sparam::block::{Block, COARSE, DOUBT, DcFrom, DcValue, Quality, dc_value}
 use fs_sparam::impedance::{PartKind, part_kind};
 use fs_sparam::low_end::Likely;
 use fs_sparam::model::{Dc, hz, resistances};
-use fs_sparam::stored::{self, Form};
+use fs_sparam::ohms::{HIDES, Spread, uncertain};
+use fs_sparam::stored::{self, Fit, Form};
 use fs_sparam::{C64, NPort, NoisePoint};
 
 use crate::api::{Decline, DeviceKind, Group, PlanCx};
@@ -62,6 +63,18 @@ fn quality(b: &SnpBlock) -> Quality {
     }
 }
 
+/// The noise block of the file, as it is.
+fn noise_rows(b: &SnpBlock) -> Vec<NoisePoint> {
+    (b.data.noise.iter())
+        .map(|p| NoisePoint {
+            f: p.f,
+            nfmin_db: p.nfmin_db,
+            gopt: C64::new(p.gopt.0, p.gopt.1),
+            rn: p.rn,
+        })
+        .collect()
+}
+
 /// `Err((key, message))`.
 fn resolve(b: &SnpBlock) -> Result<Resolved, (&'static str, String)> {
     let no = |key, e: fs_sparam::Error| (key, format!("{}: {}", b.file, e.msg));
@@ -69,14 +82,6 @@ fn resolve(b: &SnpBlock) -> Result<Resolved, (&'static str, String)> {
     let c64 = |v: &(f64, f64)| C64::new(v.0, v.1);
     let net = NPort::new(d.f.clone(), d.z0.clone(), d.s.iter().map(c64).collect())
         .map_err(|e| no("file", e))?;
-    let rows = (d.noise.iter())
-        .map(|p| NoisePoint {
-            f: p.f,
-            nfmin_db: p.nfmin_db,
-            gopt: c64(&p.gopt),
-            rn: p.rn,
-        })
-        .collect();
     let mut model = None;
     if !d.model.is_empty() {
         if b.dc != SnpDc::Data {
@@ -99,7 +104,10 @@ fn resolve(b: &SnpBlock) -> Result<Resolved, (&'static str, String)> {
         model = Some(m);
     }
     let q = quality(b);
-    let passive = !b.active || q.sigma <= q.gain_limit(net.n());
+    // `active=1` holds whatever the data shows: gain within the measurement error says nothing
+    // about the noise
+    let given = b.active_given || model.is_some();
+    let passive = !b.active || !given && q.sigma <= q.gain_limit(net.n());
     let dc = match &b.dc {
         SnpDc::Data => Dc::Data,
         SnpDc::Open => Dc::Open,
@@ -108,7 +116,7 @@ fn resolve(b: &SnpBlock) -> Result<Resolved, (&'static str, String)> {
         SnpDc::Values(v) => Dc::Values(v.clone()),
     };
     let dc = dc_value(&net, &dc, &q, b.active).map_err(|e| no("dc", e))?;
-    let noisy = (net.clone().with_noise(rows)).and_then(|n| Block::new(Arc::new(n), &dc));
+    let noisy = (net.clone().with_noise(noise_rows(b))).and_then(|n| Block::new(Arc::new(n), &dc));
     let (block, bad_noise) = match noisy {
         Ok(b) => (b, None),
         Err(e) => {
@@ -142,6 +150,17 @@ fn dc_of(r: &Resolved) -> Dc {
     }
 }
 
+/// A capacitance with two digits.
+fn farad(c: f64) -> String {
+    let (k, unit) = match c {
+        c if c >= 1e-3 => (1e3, "mF"),
+        c if c >= 1e-6 => (1e6, "uF"),
+        c if c >= 1e-9 => (1e9, "nF"),
+        _ => (1e12, "pF"),
+    };
+    format!("{:.2} {unit}", c * k)
+}
+
 /// What a most likely value rests on.
 fn reason(how: Likely) -> &'static str {
     match how {
@@ -151,6 +170,10 @@ fn reason(how: Likely) -> &'static str {
         Likely::Shunt => "the resistance of the part to ground at the lowest points",
         Likely::Modes => {
             "each current pattern of the ports at the lowest points: open or conducting"
+        }
+        Likely::Turned => {
+            "a small impedance there rises towards 0 Hz like that of a capacitor, or a small admittance \
+             like that of an inductor"
         }
         Likely::Form => "the lowest points continued, with a large error",
         Likely::Lowest => "the real part of S at the lowest point",
@@ -180,7 +203,12 @@ pub fn tran_model(b: &SnpBlock) -> Result<Arc<Fitted>, String> {
     let r = resolve(b).map_err(|(_, msg)| msg)?;
     let m = model_of(b, &r);
     match &*m {
-        Ok(_) => Ok(m),
+        // a model file keeps what it holds
+        Ok(_) if r.model.is_some() => Ok(m),
+        Ok(fit) => Ok(Arc::new(Ok(Fit {
+            noise: Some(noise_rows(b)),
+            ..fit.clone()
+        }))),
         Err(why) => Err(format!("{}: no model for .tran: {why}", b.file)),
     }
 }
@@ -231,10 +259,15 @@ impl Source for SnpSource {
     }
 }
 
-/// The range of all frequency sweeps above 0 Hz; `None` without one.
+/// The range of all frequency sweeps above 0 Hz, with the products of `.hb` and the sidebands;
+/// `None` without one.
 fn sweeps(c: &Circuit) -> Option<(f64, f64)> {
-    let mut r: Option<(f64, f64)> = None;
+    let mut top: Option<f64> = None;
+    let mut see = |f: f64| top = Some(top.map_or(f, |t| fs_spec::fmax(t, f)));
     for a in &c.analyses {
+        if let Some((_, hi)) = a.hb_range() {
+            see(hi);
+        }
         if let Analysis::Ac {
             fstart,
             fstop,
@@ -250,15 +283,14 @@ fn sweeps(c: &Circuit) -> Option<(f64, f64)> {
         {
             let all = [*fstart, *fstop];
             for &f in if list.is_empty() { &all[..] } else { list } {
-                if !(f > 0.0) {
-                    continue;
+                if f > 0.0 {
+                    see(f);
                 }
-                let (a, b) = r.unwrap_or((f, f));
-                r = Some((fs_spec::fmin(a, f), fs_spec::fmax(b, f)));
             }
         }
     }
-    r
+    let low = crate::range::lowest(c)?;
+    Some((low, top? + fs_ir::sideband_shift(&c.analyses)))
 }
 
 /// What is wrong with the connection of a part measured in series or in shunt (a capacitor file):
@@ -287,13 +319,14 @@ fn misplaced(kind: PartKind, t: &[u32], uses: impl Fn(u32) -> usize) -> Option<&
 /// none): everything that is not simply the content of the file.
 pub fn notices(c: &Circuit) -> Vec<String> {
     let mut out = Vec::new();
+    if c.snps.is_empty() {
+        return out;
+    }
     let range = sweeps(c);
     let noisy = c.wants_noise();
     let mut uses: fs_ir::fx::FxHashMap<u32, usize> = Default::default();
-    if !c.snps.is_empty() {
-        for &u in c.instances.iter().flat_map(|i| &i.terminals) {
-            *uses.entry(u).or_default() += 1;
-        }
+    for &u in c.instances.iter().flat_map(|i| &i.terminals) {
+        *uses.entry(u).or_default() += 1;
     }
     for (id, b) in c.snps.iter().enumerate() {
         let Ok(r) = resolve(b) else { continue };
@@ -328,6 +361,16 @@ pub fn notices(c: &Circuit) -> Vec<String> {
         if let Some(e) = &r.bad_noise {
             say("WARNING", format!("{e}; not used"));
         }
+        if noisy && let Some(f) = r.block.doubtful_noise() {
+            say(
+                "WARNING",
+                format!(
+                    "the noise parameters at {} do not fit together (Rn is too small for NFmin and \
+                     Gopt); used are the nearest ones that a two-port can have",
+                    hz(f)
+                ),
+            );
+        }
         if noisy && silent(&r) {
             say(
                 "WARNING",
@@ -355,11 +398,15 @@ pub fn notices(c: &Circuit) -> Vec<String> {
         } else if !r.passive {
             say(
                 "NOTICE",
-                format!(
-                    "active=1: gain, singular value up to {:.4} at {}",
-                    q.sigma,
-                    hz(q.sigma_f)
-                ),
+                if q.sigma > 1.0 {
+                    format!(
+                        "active=1: gain, singular value up to {:.4} at {}",
+                        q.sigma,
+                        hz(q.sigma_f)
+                    )
+                } else {
+                    "active=1: an active part, although its data shows no gain".into()
+                },
             );
         } else if q.sigma > 1.0 + EXCESS {
             say(
@@ -371,15 +418,32 @@ pub fn notices(c: &Circuit) -> Vec<String> {
                 ),
             );
         }
+        if let Some(h) = &r.dc.hint {
+            let ports: Vec<String> = h.ports.iter().map(|p| (p + 1).to_string()).collect();
+            let s = if ports.len() > 1 { "s" } else { "" };
+            let at = if h.between { "between" } else { "to ground at" };
+            say(
+                "WARNING",
+                format!(
+                    "the small impedance {at} port{s} {} rises a little towards 0 Hz, as with a \
+                     capacitor of about {} in series, but not more than an error of a measurement \
+                     could: if it is a capacitor, dc= has to say so (dc=thru for one to ground, \
+                     dc=open for one between the ports)",
+                    ports.join(", "),
+                    farad(h.c),
+                ),
+            );
+        }
         match r.dc.from {
             DcFrom::Row => {}
             DcFrom::LowEnd => say(
                 "WARNING",
                 format!(
-                    "no value at 0 Hz; continued from the low end: {} (S within {:.1e}). A series \
-                     capacitor or a transformer that acts far below {} cannot be seen in this file; \
+                    "no value at 0 Hz; continued from the low end: {} (S within {:.1e}). A \
+                     capacitor, a transformer or a coil to ground that acts only far below {} cannot be \
+                     seen in this file; \
                      dc= sets the value",
-                    resistances(&r.dc.s0, net.z0()),
+                    resistances(&r.dc.s0, net.z0(), &Spread::of_low_end(net, r.dc.error)),
                     r.dc.error,
                     hz(f1)
                 ),
@@ -391,7 +455,7 @@ pub fn notices(c: &Circuit) -> Vec<String> {
                      most likely: {} ({}; {:.1e} from S at the first point). .op, .dc and the start of \
                      .tran depend on it; dc= sets the value",
                     hz(f1),
-                    resistances(&r.dc.s0, net.z0()),
+                    resistances(&r.dc.s0, net.z0(), &Spread::default()),
                     reason(how),
                     r.dc.step
                 ),
@@ -416,12 +480,22 @@ pub fn notices(c: &Circuit) -> Vec<String> {
                 ),
             );
         }
+        // .tran has a mean of the row and the low end, the other analyses have the row
+        let mut row = r.dc.from == DcFrom::Row
+            && (!has_tran(c)
+                || c.analyses
+                    .iter()
+                    .any(|a| !matches!(a, Analysis::Tran { .. })));
         if has_tran(c)
             && let Ok(fit) = &*model_of(b, &r)
         {
+            row &= !fit.warnings.iter().any(|t| t.starts_with(HIDES));
             for (level, text) in snptran::lines(c, fit) {
                 say(level, text);
             }
+        }
+        if row && let Some(t) = uncertain(&r.dc.s0, net.z0(), &Spread::of_row(net)) {
+            say("WARNING", t);
         }
         let Some((lo, hi)) = range else { continue };
         if r.dc.from != DcFrom::Row && lo < f1 * (1.0 - 1e-9) {

@@ -114,3 +114,20 @@ fn unknown_option_still_declines() {
     let r = run("method", &text, &["--option", "method=1"]);
     assert_eq!(r.code, 2, "expected a usage error:\n{}", r.stderr);
 }
+
+/// `.options baudrate=` belongs to LTspice's waveform window: a notice, the same result.
+#[test]
+fn baudrate_is_ignored_with_a_notice() {
+    let deck = |o: &str| {
+        format!("t\nV1 a 0 PULSE(0 1 0 1n 1n 4n 10n)\nR1 a b 50\nC1 b 0 10p\n{o}.tran 20n\n.end\n")
+    };
+    let with = run("baud", &deck(".options baudrate=1e9\n"), &[]);
+    let without = run("nobaud", &deck(""), &[]);
+    assert_eq!((with.code, without.code), (0, 0), "{}", with.stderr);
+    assert!(with.raw == without.raw);
+    assert!(
+        with.stderr.contains("baudrate is ignored"),
+        "{}",
+        with.stderr
+    );
+}

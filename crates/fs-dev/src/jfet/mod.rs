@@ -441,6 +441,26 @@ impl Kernel for Jfet {
         sink(4, X_G, X_D, Psd::White(p.m * shot(cgd)));
     }
 
+    /// Flicker noise follows the drain current; in the linear region the channel has the thermal
+    /// noise of its conductance ([`crate::api::noise::channel`]).
+    fn noise_moving(
+        p: &JfetP<f64>,
+        s0: &[f64],
+        temp: f64,
+    ) -> (Option<f64>, Option<(usize, crate::api::noise::Psd)>) {
+        use crate::api::noise::{Psd, channel, thermal};
+        let (vgs, vgd) = (s0[S_VGS], s0[S_VGD]);
+        let vds = (vgs - vgd).abs();
+        let on = fs_spec::fmax(vgs, vgd) - p.vto;
+        let sign = Some(1f64.copysign(s0[S_CD]));
+        if on <= vds {
+            return (sign, None);
+        }
+        let g = p.beta * on * (2.0 * p.b + 3.0 * p.bfac * on);
+        let g = channel(1.0 - vds / on, g, g * (1.0 + p.lambda * on));
+        (sign, Some((2, Psd::White(p.m * thermal(temp, g)))))
+    }
+
     fn pack(a: &JfetP<f64>, b: &JfetP<f64>) -> JfetP<F2> {
         JfetP::pack2(a, b)
     }

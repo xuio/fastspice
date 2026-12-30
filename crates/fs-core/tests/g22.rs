@@ -69,9 +69,10 @@ fn g22_clamp_converges_inside_the_band() {
     // since: the source's function test ends the crawl on this deck too
     assert!(st.points < 2 * 1662, "points {} vs LTspice 1662", st.points);
     assert!(off.points < 2 * 1662, "no crawl without G22 either");
-    assert_eq!(st.rejected_newton, 0, "no failed attempt with G22");
+    // the retries at a located edge of the clamp are in the same counter
+    assert_eq!(st.rejected_newton, g.blocs, "no failed attempt with G22");
     assert!(
-        off.rejected_newton > 0,
+        off.rejected_newton > off.guards.blocs,
         "without G22 the 2-cycle ends attempts"
     );
     // in the clamp (t = 12..22 us: entered at ~9.5 us, the source sits at 0.1 V until 23 us) the node holds at 0.3 V - 20 nV

@@ -141,8 +141,8 @@ fn two_capacitors_against_a_target() {
     for e in ["from", "to"] {
         near(z(num(&band[e]), &TWO), 60e-3, 1e-3);
     }
-    // the margin is that of the points, which miss the top of this peak by up to 5 %
-    near(num(&a["margin"]["factor"]), 60e-3 / zp, 0.06);
+    // the margin is that of the peak, whose top the points miss by up to 5 %
+    near(num(&a["margin"]["factor"]), 60e-3 / zp, 1e-3);
     near(num(&p["margin_db"]), 20.0 * (60e-3 / zp).log10(), 1e-3);
     assert_eq!(j["summary"]["all_ok"], false);
 
@@ -228,6 +228,42 @@ fn a_peak_between_two_points_is_not_passed() {
     let j = d.json(&format!("s.raw {args} --steps 2"));
     assert_eq!(imp(&j, 0, 0)["verdict"], "fail");
     assert_eq!(j["runs"][0]["step"], 2);
+}
+
+/// An estimated peak passes only clearly below the target, and the margin is its own; a
+/// fine sweep that shows the peak passes close to it.
+#[test]
+fn an_estimated_peak_near_the_target_stays_open() {
+    let d = Dir::new("near");
+    let deck = |n: u32| format!("* n\nI1 0 vdd AC 1\n{CAPS}.ac dec {n} 300k 100meg\n.end\n");
+    d.sim("c.cir", &deck(8), &["--raw-double"]);
+    d.sim("f.cir", &deck(2000), &["--raw-double"]);
+    let at = |raw: &str, t: f64| {
+        let j = d.json(&format!("{raw} V(vdd)/I(I1) --target 1meg:{t},30meg:{t}"));
+        imp(&j, 0, 0).clone()
+    };
+    let (_, zp) = top(3e6, 20e6, &TWO);
+    let a = at("c.raw", 5.0 * zp);
+    assert_eq!(a["verdict"], "pass");
+    let (m, p) = (&a["margin"], &a["peaks"][0]);
+    let est = num(&p["ohm"]);
+    near(est, zp, 0.02);
+    assert_eq!(m["between_points"], true);
+    assert_eq!((&m["f"], &m["ohm"]), (&p["f"], &p["ohm"]));
+    let point = p["point"].as_array().map_or(0.0, |q| num(&q[1]));
+    let unsure = 0.1 * (est - point);
+    assert!(unsure > 0.03 * est, "{p}");
+    let near_it = at("c.raw", est + 0.9 * unsure);
+    assert_eq!(near_it["verdict"], "undecided");
+    let why = near_it["open"][0].as_str().unwrap();
+    assert!(why.contains("too close to the target"), "{why}");
+    assert_eq!(at("c.raw", est + 1.1 * unsure)["verdict"], "pass");
+    let (_, out, _) = d.run(&format!("c.raw V(vdd)/I(I1) --target {}", 5.0 * zp));
+    let line = out.lines().find(|l| l.contains("smallest margin")).unwrap();
+    assert!(line.ends_with("(estimated, between two points)"), "{line}");
+    // enough points: right up to the peak
+    assert_eq!(at("f.raw", 1.002 * zp)["verdict"], "pass");
+    assert_eq!(at("f.raw", 0.998 * zp)["verdict"], "fail");
 }
 
 /// The files of one capacitor, measured in series and from the line to ground.
@@ -508,4 +544,48 @@ fn low_end_of_a_file() {
     }
     // 8 ohm at 20 kHz; the straight line from 1 kohm is far above the target
     assert_eq!(a["verdict"], "pass");
+}
+
+/// to cases that passed in 1.1.0. Right values: see the unit tests of
+/// `fs_sparam::impedance`.
+#[test]
+fn no_pass_at_steps_shorts_and_gaps() {
+    let d = Dir::new("edges");
+    d.sim(
+        "ten.cir",
+        "ten\nI1 0 a AC 1\nR1 a 0 10m\n.ac oct 4 1k 16k\n.end\n",
+        &[],
+    );
+    let (code, out, err) = d.run("ten.raw V(a)/I(I1) --target 1k:5m,1k:20m,16k:20m --json --fail");
+    assert_eq!(code, 9, "{err}");
+    let j: Value = serde_json::from_str(&out).unwrap();
+    let v = imp(&j, 0, 0);
+    assert_eq!(v["verdict"], "fail");
+    near(num(&v["margin"]["factor"]), 0.5, 1e-9);
+    assert_eq!(v["above"][0]["from"], v["above"][0]["to"]);
+    // S = (Z - 1)/(Z + 1): 0 and 8 ohm
+    d.file(
+        "zero.s1p",
+        "# Hz S RI R 1\n1 -1 0\n4 0.7777777777777778 0\n",
+    );
+    let (code, out, _) = d.run("zero.s1p Z11 --target 1:.6,4:9.6 --json --fail");
+    assert_eq!(code, 9);
+    let j: Value = serde_json::from_str(&out).unwrap();
+    let b = &imp(&j, 0, 0)["above"][0];
+    near(num(&b["from"]), 1.519_493_85, 1e-8);
+    near(num(&b["to"]), 2.924_950_59, 1e-8);
+    near(num(&b["worst"]["factor"]), 0.9, 1e-9);
+    d.file("open.s1p", "# Hz S RI R 1\n1000 1 0\n2000 0 0\n3000 0 0\n");
+    let (code, out, _) = d.run("open.s1p Z11 --target 2 --from 1500 --to 3000 --json --fail");
+    assert_eq!(code, 9);
+    let j: Value = serde_json::from_str(&out).unwrap();
+    let v = imp(&j, 0, 0);
+    assert_eq!(v["verdict"], "undecided");
+    let why = v["open"][0].as_str().unwrap();
+    assert!(
+        why.contains("Z is not known from 1.5 kHz to 2 kHz"),
+        "{why}"
+    );
+    let (code, _, _) = d.run("open.s1p Z11 --target 2 --from 2k --to 3k --fail");
+    assert_eq!(code, 0);
 }

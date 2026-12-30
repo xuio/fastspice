@@ -357,6 +357,11 @@ pub const G14_LU_ENTRIES_CAP: u64 = 1 << 27;
 /// G14 memory estimate for messages: bytes per multiply-add at the build peak (b2mem: pair
 /// lists 8 B, two factor tapes ~17 B, scheduler items ~16 B transient).
 pub const G14_BYTES_PER_FMA: u64 = 40;
+/// A source gives a WARNING when it jumped at least `EDGE_WARN` narrow edges and the steps
+/// that did so make up at least the part `EDGE_WARN_TIME` of the run: the instant of an edge is
+/// off by up to its step, so many edges in tiny steps change nothing.
+pub const EDGE_WARN: u64 = 20;
+pub const EDGE_WARN_TIME: f64 = 0.01;
 /// G14b block LU budget (D4 2026-10-10): a program over the G14
 /// budget takes the block path if its block program fits both limits, counted
 /// before allocation: factor storage + indices at most `G14B_MAX_BYTES` (8 B per value incl.
@@ -513,7 +518,8 @@ pub const G17_PIVMOVE: f64 = 16.0;
 /// fs_ncrawl=0` turns it off): without it two regulator decks crawled into the bound at 97 us
 /// where LTspice 17.2.4 finishes. A failure above the floor counts too while a crawl is in
 /// progress: one deck accepted h/8..h/2 below the floor, failed at h just above it, counted 0
-/// and ran 50,001 points into the bound.
+/// and ran 50,001 points into the bound. A second count of the same size takes the failures of a crawl whose
+/// accepted points land on the floor (`FloorCrawl` in `fs-core/src/tran.rs`).
 pub const G6_CRAWL_NEWTON_FAILS: u32 = 64;
 /// T-line wave LTE (`RunCx::wave_lte`, the `xtask fsref` reference path): floor of
 /// the wave estimate as a fraction of the line's delay `Td` (counted per line as

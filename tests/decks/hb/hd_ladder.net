@@ -1,0 +1,319 @@
+* hd_ladder: filter with 100 LC sections (200 nodes) and ESD diodes at the end and in the middle
+*# purpose: filter with 100 LC sections (200 nodes) and ESD diodes at the end and in the middle
+*# kind: solved
+*# out: V(n50) V(n100)
+*# period: 5e-08
+*# settle: 150
+*# steps: 2000
+*# grid: 101
+V1 s 0 SINE(0 12 20Meg)
+RS s n0 50
+RL n100 0 1k
+D1 n100 vdd DESD
+D2 0 n100 DESD
+D3 n50 vdd DESD
+D4 0 n50 DESD
+VDD vdd 0 3.3
+.model DESD D(IS=1e-14 N=1.05 CJO=2p VJ=0.7 M=0.4 TT=1n)
+L1 n0 m0 100n Rser=0
+R1 m0 n1 0.1
+C1 n1 0 40p
+L2 n1 m1 100n Rser=0
+R2 m1 n2 0.1
+C2 n2 0 40p
+L3 n2 m2 100n Rser=0
+R3 m2 n3 0.1
+C3 n3 0 40p
+L4 n3 m3 100n Rser=0
+R4 m3 n4 0.1
+C4 n4 0 40p
+L5 n4 m4 100n Rser=0
+R5 m4 n5 0.1
+C5 n5 0 40p
+L6 n5 m5 100n Rser=0
+R6 m5 n6 0.1
+C6 n6 0 40p
+L7 n6 m6 100n Rser=0
+R7 m6 n7 0.1
+C7 n7 0 40p
+L8 n7 m7 100n Rser=0
+R8 m7 n8 0.1
+C8 n8 0 40p
+L9 n8 m8 100n Rser=0
+R9 m8 n9 0.1
+C9 n9 0 40p
+L10 n9 m9 100n Rser=0
+R10 m9 n10 0.1
+C10 n10 0 40p
+L11 n10 m10 100n Rser=0
+R11 m10 n11 0.1
+C11 n11 0 40p
+L12 n11 m11 100n Rser=0
+R12 m11 n12 0.1
+C12 n12 0 40p
+L13 n12 m12 100n Rser=0
+R13 m12 n13 0.1
+C13 n13 0 40p
+L14 n13 m13 100n Rser=0
+R14 m13 n14 0.1
+C14 n14 0 40p
+L15 n14 m14 100n Rser=0
+R15 m14 n15 0.1
+C15 n15 0 40p
+L16 n15 m15 100n Rser=0
+R16 m15 n16 0.1
+C16 n16 0 40p
+L17 n16 m16 100n Rser=0
+R17 m16 n17 0.1
+C17 n17 0 40p
+L18 n17 m17 100n Rser=0
+R18 m17 n18 0.1
+C18 n18 0 40p
+L19 n18 m18 100n Rser=0
+R19 m18 n19 0.1
+C19 n19 0 40p
+L20 n19 m19 100n Rser=0
+R20 m19 n20 0.1
+C20 n20 0 40p
+L21 n20 m20 100n Rser=0
+R21 m20 n21 0.1
+C21 n21 0 40p
+L22 n21 m21 100n Rser=0
+R22 m21 n22 0.1
+C22 n22 0 40p
+L23 n22 m22 100n Rser=0
+R23 m22 n23 0.1
+C23 n23 0 40p
+L24 n23 m23 100n Rser=0
+R24 m23 n24 0.1
+C24 n24 0 40p
+L25 n24 m24 100n Rser=0
+R25 m24 n25 0.1
+C25 n25 0 40p
+L26 n25 m25 100n Rser=0
+R26 m25 n26 0.1
+C26 n26 0 40p
+L27 n26 m26 100n Rser=0
+R27 m26 n27 0.1
+C27 n27 0 40p
+L28 n27 m27 100n Rser=0
+R28 m27 n28 0.1
+C28 n28 0 40p
+L29 n28 m28 100n Rser=0
+R29 m28 n29 0.1
+C29 n29 0 40p
+L30 n29 m29 100n Rser=0
+R30 m29 n30 0.1
+C30 n30 0 40p
+L31 n30 m30 100n Rser=0
+R31 m30 n31 0.1
+C31 n31 0 40p
+L32 n31 m31 100n Rser=0
+R32 m31 n32 0.1
+C32 n32 0 40p
+L33 n32 m32 100n Rser=0
+R33 m32 n33 0.1
+C33 n33 0 40p
+L34 n33 m33 100n Rser=0
+R34 m33 n34 0.1
+C34 n34 0 40p
+L35 n34 m34 100n Rser=0
+R35 m34 n35 0.1
+C35 n35 0 40p
+L36 n35 m35 100n Rser=0
+R36 m35 n36 0.1
+C36 n36 0 40p
+L37 n36 m36 100n Rser=0
+R37 m36 n37 0.1
+C37 n37 0 40p
+L38 n37 m37 100n Rser=0
+R38 m37 n38 0.1
+C38 n38 0 40p
+L39 n38 m38 100n Rser=0
+R39 m38 n39 0.1
+C39 n39 0 40p
+L40 n39 m39 100n Rser=0
+R40 m39 n40 0.1
+C40 n40 0 40p
+L41 n40 m40 100n Rser=0
+R41 m40 n41 0.1
+C41 n41 0 40p
+L42 n41 m41 100n Rser=0
+R42 m41 n42 0.1
+C42 n42 0 40p
+L43 n42 m42 100n Rser=0
+R43 m42 n43 0.1
+C43 n43 0 40p
+L44 n43 m43 100n Rser=0
+R44 m43 n44 0.1
+C44 n44 0 40p
+L45 n44 m44 100n Rser=0
+R45 m44 n45 0.1
+C45 n45 0 40p
+L46 n45 m45 100n Rser=0
+R46 m45 n46 0.1
+C46 n46 0 40p
+L47 n46 m46 100n Rser=0
+R47 m46 n47 0.1
+C47 n47 0 40p
+L48 n47 m47 100n Rser=0
+R48 m47 n48 0.1
+C48 n48 0 40p
+L49 n48 m48 100n Rser=0
+R49 m48 n49 0.1
+C49 n49 0 40p
+L50 n49 m49 100n Rser=0
+R50 m49 n50 0.1
+C50 n50 0 40p
+L51 n50 m50 100n Rser=0
+R51 m50 n51 0.1
+C51 n51 0 40p
+L52 n51 m51 100n Rser=0
+R52 m51 n52 0.1
+C52 n52 0 40p
+L53 n52 m52 100n Rser=0
+R53 m52 n53 0.1
+C53 n53 0 40p
+L54 n53 m53 100n Rser=0
+R54 m53 n54 0.1
+C54 n54 0 40p
+L55 n54 m54 100n Rser=0
+R55 m54 n55 0.1
+C55 n55 0 40p
+L56 n55 m55 100n Rser=0
+R56 m55 n56 0.1
+C56 n56 0 40p
+L57 n56 m56 100n Rser=0
+R57 m56 n57 0.1
+C57 n57 0 40p
+L58 n57 m57 100n Rser=0
+R58 m57 n58 0.1
+C58 n58 0 40p
+L59 n58 m58 100n Rser=0
+R59 m58 n59 0.1
+C59 n59 0 40p
+L60 n59 m59 100n Rser=0
+R60 m59 n60 0.1
+C60 n60 0 40p
+L61 n60 m60 100n Rser=0
+R61 m60 n61 0.1
+C61 n61 0 40p
+L62 n61 m61 100n Rser=0
+R62 m61 n62 0.1
+C62 n62 0 40p
+L63 n62 m62 100n Rser=0
+R63 m62 n63 0.1
+C63 n63 0 40p
+L64 n63 m63 100n Rser=0
+R64 m63 n64 0.1
+C64 n64 0 40p
+L65 n64 m64 100n Rser=0
+R65 m64 n65 0.1
+C65 n65 0 40p
+L66 n65 m65 100n Rser=0
+R66 m65 n66 0.1
+C66 n66 0 40p
+L67 n66 m66 100n Rser=0
+R67 m66 n67 0.1
+C67 n67 0 40p
+L68 n67 m67 100n Rser=0
+R68 m67 n68 0.1
+C68 n68 0 40p
+L69 n68 m68 100n Rser=0
+R69 m68 n69 0.1
+C69 n69 0 40p
+L70 n69 m69 100n Rser=0
+R70 m69 n70 0.1
+C70 n70 0 40p
+L71 n70 m70 100n Rser=0
+R71 m70 n71 0.1
+C71 n71 0 40p
+L72 n71 m71 100n Rser=0
+R72 m71 n72 0.1
+C72 n72 0 40p
+L73 n72 m72 100n Rser=0
+R73 m72 n73 0.1
+C73 n73 0 40p
+L74 n73 m73 100n Rser=0
+R74 m73 n74 0.1
+C74 n74 0 40p
+L75 n74 m74 100n Rser=0
+R75 m74 n75 0.1
+C75 n75 0 40p
+L76 n75 m75 100n Rser=0
+R76 m75 n76 0.1
+C76 n76 0 40p
+L77 n76 m76 100n Rser=0
+R77 m76 n77 0.1
+C77 n77 0 40p
+L78 n77 m77 100n Rser=0
+R78 m77 n78 0.1
+C78 n78 0 40p
+L79 n78 m78 100n Rser=0
+R79 m78 n79 0.1
+C79 n79 0 40p
+L80 n79 m79 100n Rser=0
+R80 m79 n80 0.1
+C80 n80 0 40p
+L81 n80 m80 100n Rser=0
+R81 m80 n81 0.1
+C81 n81 0 40p
+L82 n81 m81 100n Rser=0
+R82 m81 n82 0.1
+C82 n82 0 40p
+L83 n82 m82 100n Rser=0
+R83 m82 n83 0.1
+C83 n83 0 40p
+L84 n83 m83 100n Rser=0
+R84 m83 n84 0.1
+C84 n84 0 40p
+L85 n84 m84 100n Rser=0
+R85 m84 n85 0.1
+C85 n85 0 40p
+L86 n85 m85 100n Rser=0
+R86 m85 n86 0.1
+C86 n86 0 40p
+L87 n86 m86 100n Rser=0
+R87 m86 n87 0.1
+C87 n87 0 40p
+L88 n87 m87 100n Rser=0
+R88 m87 n88 0.1
+C88 n88 0 40p
+L89 n88 m88 100n Rser=0
+R89 m88 n89 0.1
+C89 n89 0 40p
+L90 n89 m89 100n Rser=0
+R90 m89 n90 0.1
+C90 n90 0 40p
+L91 n90 m90 100n Rser=0
+R91 m90 n91 0.1
+C91 n91 0 40p
+L92 n91 m91 100n Rser=0
+R92 m91 n92 0.1
+C92 n92 0 40p
+L93 n92 m92 100n Rser=0
+R93 m92 n93 0.1
+C93 n93 0 40p
+L94 n93 m93 100n Rser=0
+R94 m93 n94 0.1
+C94 n94 0 40p
+L95 n94 m94 100n Rser=0
+R95 m94 n95 0.1
+C95 n95 0 40p
+L96 n95 m95 100n Rser=0
+R96 m95 n96 0.1
+C96 n96 0 40p
+L97 n96 m96 100n Rser=0
+R97 m96 n97 0.1
+C97 n97 0 40p
+L98 n97 m97 100n Rser=0
+R98 m97 n98 0.1
+C98 n98 0 40p
+L99 n98 m98 100n Rser=0
+R99 m98 n99 0.1
+C99 n99 0 40p
+L100 n99 m99 100n Rser=0
+R100 m99 n100 0.1
+C100 n100 0 40p
+.hb 20Meg order=63
+.end

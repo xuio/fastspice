@@ -270,6 +270,18 @@ impl T0 {
         got
     }
 
+    /// Slopes of any node by the variables, after [`T0::eval`] at the same place (`events.rs`).
+    pub(crate) fn slopes_of(
+        &mut self,
+        c: &Canon,
+        vars: &[f64],
+        pars: &[f64],
+        node: u32,
+    ) -> Vec<f64> {
+        self.node(c, vars, pars, node);
+        (0..self.nv).map(|j| self.tz(c, node, j)).collect()
+    }
+
     fn tz(&self, c: &Canon, node: u32, j: usize) -> f64 {
         if c.has_dep(node, j) {
             self.tan[node as usize * self.nv + j]

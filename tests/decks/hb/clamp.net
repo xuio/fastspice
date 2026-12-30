@@ -1,0 +1,16 @@
+* .hb: 10 MHz through 150 ohm and 1 nF into a pin with two clamp diodes and an RC filter
+V1 s 0 SINE(0 10 10Meg)
+R1 s c 150
+C1 c pin 1n
+D1 pin vdd DESD
+D2 0 pin DESD
+Rin pin adc 1k
+Cadc adc 0 100p
+Rb pin 0 10k
+Rs v5 vdd 0.1
+Ls v5r v5 10n
+V5 v5r 0 5
+Cd vdd 0 1u
+.model DESD D(IS=1e-14 N=1.05 RS=1 CJO=5p VJ=0.7 M=0.4 TT=5n)
+.hb 10Meg order=31
+.end

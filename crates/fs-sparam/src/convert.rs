@@ -12,6 +12,7 @@ use crate::dense::{
     NAN, ONE, ZERO, abs, add, congruence, div, equilibrate_rows, fma, identity, mul, neg, scale,
     solve_left, solve_right, sub,
 };
+use crate::mixed::mode_z0;
 use crate::nport::zeros;
 use crate::{C64, Error, NPort, NoisePoint};
 
@@ -241,6 +242,9 @@ impl NPort {
     /// bit for bit. Noise waves are transformed with S; in a noise parameter table the minimum
     /// noise figure and Rn are properties of the network and stay, the optimum source reflection
     /// is converted. NaN at frequencies where the new S does not exist.
+    ///
+    /// Mixed-mode data: `rn` belongs to the lines, one value per single-ended line, the same for both
+    /// lines of a pair; its modes get `2 R` and `R/2` ([`NPort::mixed`]).
     pub fn renormalize(&self, rn: &[f64]) -> Result<NPort, Error> {
         let n = self.n();
         if rn.len() != n {
@@ -249,6 +253,13 @@ impl NPort {
                 rn.len()
             )));
         }
+        let of_modes;
+        let rn = if self.modes().is_empty() {
+            rn
+        } else {
+            of_modes = mode_z0(self.modes(), rn)?;
+            &of_modes
+        };
         let mut s = Vec::with_capacity(self.s().len());
         let mut c = self.waves().map(|c| Vec::with_capacity(c.len()));
         for k in 0..self.f().len() {
@@ -258,13 +269,19 @@ impl NPort {
                 c.extend(ck);
             }
         }
-        let noise = (self.noise().iter())
-            .map(|p| NoisePoint {
-                gopt: renormalize_reflection(p.gopt, self.z0()[0], rn[0]),
-                ..*p
-            })
-            .collect();
-        let mut out = self.rebuilt(rn.to_vec(), s, c)?.with_noise(noise)?;
+        let mut out = self.rebuilt(rn.to_vec(), s, c)?;
+        if rn[0] == self.z0()[0] {
+            out = self.noise_rows(out, |_| true)?;
+        } else {
+            let (own, _) = self.without_lost_noise()?;
+            let noise = (own.noise().iter())
+                .map(|p| NoisePoint {
+                    gopt: renormalize_reflection(p.gopt, self.z0()[0], rn[0]),
+                    ..*p
+                })
+                .collect();
+            out = out.with_noise(noise)?;
+        }
         if !self.names().is_empty() {
             out = out.with_names(self.names().to_vec())?;
         }

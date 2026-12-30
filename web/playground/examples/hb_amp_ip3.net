@@ -1,0 +1,23 @@
+* RF amplifier: gain and third-order intercept with two tones, harmonic balance
+* What it is: a common-emitter stage at 100 MHz, driven by two tones from a 50 ohm generator at
+*   three levels (.step), -40, -30 and -20 dBm each.
+* What to look at: V(out) near 100 MHz. 10 dB more input raise the tones by 10 dB and the products
+*   2f1-f2 = 99 MHz and 2f2-f1 = 102 MHz by 30 dB. The Meas tab has gain and intercept point (OIP3).
+VCC vcc 0 5
+V1 s 0 TONE(100Meg dbm={pin}) TONE(101Meg dbm={pin}) Rser=50
+CI s b 1n
+RB1 vcc b 15k
+RB2 b 0 4.7k
+Q1 c b e NRF
+RE e 0 47
+RC vcc c 220
+CO c out 1n
+RL out 0 500
+.model NRF NPN(IS=1e-15 BF=120 VAF=60 CJE=1p CJC=0.4p TF=20p)
+.step param pin list -40 -30 -20
+.hb 100Meg 101Meg order=5 maxorder=7
+.meas hb gain GAIN P(RL) AT=100Meg IN=-P(V1)
+.meas hb pout DBM P(RL) AT=100Meg
+.meas hb pim3 DBM P(RL) AT=99Meg
+.meas hb oip3 IP3 P(RL) AT=100Meg,101Meg
+.end

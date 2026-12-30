@@ -9,36 +9,40 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use super::{install_panic_hook, parse_mode, plain, tolerance, watched};
+use super::{
+    StudyHosts, Text, install_panic_hook, parse_mode, places, plain, tolerance, watched, with_text,
+};
 
 /// The study `study` (the tables of a study file as dicts): exit code, report as JSON, report as
 /// text, the runs of the tolerance check with its report as text in front (empty without one). A
 /// wrong study raises ValueError; any other problem gives (code, "", message, []).
 #[pyfunction]
-#[pyo3(signature = (study, *, jobs=None, mode="run", lib_dirs=vec![]))]
+#[pyo3(signature = (study, *, jobs=None, mode="run", lib_dirs=vec![], hosts=None, text=None))]
 pub fn _optimize(
     py: Python<'_>,
     study: &Bound<'_, PyDict>,
     jobs: Option<usize>,
     mode: &str,
     lib_dirs: Vec<PathBuf>,
+    hosts: Option<StudyHosts>,
+    text: Text,
 ) -> PyResult<(i32, String, String, Vec<String>)> {
     install_panic_hook();
     let file = StudyFile::from_table(plain::table(study)?, "", Path::new(""))
         .map_err(|p| PyValueError::new_err(p.to_string()))?;
+    let opts = Opts {
+        mode: parse_mode(mode)?,
+        lib_dirs,
+        ..Opts::default()
+    };
+    let opts = with_text(opts, &text);
+    let (jobs, hosts) = places(jobs, hosts, &opts)?;
     let r = Request {
         file,
         path: None,
-        opts: Opts {
-            mode: parse_mode(mode)?,
-            lib_dirs,
-            ..Opts::default()
-        },
-        jobs: match jobs {
-            Some(0) => return Err(PyValueError::new_err("jobs must be at least 1")),
-            Some(j) => j,
-            None => std::thread::available_parallelism().map_or(1, |n| n.get()),
-        },
+        opts,
+        jobs,
+        hosts,
         mem: None,
         max_designs: None,
         restart: false,

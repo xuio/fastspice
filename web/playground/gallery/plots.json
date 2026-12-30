@@ -20,7 +20,7 @@
   "buck": {
     "horizontal": "time",
     "domain": "0 s to 550 µs",
-    "range": "1.2 nV to 8.08 V",
+    "range": "1.2 nV to 8.09 V",
     "runs": 1
   },
   "distortion": {
@@ -92,7 +92,7 @@
   "qi": {
     "horizontal": "time",
     "domain": "0 s to 500 µs",
-    "range": "−59.2 zV to 14 V",
+    "range": "−47.2 zV to 14 V",
     "runs": 4
   },
   "ring": {
@@ -158,7 +158,7 @@
   "flyback": {
     "horizontal": "time",
     "domain": "0 s to 5 ms",
-    "range": "−2.44 mV to 5.2 V",
+    "range": "−2.45 mV to 5.2 V",
     "runs": 1
   },
   "acstep": {
@@ -238,5 +238,23 @@
     "domain": "0 s to 200 ms",
     "range": "−101 µV to 465 mV",
     "runs": 1
+  },
+  "hbclip": {
+    "horizontal": "frequency",
+    "domain": "400 kHz to 3.55 MHz",
+    "range": "-139 dB to -7.7 dB",
+    "runs": 1
+  },
+  "hbip3": {
+    "horizontal": "frequency",
+    "domain": "97 MHz to 104 MHz",
+    "range": "-169 dB to -14.9 dB",
+    "runs": 3
+  },
+  "hbrf": {
+    "horizontal": "frequency",
+    "domain": "0 Hz to 1.68 GHz",
+    "range": "-142 dB to 9.54 dB",
+    "runs": 6
   }
 }

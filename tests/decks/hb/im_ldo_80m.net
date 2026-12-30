@@ -1,0 +1,30 @@
+* im_ldo_80m: 80 MHz on the input of a regulator with a bipolar input stage: shift of the output
+*# purpose: 80 MHz on the input of a regulator with a bipolar input stage: shift of the output
+*# kind: solved
+*# out: V(inp) V(out)
+*# period: 1.25e-08
+*# settle: 800
+*# steps: 1000
+*# grid: 45
+VCC vcc 0 5
+V1 src 0 SINE(0 1 80Meg)
+R1 src s1 150
+CC s1 inp 22p
+VR ref 0 1.25
+RR ref inp 2k
+Q1 c1 inp e NX
+Q2 c2 fb e NX
+RE e 0 1.2k
+Q3 c1 c1 vcc PX
+Q4 c2 c1 vcc PX
+Q5 vcc c2 out NX
+CCP c2 0 20p
+RF1 out fb 10k
+RF2 fb 0 10k
+CFB fb 0 2p
+CO out 0 100p
+RO out 0 1k
+.model NX NPN(IS=1e-15 BF=150 VAF=80 CJE=1p CJC=0.6p TF=0.3n)
+.model PX PNP(IS=1e-15 BF=60 VAF=50 CJE=1p CJC=1p TF=2n)
+.hb 80Meg order=15
+.end

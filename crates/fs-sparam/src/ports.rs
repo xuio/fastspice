@@ -120,12 +120,7 @@ impl NPort {
         if !self.modes().is_empty() {
             return out.with_modes(self.modes().to_vec());
         }
-        out.with_noise(
-            (self.noise().iter())
-                .filter(|p| inside(p.f))
-                .copied()
-                .collect(),
-        )
+        self.noise_rows(out, |k| inside(self.noise()[k].f))
     }
 
     /// Whether the network stays the same when its ports change places: per frequency the largest

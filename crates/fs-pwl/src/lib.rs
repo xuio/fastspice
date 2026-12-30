@@ -295,7 +295,11 @@ fn classify_inst(cx: &Cx, idx: usize, i: &Instance) -> InstClass {
         | InstKind::ChargeCap
         | InstKind::FluxInductor
         | InstKind::Laplace => {
-            let (cl, k, r, s, t) = cx.expr_class(&expr_roots(i));
+            let roots = expr_roots(i);
+            let (mut cl, k, r, s, t) = cx.expr_class(&roots);
+            if roots.is_empty() && i.kind == InstKind::FluxInductor {
+                cl = Class::Nonlinear; // no expression: a law of its own
+            }
             stair = s;
             tv = t;
             (cl, k, r)
@@ -405,6 +409,7 @@ fn classify_inst(cx: &Cx, idx: usize, i: &Instance) -> InstClass {
         ),
         InstKind::Bjt => (Class::FitDevice, BJT_CORNERS, reason("dev:bjt", "BJT")),
         InstKind::Jfet => (Class::FitDevice, JFET_CORNERS, reason("dev:jfet", "JFET")),
+        InstKind::Igbt => (Class::Nonlinear, 0, reason("dev:igbt", "IGBT")),
         InstKind::LtADevice => {
             // one input threshold per connected input (SCHMITT: two)
             let ins = i.terminals.iter().take(5).filter(|&&t| t != GROUND).count() as u32;

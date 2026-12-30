@@ -52,6 +52,10 @@ const BELOW: f64 = 1e-3;
 const LOSS_FLOOR: f64 = 1e-5;
 /// Neighbouring modes whose phases differ by less than this at the top share one delay.
 const SHARED: f64 = 2.0;
+/// The same where that gives no passive model: poles stand for the rest of the delays of the modes that
+/// share one, and above the band such a part grows (to 3.6 with 2 rad). Skin effect hides that, a constant
+/// resistance does not.
+const APART: f64 = 0.25;
 /// Below this phase of the slowest mode at the top of the band the model has no delay at all. Such a
 /// model overshoots when an ideal switch makes an edge faster than the band: by 50 % of the step at
 /// 3 rad.
@@ -77,7 +81,9 @@ const USABLE: f64 = 10.0;
 const RIDGE: f64 = 1e-2;
 /// Most fits.
 const MAX_FITS: usize = 4;
-/// `S(0)` keeps this distance to 1.
+/// A line without leakage or resistance at 0 Hz has a norm of `S(0)` of 1, and next to 0 Hz a fit then has
+/// no room for its error. So `S(0)` keeps this distance to 1 in the fit and gets it back afterwards
+/// ([`without_margin`]); as it is it would be a leakage of `2^20` times the impedance of the line.
 const DC_MARGIN: f64 = 1.0 / (1u64 << 20) as f64;
 /// Smallest deviation from the DC value that sets the weight of an error.
 const WEIGHT_FLOOR: f64 = 0.03;
@@ -409,6 +415,16 @@ impl Model {
         self.ends_at(w, &self.turns(w))
     }
 
+    /// The leakage at 0 Hz of a model that kept some of its margin ([`without_margin`]): the resistance to ground over
+    /// the impedance of the line. `None`: it adds none, or less than `10^-9`.
+    pub fn leak(&self) -> Option<f64> {
+        let (e, o) = self.ends(0.0);
+        let norm = |s: &[C64]| crate::dense::largest_singular_value(self.n, s);
+        let (e, o) = (norm(&e), norm(&o));
+        let least = 1.0 - if e > o { e } else { o };
+        (least > 1e-9 && least < 1.5 * DC_MARGIN).then(|| 1.0 / least)
+    }
+
     /// [`Model::ends`] with `z_g` instead of `e^(-j w T_g)`.
     fn ends_at(&self, w: f64, z: &[C64]) -> (Vec<C64>, Vec<C64>) {
         let n = self.n;
@@ -639,6 +655,10 @@ fn weighted(
         let one = |x: &[C64]| -> Vec<C64> { x.iter().skip(e).step_by(m).copied().collect() };
         let wt: Vec<f64> = weight.iter().skip(e).step_by(m).copied().collect();
         let f = one(f);
+        // the off-diagonal entries of the modes of a pair ([`file`]): the coefficients stay 0
+        if f.iter().all(|f| f.re == 0.0 && f.im == 0.0) {
+            continue;
+        }
         let cols = n + usize::from(constant);
         let mut a = Mat::zeros(2 * kk, cols);
         let mut b = Mat::zeros(2 * kk, 1);
@@ -769,7 +789,7 @@ struct Data {
     w: Vec<f64>,
     se: Vec<Vec<C64>>,
     so: Vec<Vec<C64>>,
-    /// `Se(0)`, `So(0)`, scaled to a norm of at most `1 - DC_MARGIN`.
+    /// `Se(0)`, `So(0)`, scaled to a norm of at most 1, or by `1 - DC_MARGIN` ([`bounded`]).
     se0: Vec<f64>,
     so0: Vec<f64>,
     delays: Vec<f64>,
@@ -1176,6 +1196,9 @@ fn solve(d: &Data, m: &mut Model, ridge: f64) {
     // what is there already: the values at 0
     let base: Vec<(Vec<C64>, Vec<C64>)> = d.w.iter().map(|w| m.ends(*w)).collect();
     let cols = nu * n;
+    if ridge == 0.0 && is_diagonal(d, m) {
+        return solve_diagonal(d, m, &u, &rows, &ks, &base);
+    }
     let flops = (n * 2 * 4 * kk * n) as f64 * (cols * cols) as f64;
     let x = each(n, flops, |i| {
         let size = 4 * kk * n;
@@ -1195,17 +1218,7 @@ fn solve(d: &Data, m: &mut Model, ridge: f64) {
                 };
                 for c in 0..n {
                     let s = want[i * n + c];
-                    let mut dev = abs(C64::new(s.re - zero[i * n + c], s.im));
-                    dev = if dev > 1.0 { 1.0 } else { dev };
-                    dev = if dev < WEIGHT_FLOOR {
-                        WEIGHT_FLOOR
-                    } else {
-                        dev
-                    };
-                    let mut wt = 1.0 / dev;
-                    if let Some(w) = &d.weights {
-                        wt *= w.density[k];
-                    }
+                    let wt = joint_weight(d, k, s, zero[i * n + c]);
                     let row = ((k * 2 + part) * n + c) * 2;
                     let e = sub(s, have[i * n + c]);
                     b.a[row] = wt * e.re;
@@ -1237,6 +1250,76 @@ fn solve(d: &Data, m: &mut Model, ridge: f64) {
     u.apply(m, |q, e| x[e / n][q * n + e % n]);
 }
 
+/// Nothing but diagonals, exactly: the modes of a pair from a file. Then every mode is a problem of its own.
+fn is_diagonal(d: &Data, m: &Model) -> bool {
+    let n = d.n;
+    let off = |k: usize| k / n != k % n;
+    let none = |v: &[C64]| (0..n * n).all(|k| !off(k) || v[k].re == 0.0 && v[k].im == 0.0);
+    let real = |v: &[f64]| (v.iter().enumerate()).all(|(k, v)| !off(k % (n * n)) || *v == 0.0);
+    n > 1
+        && d.se.iter().chain(&d.so).all(|v| none(v))
+        && real(&d.se0)
+        && real(&d.so0)
+        && (m.c.iter()).all(|c| real(&c.coef) && real(&c.d))
+}
+
+/// Weight of an error of the entry `e` with the value `s` at the point `k` ([`solve`]).
+fn joint_weight(d: &Data, k: usize, s: C64, zero: f64) -> f64 {
+    let dev = abs(C64::new(s.re - zero, s.im));
+    let dev = if dev > 1.0 { 1.0 } else { dev };
+    let dev = if dev < WEIGHT_FLOOR {
+        WEIGHT_FLOOR
+    } else {
+        dev
+    };
+    let share = d.weights.as_ref().map_or(1.0, |w| w.density[k]);
+    1.0 / dev * share
+}
+
+type Pairs = [(Vec<C64>, Vec<C64>)];
+
+/// [`solve`] for diagonal matrices ([`is_diagonal`]): one problem per mode, with `n` times fewer rows and
+/// columns than the whole.
+fn solve_diagonal(
+    d: &Data,
+    m: &mut Model,
+    u: &Unknowns,
+    rows: &[Vec<C64>],
+    ks: &Pairs,
+    base: &Pairs,
+) {
+    let (n, kk, nu, np) = (d.n, d.w.len(), u.len(), u.p0.len());
+    let flops = (n * 2 * 4 * kk) as f64 * (nu * nu) as f64;
+    let x = each(n, flops, |i| {
+        let e = i * (n + 1);
+        let mut a = Mat::zeros(4 * kk, nu);
+        let mut b = Mat::zeros(4 * kk, 1);
+        for k in 0..kk {
+            let even = (&d.se[k], &d.se0, &base[k].0, &ks[k].0, 1.0);
+            let odd = (&d.so[k], &d.so0, &base[k].1, &ks[k].1, -1.0);
+            for (part, (want, zero, have, echo, sign)) in [even, odd].into_iter().enumerate() {
+                let wt = joint_weight(d, k, want[e], zero[e]);
+                let row = (k * 2 + part) * 2;
+                let rest = sub(want[e], have[e]);
+                b.a[row] = wt * rest.re;
+                b.a[row + 1] = wt * rest.im;
+                for (q, phi) in rows[k].iter().enumerate() {
+                    let v = if q < np {
+                        *phi
+                    } else {
+                        scale(mul(*phi, echo[e]), sign)
+                    };
+                    let col = a.col_mut(q);
+                    col[row] = wt * v.re;
+                    col[row + 1] = wt * v.im;
+                }
+            }
+        }
+        least_squares_many(a, b).a
+    });
+    u.apply(m, |q, e| if e / n == e % n { x[e / n][q] } else { 0.0 });
+}
+
 /// Largest error of `Se`, `So` on the grid and at the points between, and its frequency.
 fn error(x: &Exact, d: &Data, m: &Model, w_max: f64) -> (f64, f64) {
     let mut top = (0.0, 0.0);
@@ -1263,7 +1346,7 @@ fn error(x: &Exact, d: &Data, m: &Model, w_max: f64) -> (f64, f64) {
 
 /// The samples of the line from `lo` to `top_w` (`own` = `l sqrt(LC)` of the modes) and attenuation
 /// and phase delay of the modes at `top_w`. `short`: the form without a delay in any case. `finer` times as
-/// many samples as usual.
+/// many samples as usual, `shared` as for [`fit_line`].
 fn prepare(
     x: &Exact,
     own: &[f64],
@@ -1271,6 +1354,7 @@ fn prepare(
     top_w: f64,
     short: bool,
     finer: f64,
+    shared: f64,
 ) -> Result<(Data, Vec<(f64, f64)>), Error> {
     let n = x.line.n;
     let len = x.line.len;
@@ -1293,11 +1377,7 @@ fn prepare(
     let (e0, o0) = x.ends(0.0).ok_or(Error::Data)?;
     let inside = |m: Vec<C64>| -> Vec<f64> {
         let s = crate::dense::largest_singular_value(n, &m);
-        let k = if s > 1.0 - DC_MARGIN {
-            (1.0 - DC_MARGIN) / s
-        } else {
-            1.0
-        };
+        let k = if s > 1.0 { 1.0 / s } else { 1.0 };
         m.into_iter().map(|v| k * v.re).collect()
     };
     let (se0, so0) = (inside(e0), inside(o0));
@@ -1344,7 +1424,7 @@ fn prepare(
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for &j in &o {
         match groups.last_mut() {
-            Some(g) if short || (delay[j] - delay[g[0]]) * top_w < SHARED => g.push(j),
+            Some(g) if short || (delay[j] - delay[g[0]]) * top_w < shared => g.push(j),
             _ => groups.push(vec![j]),
         }
     }
@@ -1418,12 +1498,42 @@ pub fn fit_within(
     work::counted(0.0, || bounded(line, w_max, target, limit, begin))
 }
 
+/// [`fit_within`] without the count of the work. A line without leakage or resistance at 0 Hz keeps that in the
+/// model. Where no passive model comes out of that, the modes that share a delay get one each
+/// ([`APART`]), and then the fit has [`DC_MARGIN`], which is taken out of the result ([`without_margin`]).
 fn bounded(
     line: &Line,
     w_max: f64,
     target: f64,
     limit: f64,
     begin: &mut dyn FnMut(f64, usize),
+) -> Result<(Model, Report), Error> {
+    let mut best = fit_line(line, w_max, target, limit, begin, false, SHARED);
+    for (margin, shared) in [(false, APART), (true, SHARED), (true, APART)] {
+        let again = match &best {
+            Ok((m, r)) => !r.passivity.passive && (!margin || passive::lossless(m)),
+            Err(_) => false,
+        };
+        if !again || work::over() {
+            break;
+        }
+        let other = fit_line(line, w_max, target, limit, &mut |_, _| (), margin, shared);
+        if matches!(&other, Ok((_, r)) if r.passivity.passive) {
+            best = other;
+        }
+    }
+    best
+}
+
+/// `margin`: with [`DC_MARGIN`]. Neighbouring modes less than `shared` apart at the top share one delay.
+fn fit_line(
+    line: &Line,
+    w_max: f64,
+    target: f64,
+    limit: f64,
+    begin: &mut dyn FnMut(f64, usize),
+    margin: bool,
+    shared: f64,
 ) -> Result<(Model, Report), Error> {
     let n = line.n;
     let (w, w_inv, tau) = match line.reference {
@@ -1480,15 +1590,27 @@ fn bounded(
     if lo > 1e-3 * w_max {
         lo = 1e-3 * w_max;
     }
-    let (mut data, mut modes) = prepare(&x, &own, lo, w_max, line.reference.is_some(), 1.0)?;
+    let (mut data, mut modes) =
+        prepare(&x, &own, lo, w_max, line.reference.is_some(), 1.0, shared)?;
     if data.delays.len() > MAX_GROUPS {
         // the unknowns grow with the delays: as many samples for each as with eight
         let finer = data.delays.len() as f64 / MAX_GROUPS as f64;
-        (data, modes) = prepare(&x, &own, lo, w_max, false, finer)?;
+        (data, modes) = prepare(&x, &own, lo, w_max, false, finer, shared)?;
     }
     begin(expected_work(&data), data.delays.len());
+    let one = |s: &[f64]| crate::dense::largest_singular_value(n, &real(s)) > 1.0 - DC_MARGIN;
+    let edge = margin && (one(&data.se0) || one(&data.so0));
+    let inside = |d: &mut Data| {
+        if edge {
+            for v in d.se0.iter_mut().chain(&mut d.so0) {
+                *v *= 1.0 - DC_MARGIN;
+            }
+        }
+    };
+    inside(&mut data);
     let mut best: Option<(Model, Report)> = None;
     let mut best_large = false;
+    let mut missed = false;
     let mut last: Option<Model> = None;
     let mut goal = target;
     for fits in 1..=MAX_FITS {
@@ -1520,8 +1642,16 @@ fn bounded(
             break;
         }
         let (error, at) = error(&x, &data, &m, w_max);
-        let costly = passivity.rounds > 0
-            && !(passivity.passive && (error <= 3.0 * before || error <= target));
+        // one or two conductors are cheap, and without a leakage the room for a correction is small
+        let (more, near) = if n <= 2 && passive::lossless(&m) {
+            // one conductor that misses the target gets nearer with more poles
+            missed |= n == 1 && before > target;
+            (if missed { 0.0 } else { 1.1 }, 0.1 * target)
+        } else {
+            (3.0, target)
+        };
+        let changed = passivity.rounds > 0 || passivity.after != passivity.before;
+        let costly = changed && !(passivity.passive && (error <= more * before || error <= near));
         let better = best.as_ref().is_none_or(|(_, b)| {
             (passivity.passive && !b.passivity.passive)
                 || (passivity.passive == b.passivity.passive && error < b.error)
@@ -1551,13 +1681,82 @@ fn bounded(
             // few poles leave the correction little choice: with a wider band it has more of them,
             // and the frequencies to be corrected move away from the band that counts
             let wide = w_max * (1u32 << fits) as f64;
-            data = prepare(&x, &own, lo, wide, true, 1.0)?.0;
+            data = prepare(&x, &own, lo, wide, true, 1.0, shared)?.0;
+            inside(&mut data);
         } else {
             goal *= 0.25;
         }
     }
     match best {
+        Some(b) if edge => Ok(without_margin(&x, &data, b, best_large, target)),
         Some(b) => Ok(b),
         None => Err(Error::Data),
     }
+}
+
+/// What a correction is not tried for: the leakage left is `10^8` times the impedance of the line or more.
+const LITTLE: f64 = 1e-8;
+/// Rounds of that correction: where it helps, two to eight are enough. It also takes no more work than the
+/// fit before it.
+const FEW_ROUNDS: usize = 10;
+
+/// Takes [`DC_MARGIN`] out of a passive model: `Se` and `So` are linear in `P` and `A`. The norm rises by the
+/// margin at all frequencies. If it is above 1 then, by more than [`LITTLE`], there is another correction; what
+/// is still above 1, mostly next to 0 Hz by some 1e-9, stays as margin ([`Model::leak`]).
+fn without_margin(
+    x: &Exact,
+    data: &Data,
+    (m, report): (Model, Report),
+    large: bool,
+    target: f64,
+) -> (Model, Report) {
+    if !report.passivity.passive {
+        return (m, report);
+    }
+    let scaled = |m: &Model, k: f64| {
+        let mut to = m.clone();
+        for f in std::iter::once(&mut to.p).chain(&mut to.a) {
+            f.coef.iter_mut().chain(&mut f.d).for_each(|v| *v *= k);
+        }
+        to
+    };
+    let mut to = scaled(&m, 1.0 / (1.0 - DC_MARGIN));
+    let mut top = passive::top(data, &to, large);
+    let mut rounds = 0;
+    if top > 1.0 + LITTLE {
+        let (other, c) = work::part(work::used(), || {
+            passive::enforce_in(data, to.clone(), large, FEW_ROUNDS)
+        });
+        let e = error(x, data, &other, report.band.1).0;
+        let less = if c.passive {
+            c.after
+        } else {
+            passive::top(data, &other, large)
+        };
+        if less < top && (e <= 1.5 * report.error || e <= target) {
+            (to, top, rounds) = (other, less, c.rounds);
+        }
+    }
+    if !(top < 1.0 + 0.5 * DC_MARGIN) {
+        return (m, report);
+    }
+    if top > 1.0 + passive::ROUNDING {
+        // all singular values change by this factor; to the side of the rounding
+        let k = (1.0 - passive::ROUNDING) / top;
+        (to, top) = (scaled(&to, k), k * top);
+    }
+    let (error, at) = error(x, data, &to, report.band.1);
+    let passivity = Correction {
+        before: report.passivity.before,
+        after: top,
+        rounds: report.passivity.rounds + rounds,
+        passive: true,
+    };
+    let report = Report {
+        error,
+        at,
+        passivity,
+        ..report
+    };
+    (to, report)
 }

@@ -1,6 +1,7 @@
 #![allow(clippy::disallowed_methods)] // closed forms in std f64 (test only)
 
 use super::*;
+use std::f64::consts::TAU;
 
 fn c(re: f64, im: f64) -> C64 {
     C64::new(re, im)
@@ -129,6 +130,16 @@ fn a_whole_resonance_in_one_interval() {
     // and a plain capacitor with losses has none
     let r = run(&[8e6, 15e6], |f| rlc(f, 5e-3, 0.0, 1e-6), None);
     assert!(r.hidden.is_empty() && r.peaks.is_empty());
+    // A resistance with a tank (10 ohm at 11 MHz, Q 14.5) between two points; the resistance alone
+    // is empty, also with some inductance
+    let t = Target::flat(1.0).unwrap();
+    let tank = |f| add(c(0.5, 0.0), tank(f, 10.0, 1e-8, 20.9e-9));
+    let r = run(&[1e6, 1e8], tank, Some(&t));
+    assert_eq!(r.check.unwrap().verdict, Verdict::Undecided);
+    for l in [0.0, 1e-9] {
+        let r = run(&[1e6, 1e8], |f| rlc(f, 0.5, l, 1.0), Some(&t));
+        assert_eq!(r.check.unwrap().verdict, Verdict::Pass);
+    }
 }
 
 #[test]
@@ -248,4 +259,391 @@ fn quiet_on_good_data() {
         .collect();
     let r = examine(&f, &v, Seen::Port, &vec![0.01; f.len()], &[], None).unwrap();
     assert!(r.hidden.is_empty(), "{:?}", r.hidden);
+}
+
+#[test]
+fn a_step_of_the_target_at_an_end_of_the_range() {
+    // 10 mohm everywhere, 5 mohm allowed below 1 kHz: at 1 kHz the smaller limit holds
+    let f = grid(1e3, 16e3, 10.0);
+    let hi = f[f.len() - 1];
+    let flat = |_: f64| c(0.01, 0.0);
+    let up = Target::new(vec![(1e3, 5e-3), (1e3, 20e-3), (hi, 20e-3)]).unwrap();
+    let down = Target::new(vec![(1e3, 20e-3), (hi, 20e-3), (hi, 5e-3)]).unwrap();
+    for (t, at) in [(&up, 1e3), (&down, hi)] {
+        let k = run(&f, flat, Some(t)).check.unwrap();
+        assert_eq!(k.verdict, Verdict::Fail);
+        let m = k.margin.unwrap();
+        assert_eq!((m.f, m.target), (at, 5e-3));
+        near(m.factor(), 0.5, 1e-12);
+        assert_eq!(k.bands.len(), 1);
+        assert_eq!((k.bands[0].from, k.bands[0].to), (at, at));
+    }
+    // frequencies of a sweep are computed: rounding must not move a point off the step
+    for (from, first) in [(1e3 * (1.0 + 1e-13), 1e3), (1e3, 1e3 * (1.0 + 1e-13))] {
+        let f = [first, 4e3, 16e3];
+        let z = [c(0.01, 0.0); 3];
+        let t = Target::new(vec![(100.0, 5e-3), (1e3, 5e-3), (1e3, 0.02), (1e5, 0.02)]).unwrap();
+        let ends = (Some(from), Some(16e3));
+        let k = examine(&f, &z, Seen::Port, &[], &[], Some((&t, ends)));
+        assert_eq!(k.unwrap().check.unwrap().verdict, Verdict::Fail);
+    }
+    // the point alone
+    let k = examine(
+        &[1e3, 2e3],
+        &[c(0.01, 0.0); 2],
+        Seen::Port,
+        &[],
+        &[],
+        Some((&up, (Some(1e3), Some(1e3)))),
+    );
+    assert_eq!(k.unwrap().check.unwrap().verdict, Verdict::Fail);
+}
+
+#[test]
+fn a_band_beside_an_exact_zero() {
+    // |Z| = 8 (f - 1)/3 against T = 0.6 f^2 between 1 and 4 Hz: above where
+    // 1.8 f^2 - 8 f + 8 < 0, the smallest T/|Z| = 0.225 f^2/(f - 1) at f = 2: 0.9
+    let t = Target::new(vec![(1.0, 0.6), (4.0, 9.6)]).unwrap();
+    let k = examine(
+        &[1.0, 4.0],
+        &[c(0.0, 0.0), c(8.0, 0.0)],
+        Seen::Port,
+        &[],
+        &[],
+        Some((&t, (None, None))),
+    )
+    .unwrap()
+    .check
+    .unwrap();
+    assert_eq!((k.verdict, k.bands.len()), (Verdict::Fail, 1));
+    let m = k.margin.unwrap();
+    near(m.factor(), 0.9, 1e-12);
+    near(m.f, 2.0, 1e-6);
+    let root = 6.4f64.sqrt();
+    near(k.bands[0].from, (8.0 - root) / 3.6, 1e-12);
+    near(k.bands[0].to, (8.0 + root) / 3.6, 1e-12);
+}
+
+#[test]
+fn a_part_of_the_range_without_a_value() {
+    // Open at 1 kHz: nothing is known up to the next point
+    let t = Target::flat(2.0).unwrap();
+    let look = |z: [f64; 4], from: f64, to: f64| {
+        let f = [1e3, 2e3, 3e3, 4e3];
+        let z = z.map(|x| c(x, 0.0));
+        let r = examine(
+            &f,
+            &z,
+            Seen::Port,
+            &[],
+            &[],
+            Some((&t, (Some(from), Some(to)))),
+        );
+        let k = r.unwrap().check.unwrap();
+        (k.verdict, k.gaps, k.undefined)
+    };
+    let nan = f64::NAN;
+    use Verdict::*;
+    let x = look([nan, 1.0, 1.0, 1.0], 1500.0, 3000.0);
+    assert_eq!(x, (Undecided, vec![(1500.0, 2000.0)], 0));
+    let x = look([1.0, 1.0, 1.0, nan], 1500.0, 3200.0);
+    assert_eq!(x, (Undecided, vec![(3000.0, 3200.0)], 0));
+    let x = look([nan, 1.0, 1.0, 1.0], 1500.0, 1500.0);
+    assert_eq!(x, (Undecided, vec![(1500.0, 1500.0)], 0));
+    let x = look([1.0, nan, 1.0, 1.0], 1000.0, 4000.0);
+    assert_eq!(x, (Undecided, vec![(1000.0, 3000.0)], 1));
+    // the gap ends where the range starts
+    let x = look([nan, 1.0, 1.0, 1.0], 2000.0, 3000.0);
+    assert_eq!(x, (Pass, vec![], 0));
+    // a value above the target beside a gap is a failure all the same
+    let x = look([nan, 3.0, 1.0, 1.0], 1500.0, 3000.0);
+    assert_eq!(x.0, Fail);
+}
+
+#[test]
+fn a_resonance_beside_an_exact_zero() {
+    // 1 uH in series with 1 uH || C: Z = 0 where the series resonance is, the pole below it
+    let z = |f: f64| {
+        let w = TAU * f;
+        let y = w * 1e-6 - 1.0 / (w * 1e-6);
+        c(0.0, w * 1e-6 - 1.0 / y)
+    };
+    let f0 = 2f64.sqrt() / (TAU * 1e-6); // w L = 1/(w C - 1/(w L)): w^2 = 2/(L C)
+    let f = [0.5 * f0, f0];
+    let v = [z(f[0]), c(0.0, 0.0)];
+    assert!(v[0].im > 0.0 && abs(z(f0)) < 1e-9);
+    let t = Target::flat(1e3).unwrap();
+    let k = examine(&f, &v, Seen::Port, &[], &[], Some((&t, (None, None)))).unwrap();
+    assert_eq!(k.hidden, vec![(f[0], f[1])]);
+    assert_eq!(k.check.unwrap().verdict, Verdict::Undecided);
+    // a short that turns inductive hides nothing
+    let k = examine(
+        &[1e3, 2e3],
+        &[c(0.0, 0.0), c(0.1, 1.0)],
+        Seen::Port,
+        &[],
+        &[],
+        Some((&t, (None, None))),
+    );
+    assert_eq!(k.unwrap().check.unwrap().verdict, Verdict::Pass);
+}
+
+/// Random curves and targets with zeros, open points, steps and points at 0 Hz against the
+/// definition of the lines, evaluated on a fine grid.
+#[test]
+fn random_lines_against_a_fine_grid() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut rnd = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let at = |p: (f64, f64), q: (f64, f64), x: f64| {
+        if p.0 > 0.0 && p.1 > 0.0 && q.1 > 0.0 {
+            p.1 * (x / p.0).powf((q.1 / p.1).ln() / (q.0 / p.0).ln())
+        } else {
+            p.1 + (q.1 - p.1) * (x - p.0) / (q.0 - p.0)
+        }
+    };
+    let mut seen = [0; 3];
+    for case in 0..400 {
+        let mut axis = |n: usize| {
+            let mut x = if rnd() < 0.3 { 0.0 } else { 1.0 };
+            let mut v = Vec::new();
+            for _ in 0..n {
+                v.push(x);
+                x += 0.3 + 4.0 * rnd();
+            }
+            v
+        };
+        let f = axis(5);
+        let tf = axis(4);
+        let m: Vec<f64> = (0..5)
+            .map(|_| match rnd() {
+                r if r < 0.25 => 0.0,
+                r if r < 0.3 => f64::NAN,
+                _ => (3.0 * (rnd() - 0.7)).exp(),
+            })
+            .collect();
+        let mut tp: Vec<(f64, f64)> = tf
+            .iter()
+            .map(|x| (*x, (3.0 * (rnd() - 0.4)).exp()))
+            .collect();
+        if rnd() < 0.5 {
+            let k = (rnd() * 4.0) as usize;
+            tp.insert(k + 1, (tp[k].0, (3.0 * (rnd() - 0.4)).exp()));
+        }
+        let lo = f[0].max(tp[0].0);
+        let hi = f[4].min(tp[tp.len() - 1].0);
+        let t = Target::new(tp.clone()).unwrap();
+        let (least, bands) = compare(&f, &m, &t, lo, hi);
+        let gaps = gaps(&f, &m, lo, hi);
+        // every limit that holds at x (two at a step) and every value
+        let ratio = |x: f64| -> Option<f64> {
+            let z = match f.iter().position(|v| *v == x) {
+                Some(k) => m[k],
+                None => {
+                    let k = f.iter().position(|v| *v > x).unwrap();
+                    at((f[k - 1], m[k - 1]), (f[k], m[k]), x)
+                }
+            };
+            let mut l = f64::INFINITY;
+            for w in tp.windows(2) {
+                if w[0].0 <= x && x <= w[1].0 {
+                    l = l.min(if w[0].0 == w[1].0 {
+                        w[0].1.min(w[1].1)
+                    } else {
+                        at(w[0], w[1], x)
+                    });
+                }
+            }
+            (!z.is_nan()).then_some(z / l)
+        };
+        let mut xs: Vec<f64> = (0..=4000)
+            .map(|i| (lo + (hi - lo) * f64::from(i) / 4000.0).min(hi))
+            .collect();
+        xs.extend(f.iter().chain(&tf).filter(|x| **x >= lo && **x <= hi));
+        let mut worst = None;
+        for x in xs {
+            let r = ratio(x);
+            // a gap ends at a row, which has a value, or at an end of the range, which has none
+            let within = gaps.iter().any(|g| x > g.0 && x < g.1);
+            let touches = gaps.iter().any(|g| x >= g.0 && x <= g.1);
+            if r.is_none() {
+                assert!(touches, "case {case} at {x}: no value and no gap");
+            } else {
+                assert!(
+                    !within || f.contains(&x),
+                    "case {case} at {x}: value in a gap"
+                );
+            }
+            let Some(r) = r else { continue };
+            worst = Some(r.max(worst.unwrap_or(0.0)));
+            let inside = bands.iter().any(|b| b.from <= x && x <= b.to);
+            if (r - 1.0).abs() > 1e-9 {
+                assert_eq!(inside, r > 1.0, "case {case} at {x}: {r} {bands:?}");
+            }
+        }
+        let got = least.map(|l| l.z / l.target);
+        match (worst, got) {
+            (None, None) => {}
+            // the grid can miss the very top
+            (Some(w), Some(g)) => assert!(
+                g >= w * (1.0 - 1e-9) && g <= w * (1.0 + 1e-3) + 1e-12,
+                "case {case}: {g} {w}"
+            ),
+            x => panic!("case {case}: {x:?}"),
+        }
+        assert!(bands.windows(2).all(|w| w[0].to <= w[1].from));
+        seen[0] += usize::from(!bands.is_empty());
+        seen[1] += usize::from(bands.is_empty());
+        seen[2] += usize::from(!gaps.is_empty());
+    }
+    assert!(seen.iter().all(|n| *n > 30), "{seen:?}");
+}
+
+/// A parallel tank.
+fn tank(f: f64, r: f64, l: f64, cap: f64) -> C64 {
+    let y = c(1.0 / r, TAU * f * cap - 1.0 / (TAU * f * l));
+    div(c(1.0, 0.0), y)
+}
+
+/// Every row is below 1.85 ohm, the two tanks reach 10.4 ohm in neighbouring intervals.
+#[test]
+fn two_resonances_side_by_side() {
+    let z = |f: f64| {
+        let t = add(tank(f, 10.0, 44e-9, 400e-9), tank(f, 10.0, 39e-9, 355e-9));
+        add(t, c(0.05, 0.0))
+    };
+    let target = Target::flat(5.0).unwrap();
+    let f = grid(1e5, 1e7, 10.0);
+    assert!(f.iter().all(|f| abs(z(*f)) < 1.85));
+    let r = run(&f, z, Some(&target));
+    assert_eq!(r.check.unwrap().verdict, Verdict::Undecided);
+    assert_eq!(r.peaks.len(), 2, "{:?}", r.peaks);
+    let mut tops: Vec<(f64, f64)> = r.peaks.iter().map(Peak::top).collect();
+    tops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (top, (a, b)) in tops.iter().zip([(1e6, 1.25e6), (1.27e6, 1.5e6)]) {
+        let (fp, zp) = peak_of(z, a, b);
+        near(top.0, fp, 1e-3);
+        near(top.1, zp, 1e-3);
+    }
+    let r = run(&grid(1e5, 1e7, 300.0), z, Some(&target));
+    assert_eq!(r.check.unwrap().verdict, Verdict::Fail);
+}
+
+/// An open lossy line, `5 coth(0.02 + j pi f/100 MHz)`, 250.03 ohm at every 100 MHz. No model
+/// with a few poles describes 10 points per decade: no invented height, and no PASS.
+#[test]
+fn a_line_with_many_resonances() {
+    let z = |f: f64| {
+        let (sin, cos) = fs_libm::sincos(TAU * f / 1e8);
+        // coth(a + jb) = (sinh 2a - j sin 2b)/(cosh 2a - cos 2b)
+        let (sh, ch) = (
+            0.5 * (fs_libm::exp(0.04) - fs_libm::exp(-0.04)),
+            0.5 * (fs_libm::exp(0.04) + fs_libm::exp(-0.04)),
+        );
+        c(5.0 * sh / (ch - cos), -5.0 * sin / (ch - cos))
+    };
+    let most = 5.0 * (fs_libm::exp(0.04) + 1.0) / (fs_libm::exp(0.04) - 1.0);
+    let target = Target::flat(300.0).unwrap();
+    let r = run(&grid(1e7, 1e9, 10.0), z, Some(&target));
+    assert_eq!(r.check.as_ref().unwrap().verdict, Verdict::Undecided);
+    assert!(!r.hidden.is_empty());
+    let high = |r: &Report| r.peaks.iter().map(|p| p.top().1).fold(0.0, f64::max);
+    assert!(high(&r) < 1.01 * most, "{:?}", r.peaks);
+    for p in &r.peaks {
+        let n = p.top().0 / 1e8;
+        assert!((n - n.round()).abs() < 0.01 * n, "{p:?}");
+    }
+    // resolved: the height, and a PASS
+    let r = run(&grid(1e7, 9e8, 1000.0), z, Some(&target));
+    assert_eq!(
+        r.check.as_ref().unwrap().verdict,
+        Verdict::Pass,
+        "{:?}",
+        r.hidden
+    );
+    near(high(&r), most, 0.01);
+}
+
+/// Random supply networks (regulator, up to 4 kinds of capacitors, planes) against a sweep that
+/// resolves them: never PASS where the true curve is above the target, and PASS where it is 25 %
+/// below on a grid of 20 points per decade.
+#[test]
+fn random_networks_against_a_fine_sweep() {
+    let mut g = crate::tests::Rnd(11);
+    let mut passed = 0;
+    let mut hard = 0;
+    for case in 0..60 {
+        let mut log = |a: f64, b: f64| a * fs_libm::pow(b / a, 0.5 + 0.5 * g.u());
+        let vrm = (log(1e-4, 1e-2), log(1e-9, 1e-6));
+        let mut parts: Vec<[f64; 3]> = (0..1 + case % 4)
+            .map(|_| [log(1e-3, 0.3), log(1e-10, 1e-8), log(1e-8, 1e-3)])
+            .collect();
+        parts.push([log(1e-3, 0.1), log(1e-12, 1e-10), log(1e-10, 1e-7)]);
+        let z = |f: f64| {
+            let start = c(vrm.0, TAU * f * vrm.1);
+            (parts.iter()).fold(start, |z, p| par(z, rlc(f, p[0], p[1], p[2])))
+        };
+        // points at the resonances too, so nothing is between them
+        let fine: Vec<f64> = grid(1e4, 1e8, 3000.0);
+        let most = fine.iter().map(|f| abs(z(*f))).fold(0.0, f64::max);
+        let f = grid(1e4, 1e8, 20.0);
+        let seen = f.iter().map(|f| abs(z(*f))).fold(0.0, f64::max);
+        let verdict = |t: f64| {
+            run(&f, z, Some(&Target::flat(t).unwrap()))
+                .check
+                .unwrap()
+                .verdict
+        };
+        assert_ne!(verdict(0.98 * most), Verdict::Pass, "case {case}");
+        hard += usize::from(seen < 0.98 * most);
+        passed += usize::from(verdict(1.25 * most) == Verdict::Pass);
+    }
+    assert!(hard > 10, "{hard} networks with a peak between the points");
+    assert!(passed >= 58, "{passed} of 60");
+}
+
+/// F/Q is the width at 1/sqrt(2) of the height of the curve, whatever is in series.
+#[test]
+fn width_of_a_peak() {
+    // R + (30 mohm + 100 nH) beside 1 uF; the crossings from a scan of the closed form
+    let z = |r: f64| {
+        move |f: f64| {
+            add(
+                c(r, 0.0),
+                par(c(0.03, TAU * f * 1e-7), rlc(f, 0.0, 0.0, 1e-6)),
+            )
+        }
+    };
+    let width = |r: f64| {
+        let z = z(r);
+        let (fp, zp) = peak_of(z, 3e5, 8e5);
+        let level = zp / std::f64::consts::SQRT_2;
+        let find = |mut a: f64, mut b: f64| {
+            for _ in 0..80 {
+                let m = 0.5 * (a + b);
+                if abs(z(m)) > level {
+                    a = m;
+                } else {
+                    b = m;
+                }
+            }
+            b
+        };
+        fp / (find(fp, 1.2 * fp) - find(fp, fp / 1.2))
+    };
+    near(width(2.5), 8.373, 1e-3);
+    for r in [0.0, 1.0, 2.5, 5.0] {
+        for n in [10.0, 40.0, 300.0, 2000.0] {
+            let got = run(&grid(1e5, 3e6, n), z(r), None).peaks[0].q.unwrap();
+            near(got, width(r), if n < 1000.0 { 0.02 } else { 0.005 });
+        }
+    }
+    // 10 ohm in series: 13.33 ohm at the top, never below 9.43 ohm
+    for n in [10.0, 300.0] {
+        assert_eq!(run(&grid(1e5, 3e6, n), z(10.0), None).peaks[0].q, None);
+    }
 }

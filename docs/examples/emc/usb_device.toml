@@ -1,0 +1,43 @@
+# fastspice emc usb_device.toml
+# A pulse between the shield of the cable and the ground plane. The reset line has no capacitor.
+deck = "usb_device.cir"
+settle = "5u"
+
+[board]
+plane = { C = "50p" }
+strays = { nrst = "1p" }
+
+[port.usb]
+wires = ["vbus", "dp", "dm"]
+outside = ["Vhost", "Vdp", "Rh1", "Rh2", "Rdp"]
+kind = "signal"
+
+[pass.reset]
+signal = "V(nrst)"
+min = 2.0
+outside_for = "20n"
+
+[pass.supply]
+signal = "V(vdd)"
+shift = "50m"
+
+[test.shield]
+type = "own"
+tail = "5u"
+cards = [
+  "Vemc_s emc_a emc_ref PULSE(0 {emc_level*emc_sign} {emc_t0} 5n 5n 50n)",
+  "Remc_s emc_a emc_b 50",
+  "Cemc_s emc_b 0 1n",
+]
+length = "60n"
+levels = [10, 100, 1000]
+
+[test.fast]
+type = "burst"                  # through the capacitive clamp on the cable
+levels = [500]
+pulses = 2
+far = { C = "100p" }            # what ties the host to the ground plane
+tail = "5u"
+
+[variant.rc]
+add = ["C9 nrst 0 100n"]

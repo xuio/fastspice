@@ -31,7 +31,8 @@ struct SymKey {
 
 #[derive(Debug, Default)]
 struct Inner {
-    syms: Vec<(SymKey, lu::Symbolic)>,
+    /// The `bool`: no simulation has used it yet ([`StepCache::no_simulation`]).
+    syms: Vec<(SymKey, lu::Symbolic, bool)>,
     stats: StepCacheStats,
 }
 
@@ -66,6 +67,14 @@ impl StepCache {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// What was planned until now was only looked at: the first simulation that uses one of its
+    /// analyses is a single one, as if it had made it.
+    pub fn no_simulation(&self) {
+        for e in &mut self.lock().syms {
+            e.2 = true;
+        }
+    }
+
     /// `lu::Symbolic::analyze_s1_loop(pattern, lphase, max_fma, s1, loop_fma)`, shared with
     /// earlier calls on equal inputs. Errors are not cached (the call is repeated).
     pub(crate) fn symbolic(
@@ -86,22 +95,24 @@ impl StepCache {
         };
         let hit = {
             let mut g = self.lock();
-            let k = g.syms.iter().position(|(k, _)| same(k));
+            let k = g.syms.iter().position(|(k, ..)| same(k));
             match k {
                 Some(k) => {
-                    let e = g.syms.remove(k);
-                    let s = e.1.clone();
+                    let mut e = g.syms.remove(k);
+                    let hit = (e.1.clone(), std::mem::take(&mut e.2));
                     g.syms.push(e);
                     g.stats.sym_hits += 1;
-                    Some(s)
+                    Some(hit)
                 }
                 None => None,
             }
         };
-        if let Some(s) = hit {
+        if let Some((s, first)) = hit {
             // a second simulation shares the analysis: from now on its reorder programs are
             // kept (a single simulation keeps today's memory footprint)
-            s.enable_memo(MEMO_CAP, self.verify);
+            if !first {
+                s.enable_memo(MEMO_CAP, self.verify);
+            }
             if self.verify {
                 let fresh = analyze()?;
                 assert!(
@@ -126,6 +137,7 @@ impl StepCache {
                 loop_fma,
             },
             s.clone(),
+            false,
         ));
         Ok(s)
     }
@@ -142,6 +154,23 @@ mod tests {
             nonlinear_row: nl.to_vec(),
             nonlinear_col: nl.to_vec(),
         }
+    }
+
+    /// The analysis of a memory estimate is reused, but a single simulation after it keeps no
+    /// reorder programs; the second one does.
+    #[test]
+    fn an_estimate_is_no_simulation() {
+        let c = StepCache::new(true);
+        let p = pat(&[(0, 0), (1, 1), (2, 2)], &[false; 3]);
+        let keeps = |c: &StepCache| {
+            let s = c.symbolic(&p, lu::LPhase::All, 1000, lu::S1Order::default(), 0);
+            s.unwrap().memo_on()
+        };
+        assert!(!keeps(&c));
+        c.no_simulation();
+        assert!(!keeps(&c), "one simulation");
+        assert!(keeps(&c), "two");
+        assert_eq!(c.stats().sym_misses, 1);
     }
 
     /// A hit requires every input of the analysis to compare EQUAL (no structure hash):

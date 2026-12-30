@@ -86,7 +86,7 @@ impl RawHeader {
             date: date.to_string(),
             plotname: kind.plotname().to_string(),
             extra: vec![],
-            complex: kind == AnalysisKind::Ac,
+            complex: matches!(kind, AnalysisKind::Ac | AnalysisKind::Hb),
             double: false,
             forward: !matches!(kind, AnalysisKind::Op | AnalysisKind::Tf),
             log: false,

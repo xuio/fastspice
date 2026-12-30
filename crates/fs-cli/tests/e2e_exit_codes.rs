@@ -41,15 +41,15 @@ fn streams(args: &[&str]) -> (Option<i32>, Vec<u8>, String) {
 
 /// Without arguments the program prints what `--help` prints, on stdout, and exits 0
 /// (Microsoft's WinGet check starts it that way). An incomplete or unknown command stays a usage
-/// error: exit 2, the message on stderr, nothing on stdout. `snp`, `ibis` and `pulses` alone print
-/// their help, as before.
+/// error: exit 2, the message on stderr, nothing on stdout. `snp`, `ibis`, `pulses` and
+/// `networks` alone print their help.
 #[test]
 fn no_arguments_is_help() {
     let help = streams(&["--help"]);
     assert_eq!((help.0, help.2.as_str()), (Some(0), ""));
     assert!(String::from_utf8_lossy(&help.1).contains("Usage:"));
     assert_eq!(streams(&[]), help);
-    for cmd in ["snp", "ibis", "pulses"] {
+    for cmd in ["snp", "ibis", "pulses", "networks"] {
         let help = streams(&[cmd, "--help"]);
         assert_eq!((help.0, help.2.as_str()), (Some(0), ""), "{cmd}");
         assert_eq!(streams(&[cmd]), help, "{cmd}");
@@ -63,6 +63,8 @@ fn no_arguments_is_help() {
         &["emi"],
         &["analyze"],
         &["tol"],
+        &["emc"],
+        &["level"],
         &["opt"],
         &["fft"],
     ] {

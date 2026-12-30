@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use super::expr::{Node, parse};
 use super::parse::{Cond, Edge, MeasOp, MeasSpec};
+use super::sort::{Card, Names, Sort};
 use super::value::*;
 use crate::plot::{AnalysisKind, C64, Column, Plot};
 use crate::si::si_value;
@@ -88,6 +89,70 @@ fn verr(r: Result<V, String>) -> Result<V, Stop> {
     r.map_err(Stop::Error)
 }
 
+/// How the operands of a `max`, `min`, `limit` or comparison are ordered when one of them is a
+/// complex number of an `.ac` or `.hb` card.
+struct Order {
+    /// By magnitude (a signal is among them), else by the real part with its sign.
+    mag: bool,
+    /// `.hb`: the lines at 0 Hz are mean values, real numbers with a sign.
+    dc: Vec<bool>,
+}
+
+impl Order {
+    fn key(&self, i: usize, z: C64) -> f64 {
+        if self.mag && !self.dc.get(i).copied().unwrap_or(false) {
+            z.abs()
+        } else {
+            z.re
+        }
+    }
+
+    /// The larger (`max`) or smaller operand as it is; the first of equal ones, and a NaN.
+    fn pick(&self, a: &V, b: &V, max: bool) -> Result<V, String> {
+        select_by(a, b, |i, x, y| {
+            let (p, q) = (self.key(i, x), self.key(i, y));
+            p.is_nan() || if max { p >= q } else { p <= q }
+        })
+    }
+
+    /// The operand as the number that is compared.
+    fn number(&self, v: &V) -> V {
+        match v {
+            V::R(_) | V::RA(_) if !self.mag => v.clone(),
+            V::R(_) | V::C(_) => V::R(self.key(0, v.c_at(0))),
+            _ => V::RA(
+                (0..v.len().unwrap_or(1))
+                    .map(|i| self.key(i, v.c_at(i)))
+                    .collect(),
+            ),
+        }
+    }
+}
+
+/// No level of a number other than 0 comes near it (the smallest double has -6460 dB); an exact 0
+/// has -1e308 or no number, also after a factor.
+const NO_LEVEL: f64 = 1e200;
+
+const NONE: &str = "the signal is exactly 0 at a point, its level minus infinity; FROM and TO can \
+     leave that point out";
+const LEFT_OUT: &str = "without the points at which the signal is exactly 0 (level minus infinity)";
+const TAKEN: &str = "with a point at which the signal is exactly 0: its level is minus infinity and \
+     counts as -1e308 here; FROM and TO can leave it out";
+
+/// The sample is the infinite level of an exact 0, or was interpolated beside one.
+fn no_level(z: C64) -> bool {
+    z.re.is_nan() || z.re.abs() > NO_LEVEL
+}
+
+/// A level for a notice.
+fn level_text(x: f64) -> String {
+    match no_level(C64::real(x)) {
+        true if x > 0.0 => "infinity (the signal is exactly 0 there)".into(),
+        true => "minus infinity (the signal is exactly 0 there)".into(),
+        false => crate::fmt::g6(x),
+    }
+}
+
 /// Result of one measurement, with the abscissae LTspice prints next to it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeasResult {
@@ -103,6 +168,8 @@ pub struct MeasResult {
     /// G6): the MAX/MIN extremum sample, both PP extremum samples, the WHEN crossing or AT
     /// point of WHEN/FIND/DERIV, the TRIG/TARG crossings. Empty for AVG/RMS/INTEG/PARAM.
     pub decided: Vec<f64>,
+    /// Numbers of a `.meas hb` function that the pass over all steps reads ([`super::hb::across`]).
+    pub parts: Vec<f64>,
 }
 
 /// A `.param` definition visible to `.meas` expressions.
@@ -113,6 +180,10 @@ pub enum ParamDef {
     Value(f64),
 }
 
+/// The power into an element: the sum of `sign * V * I` over voltage column, current column and
+/// sign.
+pub type PowerTerms = Vec<(String, String, f64)>;
+
 /// Names visible to `.meas` besides the measurements: parameters (incl. the swept values of
 /// the current `.step` point and `temp`), `.func` definitions and probe aliases.
 #[derive(Clone, Debug, Default)]
@@ -122,7 +193,13 @@ pub struct MeasEnv {
     pub funcs: Vec<(String, Vec<String>, String)>,
     /// LTspice probe text (lower case, e.g. `i(r1)`) -> column name.
     pub probe_map: Vec<(String, String)>,
+    /// `P(name)` on a `.hb` result, by the element's name in lower case.
+    pub powers: Vec<(String, PowerTerms)>,
 }
+
+/// What `.meas` takes on a `.hb` result.
+const HB_FORM: &str = "a .hb result takes only FIND expression AT=frequency (one line of the \
+                       spectrum, 0 = mean value) and THD, GAIN, DBM, IP3, IP2, P1DB";
 
 /// The plots available to `.meas`, by analysis.
 #[derive(Clone, Copy, Debug, Default)]
@@ -133,6 +210,7 @@ pub struct Plots<'a> {
     pub op: Option<&'a Plot>,
     pub noise: Option<&'a Plot>,
     pub tf: Option<&'a Plot>,
+    pub hb: Option<&'a Plot>,
 }
 
 impl<'a> Plots<'a> {
@@ -144,6 +222,7 @@ impl<'a> Plots<'a> {
             AnalysisKind::Op => self.op,
             AnalysisKind::Noise => self.noise,
             AnalysisKind::Tf => self.tf,
+            AnalysisKind::Hb => self.hb,
         }
     }
     pub fn set(&mut self, p: &'a Plot) {
@@ -154,12 +233,13 @@ impl<'a> Plots<'a> {
             AnalysisKind::Op => self.op = Some(p),
             AnalysisKind::Noise => self.noise = Some(p),
             AnalysisKind::Tf => self.tf = Some(p),
+            AnalysisKind::Hb => self.hb = Some(p),
         }
     }
 }
 
 #[derive(Clone, Copy)]
-enum Ctx<'p> {
+pub(super) enum Ctx<'p> {
     /// No waveform: probes are errors, `time` is not a name.
     Scalar,
     Plot(&'p Plot),
@@ -184,6 +264,14 @@ enum State {
     Done(Num),
     Failed(FailReason),
     Error(String),
+}
+
+/// What the evaluation has to say about each measurement; no value depends on it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MeasNotes {
+    pub spikes: Vec<Vec<SwSpike>>,
+    /// What was ordered by magnitude ([`crate::log::order_notices`]).
+    pub order: Vec<Option<String>>,
 }
 
 /// Evaluate measurements in deck order (PARAM forward references resolve on demand).
@@ -282,14 +370,14 @@ pub fn switch_spike(
     })
 }
 
-/// [`evaluate`] with the switch flips of the transient: also the [`SwSpike`]s per measurement
-/// (the results are the same as [`evaluate`]'s).
+/// [`evaluate`] with the switch flips of the transient: also the [`MeasNotes`] (the results are
+/// the same as [`evaluate`]'s).
 pub fn evaluate_spikes(
     specs: &[MeasSpec],
     plots: Plots<'_>,
     env: &MeasEnv,
     cx: SpikeCx<'_>,
-) -> (Vec<MeasResult>, Vec<Vec<SwSpike>>) {
+) -> (Vec<MeasResult>, MeasNotes) {
     // a .dc sweep that runs downwards (`.dc V1 5 1 -1`) is measured on its points in ascending
     // order; crossings, PARAM's last point and the default FROM/TO keep the sweep order (W5,
     // LTspice 17.2.4 gives the same AVG/MAX/FIND/DERIV on `.dc V1 5 1 -1` as on
@@ -305,11 +393,13 @@ pub fn evaluate_spikes(
     for i in 0..specs.len() {
         let _ = ev.lookup_index(i);
     }
-    let spikes = specs
-        .iter()
-        .map(|s| std::mem::take(&mut ev.spikes[ev.index[&s.key()]]))
-        .collect();
-    (ev.results(), spikes)
+    // a name that stands twice speaks once
+    let at: Vec<usize> = specs.iter().map(|s| ev.index[&s.key()]).collect();
+    let notes = MeasNotes {
+        spikes: (at.iter().map(|&i| std::mem::take(&mut ev.spikes[i]))).collect(),
+        order: (at.iter().map(|&i| ev.notes[i].take())).collect(),
+    };
+    (ev.results(), notes)
 }
 
 /// Evaluate an expression with parameters and `.func`s only (no measurements, no waveforms),
@@ -325,19 +415,75 @@ pub fn eval_param_expr(text: &str, env: &MeasEnv) -> Result<f64, String> {
     }
 }
 
-struct Evaluator<'a> {
+/// An item of a `.print hb` card.
+pub(crate) struct Item {
+    pub value: V,
+    /// A power `P(name)`.
+    pub power: bool,
+    /// A value in dB or a logarithm: what the logarithms in it were taken of, line by line.
+    pub log_of: Vec<Vec<f64>>,
+    /// What was ordered by magnitude in it.
+    pub note: Option<String>,
+}
+
+/// The items of a `.print hb` card on the spectrum `plot`.
+pub(crate) fn evaluate_items(
+    items: &[String],
+    plot: &Plot,
+    env: &MeasEnv,
+) -> Vec<Result<Item, String>> {
+    let mut plots = Plots::default();
+    plots.set(plot);
+    let mut ev = Evaluator::new(&[], plots, env);
+    ev.by_order = true;
+    let one = |text: &String| {
+        ev.cur_note = None;
+        let n = parse(text)?;
+        let power = ev.power_of(&n).is_some();
+        let level = ev.sort_of(&n) == Sort::Level;
+        ev.log_of.clear();
+        match ev.eval(&n, Ctx::Plot(plot)) {
+            Ok(value) => Ok(Item {
+                value,
+                power,
+                log_of: std::mem::take(&mut ev.log_of)
+                    .into_iter()
+                    .filter(|_| level)
+                    .collect(),
+                note: ev.cur_note.take(),
+            }),
+            Err(Stop::Error(e)) => Err(e),
+            Err(Stop::Fail(FailReason::NoVector(v))) => Err(format!(
+                "there is no {v} in the result (a current inside a subcircuit needs a .save)"
+            )),
+            Err(Stop::Fail(r)) => Err(format!("{r:?}")),
+        }
+    };
+    items.iter().map(one).collect()
+}
+
+pub(super) struct Evaluator<'a> {
     specs: &'a [MeasSpec],
     index: HashMap<String, usize>,
     state: Vec<State>,
     extra: Vec<(Option<f64>, Option<f64>, Option<f64>)>,
     /// [`MeasResult::decided`] per measurement.
     decided: Vec<Vec<f64>>,
+    /// [`MeasResult::parts`] per measurement.
+    parts: Vec<Vec<f64>>,
     /// The decision abscissae of the measurement being evaluated.
     cur_decided: Vec<f64>,
     /// The switch flips, the [`SwSpike`]s per measurement and of the one being evaluated.
     spike_cx: SpikeCx<'a>,
     spikes: Vec<Vec<SwSpike>>,
     cur_spikes: Vec<SwSpike>,
+    /// [`MeasNotes::order`] per measurement and of the one being evaluated.
+    notes: Vec<Option<String>>,
+    cur_note: Option<String>,
+    /// [`Item::log_of`] of the item being evaluated.
+    log_of: Vec<Vec<f64>>,
+    /// The measurement being evaluated took the logarithm of an exact 0.
+    cur_zero: bool,
     /// The plots with every axis ascending (a downward .dc sweep reversed).
     plots: Plots<'a>,
     /// The plots in sweep order.
@@ -347,13 +493,19 @@ struct Evaluator<'a> {
     param_busy: Vec<String>,
     funcs: HashMap<String, (&'a [String], &'a str)>,
     probe_map: HashMap<&'a str, &'a str>,
+    powers: &'a [(String, PowerTerms)],
     /// `.func` argument bindings, innermost last (dynamic scoping as in meas.py).
     scopes: Vec<HashMap<String, V>>,
+    /// What the arguments in `scopes` are, for [`Evaluator::order`].
+    scope_sorts: Vec<(String, Sort)>,
     /// Trigonometric functions in degrees (`.meas` context); false while a `.param`
     /// text or a `{...}` group is evaluated (radians, LTspice's parameter evaluator).
     deg: bool,
     /// The measurement being evaluated is an `.meas AC` one (atan2 FAILs there).
     ac: bool,
+    /// Complex numbers are ordered by [`Evaluator::order`]: the measurement being evaluated is
+    /// one of an `.ac` or `.hb`.
+    by_order: bool,
     /// A `{...}` substitution ([`eval_param_expr`]): `.param` precedence, a deck parameter wins
     /// over the built-in constants (LTspice 17.2.4: `{k}` with `.param k=1` echoes ` 1`, probes
     /// tests/decks/meas/measdgt_*; the `.meas` expressions themselves keep the constants first).
@@ -386,10 +538,15 @@ impl<'a> Evaluator<'a> {
             state: vec![State::Pending; specs.len()],
             extra: vec![(None, None, None); specs.len()],
             decided: vec![Vec::new(); specs.len()],
+            parts: vec![Vec::new(); specs.len()],
             cur_decided: Vec::new(),
             spike_cx: SpikeCx::default(),
             spikes: vec![Vec::new(); specs.len()],
             cur_spikes: Vec::new(),
+            notes: vec![None; specs.len()],
+            cur_note: None,
+            log_of: Vec::new(),
+            cur_zero: false,
             plots,
             orig: plots,
             param_src,
@@ -397,9 +554,12 @@ impl<'a> Evaluator<'a> {
             param_busy: Vec::new(),
             funcs,
             probe_map,
+            powers: &env.powers,
             scopes: Vec::new(),
+            scope_sorts: Vec::new(),
             deg: true,
             ac: false,
+            by_order: false,
             params_first: false,
         }
     }
@@ -426,6 +586,7 @@ impl<'a> Evaluator<'a> {
                     from,
                     to,
                     decided: self.decided[k].clone(),
+                    parts: self.parts[k].clone(),
                 }
             })
             .collect()
@@ -442,13 +603,30 @@ impl<'a> Evaluator<'a> {
         self.state[i] = State::Busy;
         let mut extra = (None, None, None);
         let saved_scopes = std::mem::take(&mut self.scopes);
+        let saved_sorts = std::mem::take(&mut self.scope_sorts);
+        let saved_note = self.cur_note.take();
+        let saved_zero = std::mem::take(&mut self.cur_zero);
         let saved_decided = std::mem::take(&mut self.cur_decided);
         let saved_spikes = std::mem::take(&mut self.cur_spikes);
         let specs = self.specs;
         let saved_ac = std::mem::replace(&mut self.ac, specs[i].analysis == AnalysisKind::Ac);
-        let r = self.measure(&specs[i], &mut extra);
+        let by = matches!(specs[i].analysis, AnalysisKind::Ac | AnalysisKind::Hb);
+        let saved_by = std::mem::replace(&mut self.by_order, by);
+        let r = match (&specs[i].hb, self.plots.get(AnalysisKind::Hb)) {
+            (Some(h), Some(plot)) if !plot.x().is_empty() => {
+                let (r, at, parts) = self.hb_fn(specs[i].expr.as_deref().unwrap_or(""), h, plot);
+                extra.0 = at;
+                self.parts[i] = parts;
+                r
+            }
+            _ => self.measure(&specs[i], &mut extra),
+        };
         self.ac = saved_ac;
+        self.by_order = saved_by;
         self.scopes = saved_scopes;
+        self.scope_sorts = saved_sorts;
+        self.notes[i] = std::mem::replace(&mut self.cur_note, saved_note);
+        self.cur_zero = saved_zero;
         self.extra[i] = extra;
         self.decided[i] = std::mem::replace(&mut self.cur_decided, saved_decided);
         self.spikes[i] = std::mem::replace(&mut self.cur_spikes, saved_spikes);
@@ -500,7 +678,10 @@ impl<'a> Evaluator<'a> {
                         Ok(n) => {
                             // a `.param` value: LTspice's parameter evaluator (radians)
                             let deg = std::mem::replace(&mut self.deg, false);
+                            // a real number, whichever card asks for it first
+                            let by_order = std::mem::replace(&mut self.by_order, false);
                             let r = self.eval(&n, Ctx::Scalar);
+                            self.by_order = by_order;
                             self.deg = deg;
                             r
                         }
@@ -525,6 +706,14 @@ impl<'a> Evaluator<'a> {
             if let Some(r) = self.param(&low) {
                 return r;
             }
+        }
+        // a `.noise` column without V() (`gain`; `inoise` of a current-source input): after the
+        // results of `.meas`, before a `.param` (LTspice 17.2.4)
+        if let (Ctx::Plot(p) | Ctx::Mid(p, _), "gain" | "inoise") = (ctx, low.as_str())
+            && p.kind == AnalysisKind::Noise
+            && p.column(&low).is_some()
+        {
+            return self.vector(&low, ctx);
         }
         // LTspice's built-in constants and the axis win over `.param`s of the same name, `temp`
         // does not (probes front/parity/shd_*; k and q are CODATA 2000, probe front/numbers)
@@ -566,7 +755,7 @@ impl<'a> Evaluator<'a> {
         let hier = hier_probe(&key);
         let found = mapped
             .iter()
-            .chain([&key, &lt, &hier])
+            .chain([&key, &lt, &hier, &z17_probe(&key)])
             .find_map(|c| plot.column(c));
         let Some(col) = found else {
             if plot.kind == AnalysisKind::Noise {
@@ -603,8 +792,21 @@ impl<'a> Evaluator<'a> {
             Ctx::Scalar => false,
         };
         if !column && self.funcs.contains_key(word) {
-            let arg = parse(&text[word.len() + 1..text.len() - 1]).map_err(parse_stop)?;
-            return self.eval(&Node::Call(word.to_string(), vec![arg]), ctx);
+            // the arguments: split at the commas outside of brackets
+            let inner = &text[word.len() + 1..text.len() - 1];
+            let (mut depth, mut from, mut args) = (0, 0, vec![]);
+            for (i, c) in inner.char_indices().chain([(inner.len(), ',')]) {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    ',' if depth == 0 => {
+                        args.push(parse(&inner[from..i]).map_err(parse_stop)?);
+                        from = i + 1;
+                    }
+                    _ => {}
+                }
+            }
+            return self.eval(&Node::Call(word.to_string(), args), ctx);
         }
         self.vector(text, ctx)
     }
@@ -628,6 +830,14 @@ impl<'a> Evaluator<'a> {
             }
             return self.vector(text, ctx);
         }
+        if let Some((w, _)) = text.split_once('(')
+            && super::expr::is_terminal_probe(&w.to_lowercase())
+            && self.funcs.contains_key(&w.to_lowercase())
+        {
+            // `.func i1(x)` of the deck, unless there is a column of that name
+            let w = w.to_lowercase();
+            return self.net_probe(&w, &text.to_lowercase(), ctx);
+        }
         if matches!(ctx, Ctx::Scalar) {
             return err(format!("probe {text} outside a waveform context"));
         }
@@ -649,7 +859,7 @@ impl<'a> Evaluator<'a> {
             if is_func(&f) {
                 let n = parse(inner).map_err(parse_stop)?;
                 let a = self.eval(&n, ctx)?;
-                return call_builtin(&f, vec![a], self.deg);
+                return self.builtin(&f, vec![a]);
             }
             return err(format!("unsupported probe {text}"));
         }
@@ -663,7 +873,85 @@ impl<'a> Evaluator<'a> {
         self.vector(&format!("{f}({inner})"), ctx)
     }
 
+    /// The element of `P(name)`; `None` for anything else, also with a deck's own function `P`.
+    pub(super) fn power_of<'n>(&self, n: &'n Node) -> Option<&'n str> {
+        match n {
+            Node::Call(f, args) if f.eq_ignore_ascii_case("p") && !self.funcs.contains_key("p") => {
+                match &args[..] {
+                    [Node::Name(name)] => Some(name),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The power into element `name` at each line of the spectrum: `Re(V conj(I))/2`, at 0 Hz
+    /// `V I`, summed over its terminals.
+    fn power(&mut self, name: &str, plot: &Plot) -> Result<V, Stop> {
+        let low = name.to_lowercase();
+        let powers = self.powers;
+        let Some((_, terms)) = powers.iter().find(|p| p.0 == low) else {
+            return err(format!(
+                "P({name}): there is no such element, or not all its currents are known"
+            ));
+        };
+        let ctx = Ctx::Plot(plot);
+        let x = plot.x();
+        let mut sum = vec![0.0; x.len()];
+        for (v, i, sign) in terms {
+            let (v, i) = (self.vector(v, ctx)?, self.vector(i, ctx)?);
+            for (k, s) in sum.iter_mut().enumerate() {
+                let (v, i) = (v.c_at(k), i.c_at(k));
+                let share = if x[k] == 0.0 { 1.0 } else { 0.5 };
+                *s += sign * share * (v.re * i.re + v.im * i.im);
+            }
+        }
+        Ok(V::RA(sum))
+    }
+
     // ------------------------------------------------------------ expressions
+
+    /// What the value of `n` is, with the names visible here.
+    fn sort_of(&self, n: &Node) -> Sort {
+        let cards: Vec<Card> = self.specs.iter().map(Card::of).collect();
+        let find = |f: &str| self.funcs.get(f).copied();
+        let names = Names {
+            cards: &cards,
+            funcs: &find,
+            args: self.scope_sorts.clone(),
+        };
+        names.sort(n, (cards.len() + self.funcs.len()).min(50))
+    }
+
+    /// How `what` orders its operands; `None`: none of them is complex, or the
+    /// measurement is not one of an `.ac` or `.hb`. A signal has no sign, only a magnitude and a
+    /// phase, so with a signal among them all count by magnitude, which is said. A level
+    /// (`db()`, `ln()`, `log10()`) is a number: it counts by its real part, as every reader of
+    /// the result takes it.
+    fn order(&mut self, what: &str, nodes: &[&Node], vals: &[&V], ctx: Ctx<'_>) -> Option<Order> {
+        if !self.by_order || !vals.iter().any(|v| v.is_complex()) {
+            return None;
+        }
+        let mut both = nodes.iter().zip(vals);
+        let mag = both.any(|(n, v)| v.is_complex() && self.sort_of(n) == Sort::Signal);
+        if mag {
+            (self.cur_note).get_or_insert_with(|| {
+                format!(
+                    "{what} of a complex signal goes by its magnitude; write mag(), re() or db() \
+                     to say what counts"
+                )
+            });
+        }
+        let dc = match ctx {
+            // a row of the spectrum each, unless all operands are single numbers
+            Ctx::Plot(p) if p.kind == AnalysisKind::Hb && !vals.iter().all(|v| v.is_scalar()) => {
+                p.x().iter().map(|&f| f == 0.0).collect()
+            }
+            _ => Vec::new(),
+        };
+        Some(Order { mag, dc })
+    }
 
     fn eval(&mut self, n: &Node, ctx: Ctx<'_>) -> Result<V, Stop> {
         match n {
@@ -685,11 +973,22 @@ impl<'a> Evaluator<'a> {
                 verr(select(&c, &a, &b))
             }
             Node::Bin(op, a, b) => {
+                let (na, nb) = (a, b);
                 let a = self.eval(a, ctx)?;
                 let b = self.eval(b, ctx)?;
+                if matches!(*op, "<" | ">" | "<=" | ">=" | "==" | "=" | "!=" | "<>")
+                    && let Some(o) = self.order(op, &[na, nb], &[&a, &b], ctx)
+                {
+                    return verr(binop(op, &o.number(&a), &o.number(&b)));
+                }
                 verr(binop(op, &a, &b))
             }
             Node::Call(name, args) => {
+                if let (Ctx::Plot(p), Some(dev)) = (ctx, self.power_of(n))
+                    && p.kind == AnalysisKind::Hb
+                {
+                    return self.power(dev, p);
+                }
                 let low = name.to_lowercase();
                 if low == "if" {
                     if args.len() != 3 {
@@ -705,14 +1004,30 @@ impl<'a> Evaluator<'a> {
                     vals.push(self.eval(a, ctx)?);
                 }
                 if let Some(&(pnames, body)) = self.funcs.get(&low) {
+                    let known = self.scope_sorts.len();
+                    if self.by_order {
+                        let sort = |(a, v): (&Node, &V)| match v.is_complex() {
+                            true => self.sort_of(a),
+                            false => Sort::Plain,
+                        };
+                        let sorts: Vec<Sort> = args.iter().zip(&vals).map(sort).collect();
+                        let own = pnames.iter().map(|p| p.to_lowercase());
+                        self.scope_sorts.extend(own.zip(sorts));
+                    }
                     let mut scope = HashMap::new();
                     for (p, v) in pnames.iter().zip(vals) {
                         scope.insert(p.to_lowercase(), v);
                     }
-                    let node = parse(body).map_err(parse_stop)?;
-                    self.scopes.push(scope);
-                    let r = self.eval(&node, ctx);
-                    self.scopes.pop();
+                    let r = match parse(body).map_err(parse_stop) {
+                        Ok(node) => {
+                            self.scopes.push(scope);
+                            let r = self.eval(&node, ctx);
+                            self.scopes.pop();
+                            r
+                        }
+                        Err(e) => Err(e),
+                    };
+                    self.scope_sorts.truncate(known);
                     return r;
                 }
                 if low == "atan2" && self.ac && self.deg {
@@ -720,9 +1035,55 @@ impl<'a> Evaluator<'a> {
                     // (`atan2(im(V(x)),re(V(x)))`) and of AC results (probe meas/actrig a1, a2)
                     return Err(Stop::Fail(FailReason::Syntax("atan2() in .meas AC".into())));
                 }
-                call_builtin(&low, vals, self.deg)
+                if matches!((&*low, vals.len()), ("min" | "max", 2) | ("limit", 3)) {
+                    let nodes: Vec<&Node> = args.iter().collect();
+                    let v: Vec<&V> = vals.iter().collect();
+                    if let Some(o) = self.order(&format!("{low}()"), &nodes, &v, ctx) {
+                        return verr(match v[..] {
+                            [x, p, q] => o
+                                .pick(p, q, false)
+                                .and_then(|lo| o.pick(x, &lo, true))
+                                .and_then(|x| o.pick(&x, &o.pick(p, q, true)?, false)),
+                            _ => o.pick(v[0], v[1], low == "max"),
+                        });
+                    }
+                }
+                if matches!(&*low, "db" | "log" | "ln" | "log10")
+                    && let [v] = &vals[..]
+                {
+                    let zero = |z: C64| z.re == 0.0 && z.im == 0.0;
+                    self.cur_zero |= (0..v.len().unwrap_or(1)).any(|i| zero(v.c_at(i)));
+                }
+                self.builtin(&low, vals)
             }
         }
+    }
+
+    /// A built-in function. In `.hb` a logarithm is that of the size of a line, a real
+    /// number, and minus infinity for a line that is 0; the complex logarithm, which LTspice shows in
+    /// `.ac`, has the phase in it.
+    fn builtin(&mut self, f: &str, mut a: Vec<V>) -> Result<V, Stop> {
+        let hb = self.by_order && !self.ac && matches!(f, "db" | "log" | "ln" | "log10");
+        if let (true, [v]) = (hb, &mut a[..])
+            && (f == "db" || v.is_complex())
+        {
+            *v = map_to_re(v, f64::abs, C64::abs);
+        }
+        let of = if hb { a.first().cloned() } else { None };
+        let mut r = call_builtin(f, a, self.deg, !self.by_order)?;
+        if let (V::RA(r), Some(V::RA(of))) = (&mut r, of) {
+            for (r, _) in r.iter_mut().zip(&of).filter(|x| *x.1 == 0.0) {
+                *r = f64::NEG_INFINITY;
+            }
+            self.log_of.push(of);
+        }
+        Ok(r)
+    }
+
+    /// One more sentence for the notice of this measurement.
+    fn say(&mut self, t: String) {
+        let first = self.cur_note.take().map(|n| n + "; ").unwrap_or_default();
+        self.cur_note = Some(first + &t);
     }
 
     fn scalar(&mut self, text: &str) -> Result<V, Stop> {
@@ -734,11 +1095,11 @@ impl<'a> Evaluator<'a> {
         Ok(v)
     }
 
-    fn scalar_re(&mut self, text: &str) -> Result<f64, Stop> {
+    pub(super) fn scalar_re(&mut self, text: &str) -> Result<f64, Stop> {
         Ok(self.scalar(text)?.re_at(0))
     }
 
-    fn wave(&mut self, text: &str, ctx: Ctx<'_>) -> Result<V, Stop> {
+    pub(super) fn wave(&mut self, text: &str, ctx: Ctx<'_>) -> Result<V, Stop> {
         let n = parse(text).map_err(parse_stop)?;
         self.eval(&n, ctx)
     }
@@ -775,15 +1136,69 @@ impl<'a> Evaluator<'a> {
             _ => f64::NEG_INFINITY,
         };
         let xs = crossings(x, &d, c.edge, td);
+        let zero = self.cur_zero;
         let n = self.count(c)?;
         if xs.is_empty() {
             return fail(FailReason::NoCrossing);
         }
-        match n {
-            Count::Last => Ok(*xs.last().expect("non-empty")),
-            Count::N(n) if n < 1 || n as usize > xs.len() => fail(FailReason::CountNotReached),
-            Count::N(n) => Ok(xs[n as usize - 1]),
+        let at = match n {
+            Count::Last => *xs.last().expect("non-empty"),
+            Count::N(n) if n < 1 || n as usize > xs.len() => {
+                return fail(FailReason::CountNotReached);
+            }
+            Count::N(n) => xs[n as usize - 1],
+        };
+        if zero {
+            // beside an infinite level the crossing falls on the other sample
+            let gone = |i: usize| no_level(d.c_at(i));
+            let on = |i: usize, w: f64| !gone(i) && (at - x[i]).abs() <= 1e-9 * w.abs();
+            let k = (1..x.len().min(d.len().unwrap_or(0))).find(|&k| {
+                let w = x[k] - x[k - 1];
+                (gone(k - 1) && on(k, w)) || (gone(k) && on(k - 1, w))
+            });
+            if let Some(k) = k {
+                let g6 = crate::fmt::g6;
+                self.say(format!(
+                    "the signal is exactly 0 at one of the points {} and {}, its level minus infinity: the \
+                     crossing lies somewhere between them",
+                    g6(x[k - 1]),
+                    g6(x[k])
+                ));
+            }
         }
+        Ok(at)
+    }
+
+    /// `FIND expr AT=frequency` on a `.hb` spectrum: the value of that line. Between the lines
+    /// there is nothing, so nothing is interpolated and a frequency without a line is an error.
+    fn line(
+        &mut self,
+        s: &MeasSpec,
+        plot: &Plot,
+        extra: &mut (Option<f64>, Option<f64>, Option<f64>),
+    ) -> Result<Num, Stop> {
+        let (MeasOp::Find, Some(at), None) = (s.op, &s.at, &s.when) else {
+            return err(HB_FORM);
+        };
+        let f = self.scalar_re(at)?;
+        let x = plot.x();
+        let near = super::hb::row(x, f)?;
+        extra.0 = Some(x[near]);
+        self.cur_decided.push(x[near]);
+        let of = |a: usize| if a == 1 { 0 } else { near };
+        let y = self.wave(s.expr.as_deref().unwrap_or(""), Ctx::Plot(plot))?;
+        if x[near] == 0.0 {
+            // the mean value was ordered with its sign
+            self.cur_note = None;
+        }
+        Ok(match y {
+            V::R(v) => Num::R(v),
+            V::C(z) => Num::C(z),
+            V::RA(a) => Num::R(a[of(a.len())]),
+            // the 0 Hz line is the mean value: a real number
+            V::CA(a) if x[near] == 0.0 && a[of(a.len())].im == 0.0 => Num::R(a[of(a.len())].re),
+            V::CA(a) => Num::C(a[of(a.len())]),
+        })
     }
 
     fn measure(
@@ -795,6 +1210,9 @@ impl<'a> Evaluator<'a> {
         if s.op == MeasOp::Param {
             if let Some(plot) = self.orig.get(s.analysis) {
                 if has_probe(expr) || has_net_column(expr, plot) {
+                    if s.analysis == AnalysisKind::Hb {
+                        return err(HB_FORM);
+                    }
                     // probes in a PARAM evaluate at the last point of the analysis
                     let v = self.wave(expr, Ctx::Plot(plot))?;
                     return Ok(match v {
@@ -834,6 +1252,9 @@ impl<'a> Evaluator<'a> {
         if x.is_empty() {
             return err("empty data");
         }
+        if s.analysis == AnalysisKind::Hb {
+            return self.line(s, plot, extra);
+        }
         let (xmin, xmax) = (x[0], x[x.len() - 1]);
         // sweep order: crossings are counted along it and the default window runs from its
         // first to its last point
@@ -872,13 +1293,29 @@ impl<'a> Evaluator<'a> {
                 return Ok(Num::R(at));
             }
             let y = self.wave(expr, ctx)?;
-            if s.op == MeasOp::Find {
-                return Ok(interp_end(x, &y, at));
-            }
-            if ac {
+            if s.op == MeasOp::Deriv && ac {
                 return err("DERIV in .ac: LTspice's difference scheme is not reproduced");
             }
-            return Ok(derivative(x, &y, at));
+            let v = match s.op {
+                MeasOp::Find => interp_end(x, &y, at),
+                _ => derivative(x, &y, at),
+            };
+            if self.cur_zero && !y.is_scalar() && no_level(v.to_c()) {
+                // on such a sample, or between two of them
+                let on = s.op == MeasOp::Find
+                    && (0..x.len()).any(|i| y.re_at(i) == v.re() || at == x[i]);
+                self.say(if on {
+                    "the signal is exactly 0 there, its level is minus infinity".into()
+                } else {
+                    "the signal is exactly 0 at a point beside it, whose level is minus infinity: \
+                     there is no value in between"
+                        .into()
+                });
+                if !on && y.is_complex() {
+                    return Ok(Num::C(C64::new(f64::NAN, f64::NAN)));
+                }
+            }
+            return Ok(v);
         }
 
         let (mut lo, mut hi);
@@ -957,14 +1394,40 @@ impl<'a> Evaluator<'a> {
         }
         let y = self.wave(expr, ctx)?;
         let (xs, ys) = segment(x, plot.x_sorted(), &y, lo, hi);
+        if s.analysis == AnalysisKind::Noise
+            && !matches!(ys, V::R(_) | V::C(_))
+            && let Some((a, b)) = unknown_noise(plot, lo, hi)
+            && (0..xs.len()).any(|i| ys.re_at(i).is_nan())
+        {
+            // (LTspice's MAX and MIN pass over a NaN: here they would be the extreme of the rest)
+            let g6 = crate::fmt::g6;
+            self.say(format!(
+                "no {}: the noise is not known from {} to {} Hz (see the notices of .noise); measure \
+                 outside of that",
+                s.op.log_name(),
+                g6(a),
+                g6(b)
+            ));
+            return Ok(Num::R(f64::NAN));
+        }
         let span = hi - lo;
         let complex = ys.is_complex();
         let npts = xs.len();
+        // Samples with the infinite level of an exact 0
+        let gone: Vec<bool> = match self.cur_zero {
+            true => (0..npts).map(|i| no_level(ys.c_at(i))).collect(),
+            false => Vec::new(),
+        };
+        let gone = |i: usize| gone.get(i) == Some(&true);
         match s.op {
             MeasOp::Max | MeasOp::Min => {
+                let left = s.op == MeasOp::Max && ac && !(0..npts).all(gone);
                 let key: Vec<f64> = (0..npts)
                     .map(|i| {
-                        if complex {
+                        if left && gone(i) {
+                            // no value on the scale, though by magnitude the largest
+                            f64::NAN
+                        } else if complex {
                             ys.c_at(i).abs()
                         } else {
                             ys.re_at(i)
@@ -1000,6 +1463,29 @@ impl<'a> Evaluator<'a> {
                     }
                 };
                 self.cur_decided.push(xs[i]);
+                if gone(i) {
+                    self.say(format!(
+                        "the {} level is {}",
+                        if max { "largest" } else { "smallest" },
+                        level_text(ys.re_at(i))
+                    ));
+                } else if ac && (complex || (0..npts).any(gone)) {
+                    // LTspice takes a level by |x| too (fixture ac/ac_step: MAX db(V(out)) of
+                    // -0.002 to -36 dB gives the -36 dB): its value, but said
+                    let re: Vec<f64> = (0..npts).map(|i| ys.c_at(i).re).collect();
+                    let own = if max { lt_argmax(&re) } else { lt_argmin(&re) };
+                    if own.is_some_and(|k| re[k] != re[i])
+                        && (!complex || parse(expr).is_ok_and(|n| self.sort_of(&n) != Sort::Signal))
+                    {
+                        self.say(format!(
+                            "{} of a value in dB or a logarithm, where LTspice also ignores the \
+                             sign: with it the {} would be {}",
+                            s.op.log_name(),
+                            if max { "largest" } else { "smallest" },
+                            level_text(re[own.unwrap_or(0)]),
+                        ));
+                    }
+                }
                 if !complex && s.analysis == AnalysisKind::Tran && !self.spike_cx.flips.is_empty() {
                     self.cur_spikes
                         .extend(switch_spike(self.spike_cx, &xs, &key, i, max));
@@ -1012,8 +1498,16 @@ impl<'a> Evaluator<'a> {
             }
             MeasOp::Pp => {
                 if ac {
-                    let key: Vec<f64> = (0..npts).map(|i| ys.c_at(i).abs()).collect();
-                    let (a, b) = (ys.c_at(np_argmax(&key)), ys.c_at(np_argmin(&key)));
+                    let part = |i: &usize| !gone(*i);
+                    let on: Vec<usize> = (0..npts).filter(part).collect();
+                    if on.len() < npts {
+                        self.say(format!("PP {LEFT_OUT}"));
+                    }
+                    if on.is_empty() {
+                        return Ok(Num::C(C64::new(f64::NAN, f64::NAN)));
+                    }
+                    let key: Vec<f64> = on.iter().map(|&i| ys.c_at(i).abs()).collect();
+                    let (a, b) = (ys.c_at(on[np_argmax(&key)]), ys.c_at(on[np_argmin(&key)]));
                     return a.div_py(b).map(Num::C).ok_or_else(|| {
                         Stop::Error("ZeroDivisionError: complex division by zero".into())
                     });
@@ -1032,6 +1526,9 @@ impl<'a> Evaluator<'a> {
                 // all NaN: -inf - inf = -inf, as LTspice prints (probe measfn_nan a03)
                 let hi = lt_argmax(&r).map_or(f64::NEG_INFINITY, |i| r[i]);
                 let lo = lt_argmin(&r).map_or(f64::INFINITY, |i| r[i]);
+                if (0..npts).any(gone) {
+                    self.say(format!("PP {TAKEN}"));
+                }
                 return Ok(Num::R(hi - lo));
             }
             _ => {}
@@ -1060,6 +1557,16 @@ impl<'a> Evaluator<'a> {
             }
         };
         let noise = s.analysis == AnalysisKind::Noise;
+        if self.cur_zero
+            && ((0..npts).any(gone) || (0..ym.len().unwrap_or(0)).any(|i| no_level(ym.c_at(i))))
+        {
+            let op = s.op.log_name();
+            if ac && complex {
+                self.say(format!("no {op}: {NONE}"));
+                return Ok(Num::R(f64::NAN));
+            }
+            self.say(format!("{op} {TAKEN}"));
+        }
         let seg = |i: usize| (xs[i + 1] - xs[i]) / 6.0;
         // the width the segments cover (their telescoped sum) and the reference value of the
         // relative accumulation below (0 for a non-finite first sample: inf - inf would be NaN)
@@ -1167,6 +1674,32 @@ enum Count {
     Last,
 }
 
+/// First and last frequency in or just beside `lo..hi` whose noise or gain the run could not give
+/// (`.noise ... hb` close to the line of an oscillator).
+fn unknown_noise(plot: &Plot, lo: f64, hi: f64) -> Option<(f64, f64)> {
+    let x = plot.x();
+    let near = |i: usize| {
+        x[i] >= lo && x[i] <= hi
+            || x[i] < lo && x.get(i + 1).is_some_and(|&n| n > lo)
+            || x[i] > hi && i > 0 && x[i - 1] < hi
+    };
+    let mut at = None;
+    for name in ["gain", "v(onoise)"] {
+        let Some(c) = plot.column(name) else { continue };
+        for i in (0..x.len()).filter(|&i| near(i)) {
+            let gone = match c {
+                Column::Real(v) => v[i].is_nan(),
+                Column::Complex(v) => v[i].re.is_nan(),
+            };
+            if gone {
+                let (a, b) = at.unwrap_or((x[i], x[i]));
+                at = Some((py_min(a, x[i]), py_max(b, x[i])));
+            }
+        }
+    }
+    at
+}
+
 fn to_num(v: V) -> Num {
     match v {
         V::R(x) => Num::R(x),
@@ -1260,7 +1793,7 @@ fn has_probe(s: &str) -> bool {
                 return true;
             }
             // any probe function the tokenizer reads as a probe (`Id(M1)`, `Ix(u1:a)`)
-            if call && super::expr::PROBES.contains(&w.as_str()) {
+            if call && super::expr::is_probe(&w) {
                 return true;
             }
         } else {
@@ -1308,6 +1841,17 @@ pub fn lt_probe(key: &str) -> String {
     };
     let args: Vec<String> = inner.split(',').map(|a| conv(a.trim())).collect();
     format!("v({})", args.join(","))
+}
+
+/// `Id(Z1)` / `Is(Z1)` of an IGBT, the names of LTspice 17, as the columns `Ic(Z1)` / `Ie(Z1)`
+/// LTspice 26 and fastspice write; every other key unchanged.
+fn z17_probe(key: &str) -> String {
+    let leaf = key.rsplit(['(', ':', '.']).next().unwrap_or("");
+    match key.get(..3) {
+        Some("id(") if leaf.starts_with('z') => format!("ic{}", &key[2..]),
+        Some("is(") if leaf.starts_with('z') => format!("ie{}", &key[2..]),
+        _ => key.to_string(),
+    }
 }
 
 /// LTspice `x:y` node paths -> flattened `xx.y` names.
@@ -1756,7 +2300,8 @@ fn div_scalar(a: V, d: f64) -> V {
 }
 
 /// `deg`: the `.meas` angle unit (degrees) applies; false for `.param` text and `{...}`.
-fn call_builtin(name: &str, a: Vec<V>, deg: bool) -> Result<V, Stop> {
+/// `real`: not in a card of an `.ac` or `.hb`, so every voltage and current is a real number.
+fn call_builtin(name: &str, a: Vec<V>, deg: bool, real: bool) -> Result<V, Stop> {
     let need = |k: usize| -> Result<(), Stop> {
         if a.len() != k {
             err(format!("{name}() expects {k} arguments, got {}", a.len()))
@@ -1809,8 +2354,32 @@ fn call_builtin(name: &str, a: Vec<V>, deg: bool) -> Result<V, Stop> {
             } else {
                 x.clone()
             };
-            let l = div_scalar(log_v(&arg), LN_10);
-            verr(bin(&V::R(20.0), &l, |p, q| p * q, C64::mul))
+            let level = |x: &V| {
+                let l = div_scalar(log_v(x), LN_10);
+                verr(bin(&V::R(20.0), &l, |p, q| p * q, C64::mul))
+            };
+            // an exact 0 has the dB of a real 0 on this path too: the complex logarithm of 0 is
+            // -inf + 0j, and its division and product are no number
+            let none = |z: &C64| z.re == 0.0 && z.im == 0.0;
+            let db = match (level(&arg)?, &arg) {
+                (V::C(_), V::C(z)) if none(z) => V::C(C64::real(level(&V::R(0.0))?.re_at(0))),
+                (V::CA(mut d), V::CA(z)) if z.iter().any(none) => {
+                    let zero = C64::real(level(&V::RA(vec![0.0]))?.re_at(0));
+                    for (d, _) in d.iter_mut().zip(z).filter(|(_, z)| none(z)) {
+                        *d = zero;
+                    }
+                    V::CA(d)
+                }
+                (db, _) => db,
+            };
+            // the dB of a negative voltage are those of its magnitude, a real number: with the
+            // imaginary part of its logarithm (20 pi / ln 10 = 27.3) max(), abs() and MAX took
+            // the magnitude of that complex number, which no output shows
+            Ok(if neg && real {
+                map_to_re(&db, |x| x, |z| z.re)
+            } else {
+                db
+            })
         }
         "sqrt" => {
             // LTspice .meas: sqrt of a negative value is NaN (probe tr6misc: sqrt(-4)=nan);
@@ -1906,9 +2475,9 @@ fn call_builtin(name: &str, a: Vec<V>, deg: bool) -> Result<V, Stop> {
             need(2)?;
             if a[0].is_complex() || a[1].is_complex() {
                 if name == "min" {
-                    verr(select_by(&a[0], &a[1], |x, y| x.abs() <= y.abs()))
+                    verr(select_by(&a[0], &a[1], |_, x, y| x.abs() <= y.abs()))
                 } else {
-                    verr(select_by(&a[0], &a[1], |x, y| x.abs() >= y.abs()))
+                    verr(select_by(&a[0], &a[1], |_, x, y| x.abs() >= y.abs()))
                 }
             } else if name == "min" {
                 verr(bin_re(&a[0], &a[1], np_min))
@@ -2101,6 +2670,8 @@ mod tests {
         assert!(!has_probe("mytime+time_x+1e-6"));
         assert!(has_probe("2*Id(x1:M1)"));
         assert!(has_probe("Ic (q1)+1"));
+        assert!(has_probe("mag(I1(W1))"));
+        assert!(!has_probe("i0(3)"));
         assert!(!has_probe("myid(3)"));
         assert_eq!(hier_probe("v(q8:11)"), "v(xq8.11)");
         assert_eq!(hier_probe("v(x1:a,b)"), "v(x1.a,b)");

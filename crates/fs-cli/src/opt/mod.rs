@@ -15,15 +15,18 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use fs_analysis::opt::{Method, Neighbour, Options, Reached, Score, Search, Stop, Want};
+use fs_analysis::opt::{Method, Neighbour, Options, Reached, Score, Search, Slopes, Stop, Want};
 use fs_front::vary::{Op, Override, Resolved};
 use fs_out::meas::eval::Num;
 
 use crate::cli::{Comp, Help, Pos, Section, flag, opt as copt, usage_error};
+use crate::dist::HostSpec;
 use crate::job::{self, JobError, Opts};
 use crate::pool::JobsSpec;
+use crate::study::hosts::{self, Hosts};
 use crate::study::{Goal, RunResult, RunSpec, Status, Study, StudyError, StudyOptions, Value};
 use crate::study_file::{StudyFile, exit};
 use crate::study_journal::{self as journal, Entry, Header, Journal, JournalError, Point};
@@ -44,6 +47,8 @@ pub struct Request {
     pub max_designs: Option<usize>,
     /// Start over whatever the journal holds.
     pub restart: bool,
+    /// Where the runs are done, instead of `jobs` here.
+    pub hosts: Option<Arc<Hosts>>,
 }
 
 /// A problem that ends the study, with its exit code.
@@ -103,6 +108,7 @@ pub struct Outcome {
     pub deck: String,
     pub seed: u64,
     pub method: Method,
+    pub slopes: Slopes,
     pub input: Input,
     /// Why the search ended; `None` = cancelled.
     pub stop: Option<Stop>,
@@ -174,11 +180,15 @@ fn opts(r: &Request) -> Opts {
 }
 
 /// The deck and its `.meas` cards.
-fn look(deck: &Path, o: &Opts) -> Result<(fs_front::Source, Vec<String>), Error> {
+fn look(deck: &Path, o: &Opts) -> Result<(fs_front::Source, input::Cards), Error> {
     let mut src = job::open_source(deck, o)?;
     let (d, _) = job::source_run(&mut src, &Resolved::default(), None, o)?;
-    let meas = (d.circuits[0].meas.iter()).map(|m| m.text.clone());
-    Ok((src, meas.collect()))
+    let c = &d.circuits[0];
+    let cards = input::Cards {
+        meas: c.meas.iter().map(|m| m.text.clone()).collect(),
+        funcs: c.funcs.clone(),
+    };
+    Ok((src, cards))
 }
 
 /// The journal header: everything that decides the runs.
@@ -246,9 +256,13 @@ fn pairs(p: &[(String, f64)]) -> String {
         .join(" ")
 }
 
-/// Judge a design from its runs, one per operating condition. The second value: why it has no
-/// result.
-fn judge(input: &Input, values: Vec<f64>, runs: &[Ran]) -> (Done, Option<String>) {
+/// Judge a design from its runs, one per operating condition. The second value: the measured
+/// values of all conditions. The third one: why it has no result.
+fn judge(
+    input: &Input,
+    values: Vec<f64>,
+    runs: &[Ran],
+) -> (Done, Vec<Option<f64>>, Option<String>) {
     let goals = input.goals.goals();
     let mut rows: Vec<Vec<Option<f64>>> = vec![];
     let mut places: Vec<String> = vec![];
@@ -265,8 +279,9 @@ fn judge(input: &Input, values: Vec<f64>, runs: &[Ran]) -> (Done, Option<String>
                 let v: Option<&Value> = (p.values.iter())
                     .find(|(n, _)| n.eq_ignore_ascii_case(&g.name))
                     .map(|(_, v)| v);
-                let x = v.and_then(|v| v.as_ref().ok()).map(|v| part.of(*v));
-                let x = x.filter(|x| x.is_finite());
+                let x = v
+                    .and_then(|v| v.as_ref().ok())
+                    .and_then(|v| part.usable(*v));
                 if x.is_none() {
                     why.get_or_insert_with(|| {
                         let m = match v {
@@ -295,7 +310,7 @@ fn judge(input: &Input, values: Vec<f64>, runs: &[Ran]) -> (Done, Option<String>
         reached,
         at,
     };
-    (d, why)
+    (d, rows.concat(), why)
 }
 
 /// Same values, bit for bit; a missing value equals a missing value.
@@ -333,6 +348,7 @@ fn open(r: &Request, input: &Input, deck: &Path) -> Result<Study, Error> {
         mem: r.mem,
         max_steps: r.file.max_steps,
         goals: goals.collect(),
+        hosts: r.hosts.clone(),
         ..StudyOptions::new(opts(r))
     };
     Ok(Study::open(deck, o, None)?)
@@ -408,8 +424,8 @@ pub fn optimize(
     progress: &mut dyn FnMut(&str),
 ) -> Result<Outcome, Error> {
     let deck = r.file.deck_path();
-    let (mut src, meas) = look(&deck, &opts(r))?;
-    let mut input = input::read(&r.file, &mut src, &meas)
+    let (mut src, cards) = look(&deck, &opts(r))?;
+    let mut input = input::read(&r.file, &mut src, &cards)
         .map_err(|p| Error::new(exit::USAGE, p.to_string()))?;
     if let Some(m) = r.max_designs {
         input.max_designs = Some(m);
@@ -446,11 +462,12 @@ pub fn optimize(
             method: input.method,
             seed: r.file.seed,
             max_designs: Some(max),
-            limits_only: input.goals.limits_only(),
         },
+        &input.goals,
     );
     let conditions = input.conditions.len();
     let mut designs: Vec<Done> = vec![];
+    let mut warned = crate::study_warnings::Warnings::default();
     let mut reasons: BTreeMap<String, (usize, String, usize)> = BTreeMap::new();
     let (mut runs, mut from_journal) = (0u64, 0);
     // the runs of the best design, to compare its repetition with
@@ -490,6 +507,7 @@ pub fn optimize(
                         ),
                     ));
                 }
+                warned.add(e.run, e.board, &e.notices);
                 got.push(ran(&e));
                 runs += 1;
                 from_journal += 1;
@@ -519,6 +537,7 @@ pub fn optimize(
                 fatal = Some(e.into());
                 return ControlFlow::Break(());
             }
+            warned.add(e.run, e.board, &e.notices);
             got.push(ran(&e));
             runs += 1;
             ControlFlow::Continue(())
@@ -536,17 +555,17 @@ pub fn optimize(
         }
         let mut scores = vec![];
         for (d, r) in batch.iter().zip(got.chunks(conditions)) {
-            let (x, why) = judge(&input, d.values.clone(), r);
+            let (x, measured, why) = judge(&input, d.values.clone(), r);
             if let Some(m) = why {
                 // the same reason at another time or value is the same reason
                 let key = m.replace(|c: char| c.is_ascii_digit(), "");
                 let n = reasons.len();
                 reasons.entry(key).or_insert((n, m, 0)).2 += 1;
             }
-            scores.push(x.score);
+            scores.push((x.score, measured));
             designs.push(x);
         }
-        search.tell(&scores);
+        search.tell(scores);
         if let Some((b, s)) = search.best() {
             let at = batch.iter().position(|d| d.number == b.number);
             if let Some(i) = at.filter(|_| b.number != best_runs.0) {
@@ -564,6 +583,7 @@ pub fn optimize(
         deck: r.file.deck.clone(),
         seed: r.file.seed,
         method: input.method,
+        slopes: search.slopes(),
         stop: search.stop().filter(|_| !cancelled),
         searched: search.designs().0.min(designs.len()),
         runs: runs as usize,
@@ -582,6 +602,13 @@ pub fn optimize(
     let mut f: Vec<_> = reasons.into_values().collect();
     f.sort_by_key(|(first, _, n)| (std::cmp::Reverse(*n), *first));
     out.failures = f.into_iter().map(|(_, m, n)| (m, n)).collect();
+
+    if let Some(b) = best.filter(|_| out.best().is_some_and(|b| b.score.class < 2)) {
+        let of = warned.of(b as u64).iter();
+        out.warnings
+            .extend(of.map(|w| format!("the best design: {w}")));
+    }
+    out.warnings.extend(warned.summary());
 
     // the best design again as a run of its own, with its outputs
     if let Some(b) = out.best().filter(|b| b.score.class < 2 && !cancelled) {
@@ -641,6 +668,7 @@ fn tolerance_options(r: &Request, base: Vec<(String, f64)>) -> (StudyOptions, to
     let so = StudyOptions {
         jobs: r.jobs,
         mem: r.mem,
+        hosts: r.hosts.clone(),
         ..StudyOptions::new(r.opts.clone())
     };
     let o = tol::Options {
@@ -756,8 +784,8 @@ fn repeat(r: &Request, design: u64, out: &mut String) -> Result<i32, Error> {
     };
     let deck = r.file.deck_path();
     let book = journal::path_for(path);
-    let (mut src, meas) = look(&deck, &opts(r))?;
-    let input = input::read(&r.file, &mut src, &meas)
+    let (mut src, cards) = look(&deck, &opts(r))?;
+    let input = input::read(&r.file, &mut src, &cards)
         .map_err(|p| Error::new(exit::USAGE, p.to_string()))?;
     if !book.exists() {
         return Err(Error::new(
@@ -829,65 +857,71 @@ pub static HELP: Help = Help {
         comp: Comp::Glob("*.toml"),
         rest: false,
     }],
-    sections: &[Section {
-        title: "Options",
-        opts: &[
-            copt(
-                "--max-designs",
-                "N",
-                Comp::Free,
-                "Try at most N designs (default: max_designs of the study file, else 200 per \
+    sections: &[
+        Section {
+            title: "Options",
+            opts: &[
+                copt(
+                    "--max-designs",
+                    "N",
+                    Comp::Free,
+                    "Try at most N designs (default: max_designs of the study file, else 200 per \
                  parameter and at least 400).",
-            ),
-            copt(
-                "-j, --jobs",
-                "N",
-                Comp::Free,
-                "Runs at the same time: a number, auto (default: the performance cores) or \
+                ),
+                copt(
+                    "-j, --jobs",
+                    "N",
+                    Comp::Free,
+                    "Runs at the same time: a number, auto (default: the performance cores) or \
                  max. It changes no result.",
-            ),
-            copt(
-                "--seed",
-                "N",
-                Comp::Free,
-                "Seed of the random numbers (default: seed of the study file, else 1).",
-            ),
-            flag(
-                "--restart",
-                "Start over; the runs of an earlier start are dropped.",
-            ),
-            copt(
-                "--run",
-                "K",
-                Comp::Free,
-                "Run design K of the finished study again and write its waveforms to \
+                ),
+                copt(
+                    "--seed",
+                    "N",
+                    Comp::Free,
+                    "Seed of the random numbers (default: seed of the study file, else 1).",
+                ),
+                flag(
+                    "--restart",
+                    "Start over; the runs of an earlier start are dropped.",
+                ),
+                copt(
+                    "--run",
+                    "K",
+                    Comp::Free,
+                    "Run design K of the finished study again and write its waveforms to \
                  STUDY.runK.raw.",
-            ),
-            copt(
-                "--tol-run",
-                "K",
-                Comp::Free,
-                "Run number K of the tolerance check again and write its waveforms to \
+                ),
+                copt(
+                    "--tol-run",
+                    "K",
+                    Comp::Free,
+                    "Run number K of the tolerance check again and write its waveforms to \
                  STUDY.tol.runK.raw.",
-            ),
-            flag(
-                "--json",
-                "Print the report as JSON (format fastspice-opt-1).",
-            ),
-            copt(
-                "--lib",
-                "DIR",
-                Comp::Dir,
-                "Search DIR for .lib and .include files.",
-            )
-            .multi(),
-            flag(
-                "--no-ltspice-lib",
-                "Do not search the library folders of an installed LTspice.",
-            ),
-            flag("-h, --help", "Show this help."),
-        ],
-    }],
+                ),
+                flag(
+                    "--json",
+                    "Print the report as JSON (format fastspice-opt-1).",
+                ),
+                copt(
+                    "--lib",
+                    "DIR",
+                    Comp::Dir,
+                    "Search DIR for .lib and .include files.",
+                )
+                .multi(),
+                flag(
+                    "--no-ltspice-lib",
+                    "Do not search the library folders of an installed LTspice.",
+                ),
+                flag("-h, --help", "Show this help."),
+            ],
+        },
+        Section {
+            title: "Several machines",
+            opts: hosts::OPTS,
+        },
+    ],
     examples: &[
         ("opt buck.toml", "run the study of buck.toml"),
         (
@@ -919,7 +953,9 @@ pub static HELP: Help = Help {
 struct Args {
     study: PathBuf,
     max_designs: Option<usize>,
-    jobs: JobsSpec,
+    jobs: Option<JobsSpec>,
+    hosts: Vec<HostSpec>,
+    ssh: Option<String>,
     seed: Option<u64>,
     restart: bool,
     run: Option<u64>,
@@ -933,7 +969,9 @@ fn parse(args: &[String]) -> Result<Option<Args>, String> {
     let mut a = Args {
         study: PathBuf::new(),
         max_designs: None,
-        jobs: JobsSpec::Auto,
+        jobs: None,
+        hosts: vec![],
+        ssh: None,
         seed: None,
         restart: false,
         run: None,
@@ -963,9 +1001,17 @@ fn parse(args: &[String]) -> Result<Option<Args>, String> {
             "--max-designs" => a.max_designs = Some(whole(name, &value()?, 1)? as usize),
             "-j" | "--jobs" => {
                 let v = value()?;
-                a.jobs = JobsSpec::parse(&v, MAX_JOBS)
+                let n = JobsSpec::parse(&v, MAX_JOBS)
                     .ok_or_else(|| format!("{name} {v}: a number from 1 on, auto or max"))?;
+                a.jobs = Some(n);
             }
+            "--hosts" => a.hosts.extend(crate::dist::parse_hosts(&value()?)?),
+            "--hosts-file" => {
+                let f = value()?;
+                let t = std::fs::read_to_string(&f).map_err(|e| format!("{name} {f}: {e}"))?;
+                a.hosts.extend(crate::dist::parse_hosts(&t)?);
+            }
+            "--ssh-cmd" => a.ssh = Some(value()?),
             "--seed" => a.seed = Some(whole(name, &value()?, 0)?),
             "--run" => a.run = Some(whole(name, &value()?, 1)?),
             "--tol-run" => a.tol_run = Some(whole(name, &value()?, 0)?),
@@ -982,6 +1028,9 @@ fn parse(args: &[String]) -> Result<Option<Args>, String> {
     }
     if a.run.is_some() && a.tol_run.is_some() {
         return Err("give --run or --tol-run, not both".into());
+    }
+    if a.jobs.is_some() && !a.hosts.is_empty() {
+        return Err("--hosts: --jobs is per host (jobs=N in the host entry)".into());
     }
     a.study = study.ok_or("no study file given")?;
     if a.study
@@ -1053,17 +1102,18 @@ fn run(
     if a.ltspice_lib {
         fo = fo.with_ltspice_install();
     }
-    let r = Request {
+    let mut r = Request {
         file,
         path: Some(a.study.clone()),
         opts: Opts {
             lib_dirs: fo.lib_dirs,
             ..Opts::default()
         },
-        jobs: crate::pool::profile(a.jobs).workers,
+        jobs: crate::pool::profile(a.jobs.unwrap_or(JobsSpec::Auto)).workers,
         mem: Some(job::DEFAULT_JOBS_MEM),
         max_designs: a.max_designs,
         restart: a.restart,
+        hosts: None,
     };
     if let Some(k) = a.run {
         *code = repeat(&r, k, out)?;
@@ -1072,6 +1122,12 @@ fn run(
     if let Some(k) = a.tol_run {
         *code = repeat_tolerance(&r, k, out)?;
         return Ok(());
+    }
+    if !a.hosts.is_empty() {
+        let ssh = hosts::ssh_command(a.ssh.as_deref());
+        let exe = std::env::current_exe().ok();
+        let h = Hosts::open(a.hosts.clone(), ssh, exe, hosts::engine_args(&r.opts));
+        r.hosts = Some(h.map_err(|m| Error::new(exit::USAGE, m))?);
     }
     let o = optimize(&r, cancel, progress)?;
     if a.json {

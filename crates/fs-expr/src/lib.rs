@@ -64,11 +64,15 @@
 //! In canonical node order: every `if` condition, `u`, `stp`, `buf`, `inv`, comparison, and two
 //! per `limit` (low and high clamp); bits and crossing values by [`canon::decide`], evaluated
 //! eagerly regardless of selection.
+// unchecked register accesses of the slot-major interpreter (t1.rs)
+#![allow(unsafe_code)]
 // `!(a >= b)` forms are deliberate: the spec text fixes NaN behaviour.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
 pub mod canon;
+pub mod events;
 pub mod prim;
+pub mod range;
 pub mod t0;
 pub mod t1;
 #[doc(hidden)]

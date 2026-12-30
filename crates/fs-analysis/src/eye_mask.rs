@@ -21,7 +21,7 @@
 //!   convex ones.
 //! * **Margin** m (percent / 100) grows every region: a polygon is scaled by 1 + m about the
 //!   mean of its vertices; the top limit moves to top - m (top - level 1), the bottom limit to
-//!   bottom + m (level 0 - bottom), so 100 % puts them on the mean levels. A negative margin
+//!   bottom + m (level 0 - bottom), so 100 % puts them on level 1 and level 0. A negative margin
 //!   (> -100 %) shrinks the regions.
 //! * **Largest passing margin**: with the gauge G(P) of a polygon (the scale at which its edge
 //!   passes through P) it is min G - 1 over every point of the waveform, for a limit the margin at
@@ -219,8 +219,8 @@ enum Shape {
         /// A point below this gauge is inside at the applied margin.
         gauge: f64,
     },
-    /// Forbidden above (`up`) or below `at`; `span` = distance of the drawn limit from the
-    /// mean level.
+    /// Forbidden above (`up`) or below `at`; `span` = distance of the drawn limit from
+    /// level 1 (up) or level 0.
     Limit {
         up: bool,
         drawn: f64,
@@ -252,7 +252,7 @@ pub struct RegionResult {
     pub hits: usize,
     /// (time, x in UI, level) of the first entry.
     pub first: Option<[f64; 3]>,
-    /// Largest margin (ratio) that still passes; None when a limit does not clear the mean level.
+    /// Largest margin (ratio) that still passes; None when a limit does not clear its level.
     pub max_margin: Option<f64>,
     /// The region as tested, margin included: the vertices (x in UI, level) of a polygon, or the
     /// level of a limit.
@@ -407,7 +407,7 @@ impl Mask {
             let Some(l) = lim else { continue };
             let l = yv(l);
             let span = if up { l - level1 } else { level0 - l };
-            // a limit that does not clear the mean level is tested as drawn
+            // a limit that does not clear its level (1 for top, 0 for bottom) is tested as drawn
             let m = if span > 0.0 { margin } else { 0.0 };
             let slack = TOUCH * (level1 - level0).abs();
             let at = if up {

@@ -315,6 +315,16 @@ pub fn swspike_notice(
     ))
 }
 
+/// notices (output only, also in the `.log`), one per card: what an `.ac` or `.hb`
+/// measurement ordered by magnitude ([`crate::meas::MeasNotes::order`]).
+pub fn order_notices(specs: &[MeasSpec], order: &[Option<String>]) -> Vec<String> {
+    let of = |(s, n): (&MeasSpec, &Option<String>)| {
+        let n = n.as_ref()?;
+        Some(format!("NOTICE: core:meas:order: .meas {}: {n}", s.key()))
+    };
+    specs.iter().zip(order).filter_map(of).collect()
+}
+
 /// run-level notice (output only): with the switch-crossing location off
 /// (`.options fs_swloc=0`) the run had `flips` state changes of hard switches whose closure is
 /// a capacitive spike (`fs_core::swpeak::switch_cap_loops`). The location-off stepping smears
@@ -452,6 +462,16 @@ fn echo(s: &str) -> String {
     s.trim().to_lowercase()
 }
 
+/// The display of a value: complex or not, and how. A `.hb` line is a peak value with its phase,
+/// never in dB; what an expression made real is printed as a number.
+fn display(spec: &MeasSpec, v: Num, f: CplxFmt) -> (bool, CplxFmt) {
+    match (spec.analysis, f) {
+        (AnalysisKind::Hb, CplxFmt::Bode) => (matches!(v, Num::C(_)), CplxFmt::Polar),
+        (AnalysisKind::Hb, _) => (matches!(v, Num::C(_)), f),
+        _ => (complex_display(spec), f),
+    }
+}
+
 fn complex_display(spec: &MeasSpec) -> bool {
     spec.analysis == AnalysisKind::Ac
         && !matches!(
@@ -515,6 +535,7 @@ fn header_text(spec: &MeasSpec) -> String {
             )
         }
         MeasOp::TrigTarg => format!("{}\tFROM\tTO", spec.key()),
+        MeasOp::Hb(o) => format!("{}({e})\tat", o.word()),
         op => format!("{}({e})\tFROM\tTO", op.log_name()),
     }
 }
@@ -522,7 +543,8 @@ fn header_text(spec: &MeasSpec) -> String {
 fn line_text(spec: &MeasSpec, r: &MeasResult, v: Num, f: CplxFmt, d: MeasDigits) -> String {
     let name = spec.key();
     let e = echo(spec.expr.as_deref().unwrap_or(""));
-    let val = fmt_value_as(v, complex_display(spec), f, d);
+    let (complex, f) = display(spec, v, f);
+    let val = fmt_value_as(v, complex, f, d);
     let x = |o: Option<f64>| crate::fmt::c_g(o.unwrap_or(0.0), d.0);
     match spec.op {
         MeasOp::Param => format!("{name}: {e}={val}"),
@@ -538,6 +560,7 @@ fn line_text(spec: &MeasSpec, r: &MeasResult, v: Num, f: CplxFmt, d: MeasDigits)
             )
         }
         MeasOp::TrigTarg => format!("{name}={val} FROM {} TO {}", x(r.from), x(r.to)),
+        MeasOp::Hb(o) => format!("{name}: {}({e})={val} at {}", o.word(), x(r.at)),
         op => format!(
             "{name}: {}({e})={val} FROM {} TO {}",
             op.log_name(),
@@ -553,11 +576,12 @@ fn row_text(spec: &MeasSpec, r: &MeasResult, f: CplxFmt, d: MeasDigits) -> Strin
         Ok(v) => *v,
         Err(_) => Num::R(0.0),
     };
-    let val = fmt_value_as(v, complex_display(spec), f, d);
+    let (complex, f) = display(spec, v, f);
+    let val = fmt_value_as(v, complex, f, d);
     let x = |o: Option<f64>| crate::fmt::c_g(o.unwrap_or(0.0), d.0);
     match spec.op {
         MeasOp::Param | MeasOp::When => val,
-        MeasOp::Find | MeasOp::Deriv => format!("{val}\t{}", x(r.at)),
+        MeasOp::Find | MeasOp::Deriv | MeasOp::Hb(_) => format!("{val}\t{}", x(r.at)),
         _ => format!("{val}\t{}\t{}", x(r.from), x(r.to)),
     }
 }
@@ -789,23 +813,35 @@ fn parse_num_prefix(t: &str) -> Option<(f64, usize)> {
     t[..i + n].parse().ok().map(|v| (v, i + n))
 }
 
-/// ltlog `parse_value`: `(xdB,y°)` complex or a plain number prefix.
+/// ltlog `parse_value`: complex in any `meascplxfmt` display (`(xdB,y°)`, `(x,y°)`, `(re,im)`;)
+/// or a plain number prefix.
 pub fn parse_value(text: &str) -> Option<Num> {
     let t = text.trim();
     if let Some(inner) = t.strip_prefix('(') {
         let inner = inner.trim_start();
-        if let Some((db, n)) = parse_num_prefix(inner) {
+        if let Some((first, n)) = parse_num_prefix(inner) {
             let rest = inner[n..].trim_start();
-            if let Some(rest) = rest.strip_prefix("dB").or_else(|| rest.strip_prefix("db")) {
-                let rest = rest.trim_start().strip_prefix(',')?.trim_start();
-                let (deg, _) = parse_num_prefix(rest)?;
-                let mag = fs_libm::pow(10.0, db / 20.0);
-                let ph = deg * (std::f64::consts::PI / 180.0);
-                return Some(Num::C(C64::new(
-                    mag * fs_libm::cos(ph),
-                    mag * fs_libm::sin(ph),
-                )));
+            let level = rest.strip_prefix("dB").or_else(|| rest.strip_prefix("db"));
+            let rest = level.unwrap_or(rest).trim_start().strip_prefix(',')?;
+            let rest = rest.trim_start();
+            let (y, n) = parse_num_prefix(rest)?;
+            // an UTF-8 degree sign read as latin-1 has a byte before it
+            let degrees = rest[n..].trim_start_matches('\u{c2}').starts_with('°');
+            if level.is_none() && !degrees {
+                return Some(Num::C(C64::new(first, y)));
             }
+            let mag = match level {
+                Some(_) => fs_libm::pow(10.0, first / 20.0),
+                None => first,
+            };
+            let ph = y * (std::f64::consts::PI / 180.0);
+            // a real number is shown with 0 or 180 degrees: it has no imaginary part
+            let sin = if y.abs() == 180.0 {
+                0.0
+            } else {
+                fs_libm::sin(ph)
+            };
+            return Some(Num::C(C64::new(mag * fs_libm::cos(ph), mag * sin)));
         }
     }
     parse_num_prefix(t).map(|(v, _)| Num::R(v))
@@ -1198,6 +1234,7 @@ Total elapsed time: 0.1 seconds.\r\n";
             from: None,
             to: None,
             decided: vec![x],
+            parts: vec![],
         };
         // a, c: free with the same anchor; b: free, other anchor; g: anchored to ground
         let free = vec![
@@ -1255,6 +1292,7 @@ Total elapsed time: 0.1 seconds.\r\n";
             from: None,
             to: None,
             decided: vec![x],
+            parts: vec![],
         };
         let iv = [(1e-6, 2e-6), (5e-6, 6e-6)];
         let t = 1e-5;
@@ -1310,6 +1348,29 @@ Total elapsed time: 0.1 seconds.\r\n";
         let z = parse_value("(-2.5844dB,-35.1085°)").unwrap();
         let back = fmt_value(z, true);
         assert_eq!(back, "(-2.5844dB,-35.1085°)");
+        // Every display is read back
+        let z = Num::C(C64::new(0.6, -0.8));
+        for (f, text) in [
+            (CplxFmt::Bode, "(-9.64327e-16dB,-53.1301°)"),
+            (CplxFmt::Polar, "(1,-53.1301°)"),
+            (CplxFmt::Cartesian, "(0.6,-0.8)"),
+        ] {
+            let shown = fmt_value_as(z, true, f, MeasDigits::default());
+            if f != CplxFmt::Bode {
+                assert_eq!(shown, text);
+            }
+            let Some(Num::C(b)) = parse_value(&shown) else {
+                panic!("{shown}");
+            };
+            assert!(
+                (b.re - 0.6).abs() < 1e-5 && (b.im + 0.8).abs() < 1e-5,
+                "{shown}: {b:?}"
+            );
+        }
+        assert_eq!(parse_value("(135,0)"), Some(Num::C(C64::new(135.0, 0.0))));
+        assert_eq!(parse_value("(2,180°)"), Some(Num::C(C64::new(-2.0, 0.0))));
+        assert_eq!(parse_value("(2,180Â°)"), Some(Num::C(C64::new(-2.0, 0.0))));
+        assert_eq!(parse_value("(-infdB,0°)"), Some(Num::C(C64::new(0.0, 0.0))));
         assert_eq!(parse_value("0.5 AT 3"), Some(Num::R(0.5)));
         assert!(matches!(parse_value("nan"), Some(Num::R(x)) if x.is_nan()));
     }

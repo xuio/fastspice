@@ -75,18 +75,25 @@ function isUtf16(bytes: Uint8Array, at: number): boolean {
   return bytes.length > at + 1 && bytes[at] !== 0 && bytes[at + 1] === 0;
 }
 
-/** Finds `marker` (ASCII) in `bytes` from `from`, encoded as UTF-16LE or 8-bit. */
-function findMarker(bytes: Uint8Array, from: number, marker: string, wide: boolean): number {
+const MARKERS = ["Binary:\n", "Values:\n"] as const; // of the same length
+
+/**
+ * The first of the two markers in `bytes` from `from`, encoded as UTF-16LE or 8-bit: its place
+ * and which one (-1: none). One pass that ends at the marker: the data behind it is not searched.
+ */
+function findMarker(bytes: Uint8Array, from: number, wide: boolean): { at: number; binary: boolean } {
   const step = wide ? 2 : 1;
-  const n = marker.length * step;
-  outer: for (let i = from; i + n <= bytes.length; i += step) {
-    for (let k = 0; k < marker.length; k++) {
-      if (bytes[i + k * step] !== marker.charCodeAt(k)) continue outer;
-      if (wide && bytes[i + k * step + 1] !== 0) continue outer;
-    }
-    return i;
+  const len = MARKERS[0].length;
+  const last = bytes.length - len * step;
+  for (let i = from; i <= last; i += step) {
+    const c = bytes[i];
+    if (c !== 0x42 && c !== 0x56) continue; // 'B', 'V'
+    const marker = MARKERS[c === 0x42 ? 0 : 1];
+    let k = 0;
+    while (k < len && bytes[i + k * step] === marker.charCodeAt(k) && (!wide || bytes[i + k * step + 1] === 0)) k++;
+    if (k === len) return { at: i, binary: c === 0x42 };
   }
-  return -1;
+  return { at: -1, binary: false };
 }
 
 interface Header {
@@ -99,19 +106,8 @@ interface Header {
 function readHeader(bytes: Uint8Array, start: number): Header {
   const wide = isUtf16(bytes, start);
   const step = wide ? 2 : 1;
-  const bin = findMarker(bytes, start, "Binary:\n", wide);
-  const asc = findMarker(bytes, start, "Values:\n", wide);
-  let end: number;
-  let binary: boolean;
-  if (bin >= 0 && (asc < 0 || bin < asc)) {
-    end = bin;
-    binary = true;
-  } else if (asc >= 0) {
-    end = asc;
-    binary = false;
-  } else {
-    throw new RawParseError("no 'Binary:' or 'Values:' line after the header");
-  }
+  const { at: end, binary } = findMarker(bytes, start, wide);
+  if (end < 0) throw new RawParseError("no 'Binary:' or 'Values:' line after the header");
   const text = (wide ? utf16 : latin1).decode(bytes.subarray(start, end)).replace(/\r/g, "");
   const fields: Record<string, string> = {};
   const variables: RawVariable[] = [];
@@ -134,7 +130,7 @@ function readHeader(bytes: Uint8Array, start: number): Header {
     }
     fields[key] = value;
   }
-  return { fields, variables, binary, dataStart: end + ("Binary:\n".length * step) };
+  return { fields, variables, binary, dataStart: end + MARKERS[0].length * step };
 }
 
 function splitSteps(x: Float64Array, stepped: boolean): RawStep[] {
@@ -190,6 +186,19 @@ function declaredPoints(h: Header): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null; // `incomplete` -> derive from the data
 }
 
+/** Points read per column before the next column: their records stay in the processor's cache. */
+const READ_POINTS = 512;
+
+/**
+ * Column by column out of records: `n` values every `stride` bytes from `off` of `dv` to `to`,
+ * from index `at` on. One loop per value size, so each stays simple for the JavaScript compiler.
+ */
+export function readColumn(dv: DataView, off: number, stride: number, size: 4 | 8, to: Float64Array, at: number, n: number): void {
+  const end = at + n;
+  if (size === 8) for (let p = at; p < end; p++, off += stride) to[p] = dv.getFloat64(off, true);
+  else for (let p = at; p < end; p++, off += stride) to[p] = dv.getFloat32(off, true);
+}
+
 function readBinary(bytes: Uint8Array, h: Header, partial: boolean): { plot: RawPlot; next: number } {
   const nv = h.variables.length;
   if (nv === 0) throw new RawParseError("plot without variables");
@@ -214,30 +223,23 @@ function readBinary(bytes: Uint8Array, h: Header, partial: boolean): { plot: Raw
     if (im) im.push(new Float64Array(n));
   }
   const base = h.dataStart;
-  if (complex) {
-    for (let p = 0; p < n; p++) {
-      for (let v = 0; v < nv; v++) {
-        const off = fast ? base + (v * n + p) * 16 : base + p * pointSize + v * 16;
-        re[v][p] = dv.getFloat64(off, true);
-        im![v][p] = dv.getFloat64(off + 8, true);
-      }
-    }
-  } else if (fast) {
-    // Column-major: the axis column (f64), then every other column.
-    for (let p = 0; p < n; p++) re[0][p] = dv.getFloat64(base + p * 8, true);
-    let off = base + n * 8;
-    for (let v = 1; v < nv; v++) {
-      for (let p = 0; p < n; p++, off += valSize) {
-        re[v][p] = valSize === 8 ? dv.getFloat64(off, true) : dv.getFloat32(off, true);
-      }
+  if (fast) {
+    // Column-major: the axis column (real: f64), then every other column.
+    let off = base;
+    for (let v = 0; v < nv; v++) {
+      const size = v === 0 && !complex ? 8 : valSize;
+      readColumn(dv, off, size, size === 4 ? 4 : 8, re[v], 0, n);
+      if (im) readColumn(dv, off + 8, size, 8, im[v], 0, n);
+      off += n * size;
     }
   } else {
-    for (let p = 0; p < n; p++) {
-      let off = base + p * pointSize;
-      re[0][p] = dv.getFloat64(off, true);
-      off += 8;
-      for (let v = 1; v < nv; v++, off += valSize) {
-        re[v][p] = valSize === 8 ? dv.getFloat64(off, true) : dv.getFloat32(off, true);
+    for (let at = 0; at < n; at += READ_POINTS) {
+      const k = Math.min(READ_POINTS, n - at);
+      const from = base + at * pointSize;
+      for (let v = 0; v < nv; v++) {
+        const off = from + (v === 0 ? 0 : complex ? v * 16 : 8 + (v - 1) * valSize);
+        readColumn(dv, off, pointSize, v > 0 && valSize === 4 ? 4 : 8, re[v], at, k);
+        if (im) readColumn(dv, off + 8, pointSize, 8, im[v], at, k);
       }
     }
   }

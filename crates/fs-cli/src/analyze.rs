@@ -780,6 +780,8 @@ fn deck_opts(ltspice_lib: bool) -> crate::job::Opts {
         spill_dir: None,
         remote: None,
         swaps: Default::default(),
+        smooth_all: false,
+        unsmoothed: false,
         fra_old: None,
     };
     if ltspice_lib {
@@ -804,6 +806,15 @@ pub(crate) fn simulate(deck: &Path, ltspice_lib: bool, err: &mut String) -> Resu
             Err(e.exit_code())
         }
     }
+}
+
+/// The `.func` definitions of the deck.
+pub(crate) fn deck_funcs(deck: &Path, ltspice_lib: bool) -> Vec<fs_ir::FuncDef> {
+    let o = deck_opts(ltspice_lib);
+    (crate::job::open_source(deck, &o).ok())
+        .and_then(|mut s| crate::job::source_run(&mut s, &Default::default(), Some(0), &o).ok())
+        .and_then(|(d, _)| d.circuits.into_iter().next())
+        .map_or_else(Vec::new, |c| c.funcs.clone())
 }
 
 /// Reads the transient runs of `raw` with the selected signals.

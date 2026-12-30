@@ -1,7 +1,7 @@
 //! Ports of web/playground/src/viewer/emc.test.ts (same cases and tolerances) plus the
 //! resolution check and verdict.
 
-use crate::analyze::{Options, Verdict, measure, resolution};
+use crate::analyze::{Options, UNEVEN, Verdict, droop, measure, resolution, step_for};
 use crate::limits::{FinalRow, LimitClass, Retuned, dbu_of_peak, final_table, limit_at};
 use crate::rx::{BAND_B, Band, Receiver, Record, receiver_at, scan_freqs};
 use std::f64::consts::{PI, SQRT_2};
@@ -327,6 +327,26 @@ fn trace(h: f64, amp: f64) -> (Vec<f64>, Vec<f64>) {
         .map(|&t| amp * sin(2.0 * PI * 1e6 * t) + 1e-4 * sin(2.0 * PI * 20e6 * t))
         .collect();
     (x, y)
+}
+
+/// The straight lines leave sinc^2(f h) of a tone and the integration 1 - (w h)^2 / 6 of that. The
+/// bound is never below, and up to 1/8 of a period (the largest step `emc` takes) at most 6 % above.
+#[test]
+fn what_the_time_step_takes() {
+    for i in 1..=30 {
+        let x = 0.01 * f64::from(i);
+        let (a, w) = (PI * x, 2.0 * PI * x);
+        let left = (sin(a) / a) * (sin(a) / a) * (1.0 - w * w / 6.0);
+        let lost = -20.0 * fs_libm::log10(left);
+        let most = droop(30e6, x / 30e6, 1.0);
+        assert!(most >= lost, "{x}: {most} {lost}");
+        assert!(x > 0.125 || most <= 1.06 * lost, "{x}: {most} {lost}");
+    }
+    // and the step that is asked for keeps it
+    for db in [0.1, 0.5, 1.0, 3.0, 6.0, 12.0, 30.0] {
+        let got = droop(30e6, step_for(30e6, db), UNEVEN);
+        assert!(got < db && got > 0.8 * db, "{db}: {got}");
+    }
 }
 
 #[test]

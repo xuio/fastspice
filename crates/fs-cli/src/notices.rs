@@ -65,7 +65,12 @@ const STEMS: &[(&str, &str)] = &[
         "lt:adev:PWMLATCH:clock-unmeasured",
     ),
     ("G16 step cut: ", "G16-cut"),
+    ("jumped edges: ", "jumped-edges"),
     ("MEAS-DEG: ", "MEAS-DEG"),
+    // `.savebias` and `.wave` (`outfiles.rs`, `job.rs`)
+    (": no file is written: ", "files"),
+    (" write their files in runs of ", "files"),
+    (" samples lie beyond +-1 V", "files"),
 ];
 
 /// The notice kind of a stderr message (without the `fastspice: ` prefix), `None` when it is
@@ -129,6 +134,7 @@ const LINE_STEMS: &[(&str, &str)] = &[
     ("Diode model ", "core:model:param-limit"),
     ("BJT model ", "core:model:param-limit"),
     ("JFET model ", "core:model:param-limit"),
+    ("IGBT model ", "core:model:param-unknown"),
     // fs-dev `rlgc/mod.rs`
     ("lossy line ", "line:data"),
     // fs-dev `snp.rs`
@@ -164,6 +170,7 @@ const COUNT_STEMS: &[&str] = &[
     " G23 reject(s) went to a Def Con raise",
     " flips of ideal switches",
     " times; see the .log)",
+    " times from one level to another",
 ];
 
 /// One runtime notice or warning of a run ([`collect`]).
@@ -340,7 +347,52 @@ static COUNTS: Mutex<Counts> = Mutex::new(Counts(Vec::new()));
 
 /// Notice kinds printed in summary mode too (loud notices, a `.meas` value
 /// that depends on the time step is never reduced to a count).
-const LOUD: &[&str] = &["core:meas:switch-spike", "core:tran:swloc-off"];
+const LOUD: &[&str] = &[
+    "core:meas:order",
+    "core:meas:switch-spike",
+    "core:tran:swloc-off",
+];
+
+/// What a card says at every point of a `.step` alike is printed at the first point that has it,
+/// with the number of such points; the `.log` has it at each (`core:meas:order`).
+pub struct OncePerCard<'a> {
+    /// The card, the first point and the number of points.
+    seen: Vec<(&'a str, usize, usize)>,
+    points: usize,
+}
+
+impl<'a> OncePerCard<'a> {
+    pub fn new(steps: &'a [Vec<String>]) -> Self {
+        let mut seen: Vec<(&str, usize, usize)> = Vec::new();
+        for (k, ws) in steps.iter().enumerate() {
+            for c in ws.iter().filter_map(|w| Self::card(w)) {
+                match seen.iter_mut().find(|s| s.0 == c) {
+                    Some(s) => s.2 += 1,
+                    None => seen.push((c, k, 1)),
+                }
+            }
+        }
+        OncePerCard {
+            seen,
+            points: steps.len(),
+        }
+    }
+
+    /// `.meas NAME` of a notice of that kind.
+    fn card(w: &str) -> Option<&str> {
+        let t = w.strip_prefix("NOTICE: core:meas:order: ")?;
+        Some(t.split_once(": ").map_or(t, |c| c.0))
+    }
+
+    /// The line to print for `w` of point `k` (0-based); `None`: an earlier point said it.
+    pub fn line(&self, k: usize, w: &str) -> Option<String> {
+        let Some(c) = Self::card(w) else {
+            return Some(w.to_string());
+        };
+        let (_, first, n) = *self.seen.iter().find(|s| s.0 == c)?;
+        (first == k).then(|| format!("{w} ({n} of {} points)", self.points))
+    }
+}
 
 /// Lines shown while the run was going on ([`live`]).
 static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -359,26 +411,78 @@ pub fn live(msg: &str) {
 /// point's netlist warnings: they go to stderr too, once per deck. The others (a floating node,
 /// LTspice's own lines) stay in the log, as in LTspice, and so do the NOTICE lines.
 pub fn model_warnings(lines: &[String]) -> impl Iterator<Item = &String> {
-    const HEADS: [&str; 2] = ["WARNING: S-parameter file ", "WARNING: lossy line "];
-    (lines.iter()).filter(|l| HEADS.iter().any(|h| l.starts_with(h)))
+    const HEADS: [&str; 8] = [
+        "WARNING: S-parameter file ",
+        "WARNING: lossy line ",
+        "WARNING: .hb: ",
+        "WARNING: .ac hb: ",
+        "WARNING: .noise hb: ",
+        "WARNING: .net hb: ",
+        // a result that misses its accuracy
+        "NOTICE: .noise hb: too few harmonics",
+        "NOTICE: .noise hb: could not check",
+    ];
+    (lines.iter()).filter(|l| HEADS.iter().any(|h| l.starts_with(h)) || l.contains(MORE_WARNINGS))
+}
+
+/// In the line that counts further `.step` points with a warning ([`StepWarnings::lines`]).
+const MORE_WARNINGS: &str = " more .step points have a warning like the one before";
+
+/// The lines of a harmonic balance point about its result, from the engine's lines of that point.
+pub fn hb_lines(lines: &[String]) -> Vec<String> {
+    let about = |l: &str| {
+        (l.strip_prefix("WARNING: .").or(l.strip_prefix("NOTICE: .")))
+            .and_then(|l| l.split_once(": "))
+            .is_some_and(|(card, _)| matches!(card, "hb" | "ac hb" | "noise hb" | "net hb"))
+    };
+    (lines.iter()).filter(|l| about(l)).cloned().collect()
+}
+
+/// What `.hb` says in the log only, without the ` (.step v=1)` at its end.
+fn hb_notices(lines: &[String]) -> impl Iterator<Item = String> {
+    const HEADS: [&str; 3] = ["NOTICE: .hb: ", "NOTICE: .ac hb: ", "NOTICE: .noise hb: "];
+    (lines.iter())
+        .filter(|l| HEADS.iter().any(|h| l.starts_with(h)))
+        .filter(|l| model_warnings(std::slice::from_ref(l)).next().is_none())
+        .map(|l| pointless(l).to_string())
+}
+
+/// A notice without its numbers; the names of elements keep theirs (`V2`, `d1#a`).
+fn told_as(l: &str) -> String {
+    let word = |w: &&str| w.starts_with(|c: char| c.is_ascii_alphabetic());
+    (l.split_whitespace().filter(word))
+        .map(|w| w.split_once('=').map_or(w, |(name, _)| name))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A line of `.hb` without the point it names itself.
+fn pointless(l: &str) -> &str {
+    match l.rfind(" (.step ") {
+        Some(k) if l.ends_with(')') && l.contains(".hb: ") => &l[..k],
+        _ => l,
+    }
 }
 
 /// The [`model_warnings`] of a run's `.step` points, added in step order. The first
 /// point's lines are printed as they are; [`StepWarnings::lines`] are those that only a later
-/// point has, each different text once, with the first point that has it.
+/// point has, each different text once, with the first point that has it. The [`hb_notices`]
+/// too, but one that differs from an earlier one only in its numbers says nothing new.
 #[derive(Default)]
 pub struct StepWarnings {
     points: usize,
     first: Vec<String>,
     later: Vec<Later>,
     index: std::collections::HashMap<String, usize>,
+    /// The notices told so far, without their numbers.
+    told: std::collections::HashSet<String>,
 }
 
 struct Later {
     text: String,
-    /// `.step len=0.4`, as in the log.
+    /// `.step len=0.4`, as in the log: its first point, and all with their number.
     at: String,
-    points: usize,
+    all: Vec<(usize, String)>,
 }
 
 /// Texts that differ only in their numbers (a stepped length gives another error at every
@@ -388,42 +492,45 @@ const STEP_LIKE_MAX: usize = 10;
 impl StepWarnings {
     pub fn add(&mut self, warnings: &[String], values: &[(String, f64)]) {
         self.points += 1;
-        let mut own: Vec<&String> = Vec::new();
-        for w in model_warnings(warnings) {
-            if !own.contains(&w) && !self.first.contains(w) {
+        let mut own: Vec<String> = Vec::new();
+        for w in model_warnings(warnings).map(|w| pointless(w).to_string()) {
+            if !own.contains(&w) && !self.first.contains(&w) {
+                own.push(w);
+            }
+        }
+        for w in hb_notices(warnings) {
+            if self.index.contains_key(&w) || self.told.insert(told_as(&w)) {
                 own.push(w);
             }
         }
         if self.points == 1 {
-            self.first = own.into_iter().cloned().collect();
+            self.first = own;
             return;
         }
-        for w in own {
+        let at = match values {
+            [] => format!("point {}", self.points),
+            _ => fs_out::log::step_line(values),
+        };
+        for w in &own {
+            let here = (self.points, at.clone());
             if let Some(&k) = self.index.get(w) {
-                self.later[k].points += 1;
+                self.later[k].all.push(here);
                 continue;
             }
             self.index.insert(w.clone(), self.later.len());
-            let at = match values {
-                [] => format!("point {}", self.points),
-                _ => fs_out::log::step_line(values),
-            };
             self.later.push(Later {
                 text: w.clone(),
-                at,
-                points: 1,
+                at: at.clone(),
+                all: vec![here],
             });
         }
     }
 
     pub fn lines(&self) -> Vec<String> {
-        // `WARNING: lossy line w1: ` and the words of the rest without a digit
+        // the text without its numbers: names of elements and nodes keep theirs
         let split = |t: &str| {
             let k = t.match_indices(": ").nth(1).map_or(0, |(i, m)| i + m.len());
-            (
-                t[..k].to_string(),
-                shape(&t[k..]).collect::<Vec<_>>().join(" "),
-            )
+            (t[..k].to_string(), told_as(&t[k..]))
         };
         let mut out = Vec::new();
         let mut like: Vec<((String, String), Vec<&Later>)> = Vec::new();
@@ -439,15 +546,24 @@ impl StepWarnings {
             for l in all.iter().take(STEP_LIKE_MAX) {
                 out.push(format!(
                     "{} ({}; {} of {} points)",
-                    l.text, l.at, l.points, self.points
+                    l.text,
+                    l.at,
+                    l.all.len(),
+                    self.points
                 ));
             }
-            if let Some(last) = all.get(STEP_LIKE_MAX..).and_then(<[_]>::last) {
+            // points, not texts: a point counts once
+            let rest = all.iter().skip(STEP_LIKE_MAX).flat_map(|l| &l.all);
+            let rest: std::collections::BTreeSet<_> = rest.collect();
+            if let Some((_, last)) = rest.last() {
+                let loud = model_warnings(std::slice::from_ref(&all[0].text)).next();
+                let more = match loud {
+                    Some(_) => MORE_WARNINGS,
+                    None => " more .step points have a notice like the one before",
+                };
                 out.push(format!(
-                    "{head}{} more .step points have a warning like the one before with other \
-                     numbers, the last at {}",
-                    all.len() - STEP_LIKE_MAX,
-                    last.at
+                    "{head}{}{more} with other numbers, the last at {last}",
+                    rest.len()
                 ));
             }
         }
@@ -474,9 +590,27 @@ pub fn emit(err: &mut dyn Write, prefix: &str, msg: &str) {
     }
 }
 
-/// `eprintln!("fastspice: {msg}")` unless [`pass`] counts it.
+thread_local! {
+    /// [`held`]: this thread's lines so far.
+    static HELD: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` and returns the lines it gave to [`eprint`] on this thread, neither printed nor
+/// counted (a deck of a multi-machine batch on a thread of this process: its lines go the way of
+/// a deck process's stderr, [`filter_stderr`]).
+pub fn held<T>(f: impl FnOnce() -> T) -> (T, Vec<u8>) {
+    HELD.set(Some(Vec::new()));
+    let r = f();
+    (r, HELD.take().unwrap_or_default())
+}
+
+/// `eprintln!("fastspice: {msg}")` unless [`pass`] counts it (or [`held`] keeps it).
 pub fn eprint(msg: &str) {
-    if pass(msg) {
+    let kept = HELD.with_borrow_mut(|h| {
+        h.as_mut()
+            .map(|v| v.extend_from_slice(format!("fastspice: {msg}\n").as_bytes()))
+    });
+    if kept.is_none() && pass(msg) {
         eprintln!("fastspice: {msg}");
     }
 }
@@ -548,6 +682,31 @@ mod tests {
     }
 
     #[test]
+    fn once_per_card_of_a_step() {
+        let order = |c: &str, x: &str| format!("NOTICE: core:meas:order: .meas {c}: would be {x}");
+        let spike = "NOTICE: core:meas:switch-spike: .meas a: x".to_string();
+        let steps = [
+            vec![order("a", "1")],
+            vec![order("a", "2"), order("ab", "3"), spike.clone()],
+            vec![order("a", "4"), spike.clone()],
+        ];
+        let o = OncePerCard::new(&steps);
+        let said: Vec<String> = (steps.iter().enumerate())
+            .flat_map(|(k, ws)| ws.iter().map(move |w| (k, w)))
+            .filter_map(|(k, w)| o.line(k, w))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                order("a", "1") + " (3 of 3 points)",
+                order("ab", "3") + " (1 of 3 points)",
+                spike.clone(),
+                spike,
+            ]
+        );
+    }
+
+    #[test]
     fn model_warnings_only() {
         let lines = [
             "WARNING: Node n003 is floating.",
@@ -555,10 +714,13 @@ mod tests {
             "WARNING: S-parameter file a.s2p: model for .tran: misses the file by 2 %",
             "NOTICE: lossy line o1: R0 = 1",
             "WARNING: lossy line o1: the table has no row at 0 Hz",
+            "NOTICE: .ac hb: columns V(node@k) are the sidebands at f + k * 1e8 Hz",
+            "WARNING: .ac hb: too few harmonics for the small signal (order=5)",
         ]
         .map(String::from);
         let got: Vec<&String> = model_warnings(&lines).collect();
-        assert_eq!(got, [&lines[2], &lines[4]]);
+        assert_eq!(got, [&lines[2], &lines[4], &lines[6]]);
+        assert_eq!(hb_lines(&lines), lines[5..]);
         // never counted away by `--notices summary`
         assert!(got.iter().all(|l| kind(l).is_none()));
     }
@@ -606,6 +768,42 @@ mod tests {
                 "w1: 3 more .step points have a warning like the one before with other numbers, \
                the last at .step len=6.5 r=5"
             )
+        );
+        // points are counted, not texts: 12 of 14 texts are new, the last one stands at two points
+        let twice: Vec<Vec<String>> = (0..14)
+            .map(|k| vec![w(&format!("w1: error {} %", i32::min(k, 12)))])
+            .collect();
+        let l = run(&twice.iter().map(|p| &p[..]).collect::<Vec<_>>());
+        assert_eq!(
+            l[STEP_LIKE_MAX],
+            w(
+                "w1: 3 more .step points have a warning like the one before with other numbers, \
+               the last at .step len=6.5 r=5"
+            )
+        );
+        // another element is another line, and the count of a NOTICE about the accuracy is shown
+        let of = |k: usize| match k {
+            12.. => format!("WARNING: .ac hb: b2 switches: V(o2) is {k} % wrong"),
+            _ => format!("WARNING: .ac hb: b1 switches: V(o1) is {k} % wrong"),
+        };
+        let more: Vec<Vec<String>> = (0..14)
+            .map(|k| {
+                let n = format!("NOTICE: .noise hb: too few harmonics: {k} %");
+                vec![of(k), n]
+            })
+            .collect();
+        let l = run(&more.iter().map(|p| &p[..]).collect::<Vec<_>>());
+        assert_eq!(
+            l.iter().filter(|l| l.contains(": b2 switches")).count(),
+            2,
+            "{l:?}"
+        );
+        let shown: Vec<&String> = model_warnings(&l).collect();
+        assert_eq!(shown.len(), l.len());
+        assert!(
+            l.iter()
+                .any(|l| l.starts_with("NOTICE: .noise hb: 3 more .step points")),
+            "{l:?}"
         );
     }
 
@@ -691,6 +889,22 @@ mod tests {
             (
                 "NOTICE: G16 step cut: 5 step(s) across a discrete-state change retried at a",
                 "G16-cut",
+            ),
+            (
+                "NOTICE: jumped edges: b1 went about 4322 times from one level to another inside one",
+                "jumped-edges",
+            ),
+            (
+                "NOTICE: .savebias b.nds: no file is written: the run has no operating point",
+                "files",
+            ),
+            (
+                "NOTICE: .savebias and .wave write their files in runs of the command line only",
+                "files",
+            ),
+            (
+                "NOTICE: .wave o.wav: 3 samples lie beyond +-1 V or +-1 A and are cut there",
+                "files",
             ),
         ];
         for (m, want) in cases {
@@ -824,6 +1038,14 @@ mod tests {
                 true,
                 Some(1.25e-6),
                 6,
+            ),
+            (
+                "WARNING: jumped edges: b1 went about 4322 times from one level to another inside one time \
+                 step (14.00 % of the run), first before t = 4.209688e-6 s; the instants of these",
+                "jumped-edges",
+                true,
+                Some(4.209688e-6),
+                4322,
             ),
             (
                 "G13: 3 OP/DC Newton convergence(s) at a singular limit",
@@ -1045,6 +1267,13 @@ mod tests {
                 12,
             ),
             // the last row: checked against the text of fs-out below
+            (
+                "NOTICE: IGBT model ig: not a parameter of this model, ignored (as LTspice): foo",
+                "core:model:param-unknown",
+                false,
+                None,
+                1,
+            ),
             (
                 "NOTICE: core:tran:swloc-off: fs_swloc=0: switch-closure spikes are not resolved \
                  (4 flips of ideal switches that close onto a capacitance); peaks after switch \

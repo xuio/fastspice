@@ -2,7 +2,7 @@
 //!
 //! In this order, each group of runs at once: the nominal circuit at every condition; every
 //! quantity at its two limits and four noise runs (error budget); the boards; the worst-case
-//! search; the freeze test. The list depends on the study file and on earlier results only, so
+//! search; the ends of the ranges; the freeze test. The list depends on the study file and on earlier results only, so
 //! the journal has the same bytes for every number of jobs, and a restart takes its runs from
 //! there and goes on.
 
@@ -15,7 +15,7 @@ use fs_analysis::draw;
 use fs_analysis::stats;
 use fs_analysis::tol::budget::{self, Budget, Limits};
 use fs_analysis::tol::interval::{Verdict, boards_needed, clopper_pearson, verdict};
-use fs_analysis::tol::worst::{self, Axis, Point, Search, Seen};
+use fs_analysis::tol::worst::{self, Axis, Grid, Point, Search, Seen};
 use fs_front::vary::{Op, Override};
 
 use crate::job;
@@ -25,12 +25,16 @@ use crate::study_journal::{Entry, Header, Journal};
 use crate::tol::alt::Alternative;
 use crate::tol::{Config, Plan};
 
-/// Runs with every part moved a little, for the numerical noise.
+/// Runs with every part moved a little, for the numerical noise: pairs that move all parts by the
+/// same amounts up and down, so that the effect of the parts cancels.
 const NOISE_RUNS: usize = 4;
 /// How far, as a part of the tolerance.
 const NOISE_STEP: f64 = 1e-6;
 /// Boards of the freeze test, at most.
 const FREEZE_BOARDS: u64 = 300;
+
+/// Halvings between the last good and the first bad value of a range.
+const EDGE_STEPS: usize = 10;
 
 /// `kind` of a run in the journal.
 pub mod kind {
@@ -40,6 +44,7 @@ pub mod kind {
     pub const BOARD: &str = "mc";
     pub const WORST: &str = "worst";
     pub const FREEZE: &str = "freeze";
+    pub const EDGE: &str = "edge";
 }
 
 /// One part of the study instead of all.
@@ -207,6 +212,19 @@ pub struct BadBoard {
     pub run: usize,
 }
 
+/// Where a range of `[condition]` stops working, by halving between the value of the deck
+/// and a failing end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RangeEdge {
+    pub quantity: usize,
+    pub condition: usize,
+    /// Last good and first bad value, and their runs.
+    pub good: (f64, usize),
+    pub bad: (f64, usize),
+    /// The run whose other values both have; `None`: they are nominal.
+    pub others: Option<usize>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Report {
     pub name: String,
@@ -227,6 +245,8 @@ pub struct Report {
     pub frozen_boards: (u64, u64),
     /// With a range in `[condition]`: the run closest to nominal that is not good.
     pub nearest_fail: Option<usize>,
+    /// Where the ranges stop working.
+    pub edges: Vec<RangeEdge>,
     /// Runs of the worst-case search.
     pub searched: usize,
     pub notices: Vec<String>,
@@ -344,8 +364,7 @@ impl Driver<'_> {
 /// The value a target reads at a `.step` point of a run; `None` if there is no finite number.
 pub fn value(e: &Entry, t: &Target, point: usize) -> Option<f64> {
     let v = (e.points.get(point)?.values.iter()).find(|(n, _)| n.eq_ignore_ascii_case(&t.name))?;
-    let v = t.read.of(*v.1.as_ref().ok()?);
-    v.is_finite().then_some(v)
+    t.read.usable(*v.1.as_ref().ok()?)
 }
 
 pub fn status(e: &Entry) -> Status {
@@ -429,7 +448,9 @@ fn again(
 ) -> Result<(Study, RunSpec), Failure> {
     let name = old.alternative.as_deref().unwrap_or("");
     let v = c.variants.iter().find(|v| v.name == name);
+    let text = so.opts.swaps.text.take();
     so.opts.swaps = v.map(|v| v.swaps.clone()).unwrap_or_default();
+    so.opts.swaps.text = text;
     let study = open(f, so, None)?;
     let spec = RunSpec {
         index: old.run,
@@ -591,7 +612,10 @@ pub fn boards(
             n => Failure::new(e.code, format!("{n}: {}", e.message)),
         };
         let mut so = so.clone();
-        so.opts.swaps.clone_from(&v.swaps);
+        so.opts.swaps = fs_front::Swaps {
+            text: so.opts.swaps.text.take(),
+            ..v.swaps.clone()
+        };
         // nor may the journal be a file the deck reads
         if let Some(p) = &o.journal {
             job::check_journal(&f.deck_path(), &so.opts, p)
@@ -757,10 +781,13 @@ fn one(f: &StudyFile, c: &Config, mut d: Driver<'_>, o: &Options) -> Result<Repo
                 }
             }
             for k in 0..NOISE_RUNS {
+                let (pair, back) = (k / 2, if k % 2 == 0 { 1.0 } else { -1.0 });
                 let v = (plan.model.quantities.iter())
                     .map(|q| {
-                        let u = draw::uniform("fs-noise-1", &[&seed, &k, &q.name]);
-                        q.level(if u < 0.5 { -1 } else { 1 }) * NOISE_STEP
+                        let u = draw::uniform("fs-noise-1", &[&seed, &pair, &q.name]);
+                        let (lo, hi) = (q.level(-1).abs(), q.level(1).abs());
+                        let step = NOISE_STEP * if lo > hi { lo } else { hi };
+                        back * if u < 0.5 { -step } else { step }
                     })
                     .collect();
                 batch.push(want(kind::NOISE, None, c, v));
@@ -810,8 +837,14 @@ fn one(f: &StudyFile, c: &Config, mut d: Driver<'_>, o: &Options) -> Result<Repo
                         at_hi: at(budget_run(c, 2 * i + 1)),
                     })
                     .collect();
-                let noise: Vec<Option<f64>> = (0..NOISE_RUNS)
-                    .map(|k| at(budget_run(c, 2 * q + k)))
+                // the mean of a pair differs from nominal by the noise alone; scaled to the noise
+                // of the difference of two runs
+                let noise: Vec<Option<f64>> = (0..NOISE_RUNS / 2)
+                    .map(|k| {
+                        let one = |s: usize| at(budget_run(c, 2 * q + 2 * k + s));
+                        let e = 0.5 * (one(0)? - nominal) + 0.5 * (one(1)? - nominal);
+                        Some(nominal + e * (2.0f64 / 1.5).sqrt())
+                    })
                     .collect();
                 budget::budget(&budget::Input {
                     nominal,
@@ -846,8 +879,15 @@ fn one(f: &StudyFile, c: &Config, mut d: Driver<'_>, o: &Options) -> Result<Repo
             o.starts,
             base,
             per_budget,
+            &mut notices,
         )?;
     }
+    let edges = if do_budget && plan.ranges.iter().any(|r| *r) {
+        let ends = |c: usize, i: usize, k: usize| budget_run(c, 2 * i + k);
+        find_edges(&mut d, &ends)?
+    } else {
+        Vec::new()
+    };
     let unfrozen = d.runs.len();
     for r in &mut reports {
         r.shown = shown(r, &d.runs, points);
@@ -919,7 +959,7 @@ fn one(f: &StudyFile, c: &Config, mut d: Driver<'_>, o: &Options) -> Result<Repo
     // the same boards with one quantity at nominal
     let mut frozen = Vec::new();
     if do_boards && do_budget && o.freeze > 0 {
-        let test = largest_effects(&reports, o.freeze);
+        let test = largest_effects(&reports, &plan.ranges, o.freeze);
         let mut batch = Vec::new();
         for &i in &test {
             for (b, v) in drawn.iter().take(n).enumerate() {
@@ -969,7 +1009,7 @@ fn one(f: &StudyFile, c: &Config, mut d: Driver<'_>, o: &Options) -> Result<Repo
         }
     }
     let nearest_fail = (plan.ranges.iter().any(|r| *r))
-        .then(|| nearest_fail(plan, &d.runs[..unfrozen], &d.dev))
+        .then(|| nearest_fail(plan, &d.runs[..unfrozen], &d.dev, &|_| true))
         .flatten();
     let met = match (&yield_, c.required) {
         (Some(y), Some(_)) => y.required.map(|r| r.1 == Verdict::Met),
@@ -987,6 +1027,11 @@ fn one(f: &StudyFile, c: &Config, mut d: Driver<'_>, o: &Options) -> Result<Repo
             y.boards
         ));
     }
+    let mut warned = crate::study_warnings::Warnings::default();
+    for e in &d.runs {
+        warned.add(e.run, None, &e.notices);
+    }
+    notices.extend(warned.summary());
     Ok(Report {
         name: f.name.clone(),
         seed,
@@ -1000,6 +1045,7 @@ fn one(f: &StudyFile, c: &Config, mut d: Driver<'_>, o: &Options) -> Result<Repo
         frozen,
         frozen_boards,
         nearest_fail,
+        edges,
         searched,
         notices,
         met,
@@ -1077,8 +1123,9 @@ fn statistics(t: &Target, results: &[Option<f64>]) -> Option<stats::QuantityStat
 }
 
 /// The quantities with the largest effect at a limit, over all targets (each measured against
-/// the largest effect on that target).
-fn largest_effects(reports: &[TargetReport], n: usize) -> Vec<usize> {
+/// the largest effect on that target). A range of `[condition]` is none of them: every board has
+/// it at nominal already.
+fn largest_effects(reports: &[TargetReport], ranges: &[bool], n: usize) -> Vec<usize> {
     let mut score: Vec<f64> = Vec::new();
     for r in reports {
         for b in r.cases.iter().filter_map(|c| c.budget.as_ref()) {
@@ -1098,13 +1145,16 @@ fn largest_effects(reports: &[TargetReport], n: usize) -> Vec<usize> {
             }
         }
     }
-    let mut ix: Vec<usize> = (0..score.len()).filter(|i| score[*i] > 0.0).collect();
+    let mut ix: Vec<usize> = (0..score.len())
+        .filter(|i| score[*i] > 0.0 && !ranges[*i])
+        .collect();
     ix.sort_by(|&a, &b| score[b].total_cmp(&score[a]).then(a.cmp(&b)));
     ix.truncate(n);
     ix
 }
 
 /// The worst-case searches of all targets, side by side; the number of their runs.
+#[allow(clippy::too_many_arguments)]
 fn search(
     d: &mut Driver<'_>,
     reports: &mut [TargetReport],
@@ -1113,6 +1163,7 @@ fn search(
     starts: usize,
     base: usize,
     per_budget: usize,
+    notices: &mut Vec<String>,
 ) -> Result<usize, Failure> {
     let plan = d.plan;
     let conds = plan.conditions.len();
@@ -1156,22 +1207,35 @@ fn search(
     struct Job {
         target: usize,
         largest: bool,
-        /// Case with the worst sign corner.
+        /// Case with the worst value so far.
         case: usize,
         corner: Option<f64>,
         search: Option<Search>,
     }
-    let axes = |r: &TargetReport, case: usize| -> Option<(Vec<Axis>, f64, f64)> {
+    // the points that every condition runs, as far as they are few enough
+    let bare: Vec<Axis> = (quantities.iter())
+        .map(|q| Axis {
+            name: q.name.clone(),
+            lo: q.lo != 0.0,
+            hi: q.hi != 0.0,
+            at_lo: None,
+            at_hi: None,
+            idle: false,
+        })
+        .collect();
+    let grid = match starts {
+        0 | 1 => Grid::TooMany,
+        _ => worst::grid(&bare, conds),
+    };
+    let axes = |r: &TargetReport, case: usize, all: bool| -> Option<(Vec<Axis>, f64, f64)> {
         let c = &r.cases[case];
         let (b, nominal) = (c.budget.as_ref()?, c.nominal?);
-        let axes = (quantities.iter().zip(&b.lines))
-            .map(|(q, l)| Axis {
-                name: q.name.clone(),
-                lo: q.lo != 0.0,
-                hi: q.hi != 0.0,
+        let axes = (bare.iter().zip(&b.lines))
+            .map(|(a, l)| Axis {
                 at_lo: l.at_lo.map(|e| nominal + e),
                 at_hi: l.at_hi.map(|e| nominal + e),
-                idle: l.below_noise,
+                idle: l.below_noise && !all,
+                ..a.clone()
             })
             .collect();
         Some((axes, nominal, b.noise))
@@ -1190,7 +1254,7 @@ fn search(
             corners.push(
                 (0..r.cases.len())
                     .map(|k| {
-                        let (axes, nominal, _) = axes(r, k)?;
+                        let (axes, nominal, _) = axes(r, k, false)?;
                         let p = worst::sign_corner(&axes, nominal, largest);
                         Some((k / points, p))
                     })
@@ -1198,28 +1262,44 @@ fn search(
             );
         }
     }
-    ask(
-        d,
-        corners.iter().flatten().flatten().cloned().collect(),
-        &mut known,
-    )?;
+    let mut first: Vec<(usize, Point)> = corners.iter().flatten().flatten().cloned().collect();
+    if let Grid::Levels(all) | Grid::Corners(all) = &grid {
+        first.extend((0..conds).flat_map(|c| all.iter().map(move |x| (c, x.clone()))));
+    }
+    ask(d, first, &mut known)?;
     let bad = |largest: bool, v: f64| if largest { v } else { -v };
     for (j, at) in jobs.iter_mut().zip(&corners) {
         let r = &reports[j.target];
-        let mut top = f64::NEG_INFINITY;
-        for (k, key) in at.iter().enumerate() {
-            let run = key.as_ref().and_then(|key| known.get(key));
-            let v = run.and_then(|run| value(&d.runs[*run], &r.target, k % points));
-            if let Some(v) = v.filter(|v| bad(j.largest, *v) > top) {
-                (top, j.case, j.corner) = (bad(j.largest, v), k, Some(v));
+        // the worst value of every case over all points it ran
+        let mut worst = vec![f64::NEG_INFINITY; r.cases.len()];
+        for ((c, _), run) in &known {
+            for p in 0..points {
+                let v = value(&d.runs[*run], &r.target, p).map(|v| bad(j.largest, v));
+                let w = &mut worst[c * points + p];
+                if let Some(v) = v.filter(|v| *v > *w) {
+                    *w = v;
+                }
             }
         }
-        j.search = axes(r, j.case)
-            .map(|(a, nominal, noise)| Search::new(&a, nominal, j.largest, noise, seed, starts));
+        let mut top = f64::NEG_INFINITY;
+        for (k, w) in worst.iter().enumerate() {
+            if *w > top {
+                (top, j.case) = (*w, k);
+            }
+        }
+        j.corner = (at[j.case].as_ref())
+            .and_then(|key| known.get(key))
+            .and_then(|run| value(&d.runs[*run], &r.target, j.case % points));
+        if !matches!(grid, Grid::Levels(_)) {
+            let all = matches!(grid, Grid::Corners(_));
+            j.search = axes(r, j.case, all).map(|(a, nominal, noise)| {
+                Search::new(&a, nominal, j.largest, noise, seed, starts)
+            });
+        }
     }
-    loop {
+    let climb = |d: &mut Driver<'_>, jobs: &mut [Job], known: &mut HashMap<_, _>| loop {
         let mut need = Vec::new();
-        for j in &mut jobs {
+        for j in jobs.iter_mut() {
             let (c, p) = (j.case / points, j.case % points);
             let t = &reports[j.target].target;
             let Some(s) = &mut j.search else { continue };
@@ -1230,17 +1310,16 @@ fn search(
             need.extend(more.into_iter().map(|x| (c, x)));
         }
         if need.is_empty() {
-            break;
+            return Ok::<(), Failure>(());
         }
-        ask(d, need, &mut known)?;
-    }
-    // the worst point of each search at the other conditions too
-    let mut need = Vec::new();
-    for j in &jobs {
+        ask(d, need, known)?;
+    };
+    // the worst point of a job at its condition
+    let found = |d: &Driver<'_>, j: &Job, known: &HashMap<(usize, Point), usize>| {
         let (c, p) = (j.case / points, j.case % points);
         let t = &reports[j.target].target;
         let mut best: Option<(f64, usize, &Point)> = None;
-        for ((kc, x), run) in &known {
+        for ((kc, x), run) in known {
             let v = value(&d.runs[*run], t, p).filter(|_| *kc == c);
             let Some(v) = v.map(|v| bad(j.largest, v)) else {
                 continue;
@@ -1250,11 +1329,81 @@ fn search(
                 best = Some((v, *run, x));
             }
         }
-        if let Some((_, _, x)) = best {
+        best.map(|b| b.2.clone())
+    };
+    climb(d, &mut jobs, &mut known)?;
+    // what changes nothing at nominal may do so there
+    let mut idle: Vec<usize> = Vec::new();
+    if matches!(grid, Grid::TooMany) {
+        for j in &mut jobs {
+            let r = &reports[j.target];
+            let lines = r.cases[j.case].budget.iter().flat_map(|b| &b.lines);
+            let quiet: Vec<usize> = (lines.enumerate())
+                .filter(|(_, l)| l.below_noise)
+                .map(|(i, _)| i)
+                .collect();
+            j.search = match (found(d, j, &known), axes(r, j.case, true)) {
+                (Some(at), Some((a, _, noise))) if starts > 1 && !quiet.is_empty() => {
+                    Some(Search::near(&a, at, j.largest, noise))
+                }
+                _ => None,
+            };
+            idle.extend(quiet);
+        }
+        climb(d, &mut jobs, &mut known)?;
+    }
+    // the worst point of each search at the other conditions too
+    let mut need = Vec::new();
+    for j in &jobs {
+        if let Some(x) = found(d, j, &known) {
             need.extend((0..conds).map(|c| (c, x.clone())));
         }
     }
     ask(d, need, &mut known)?;
+    let one = "at the one with the worst value so far, the others only at the corner of the error \
+               budget and at the worst point found";
+    match grid {
+        Grid::Levels(_) => {}
+        Grid::Corners(all) => {
+            if conds > 1 {
+                notices.push(format!(
+                    "worst case: all {} corners ran at every condition; nominal values between \
+                     the limits were tried only at the condition with the worst corner",
+                    all.len()
+                ));
+            }
+        }
+        Grid::TooMany => {
+            idle.sort_unstable();
+            idle.dedup();
+            let mut left = Vec::new();
+            if conds > 1 {
+                left.push(format!("of the {conds} conditions the search ran {one}"));
+            }
+            if !idle.is_empty() {
+                let names: Vec<&str> = (idle.iter().take(5))
+                    .map(|i| quantities[*i].name.as_str())
+                    .collect();
+                let more = match idle.len() {
+                    n if n > 5 => format!(" and {} more", n - 5),
+                    _ => String::new(),
+                };
+                let tried = match starts {
+                    0 | 1 => "stayed at nominal",
+                    _ => "were tried only at the worst point found",
+                };
+                left.push(format!(
+                    "parts without an effect of their own {tried}: {}{more}",
+                    names.join(", ")
+                ));
+            }
+            let left = left.iter().fold(String::new(), |s, l| format!("{s}; {l}"));
+            notices.push(format!(
+                "worst case: not all corners of the {n} tolerances ran, so a worse one may be \
+                 left{left}"
+            ));
+        }
+    }
     for j in &jobs {
         reports[j.target].worst.push(WorstFound {
             largest: j.largest,
@@ -1347,11 +1496,135 @@ fn worst_of_all(
     r.worst.retain(|w| !w.value.is_nan());
 }
 
+/// For every range of `[condition]` with a failing end: the last good and the first bad value,
+/// with everything else at nominal. If both ends of all ranges are good alone, the same for the
+/// failing run closest to nominal that moves a range, with its other values.
+/// `ends(condition, quantity, 0 | 1)`: the run with the quantity alone at its lower / upper limit.
+fn find_edges(
+    d: &mut Driver<'_>,
+    ends: &dyn Fn(usize, usize, usize) -> usize,
+) -> Result<Vec<RangeEdge>, Failure> {
+    struct Job {
+        q: usize,
+        c: usize,
+        rest: Vec<f64>,
+        others: Option<usize>,
+        /// Deviation and run.
+        good: (f64, usize),
+        bad: (f64, usize),
+    }
+    let plan = d.plan;
+    let ok = |d: &Driver<'_>, run: usize| status(&d.runs[run]) == Status::Ok;
+    let ranges: Vec<usize> = (0..plan.ranges.len()).filter(|i| plan.ranges[*i]).collect();
+    let nominal = vec![0.0; plan.ranges.len()];
+    let mut jobs = Vec::new();
+    for &q in &ranges {
+        for (k, l) in [-1i8, 1].into_iter().enumerate() {
+            for c in 0..plan.conditions.len() {
+                let (x, run) = (plan.model.quantities[q].level(l), ends(c, q, k));
+                if x != 0.0 && ok(d, c) && !ok(d, run) {
+                    jobs.push(Job {
+                        q,
+                        c,
+                        rest: nominal.clone(),
+                        others: None,
+                        good: (0.0, c),
+                        bad: (x, run),
+                    });
+                }
+            }
+        }
+    }
+    let wanted = |c: usize, rest: &[f64], q: usize, x: f64| {
+        let mut dev = rest.to_vec();
+        dev[q] = x;
+        Wanted {
+            kind: kind::EDGE,
+            board: None,
+            condition: c,
+            dev,
+        }
+    };
+    if jobs.is_empty() {
+        let moved: Vec<bool> = (d.dev.iter())
+            .map(|v| ranges.iter().any(|q| v[*q] != 0.0))
+            .collect();
+        let near = nearest_fail(plan, &d.runs, &d.dev, &|i| moved[i]);
+        if let Some(i) = near.filter(|i| ok(d, d.runs[*i].condition.unwrap_or(0) as usize)) {
+            let (c, rest) = (d.runs[i].condition.unwrap_or(0) as usize, d.dev[i].clone());
+            let of: Vec<usize> = (ranges.iter().copied())
+                .filter(|q| rest[*q] != 0.0)
+                .collect();
+            let back = d.run(of.iter().map(|&q| wanted(c, &rest, q, 0.0)).collect())?;
+            for (q, run) in of.into_iter().zip(back) {
+                if ok(d, run) {
+                    jobs.push(Job {
+                        q,
+                        c,
+                        rest: rest.clone(),
+                        others: Some(i),
+                        good: (0.0, run),
+                        bad: (rest[q], i),
+                    });
+                }
+            }
+        }
+    }
+    for _ in 0..EDGE_STEPS {
+        // of several conditions only those that may fail closest to nominal go on
+        let first = |j: &Job| {
+            let same = jobs
+                .iter()
+                .filter(|o| o.q == j.q && (o.bad.0 > 0.0) == (j.bad.0 > 0.0));
+            same.map(|o| o.bad.0.abs())
+                .fold(f64::INFINITY, |a, x| if x < a { x } else { a })
+        };
+        let keep: Vec<bool> = jobs.iter().map(|j| j.good.0.abs() < first(j)).collect();
+        let mut keep = keep.into_iter();
+        jobs.retain(|_| keep.next().unwrap_or(true));
+        let mid: Vec<f64> = jobs.iter().map(|j| 0.5 * (j.good.0 + j.bad.0)).collect();
+        let want = (jobs.iter().zip(&mid)).map(|(j, x)| wanted(j.c, &j.rest, j.q, *x));
+        let runs = d.run(want.collect())?;
+        for ((j, x), run) in jobs.iter_mut().zip(mid).zip(runs) {
+            if ok(d, run) {
+                j.good = (x, run);
+            } else {
+                j.bad = (x, run);
+            }
+        }
+    }
+    let mut out: Vec<RangeEdge> = Vec::new();
+    for j in jobs {
+        let e = RangeEdge {
+            quantity: j.q,
+            condition: j.c,
+            good: (plan.range_value(j.q, j.good.0), j.good.1),
+            bad: (plan.range_value(j.q, j.bad.0), j.bad.1),
+            others: j.others,
+        };
+        // one per end: the condition that fails first
+        let at = plan.range_value(j.q, 0.0);
+        let same =
+            |o: &&mut RangeEdge| o.quantity == e.quantity && (o.bad.0 > at) == (e.bad.0 > at);
+        match out.iter_mut().find(same) {
+            Some(o) if (e.bad.0 - at).abs() < (o.bad.0 - at).abs() => *o = e,
+            Some(_) => {}
+            None => out.push(e),
+        }
+    }
+    Ok(out)
+}
+
 /// The run that is not good and closest to nominal (each deviation measured by its limit).
-fn nearest_fail(plan: &Plan, runs: &[Entry], dev: &[Vec<f64>]) -> Option<usize> {
+fn nearest_fail(
+    plan: &Plan,
+    runs: &[Entry],
+    dev: &[Vec<f64>],
+    of: &dyn Fn(usize) -> bool,
+) -> Option<usize> {
     let mut best: Option<(f64, usize)> = None;
     for (i, (e, v)) in runs.iter().zip(dev).enumerate() {
-        if status(e) == Status::Ok {
+        if status(e) == Status::Ok || !of(i) {
             continue;
         }
         let mut s = 0.0;

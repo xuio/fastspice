@@ -1058,6 +1058,9 @@ impl NumericInner {
         }
         t0::solve_transposed(&self.prog, &self.lu, c, y, x)
     }
+    pub fn factor_values(&self) -> &[f64] {
+        &self.lu[..self.prog.nent]
+    }
     pub fn factor_entries(&self) -> Vec<(u32, u32, f64)> {
         (0..self.prog.nent)
             .map(|e| (self.prog.ent_row[e], self.prog.ent_col[e], self.lu[e]))

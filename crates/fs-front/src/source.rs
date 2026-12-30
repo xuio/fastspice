@@ -106,7 +106,7 @@ pub fn decode(raw: &[u8]) -> (Cow<'_, str>, &'static str) {
 
 /// Strip a `;` comment (module docs). `;` is ASCII, which in UTF-8 never occurs inside a
 /// multi-byte character.
-fn strip_comment(s: &str) -> &str {
+pub(crate) fn strip_comment(s: &str) -> &str {
     match s.as_bytes().iter().position(|&c| c == b';') {
         Some(i) => &s[..i],
         None => s,

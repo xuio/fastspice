@@ -1,0 +1,18 @@
+* 24 V input with a buck
+Vin vin 0 24
+Cin vin 0 10u Rser=20m
+R3 vin en 100k
+R4 en 0 10k
+Cen en 0 5p
+Vclk clk 0 PULSE(0 1 0 20n 20n 400n 2u)
+Bg g 0 V=if(V(en)>1.2, V(clk), 0)
+S1 vin sw g 0 swm
+D1 0 sw dm
+L1 sw out 22u Rser=50m
+C1 out 0 22u Rser=10m
+R1 out 0 5
+.model swm SW(Ron=50m Roff=1meg Vt=0.5 Vh=-0.2)
+.model dm D(IS=1e-9 RS=20m CJO=100p)
+.ic V(out)=4.5 I(L1)=0.6
+.tran 0 100u 0 50n
+.end

@@ -43,19 +43,27 @@ const OPS: [&str; 27] = [
 /// currents `Ix(u1:a)`, and device terminal currents (`Id/Ig/Is/Ib` of a MOSFET or JFET,
 /// `Ic/Ib/Ie` of a BJT, `I8/I7/I6` of an A-device), which name raw columns of the same spelling
 /// (LTspice evaluates `.meas tran m MAX Id(x1:M1)`; probe tests/decks/front/subnames/
-/// sn_save2: `mag(I7(A1))`, probe devprobe/adp_meas_ac).
-pub(crate) const PROBES: [&str; 22] = [
-    "v", "i", "ix", "vm", "vdb", "vp", "vr", "vi", "im", "idb", "ip", "ir", "ii", "id", "ig", "is",
-    "ib", "ic", "ie", "i6", "i7", "i8",
+/// sn_save2: `mag(I7(A1))`, probe devprobe/adp_meas_ac). The terminal currents are in
+/// [`is_terminal_probe`].
+const PROBES: [&str; 13] = [
+    "v", "i", "ix", "vm", "vdb", "vp", "vr", "vi", "im", "idb", "ip", "ir", "ii",
 ];
 
-/// A device terminal current probe (`Id(M1)`, `Ic(Q1)`, `I7(A1)`): looked up as the column of
-/// that name.
+/// Whether `f` (lower case) before a bracket is a probe.
+pub(crate) fn is_probe(f: &str) -> bool {
+    PROBES.contains(&f) || is_terminal_probe(f)
+}
+
+/// A device terminal current probe (`Id(M1)`, `Ic(Q1)`, `I7(A1)`, `Ia(O1)`, `I1(W1)`): looked up as
+/// the column of that name. All names a column can have ([`fs_ir::term_currents`]).
 pub(crate) fn is_terminal_probe(f: &str) -> bool {
-    matches!(
-        f,
-        "id" | "ig" | "is" | "ib" | "ic" | "ie" | "i6" | "i7" | "i8"
-    )
+    let Some(end) = f.strip_prefix('i') else {
+        return false;
+    };
+    // I1, I2, ... of lines, S-parameter blocks and IBIS parts, I6 to I8 of A-devices
+    let number = |n: usize| (1..=fs_ir::MOST_CURRENTS).contains(&n);
+    matches!(end, "a" | "b" | "c" | "d" | "e" | "g" | "s")
+        || !end.starts_with(['0', '+']) && end.parse().is_ok_and(number)
 }
 
 /// `S21(v1)`, `Zin(v1)`: a network parameter of an `.ac`, as `(probe, end)`, with the
@@ -157,7 +165,7 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
                 continue;
             }
             let loopgain = lw == "loopgain";
-            if (loopgain || PROBES.contains(&lw.as_str())) && s[j..].starts_with('(') {
+            if (loopgain || is_probe(&lw)) && s[j..].starts_with('(') {
                 let mut depth = 0i32;
                 let mut close = None;
                 for (off, ch) in s[j..].char_indices() {
@@ -183,6 +191,19 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
                     i = close + 1;
                     continue;
                 }
+            }
+            // `P(u1:r1)`, the power into an element (`.hb`): `:` is in no other word
+            if lw == "p"
+                && let Some((name, _)) = s[j..].strip_prefix('(').and_then(|r| r.split_once(')'))
+                && name.contains(':')
+                && (name.trim().chars()).all(|c| is_ident_char(c) || matches!(c, ':' | '§'))
+            {
+                toks.push(Tok::Id(word.to_string()));
+                toks.push(Tok::Op("("));
+                toks.push(Tok::Id(name.trim().to_string()));
+                toks.push(Tok::Op(")"));
+                i = j + name.len() + 2;
+                continue;
             }
             toks.push(Tok::Id(word.to_string()));
             i += wlen;
@@ -459,6 +480,14 @@ mod tests {
             parse("mag(V(out))").unwrap(),
             Node::Call("mag".into(), vec![Node::Probe("v(out)".into())])
         );
+        // The current of every terminal and port
+        for name in ["Ia(o1)", "Id(o1)", "I1(x1)", "I12(w1)", "I10000(x1)"] {
+            let column = name.to_lowercase();
+            assert_eq!(parse(name).unwrap(), Node::Probe(column), "{name}");
+        }
+        for name in ["if", "i0", "i01", "i10001", "ij", "int"] {
+            assert!(!is_probe(name), "{name}");
+        }
         assert!(parse("1 +").is_err());
         assert!(parse("(1").is_err());
         assert!(parse("v(a").is_err());

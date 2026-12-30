@@ -1,0 +1,17 @@
+* cf_oline: lossy line (R, L, C) with mismatch at both ends, distorted source current
+*# purpose: lossy line (R, L, C) with mismatch at both ends, distorted source current
+*# kind: closed
+*# out: V(p1) V(p2)
+*# period: 1e-08
+*# settle: 60
+*# steps: 4000
+*# grid: 9
+V1 a 0 SINE(0.1 0.6 100Meg)
+B1 0 p1 I=5e-3*(V(a)+0.5*V(a)**2+0.4*V(a)**3)
+R1 p1 0 200
+O1 p1 0 p2 0 LX
+.model LX LTRA(R=8 L=250n C=100p LEN=0.5)
+R2 p2 0 120
+C2 p2 0 3p
+.hb 100Meg order=3
+.end

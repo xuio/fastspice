@@ -98,6 +98,9 @@ impl DeviceKind for Stall {
     }
 }
 impl Group for StallGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn eval_iter(
         &mut self,
         _tier: Tier,

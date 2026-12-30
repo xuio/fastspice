@@ -8,6 +8,7 @@ import "uplot/dist/uPlot.min.css";
 import "./style.css";
 import "./workspace.css";
 import { EXAMPLES, type Example } from "./examples";
+import { lineNames, parseHbLines, withWaveforms } from "./hb";
 import { type ComplexMode, Scope } from "./plot";
 import { register, type Shortcut, SHORTCUTS } from "./shortcuts";
 import { RunGate } from "./rungate";
@@ -306,7 +307,10 @@ ui.openInput.addEventListener("change", async () => {
     }
     return;
   }
-  ui.netlist.value = await f.text();
+  // LTspice writes the µ of a value as one byte (Windows-1252) in many files
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  const text = decodeText(bytes);
+  ui.netlist.value = text.includes("\ufffd") ? new TextDecoder("windows-1252").decode(bytes) : text;
   nameDeck(f.name);
   deckFromExample = false;
   ui.example.value = "custom";
@@ -590,6 +594,9 @@ ui.run.addEventListener("click", () => (running ? running.abort() : requestRun()
 
 // ---------- results ----------
 
+/** The plots of the shown result as the plot list has them. */
+let resultPlots: RawPlot[] = [];
+
 function showResult(r: RunResult): void {
   result = r;
   emcWanted = false;
@@ -604,8 +611,10 @@ function showResult(r: RunResult): void {
   renderMeas(r);
   renderDownloads(r);
   ui.plotSelect.replaceChildren();
-  r.plots.forEach((p, i) => ui.plotSelect.add(new Option(p.plotname || `Plot ${i + 1}`, String(i))));
-  ui.plotSelectWrap.hidden = r.plots.length < 2;
+  // .hb: the waveforms rebuilt from the lines stand behind the spectrum in the list
+  resultPlots = withWaveforms(r.plots, r.log);
+  resultPlots.forEach((p, i) => ui.plotSelect.add(new Option(p.plotname || `Plot ${i + 1}`, String(i))));
+  ui.plotSelectWrap.hidden = resultPlots.length < 2;
   // a failed run without a waveform keeps the previous plot (or its own streamed rows) on
   // screen, next to the error; a successful run without one (e.g. .op only) clears it
   if (r.plots.length > 0 || r.exitCode === 0) showPlot(r.plots[0] ?? null);
@@ -782,11 +791,12 @@ scope.onChange = () => {
 function showPlot(p: RawPlot | null): void {
   ui.exprError.textContent = "";
   setPlotStale(null);
+  scope.lineNames = p && result ? lineNames(p, parseHbLines(result.log)) : null;
   if (liveShown) scope.endLive(p, preferred); // same data as the live rows: keep traces and zoom
   else scope.setPlot(p, preferred);
 }
 
-ui.plotSelect.addEventListener("change", () => showPlot(result?.plots[Number(ui.plotSelect.value)] ?? null));
+ui.plotSelect.addEventListener("change", () => showPlot(resultPlots[Number(ui.plotSelect.value)] ?? null));
 ui.complexMode.addEventListener("change", () => {
   scope.mode = ui.complexMode.value as ComplexMode;
   scope.draw(false);

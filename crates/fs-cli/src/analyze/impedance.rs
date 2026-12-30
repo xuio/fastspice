@@ -790,16 +790,38 @@ fn finish<'a>(c: Curve, a: &'a Args, notices: &mut Vec<String>) -> Result<Done<'
                 k.undefined
             ));
         }
+        for (x, y) in k.gaps.iter().take(3) {
+            let part = if x == y {
+                format!("at {}", hz(*x))
+            } else {
+                format!("from {} to {}", hz(*x), hz(*y))
+            };
+            reasons.push(format!(
+                "Z is not known {part}: it does not exist at a point beside or in that part"
+            ));
+        }
+        if k.gaps.len() > 3 {
+            reasons.push(format!(
+                "{} more parts of the range where Z is not known",
+                k.gaps.len() - 3
+            ));
+        }
         for p in &report.peaks {
             let (f, z) = p.top();
-            if p.between.is_some() && p.target.is_some_and(|t| z > t) {
+            let shown = |t: f64| p.point.is_some_and(|q| q.1 > t);
+            if let Some(t) = p.target.filter(|t| p.may_exceed() && !shown(*t)) {
+                let near = if z > t {
+                    String::new()
+                } else {
+                    format!(", too close to the target of {} for an estimate", ohm(t))
+                };
                 let q = p.q.unwrap_or(1.0);
                 let seen = p.point.map_or("no point is near its top".into(), |p| {
                     format!("the points reach {}", ohm(p.1))
                 });
                 reasons.push(format!(
-                    "a peak of about {} at {} between two points ({seen}): about {:.0} points per \
-                     decade are needed there",
+                    "a peak of about {} at {} between two points ({seen}){near}: about {:.0} points \
+                     per decade are needed there",
                     ohm(z),
                     hz(f),
                     points_per_decade(q)
@@ -808,15 +830,15 @@ fn finish<'a>(c: Curve, a: &'a Args, notices: &mut Vec<String>) -> Result<Done<'
         }
         for (x, y) in report.hidden.iter().take(3) {
             reasons.push(format!(
-                "a resonance lies between the points {} and {}, its height cannot be estimated: \
-                 more points are needed there",
+                "there is or may be a resonance between the points {} and {}, its height cannot be \
+                 estimated: more points are needed there",
                 hz(*x),
                 hz(*y)
             ));
         }
         if report.hidden.len() > 3 {
             reasons.push(format!(
-                "{} more pairs of points with a resonance between them",
+                "{} more pairs of points with a possible resonance between them",
                 report.hidden.len() - 3
             ));
         }
@@ -843,7 +865,7 @@ fn finish<'a>(c: Curve, a: &'a Args, notices: &mut Vec<String>) -> Result<Done<'
     } else {
         for (x, y) in &report.hidden {
             notices.push(format!(
-                "{}: a resonance lies between the points {} and {}",
+                "{}: there is or may be a resonance between the points {} and {}",
                 c.name,
                 hz(*x),
                 hz(*y)
@@ -872,6 +894,31 @@ fn describe(g: &Goal, k: &Check) -> String {
     }
 }
 
+/// The smallest margin of the points and of the peaks between them, and that peak.
+fn least(r: &Report) -> Option<(Margin, Option<&Peak>)> {
+    let mut least = (r.check.as_ref()?.margin?, None);
+    for p in r.peaks.iter().filter(|p| p.between.is_some()) {
+        let ((f, z), Some(target)) = (p.top(), p.target) else {
+            continue;
+        };
+        let m = Margin { f, z, target };
+        if m.factor() < least.0.factor() {
+            least = (m, Some(p));
+        }
+    }
+    Some(least)
+}
+
+/// How far a height between two points can be trusted.
+fn estimate(p: &Peak) -> &'static str {
+    match (p.between, p.point) {
+        (None, _) => "",
+        // the points show it: the estimate only sharpens the numbers
+        (Some(z), Some(x)) if x.1 * 1.1 > z.1 => " (fitted)",
+        _ => " (estimated, between two points)",
+    }
+}
+
 fn db(m: &Margin) -> String {
     format!("{:.2} dB", m.db())
 }
@@ -891,15 +938,16 @@ fn text(r: &RunDone, several: bool, out: &mut String) {
             (Some(k), Some(g)) => {
                 let _ = writeln!(out, "{}: {}", c.name, k.verdict.word().to_uppercase());
                 let _ = writeln!(out, "  target: {}", describe(g, k));
-                if let Some(m) = &k.margin {
+                if let Some((m, peak)) = &least(rep) {
                     let _ = writeln!(
                         out,
-                        "  smallest margin: {} (factor {}) at {}: |Z| {}, target {}",
+                        "  smallest margin: {} (factor {}) at {}: |Z| {}, target {}{}",
                         db(m),
                         digits(m.factor()),
                         hz(m.f),
                         ohm(m.z),
-                        ohm(m.target)
+                        ohm(m.target),
+                        peak.map_or("", estimate)
                     );
                 }
                 for b in &k.bands {
@@ -950,13 +998,7 @@ fn text(r: &RunDone, several: bool, out: &mut String) {
             } else if rep.check.is_some() {
                 l.push_str(", outside the checked range");
             }
-            if p.between.is_some() {
-                l.push_str(match p.point {
-                    // the points show it: the estimate only sharpens the numbers
-                    Some(x) if x.1 * 1.1 > z => " (fitted)",
-                    _ => " (estimated, between two points)",
-                });
-            }
+            l.push_str(estimate(p));
             let _ = writeln!(out, "{l}");
         }
         if rep.peaks.len() > SHOWN {
@@ -965,14 +1007,13 @@ fn text(r: &RunDone, several: bool, out: &mut String) {
     }
 }
 
-fn margin_json(m: &Margin) -> String {
+fn margin_obj(m: &Margin) -> Obj {
     Obj::new()
         .num("f", m.f)
         .num("ohm", m.z)
         .num("target_ohm", m.target)
         .num("factor", m.factor())
         .num("db", m.db())
-        .finish()
 }
 
 fn pair(p: (f64, f64)) -> String {
@@ -998,7 +1039,7 @@ fn band_json(b: &Band) -> String {
     Obj::new()
         .num("from", b.from)
         .num("to", b.to)
-        .raw("worst", margin_json(&b.worst))
+        .raw("worst", margin_obj(&b.worst).finish())
         .finish()
 }
 
@@ -1070,7 +1111,9 @@ fn curve_json(d: &Done) -> String {
             )
             .raw(
                 "margin",
-                (k.margin.as_ref()).map_or("null".into(), margin_json),
+                least(r).map_or("null".into(), |(m, p)| {
+                    margin_obj(&m).bool("between_points", p.is_some()).finish()
+                }),
             )
             .raw("above", arr(k.bands.iter().map(band_json)))
             .raw("open", arr(d.reasons.iter().map(|s| jstr(s))));

@@ -238,7 +238,18 @@ pub struct StepCx {
     pub src_lt: bool,
 }
 
+/// `ag[0]` of the charge load of `.hb` ([`StepCx::hb_load`]): a power of two, so scaling is exact.
+pub const HB_AG: f64 = 1_267_650_600_228_229_401_496_703_205_376.0; // 2^100
+
 impl StepCx {
+    /// One of the two loads per sample of `.hb` (fs-core hb/mod.rs): `h = 1` with `ag[0] = 0`
+    /// (currents) or [`HB_AG`] (charges), no history. It is no step of a method and follows no
+    /// other point: charges must enter with `ag[0]`, and nothing may be compared with the load
+    /// before. (A real step has `ag[0] >= 1 / h`, an operating point `h = 0`.)
+    pub fn hb_load(&self) -> bool {
+        self.h == 1.0 && (self.ag[0] == 0.0 || self.ag[0] == HB_AG)
+    }
+
     /// The span after `t` in which the core keeps no breakpoint: the table drops entries
     /// within `minbreak`, the step control those within its minimum step; twice that also covers
     /// the rounding of the two tests. `near` of `fs_spec::wave::Waveform::breakpoints_lazy`.
@@ -400,6 +411,9 @@ pub trait PlanCx {
     fn states(&mut self, inst: InstId, n: u32) -> StateId;
     /// Declare a nonlinear charge (q, i state pair) for LTE.
     fn charge(&mut self, inst: InstId, q: StateId, i: StateId);
+    /// The state `q` is a charge that the device integrates without error control. (Both kinds are
+    /// formed again when a run goes on from a saved state with other values of the device)
+    fn own_charge(&mut self, inst: InstId, q: StateId);
     /// Linear capacitance `c` between a and b (aggregated by the core). `lte = false` excludes it
     /// from LTE regardless of G8 (e.g. A-device slewing capacitor).
     fn capacitance(&mut self, inst: InstId, a: UnknownId, b: UnknownId, c: f64, lte: bool);
@@ -646,9 +660,39 @@ pub trait DeviceKind: Sync {
     ) -> Result<Option<Box<dyn Group>>, Decline>;
 }
 
+/// An edge of a behavioral source inside a step ([`Group::edges`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JumpedEdge {
+    pub inst: InstId,
+    /// Where the source leaves the level it had and where it reaches the new one, as fractions
+    /// of the step.
+    pub from: f64,
+    pub to: f64,
+}
+
 /// A planned group of instances of one kind. Dispatch is per group, never per
 /// instance. Default methods do nothing.
 pub trait Group: Send {
+    /// What this group remembers between two time points (`.tran ... save`). There is no
+    /// default: a kind that forgot to answer would lose its memory without a word when a run goes
+    /// on from a saved state.
+    fn memory(&self) -> crate::memory::Memory;
+    /// With [`crate::memory::Memory::Own`]: the memory outside the state slots at the last
+    /// committed point, one list of words per instance that has some.
+    fn memory_save(&self, _sink: &mut dyn FnMut(InstId, crate::memory::Pack)) {}
+    /// Takes back what [`Group::memory_save`] gave for `inst`. Called on a group that has seen
+    /// `begin_phase` for the transient's operating point and then for the transient, but no load.
+    /// `t`: the time of the saved point; `s0`: the state vector, which holds the saved slots
+    /// already (only for a slot that depends on a value of the part, which may have changed).
+    fn memory_load(
+        &mut self,
+        _inst: InstId,
+        _t: f64,
+        _words: &mut crate::memory::Unpack,
+        _s0: &mut [f64],
+    ) -> Result<(), String> {
+        Err("this kind of part keeps no memory of its own".into())
+    }
     /// Called by the core at the start of every analysis phase (DcOp,
     /// TranOp, Tran) **before** that phase's `eval_const`; the core re-folds `A_const` per
     /// phase. CONST cells may differ between phases (capacitor/inductor IC holds exist only in
@@ -662,6 +706,12 @@ pub trait Group: Send {
     /// MOS1/2/3, BSIM3/4, BJT, JFET, probe `tests/decks/g6/defcon_gmin_dev.net`; not
     /// VDMOS or `W`) and must not reuse cached evaluations across a change. Default: ignored.
     fn defcon_gmin(&mut self, _gmin: f64) {}
+    /// From now on without the default inductor damping (`Rpar = L * 1e12`): true when
+    /// the group has some; the core then evaluates its CONST cells again. Only for the periods
+    /// after a finished `.tran ... steady` that test the result. Default: nothing.
+    fn drop_damping(&mut self) -> bool {
+        false
+    }
     /// (stats only.) The largest `|V|` at `x` across one of this group's gmin stamps
     /// that follow [`Group::defcon_gmin`], each scaled by its multiple of that gmin (the G6 law
     /// notice estimates the heightened shunt current as `boost * vmax`). `None`: the group
@@ -822,6 +872,15 @@ pub trait Group: Send {
     fn btrip_mindt(&self) -> f64 {
         f64::INFINITY
     }
+    /// Some source of the group has a steep function
+    /// (`Canon::steep`); from this call on the group keeps the committed inputs of these sources
+    /// for [`Group::edges`]. Called once per run before the time loop. Default: none.
+    fn edge_arm(&mut self) -> bool {
+        false
+    }
+    /// The edges that the step from the last accepted point to the converged
+    /// candidate, `h` later, jumped over, one per source at most. Default: none.
+    fn edges(&self, _h: f64, _sink: &mut dyn FnMut(JumpedEdge)) {}
     /// (driven-switch cut)
     /// The output unknowns whose level an instance switches (A-device output pins): fixed after
     /// setup; the core asks [`Group::xdrv_possible`] of every group with them once per run.
@@ -896,6 +955,12 @@ pub trait Group: Send {
     fn max_step(&self, _cx: &StepCx, _x: &[f64], _st: &States) -> f64 {
         f64::INFINITY
     }
+    /// The longest pure delay of the group (s), at the transient's first point:
+    /// what goes in shows at a node this much later at the latest. For `.tran ... steady`, which
+    /// must not take a circuit for settled while a change is still on its way. Default: none.
+    fn longest_delay(&self, _st: &States) -> f64 {
+        0.0
+    }
     /// (predicted form) Crossing-cut
     /// prediction: called once per finally accepted point right after [`Group::max_step`] (same
     /// arguments; also after the transient OP), only on runs where the crossing cut and its
@@ -918,6 +983,11 @@ pub trait Group: Send {
     /// start after its OP). Called after [`Group::commit`], right before
     /// [`Group::breakpoints`]. Default: nothing.
     fn on_breakpoint(&mut self, _cx: &StepCx) {}
+    /// The located decisions ([`PlanCx::locate`]) at `x` and time `t`, for a
+    /// transient that starts from an operating point found by inspection (no load ran, so
+    /// `eval_iter` wrote none): bits and crossing values of every such decision. Called once,
+    /// after [`Group::accept`] of that point; reads only. Default: nothing.
+    fn start_decisions(&self, _t: f64, _x: &[f64], _dec: &mut Decisions) {}
     /// Post breakpoints at or after `cx.t`.
     fn breakpoints(&mut self, _cx: &StepCx, _sink: &mut dyn FnMut(f64)) {}
     /// Output currents (LTspice saves every device current): declare the current
@@ -1096,6 +1166,20 @@ pub trait Group: Send {
     /// without noise declares nothing (LTspice omits it). Declarations of one instance are
     /// consecutive.
     fn noise_names(&self, _sink: &mut dyn FnMut(InstId, &'static str)) {}
+    /// The sources of [`Group::ac_noise`] at one instant of a large periodic signal (`.noise ...
+    /// hb`), after a load and [`Group::ac_load`] there; the same list at every instant.
+    /// A kind with flicker noise names the direction of its current ([`noise::Moving::sign`]).
+    fn noise_moving(
+        &mut self,
+        cx: &AcCx,
+        x: &[f64],
+        st: &States,
+        sink: &mut dyn FnMut(noise::Moving),
+    ) {
+        self.ac_noise(cx, x, st, &mut |k, a, b, psd| {
+            sink(noise::Moving::new(k, a, b, psd));
+        });
+    }
     /// Noise sources, once per `.noise` analysis after [`Group::ac_load`]: `x` is the converged
     /// OP solution, `st.s0` its states (read only; the same values [`Group::ac_load`] saw). For
     /// each uncorrelated source call `sink(k, a, b, psd)`: one-sided power spectral density
@@ -1167,6 +1251,46 @@ pub mod noise {
         OverF(f64),
         /// MOS flicker: `num / (den * f^ef)` (`fs_libm::pow(f, ef)`).
         OverPowF { num: f64, den: f64, ef: f64 },
+    }
+
+    /// One source at an instant of a large signal ([`super::Group::noise_moving`]).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Moving {
+        pub k: u32,
+        pub a: super::UnknownId,
+        pub b: super::UnknownId,
+        pub psd: Psd,
+        /// Direction (+1, -1) of the current that modulates the noise: flicker noise is one slow
+        /// process times that current, sign included (Coram, McAndrew, Gullapalli, Kundert,
+        /// "Flicker noise formulations in compact models", IEEE Trans. CAD 39, 2020). `None`:
+        /// not known; white noise does not need it.
+        pub sign: Option<f64>,
+        /// The PSD of [`super::Group::ac_noise`] where this one is another.
+        pub plain: Option<Psd>,
+    }
+
+    impl Moving {
+        pub fn new(k: u32, a: super::UnknownId, b: super::UnknownId, psd: Psd) -> Moving {
+            let sign = matches!(psd, Psd::White(_)).then_some(1.0);
+            Moving {
+                k,
+                a,
+                b,
+                psd,
+                sign,
+                plain: None,
+            }
+        }
+    }
+
+    /// Thermal noise `4kT g` of a long channel in its linear region: `(2/3) (1 + a + a^2) / (1 + a)`
+    /// of the conductance at `Vds = 0`, `a = 1 - Vds / Vdsat` (van der Ziel, "Noise in Solid State
+    /// Devices and Circuits", 1986, ch. 5). `g0`: the model's conductance at `Vds = 0`, `gsat`: its
+    /// transconductance where saturation begins. The two are equal in the square law; where a
+    /// model has them apart, `4kT g0` holds at `Vds = 0` (equilibrium) and `8/3 kT gsat` at the
+    /// other end, as `.noise` has it from there on.
+    pub fn channel(a: f64, g0: f64, gsat: f64) -> f64 {
+        2.0 / 3.0 * (1.0 + a + a * a) / (1.0 + a) * (a * g0 + (1.0 - a) * gsat)
     }
 
     impl Psd {

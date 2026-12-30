@@ -351,7 +351,18 @@ impl Real for F2 {
             ));
             F2::new(r[0], r[1])
         }
-        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+        {
+            let r = fs_libm::wasm::to_lanes(fs_libm::wasm::pow(
+                fs_libm::wasm::from_lanes(a, b),
+                fs_libm::wasm::from_lanes(c, d),
+            ));
+            F2::new(r[0], r[1])
+        }
+        #[cfg(not(any(
+            target_arch = "aarch64",
+            all(target_family = "wasm", target_feature = "relaxed-simd")
+        )))]
         {
             F2::new(fs_libm::pow(a, c), fs_libm::pow(b, d))
         }

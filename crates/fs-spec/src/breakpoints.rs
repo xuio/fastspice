@@ -40,6 +40,11 @@ impl BreakTable {
         }
     }
 
+    /// The run starts at `t0` instead of 0 (before any [`BreakTable::set`]).
+    pub fn start_at(&mut self, t0: f64) {
+        self.bk[0] = t0;
+    }
+
     #[inline]
     pub fn first(&self) -> f64 {
         self.bk[0]
@@ -91,6 +96,14 @@ impl BreakTable {
         true
     }
 
+    /// The final time moves to `tstop`, after the one so far.
+    pub fn extend(&mut self, tstop: f64) {
+        debug_assert!(tstop >= self.tstop);
+        let last = self.bk.len() - 1;
+        self.bk[last] = tstop;
+        self.tstop = tstop;
+    }
+
     /// Make `self` an exact copy of `other`, reusing `self`'s allocation (no allocation while
     /// `other` fits the capacity).
     pub fn copy_from(&mut self, other: &BreakTable) {
@@ -114,6 +127,18 @@ impl BreakTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extend_moves_the_final_time_only() {
+        let mut b = BreakTable::new(10.0, 0.1, 8);
+        b.set(0.0, 5.0);
+        b.extend(12.0);
+        assert_eq!(b.as_slice(), &[0.0, 5.0, 12.0]);
+        assert!(b.set(6.0, 11.0));
+        assert!(!b.set(6.0, 12.0));
+        b.clear_first();
+        assert_eq!(b.as_slice(), &[5.0, 11.0, 12.0]);
+    }
 
     #[test]
     fn insert_merge_and_clear() {

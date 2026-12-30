@@ -445,6 +445,11 @@ impl<'p> Engine for Lockstep<'p> {
         self.r0.dec_cross()
     }
 
+    fn start_decisions(&self) -> (Vec<bool>, Vec<f64>) {
+        // the shared T0 code in both
+        self.r0.start_decisions()
+    }
+
     fn zero(&mut self) {
         self.r0.zero();
         self.r1.zero();
@@ -542,6 +547,10 @@ impl<'p> Engine for Lockstep<'p> {
             );
         }
         a
+    }
+
+    fn longest_delay(&mut self) -> f64 {
+        self.r0.longest_delay()
     }
 
     fn max_step(&mut self, sc: &StepCx) -> f64 {
@@ -669,6 +678,24 @@ impl<'p> Engine for Lockstep<'p> {
             );
         }
         a
+    }
+
+    fn edge_arm(&mut self) -> bool {
+        self.r0.edge_arm() | self.r1.edge_arm()
+    }
+
+    fn edges(&mut self, h: f64, out: &mut Vec<fs_dev::api::JumpedEdge>) {
+        let mut b = Vec::new();
+        self.r1.edges(h, &mut b);
+        self.r0.edges(h, out);
+        if *out != b {
+            self.report(
+                "edges",
+                String::new(),
+                0,
+                vec![format!("jumped edges T0 {out:?} T1 {b:?}")],
+            );
+        }
     }
 
     fn btrip_mindt(&self) -> f64 {
@@ -834,6 +861,11 @@ impl<'p> Engine for Lockstep<'p> {
         self.r1.defcon_gmin(gmin);
     }
 
+    fn drop_damping(&mut self) {
+        self.r0.drop_damping();
+        self.r1.drop_damping();
+    }
+
     fn defcon_gmin_vmax(&self) -> (f64, bool) {
         self.r0.defcon_gmin_vmax()
     }
@@ -972,6 +1004,96 @@ impl<'p> Engine for Lockstep<'p> {
         let h0 = self.r0.dc_set(inst, value);
         let h1 = self.r1.dc_set(inst, value);
         h0 && h1
+    }
+
+    fn hb_begin(&mut self, sel: &[bool]) -> Result<(), String> {
+        self.r0.hb_begin(sel)?;
+        self.r1.hb_begin(sel)
+    }
+
+    fn hb_sample(&mut self, sel: &[bool], ic: &IterCx, probes: bool) -> Result<u32, IterOut> {
+        let r0 = self.r0.hb_sample(sel, ic, probes);
+        let r1 = self.r1.hb_sample(sel, ic, probes);
+        // the cells of the selected groups, the states and the probes: the same bits
+        let p = self.r0.plan();
+        let mut what = (r0 != r1).then(|| "verdict".to_string());
+        let (c0, c1) = (self.r0.hb_cells(), self.r1.hb_cells());
+        // cell 0 is the discard cell; the core's STEP cells are not written here
+        let step = 1..p.n_dev_cells[1];
+        if let Some(i) = first_diff(&c0[1][step.clone()], &c1[1][step]) {
+            what = Some(format!("STEP cell {}", i + 1));
+        }
+        for (g, r) in p.groups.iter().enumerate().filter(|g| sel[g.0]) {
+            let own = r.span[0].0 as usize..r.span[0].1 as usize;
+            if let Some(i) = first_diff(&c0[2][own.clone()], &c1[2][own.clone()]) {
+                what = Some(format!("group {g} ITER cell {}", own.start + i));
+            }
+        }
+        if let Some(i) = first_diff(self.r0.state(0), self.r1.state(0)) {
+            what = Some(format!("state {i}"));
+        }
+        if probes {
+            if let Some(i) = first_diff(self.r0.hb_probes(), self.r1.hb_probes()) {
+                what = Some(format!("probe {i}"));
+            }
+        }
+        if let Some(w) = what {
+            self.report(
+                "hb_sample",
+                String::new(),
+                0,
+                vec![format!("{w}: T0 and T1 differ")],
+            );
+            return Err(IterOut::Mismatch);
+        }
+        r1
+    }
+
+    fn hb_cells(&self) -> &[Vec<f64>; 3] {
+        self.r1.hb_cells()
+    }
+
+    fn hb_probes(&self) -> &[f64] {
+        self.r1.hb_probes()
+    }
+
+    fn tran_state(&self, t: f64, step: f64) -> Result<fs_ir::transtate::TranState, String> {
+        let (a, b) = (self.r0.tran_state(t, step)?, self.r1.tran_state(t, step)?);
+        // `==` would take two NaN for different
+        if format!("{a:?}") != format!("{b:?}") {
+            return Err("the saved states of the two tiers differ".into());
+        }
+        Ok(b)
+    }
+
+    fn tran_between(
+        &self,
+        t: f64,
+        step: f64,
+        back: &[f64],
+        f: f64,
+    ) -> Result<crate::transtate::Loaded, String> {
+        let a = self.r0.tran_between(t, step, back, f)?;
+        let b = self.r1.tran_between(t, step, back, f)?;
+        if format!("{a:?}") != format!("{b:?}") {
+            return Err("the states of the two tiers differ".into());
+        }
+        Ok(b)
+    }
+
+    fn tran_load(&mut self, st: &crate::transtate::Loaded) -> Result<(), String> {
+        self.r0.tran_load(st)?;
+        self.r1.tran_load(st)
+    }
+
+    fn tran_loaded(&mut self, st: &crate::transtate::Loaded) {
+        self.r0.tran_loaded(st);
+        self.r1.tran_loaded(st);
+    }
+
+    fn hb_put_state(&mut self, s0: &[f64]) {
+        self.r0.hb_put_state(s0);
+        self.r1.hb_put_state(s0);
     }
 
     fn dc_mode(&mut self, on: bool) {
@@ -1272,6 +1394,24 @@ impl<'p> Engine for Lockstep<'p> {
         for (g, k, a, b, p) in l0 {
             sink(g, k, a, b, p);
         }
+    }
+
+    fn noise_moving(&mut self, sink: &mut dyn FnMut(usize, fs_dev::api::noise::Moving)) {
+        let (mut l0, mut l1) = (Vec::new(), Vec::new());
+        self.r0.noise_moving(&mut |g, m| l0.push((g, m)));
+        self.r1.noise_moving(&mut |g, m| l1.push((g, m)));
+        // no NaN and no signed zero matters here: equal values are the same sources
+        if l0 != l1 {
+            let at = l0.iter().zip(&l1).position(|(x, y)| x != y);
+            let i = at.unwrap_or(l0.len().min(l1.len()));
+            let what = format!(
+                "noise sources differ at entry {i}: T0 {:?} T1 {:?}",
+                l0.get(i),
+                l1.get(i)
+            );
+            self.report("noise_moving", String::new(), 0, vec![what]);
+        }
+        l0.into_iter().for_each(|(g, m)| sink(g, m));
     }
 
     fn ac_noise_freq(

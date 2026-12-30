@@ -35,7 +35,7 @@ use crate::job::{self, JobError};
 /// `fastspice snp --help`.
 pub static HELP: Help = Help {
     name: "snp",
-    summary: "Write the .tran model of an S-parameter file as a SPICE subcircuit or a model file",
+    summary: "Turn an S-parameter file into a .tran subcircuit or model file",
     usage: &[
         "snp FILE.sNp -o OUT.lib [dc=V] [maxerr=V] [active=0|1]",
         "snp FILE.sNp -o OUT.fsmodel [dc=V] [maxerr=V] [active=0|1]",

@@ -418,6 +418,54 @@ fn differential_and_common_mode() {
     assert!(log_margin(&got, "v1").contains("Phase Margin = 71.2 degrees"));
 }
 
+/// An UNSYMMETRICAL pair, where the differential and the common-mode loop act on each other. The
+/// value comes from the admittances alone, without an injection: loads `ya1 ya2` at the driving
+/// ends, `yb1 yb2` at the receiving ends, `Gij` = current out of `ai` per volt at `bj`. In modes
+/// (`vd = v1 - v2`, `id = (i1 - i2) / 2`, `vc = (v1 + v2) / 2`, `ic = i1 + i2`) a pair of loads has
+/// dd = (y1 + y2) / 4, dc = cd = (y1 - y2) / 2, cc = y1 + y2. The other mode stays closed: its
+/// voltage is the same on both sides and its currents add to zero, so it is eliminated with
+/// `S`. Then `T = (yab + yba) / (yaa + ybb)` as for one wire.
+#[test]
+fn unsymmetrical_pair() {
+    let body = format!(
+        "V1 a1 b1 0\nV2 a2 b2 0\nRa1 a1 0 1k\nCa1 a1 0 100p\nRa2 a2 0 3k\nCa2 a2 0 20p\n\
+         Rb1 b1 0 10k\nCb1 b1 0 5p\nRb2 b2 0 2k\nCb2 b2 0 40p\nG11 a1 0 b1 0 10m\n\
+         G12 a1 0 b2 0 -3m\nG21 a2 0 b1 0 1m\nG22 a2 0 b2 0 4m\n\
+         .loopgain V1 V2 dm\n.loopgain V1 V2 cm\n{AC}"
+    );
+    let got = run("unsym", &body, &[]);
+    let p = &got.plots[0];
+    let (g11, g12, g21, g22) = (10e-3, -3e-3, 1e-3, 4e-3);
+    let gdd = r((g11 - g12 - g21 + g22) / 4.0);
+    let gdc = r((g11 + g12 - g21 - g22) / 2.0);
+    let gcd = r((g11 - g12 + g21 - g22) / 2.0);
+    let gcc = r(g11 + g12 + g21 + g22);
+    let modes = |y1: Z, y2: Z| (r(0.25) * (y1 + y2), r(0.5) * (y1 - y2), y1 + y2);
+    // `gm`: this mode, `gx`: other mode at b to this mode at a, `gy`: the reverse
+    let t = |a: Z, b: Z, ax: Z, bx: Z, s: Z, gm: Z, gx: Z, gy: Z| {
+        let yaa = a - (ax + gx) * ax / s;
+        let yab = gm - (ax + gx) * (bx + gy) / s;
+        let yba = r(0.0) - bx * ax / s;
+        let ybb = b - bx * (bx + gy) / s;
+        (yab + yba) / (yaa + ybb)
+    };
+    let want = |dm: bool| -> Vec<Z> {
+        let at = |&f: &f64| {
+            let s = s_of(f);
+            let (add, adc, acc) = modes(lin(1e-3, 100e-12, s), lin(1.0 / 3e3, 20e-12, s));
+            let (bdd, bdc, bcc) = modes(lin(1e-4, 5e-12, s), lin(5e-4, 40e-12, s));
+            if dm {
+                t(add, bdd, adc, bdc, acc + bcc + gcc, gdd, gdc, gcd)
+            } else {
+                t(acc, bcc, adc, bdc, add + bdd + gdd, gcc, gcd, gdc)
+            }
+        };
+        p.x().iter().map(at).collect()
+    };
+    compare("dm", &col(p, "loopgain(v1,v2,dm)"), &want(true), 1e-9);
+    compare("cm", &col(p, "loopgain(v1,v2,cm)"), &want(false), 1e-9);
+}
+
 fn bits(p: &Plot, c: &str) -> Vec<(u64, u64)> {
     complex(p, &c.to_lowercase())
         .iter()
@@ -682,4 +730,35 @@ fn analyze_without_signal() {
     assert_eq!(code, 2);
     assert!(err.contains("no loopgain(...) column"), "{err}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The log of an ordinary `.ac` says when the sweep is too coarse for the margins.
+/// T = 20 / (1 + jf/1k)^3: -25.1 deg at 2523.5 Hz; two points would give +166.5 deg.
+#[test]
+fn a_coarse_sweep_is_not_silent() {
+    let body = |sweep: &str| {
+        let mut s = String::from("Vp x in 0\nRin in 0 1meg\n");
+        for (i, (from, gain)) in [("in", 20), ("p1", 1), ("p2", 1)].iter().enumerate() {
+            let i = i + 1;
+            s += &format!(
+                "E{i} d{i} 0 {from} 0 {gain}\nR{i} d{i} p{i} 1k\nC{i} p{i} 0 159.154943091895n\n"
+            );
+        }
+        s + &format!("E4 x 0 p3 0 -1\n.loopgain Vp\n{sweep}\n")
+    };
+    let r = run("coarse", &body(".ac lin 2 400 20k"), &[]);
+    let line = log_margin(&r, "vp");
+    assert!(
+        line.contains("Phase Margin not decided") && !line.contains("166"),
+        "{line}"
+    );
+    assert!(
+        r.log
+            .contains("WARNING: loop gain vp: |T| crosses 0 dB between 400 and 20000 Hz")
+    );
+    let r = run("fine", &body(".ac dec 100 100 100k"), &[]);
+    let line = log_margin(&r, "vp");
+    assert!(line.contains("Phase Margin = -25.1 degrees"), "{line}");
+    assert!(line.contains("Gain Margin = -8.0 dB"), "{line}");
+    assert!(!r.log.contains("WARNING: loop gain"), "{}", r.log);
 }

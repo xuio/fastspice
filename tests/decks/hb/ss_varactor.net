@@ -1,0 +1,9 @@
+* capacitor pumped by a tone, C(t) = 1p (1 + 0.5 sin): V(a@k) in closed form
+VP p 0 SINE(0 1 10Meg)
+C1 a 0 Q=1p*(1+0.5*V(p))*x
+R1 a 0 1e15
+I1 0 a AC 1u
+.hb 10Meg order=30
+.ac list 1Meg 13Meg hb
+.options fs_hbside=5
+.end

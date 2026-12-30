@@ -5,7 +5,8 @@
 //! - [`Points`]: the parent of a run. It elaborates every point once before anything runs (the
 //!   messages and errors of a deck do not depend on how its points run) and remembers of each
 //!   what the output needs;
-//! - [`Reader`]: a worker process. It elaborates the points it is asked for.
+//! - [`Reader`]: a worker process, or a process that runs one point (`stepsplit`). It elaborates
+//!   the points it is asked for.
 
 use std::ops::Range;
 use std::path::Path;
@@ -13,12 +14,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fs_front::diag::Diags;
-use fs_front::{Deck, Source};
-use fs_ir::{Circuit, StepPoint};
+use fs_front::step::PHASE;
+use fs_front::{Deck, Diagnostic, Severity, Source};
+use fs_ir::transtate::{TranSave, TranState};
+use fs_ir::{Analysis, Circuit, SteadyStop, StepPoint};
 use fs_out::post::StepOutput;
 
-use crate::job::{self, JobError, Opts, guarded};
-use crate::par;
+use crate::job::{self, Control, JobError, Opts, OutputPlan, guarded};
+use crate::{engine, par};
 
 /// Circuits kept from the check to the run, in bytes: elaborating a point again costs time only.
 pub(crate) const KEEP: u64 = 256 << 20;
@@ -107,7 +110,8 @@ impl Slot {
             && (c.params.iter().zip(&c0.params)).all(|(a, b)| a.0 == b.0)
             && c.funcs == c0.funcs
             && c.fours == c0.fours
-            && c.fras == c0.fras;
+            && c.fras == c0.fras
+            && c.hb_tables == c0.hb_tables;
         if same {
             Slot::Values {
                 temp: c.temp,
@@ -131,6 +135,49 @@ pub(crate) struct Points<'a> {
     /// `None`: every circuit is kept.
     src: Option<Mutex<Source>>,
     o: &'a Opts,
+    /// `.tran ... then=`: the deck without its `.step` cards, until [`Points::settle`].
+    first_run: Option<Circuit>,
+    settled: Option<Settled>,
+}
+
+/// The states that the points of `.tran ... then=` start from, one per phase.
+struct Settled {
+    states: Vec<Arc<TranState>>,
+    then: f64,
+}
+
+/// The `.tran` of `c` with another length, without what belongs to the start of a run.
+fn set_tran(c: &mut Circuit, length: f64) {
+    for a in &mut c.analyses {
+        if let Analysis::Tran {
+            tstop,
+            tstart,
+            uic,
+            startup,
+            steady,
+            ..
+        } = a
+        {
+            (*tstop, *tstart) = (length, 0.0);
+            (*uic, *startup, *steady) = (false, false, SteadyStop::Off);
+        }
+    }
+}
+
+impl Settled {
+    /// The circuit of a point starts from its state.
+    fn apply(&self, c: &mut Circuit) {
+        let phase = c.step.values.iter().find(|v| v.0 == PHASE);
+        let state = &self.states[phase.map_or(0, |v| v.1 as usize)];
+        set_tran(c, self.then);
+        c.tran_start = Some(Arc::clone(state));
+        let file = c.step.index == 0 && c.tran_save.as_ref().is_some_and(|s| s.file);
+        c.tran_save = file.then(|| TranSave {
+            at: Some(0.0),
+            file,
+            ..TranSave::default()
+        });
+    }
 }
 
 impl<'a> Points<'a> {
@@ -156,16 +203,139 @@ impl<'a> Points<'a> {
             }
         }
         slots.insert(0, Slot::Kept(Arc::clone(&deck.circuits[0])));
+        let then = (deck.circuits[0].tran_save.as_ref()).is_some_and(|s| s.then.is_some());
+        let first_run = if then {
+            let d = guarded(FRONT, || {
+                let (c, diags) = src.unstepped();
+                src.deck(vec![Arc::new(c)], diags)
+            })?;
+            let mut c = Arc::unwrap_or_clone(job::check_deck_errors(d)?.circuits.swap_remove(0));
+            job::set_options(&mut c, o)?;
+            Some(c)
+        } else {
+            None
+        };
         let mut p = Points {
             deck,
             slots,
             src: Some(Mutex::new(src)),
             o,
+            first_run,
+            settled: None,
         };
         if all {
             p.free();
         }
         Ok(p)
+    }
+
+    /// The points of a deck that is there with all its circuits.
+    pub fn whole(deck: Deck, o: &'a Opts) -> Points<'a> {
+        Points {
+            slots: deck.circuits.iter().cloned().map(Slot::Kept).collect(),
+            deck,
+            src: None,
+            o,
+            first_run: None,
+            settled: None,
+        }
+    }
+
+    /// `.tran ... then=`: runs the deck once without its `.step` cards; all points start from the
+    /// state at its end. Nothing for other decks.
+    pub fn settle(&mut self, ctl: Control<'_>) -> Result<(), JobError> {
+        let Some(mut c) = self.first_run.take() else {
+            return Ok(());
+        };
+        let Some(TranSave {
+            then: Some(then),
+            phases,
+            ..
+        }) = c.tran_save.take()
+        else {
+            return Ok(());
+        };
+        if let Some(q) = fs_core::before_injection(&c)
+            .map_err(|d| JobError::Usage(format!(".tran then=: {}", d.message)))?
+        {
+            c = q;
+        }
+        c.tran_save = Some(TranSave::default());
+        // only its last state is wanted
+        (c.meas, c.fours, c.parts) = (vec![], vec![], vec![]);
+        c.savebias.clear();
+        c.waves.clear();
+        let caches = engine::Caches::default();
+        let run = |c: Circuit| {
+            let plan = OutputPlan::new(&c, self.o);
+            let p = job::simulate_point_as(&Arc::new(c), self.o, ctl, plan, &caches, None)?;
+            let state = p.state.clone();
+            let state = state.ok_or_else(|| JobError::Internal("the run kept no state".into()))?;
+            Ok::<_, JobError>((state, p))
+        };
+        let (state, p) = run(c.clone())?;
+        let mut say = p.notes;
+        let mut states = vec![Arc::clone(&state)];
+        for k in 1..phases {
+            let period = p.period.ok_or_else(|| {
+                JobError::Usage(
+                    ".tran phases=: the settling run ended without a period to spread them over \
+                     (give it more time, or a clock)"
+                        .into(),
+                )
+            })?;
+            let mut c = c.clone();
+            set_tran(&mut c, period * f64::from(k) / f64::from(phases));
+            c.tran_start = Some(Arc::clone(&state));
+            states.push(run(c)?.0);
+        }
+        let value = |n: &str| match n {
+            "temp" => Some(c.temp),
+            _ => c.params.iter().find(|p| p.0 == n).map(|p| p.1),
+        };
+        let with: Vec<String> = (self.step(0).values.iter())
+            .filter_map(|(n, _)| Some(format!("{n}={}", value(n)?)))
+            .collect();
+        say.push(format!(
+            "all points start from the state at {:.6e} s{}{}",
+            state.time,
+            if phases > 0 {
+                format!(" and {} later phases of the period", phases - 1)
+            } else {
+                String::new()
+            },
+            if with.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    ", settled with {}: stepped values act from there on (without then= every \
+                     point settles with its own)",
+                    with.join(" ")
+                )
+            }
+        ));
+        (self.deck.diagnostics).extend(say.into_iter().map(|message| Diagnostic {
+            severity: Severity::Notice,
+            key: "fs:tran:then".into(),
+            message,
+            loc: None,
+        }));
+        let s = Settled { states, then };
+        for c in &mut self.deck.circuits {
+            s.apply(Arc::make_mut(c));
+        }
+        for slot in &mut self.slots {
+            if let Slot::Kept(c) = slot {
+                s.apply(Arc::make_mut(c));
+            }
+        }
+        self.settled = Some(s);
+        Ok(())
+    }
+
+    /// The points start from states of this process.
+    pub fn settled(&self) -> bool {
+        self.settled.is_some()
     }
 
     /// The text and what was parsed of it; left to the system in a process that ends with the
@@ -179,6 +349,10 @@ impl<'a> Points<'a> {
 
     pub fn len(&self) -> usize {
         self.slots.len()
+    }
+
+    pub fn first(&self) -> &Circuit {
+        &self.deck.circuits[0]
     }
 
     pub fn step(&self, i: usize) -> &StepPoint {
@@ -205,7 +379,11 @@ impl<'a> Points<'a> {
             (Slot::Kept(c), _) => Ok(Arc::clone(c)),
             (_, Some(src)) => {
                 let mut src = src.lock().unwrap_or_else(|e| e.into_inner());
-                circuit(&mut src, i, self.o)
+                let mut c = circuit(&mut src, i, self.o)?;
+                if let Some(s) = &self.settled {
+                    s.apply(Arc::make_mut(&mut c));
+                }
+                Ok(c)
             }
             _ => Err(JobError::Internal(format!("step point {i}: no circuit"))),
         }

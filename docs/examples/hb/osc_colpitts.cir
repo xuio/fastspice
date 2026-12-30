@@ -1,0 +1,19 @@
+* Colpitts oscillator near 19 MHz: frequency, level and harmonics without a start-up run
+* The 19 MHz of the card is a guess, osc= names a voltage of the tank.
+Vcc vcc 0 5
+L1 vcc c 1u Rser=0.2
+R1 vcc c 5k
+C1 c e 100p
+C2 e 0 {c2}
+RE e 0 4.7k
+RB1 vcc b 20k
+RB2 b 0 10k
+CB b 0 100n
+Q1 c b e NX
+.model NX NPN(IS=1e-15 BF=150 VAF=80 CJE=1p CJC=0.5p TF=50p)
+.step param c2 list 180p 220p 270p
+.hb 19Meg osc=V(c) order=31 wave
+.meas hb f0 PARAM OSCFREQ
+.meas hb vc FIND mag(V(c)) AT=OSCFREQ
+.meas hb dist THD V(c) AT=OSCFREQ
+.end

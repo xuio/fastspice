@@ -1,0 +1,16 @@
+* names with a dot of their own: noise columns
+V1 a 0 AC 1 SIN(0 2 1k)
+R_a.b a c.d 1k
+C.x c.d 0 1u
+L_q.1 a e 1m
+R2 e 0 1k
+D_1.k c.d 0 DM
+.model DM D(IS=1e-14)
+X1 a c.d inner
+X_u.v a c.d inner
+.subckt inner p q
+R1 p m 2k
+R_i.j m q 2k
+.ends
+.noise V(c.d) V1 dec 3 100 10k
+.end

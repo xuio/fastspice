@@ -139,6 +139,55 @@ impl ExprPool {
         (self.nodes.len() - 1) as ExprId
     }
 
+    /// The calls with a memory that `root` evaluates in some states only: a way to them leads
+    /// through one arm of an `if`, and no other way is there in every state (a call that stands in
+    /// both arms always runs). LTspice's `if` is lazy: such a call stands still while its arm is not
+    /// selected. The third operand of `delay` is never evaluated.
+    ///
+    /// Every condition counts as one that can change. One that is the same during the whole run is
+    /// decided before (fs-front, `Elab::hb_arms`); taking both of its arms as running would call a
+    /// call always running that never runs.
+    pub fn held_calls(&self, root: ExprId) -> Vec<ExprId> {
+        use std::collections::{BTreeMap, BTreeSet};
+        let call = |op: &Op| matches!(op, Op::Ddt | Op::Sdt | Op::Delay | Op::Hold);
+        let args = |e: ExprId| -> &[ExprId] {
+            match self.get(e) {
+                ExprNode::Op(Op::Delay, a) => &a[..a.len().min(2)],
+                ExprNode::Op(_, a) => a,
+                _ => &[],
+            }
+        };
+        // per node: the calls that some state and that every state runs
+        type Calls = BTreeSet<ExprId>;
+        let mut of: BTreeMap<ExprId, (Calls, Calls)> = BTreeMap::new();
+        let mut todo = vec![(root, false)];
+        while let Some((e, ready)) = todo.pop() {
+            if of.contains_key(&e) {
+                continue;
+            }
+            if !ready {
+                todo.push((e, true));
+                todo.extend(args(e).iter().map(|&a| (a, false)));
+                continue;
+            }
+            let of_args: Vec<_> = args(e).iter().map(|a| &of[a]).collect();
+            let mut some: Calls = of_args.iter().flat_map(|a| a.0.iter().copied()).collect();
+            let mut every: Calls = match (self.get(e), &of_args[..]) {
+                (ExprNode::Op(Op::If, _), [c, a, b]) => {
+                    c.1.union(&(&a.1 & &b.1)).copied().collect()
+                }
+                _ => of_args.iter().flat_map(|a| a.1.iter().copied()).collect(),
+            };
+            if matches!(self.get(e), ExprNode::Op(op, _) if call(op)) {
+                some.insert(e);
+                every.insert(e);
+            }
+            of.insert(e, (some, every));
+        }
+        let (some, every) = &of[&root];
+        some.difference(every).copied().collect()
+    }
+
     /// Operands precede users; leaf indices in range.
     pub fn validate(&self, n_unknowns: u32, n_instances: u32) -> Result<(), String> {
         for (i, n) in self.nodes.iter().enumerate() {

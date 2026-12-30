@@ -1,0 +1,26 @@
+* name patterns: nodes and the internal nodes of devices, in the order of V(*)
+V1 a 0 SINE(0 1 1k) AC 1
+V2 vcc 0 5
+R1 a b 10k
+Q1 c b 0 qn
+Rc vcc c 1k
+M1 d b 0 0 nm
+Rd vcc d 1k
+C1 c cx 1n Rser=1
+Rcx cx 0 10k
+D1 a dn dm
+Rdn dn 0 1k
+T1 a 0 tx 0 Z0=50 Td=10u
+Rt tx 0 50
+X1 a mid sb
+Rm mid 0 1k
+.subckt sb p q
+R1 p m 1k
+R2 m q 1k
+.ends
+.model qn npn(RB=10 RC=1 RE=0.1)
+.model nm nmos(RD=1 RS=1)
+.model dm d(RS=1)
+.tran 0 200u 0 5u
+.save V(d*) V(C*) V(q*e*) V(t1#i*) I(R1) V(z*)
+.end

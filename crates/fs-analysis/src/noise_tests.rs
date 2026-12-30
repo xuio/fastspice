@@ -241,7 +241,7 @@ fn failure_paths_are_loud_and_null() {
     assert_eq!(
         rep.notices()
             .iter()
-            .filter(|n| n.contains("holds no bin"))
+            .filter(|n| n.contains("holds less than one bin"))
             .count(),
         2
     );
@@ -336,4 +336,69 @@ fn validate_rejects_bad_options() {
         assert!(o.validate().is_err(), "{o:?}");
     }
     assert!(opts().validate().is_ok());
+}
+
+/// The density of white noise is 2 sd^2 / fs in every band, however few bins it has and
+/// wherever its ends are; the power is that times the width. The spread of a band of n bins is
+/// about 1 / sqrt(n segments / 1.5) (Hann, half overlap): the limit is five times that.
+#[test]
+fn a_band_of_few_bins_has_the_density_of_the_noise() {
+    let (fs, sd, seg) = (1024.0, 0.3, 64usize);
+    let rs = white(1 << 17, fs, sd, 11);
+    let df = fs / seg as f64; // 16 Hz, Nyquist 512 Hz
+    let s0 = 2.0 * sd * sd / fs;
+    let mut g = Lcg(5);
+    let mut bands = vec![
+        (df, 2.0 * df),
+        (10.0 * df, 20.0 * df),
+        (31.0 * df, 32.0 * df),
+        (0.0, 512.0),
+    ];
+    for _ in 0..200 {
+        let a = 2.0 * df + (g.next() + 0.5) * 300.0;
+        bands.push((a, a + df * (1.0 + (g.next() + 0.5) * 8.0)));
+    }
+    let o = NoiseOptions {
+        bands: bands.clone(),
+        segment: Some(seg),
+        fs: Some(fs),
+        ..opts()
+    };
+    let rep = analyze(&rs, &o);
+    let s = &rep.runs[0].signals[0];
+    let w = s.welch.as_ref().unwrap();
+    for ((lo, hi), b) in bands.iter().zip(&s.bands) {
+        let bins = (hi - lo) / df;
+        let mut tol = 5.0 / (bins * w.segments as f64 / 1.5).sqrt();
+        if *lo < 1.5 * df {
+            // detrending empties X_0, of which Hann puts 1/4 of 3/2 into bin 1: 1/6 of bin 1 and
+            // 2/3 of the DC cell (half a bin) are missing
+            let half_dc = (1.0 / 3.0) * if *lo == 0.0 { 1.0 } else { 0.0 };
+            tol += (1.0 / 6.0 + half_dc) / bins;
+        }
+        let p = b.power.unwrap() / (s0 * (hi - lo));
+        assert!((p - 1.0).abs() < tol, "[{lo}, {hi}] Hz: {p}, limit {tol}");
+        let d = b.density.unwrap() / s0.sqrt();
+        assert!((d - 1.0).abs() < tol, "[{lo}, {hi}] Hz: {d}");
+    }
+    // bands that touch add up
+    let two = |a: f64, m: f64, b: f64| {
+        let part = |lo, hi| welch_band(w, lo, hi).1.unwrap();
+        let all = part(a, b);
+        assert!((part(a, m) + part(m, b) - all).abs() < 1e-12 * all);
+    };
+    for _ in 0..50 {
+        let (x, y) = (g.next() + 0.5, g.next() + 0.5);
+        two(x * 100.0, 200.0 + y * 100.0, 400.0 + x * 112.0);
+    }
+    // the bin at Nyquist has the density of the others (it said half of it)
+    let nyq = w.psd[seg / 2] / s0;
+    assert!(
+        (nyq - 1.0).abs() < 5.0 / (w.segments as f64 / 3.0).sqrt(),
+        "{nyq}"
+    );
+    // the whole spectrum but DC holds the variance, less what the detrending takes
+    let rep = analyze(&rs, &NoiseOptions { bands: vec![], ..o });
+    let p = rep.runs[0].signals[0].bands[0].power.unwrap() / (sd * sd);
+    assert!((p - 1.0).abs() < 0.03, "{p}");
 }

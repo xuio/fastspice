@@ -6,7 +6,8 @@ import os
 from dataclasses import dataclass, field
 from typing import Iterable, Mapping, Optional
 
-from . import _native
+from . import _circuit, _native
+from ._api import _study_hosts
 from ._optimize import PathLike, StudyError
 
 
@@ -67,14 +68,15 @@ class TolResult:
             raise StudyError(message, code)
 
 
-def tolerance(deck: PathLike, tolerance: Optional[Mapping] = None,
+def tolerance(deck: _circuit.Deck, tolerance: Optional[Mapping] = None,
               goal: Optional[Mapping] = None, *,
               group: Optional[Mapping] = None, condition: Optional[Mapping] = None,
               alternative: Optional[Mapping] = None, min_yield: Optional[float] = None,
               dist: Optional[str] = None, runs: int = 1000, seed: int = 1,
               only: Optional[str] = None, freeze: int = 0, starts: Optional[int] = None,
               jobs: Optional[int] = None, max_steps: Optional[int] = None, mode: str = "run",
-              lib_dirs: Iterable[PathLike] = ()) -> TolResult:
+              lib_dirs: Iterable[PathLike] = (), hosts=None, ssh_cmd=None,
+              exe=None) -> TolResult:
     """Which part matters, how many boards will be good, how bad can it get.
 
         r = fastspice.tolerance(
@@ -99,10 +101,12 @@ def tolerance(deck: PathLike, tolerance: Optional[Mapping] = None,
     only       "budget", "worst" or "mc"
     freeze     also try the boards with one part exact, for this many parts
     seed, jobs   the result depends on the seed, not on jobs
+    hosts      do the runs on several machines, as in `run_many`; the result is the same
 
     The user guide describes the method and the report."""
+    path, deck_text, _ = _circuit.deck(deck)
     study = {
-        "deck": os.fspath(deck), "seed": seed, "runs": runs, "dist": dist,
+        "deck": path, "seed": seed, "runs": runs, "dist": dist,
         "max_steps": max_steps,
         "tolerance": dict(tolerance) if tolerance else None,
         "group": dict(group) if group else None, "goal": dict(goal) if goal else None,
@@ -110,11 +114,14 @@ def tolerance(deck: PathLike, tolerance: Optional[Mapping] = None,
         "alternative": dict(alternative) if alternative else None,
         "yield": None if min_yield is None else {"min": min_yield},
     }
-    options = {"mode": mode, "lib_dirs": [os.fspath(p) for p in lib_dirs]}
-    code, doc, text, lines = _native._tolerance(study, jobs=jobs, only=only, freeze=freeze,
-                                                starts=starts, **options)
-    if not doc:
-        raise StudyError(text, code)
+    options = {"mode": mode, "lib_dirs": [os.fspath(p) for p in lib_dirs], "text": deck_text}
+    with _circuit.lines(deck):
+        code, doc, text, lines = _native._tolerance(study, jobs=jobs, only=only, freeze=freeze,
+                                                    starts=starts,
+                                                    hosts=_study_hosts(hosts, ssh_cmd, exe),
+                                                    **options)
+        if not doc:
+            raise StudyError(text, code)
     return _result(json.loads(doc), text, study, options, lines)
 
 

@@ -110,6 +110,43 @@ pub fn model_param_warnings(c: &Circuit) -> Vec<String> {
     out
 }
 
+/// `m=` and `temp=` are read on every element, but some kinds have no such parameter. LTspice
+/// 17.2.4 runs those with m = 1 and says `Unknown parameter "m"`; here the value is the same and
+/// the line names the element. A value that changes nothing (m = 1, the temperature of the
+/// circuit) has no line. The kinds that decline an m= are not in the first list.
+pub fn ignored_param_warnings(c: &Circuit, temp: f64) -> Vec<String> {
+    use InstKind as K;
+    let mut out = Vec::new();
+    for inst in c.instances.iter().filter(|i| !i.flags.synthetic) {
+        if inst.m != 1.0 && matches!(inst.kind, K::LtSwitch | K::Mutual | K::LtADevice) {
+            out.push(format!(
+                "WARNING: {}: m={} is ignored (as LTspice): this element has no parameter m.",
+                inst.name,
+                fmt(inst.m)
+            ));
+        }
+        let no_temp = match inst.kind {
+            K::Vsource | K::Isource | K::Vcvs | K::Vccs | K::Cccs | K::Ccvs => true,
+            K::BehavioralV | K::BehavioralI | K::BehavioralR | K::Laplace => true,
+            K::LtSwitch | K::LtCSwitch | K::PSwitch | K::PCSwitch => true,
+            K::Mutual | K::TLine | K::Ltra | K::LtADevice | K::LtMachine | K::Ibis => true,
+            K::Resistor | K::Capacitor | K::CapRser | K::Inductor => false,
+            K::ChargeCap | K::FluxInductor => false,
+            K::Diode | K::IdealDiode | K::Vdmos | K::Bjt | K::Jfet | K::Igbt => false,
+            K::Mos1 | K::Mos2 | K::Mos3 | K::Bsim3 | K::Bsim4 => false,
+            K::Va | K::LossyLine | K::SParam => false,
+        };
+        if let Some(t) = inst.temp.filter(|t| no_temp && *t != temp) {
+            out.push(format!(
+                "WARNING: {}: temp={} is ignored: this element has no temperature of its own.",
+                inst.name,
+                fmt(t)
+            ));
+        }
+    }
+    out
+}
+
 /// A parameter value as LTspice prints it in its model messages (`%g`-like, shortest form).
 fn fmt(v: f64) -> String {
     format!("{v}")

@@ -6,17 +6,20 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { decodeText, parseMeas, parseRaw, runInThread } from "../dist/index.js";
+import { decodeText, hasRelaxedSimd, parseMeas, parseRaw, runInThread } from "../dist/index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../../../..");
-const decks = ["tests/decks/analytic/rc_step.net", "tests/decks/ac/ac_meas.net", "tests/decks/ac/ac_step.net"];
+const decks = ["tests/decks/analytic/rc_step.net", "tests/decks/ac/ac_meas.net", "tests/decks/ac/ac_step.net",
+  // harmonic balance: the playground's examples, and small signals on a mixer
+  "web/playground/examples/hb_clipper.net", "web/playground/examples/hb_amp_ip3.net",
+  "web/playground/examples/hb_immunity.net", "tests/decks/hb/ss_mixer.net"];
 const native = process.env.FASTSPICE_NATIVE ? resolve(process.env.FASTSPICE_NATIVE) : null;
 
 const module = await WebAssembly.compile(readFileSync(join(here, "../dist/fastspice.wasm")));
@@ -64,6 +67,10 @@ for (const rel of decks) {
     const n = runNative(name, text);
     assert.equal(n.exitCode, 0, "native exit code");
     assert.deepEqual(r.measAll, parseMeas(n.log), "meas identical to native");
+    // the names of the .hb lines, and what the engine says about the solution
+    const hb = (log) => log.split(/\r?\n/).filter((l) => /^(WARNING: |NOTICE: )?\.(ac |noise )?hb: /.test(l));
+    assert.deepEqual(hb(r.log), hb(n.log), ".hb log lines identical to native");
+    assert.equal(hb(r.log).length > 0, rel.includes("hb"), "the .hb lines are in the log");
     const np = parseRaw(n.raw).plots[0];
     assert.equal(w.points, np.points, "rows");
     assert.equal(w.variables.length, np.variables.length, "columns");
@@ -132,4 +139,17 @@ test("parseMeas: plain, WHEN, TRIG/TARG, complex, stepped", () => {
   assert.deepEqual(parseMeas(log), {
     g1: [-2.58005], w1: [2673.97], av: [0.385005], trise: [0.0021972], f1: [1, 0.326316],
   });
+});
+
+const relaxedFile = join(here, "../dist/fastspice-relaxed.wasm");
+test("relaxed build: refuses to run with exit code 7 where it may not use relaxed_madd", { skip: !existsSync(relaxedFile) || !hasRelaxedSimd() }, async () => {
+  const relaxed = await WebAssembly.compile(readFileSync(relaxedFile));
+  const text = readFileSync(join(repo, decks[0]), "utf8");
+  const r = await runInThread(relaxed, text, { env: ["FASTSPICE_WASM_FMA=soft"] });
+  assert.equal(r.exitCode, 7);
+  assert.equal(r.raw, null);
+  assert.match(r.stderr, /plain build/);
+  const [a, b] = [await runInThread(relaxed, text), await runInThread(module, text)];
+  assert.deepEqual([a.exitCode, b.exitCode], [0, 0]);
+  assert.equal(withoutDate(a.raw), withoutDate(b.raw));
 });

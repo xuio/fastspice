@@ -11,7 +11,7 @@ Download the matching release wheels into a clean directory and verify their SHA
 digests against the release. For example, from the public repo with the GitHub CLI,
 
 ```sh
-gh release download v1.1.0 -p '*.whl' -p SHA256SUMS -D out/release
+gh release download v1.2.0 -p '*.whl' -p SHA256SUMS -D out/release
 (cd out/release && grep '\.whl$' SHA256SUMS | sed 's|wheels/||' | shasum -a 256 -c -)
 python .github/packaging/wheels.py out/release/*.whl
 python -m twine check --strict out/pypi/*.whl
@@ -41,6 +41,11 @@ npm pack --pack-destination ../../../out
 
 Install the resulting tarball into a separate app and check a known measurement.
 
+The published package and the playground carry the compiled engine of the release. It also has coils
+on a magnetic core with hysteresis, the memory interface test `ddr` and the eye of a data link `link`; an engine
+built here refuses all three by name. To use that engine,
+run `bash scripts/release-engine.sh` instead of `bash scripts/build-wasm.sh`.
+
 ## Rust CLI
 
 ```sh
@@ -65,7 +70,8 @@ published and resume with the remaining packages in dependency order using
 
 ## Installer and GitHub Action
 
-On each release, update the version and archive digests in [install.sh](install.sh)
+On each release, update the version and digests in [install.sh](install.sh)
+and in [release-engine.sh](../../web/scripts/release-engine.sh) (npm tarball; Pages builds with it),
 and check the pinned links in the installation guide and README. The [action](action.sh) uses the same installer. Test with an empty input
 (install only), a single file and a directory of independent decks.
 

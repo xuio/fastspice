@@ -2,6 +2,7 @@
 // frequency) over all data or the visible x range, for every chart on screen.
 // below it the command window's measurements (rms / avg / min / max / pp / integ, four
 // with THD), one row per shown .step run, recomputed for every new result.
+import { isHb } from "../hb";
 import type uPlot from "uplot";
 import { eng, seriesInfo, stepRanges, visibleX, waveOf } from "./chart";
 import { acMetrics } from "./acmetrics";
@@ -112,7 +113,7 @@ export function createMeasurePanel(ctx: ViewerCtx, settings: { measureOpen: bool
   /** AC readouts per shown trace and run (complex AC results only). */
   function renderAc(): void {
     const p = scope.plot;
-    const ac = !!p && p.complex && !!p.imag && p.variables[0]?.type === "frequency";
+    const ac = !!p && !isHb(p) && p.complex && !!p.imag && p.variables[0]?.type === "frequency";
     acTable.hidden = !ac;
     if (!ac || !p) {
       acTable.replaceChildren();

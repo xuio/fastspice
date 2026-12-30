@@ -1,0 +1,29 @@
+* im_esd_2m5_10v: 2.5 MHz, 10 V over 150 ohm and 1 nF: both ESD diodes clip
+*# purpose: 2.5 MHz, 10 V over 150 ohm and 1 nF: both ESD diodes clip
+*# kind: solved
+*# out: V(pin) V(out) V(vdd)
+*# period: 4e-07
+*# settle: 300
+*# steps: 4000
+*# grid: 201
+V1 src 0 SINE(0 10 2.5Meg)
+R1 src s1 150
+CC s1 pin 1n
+RB1 vdd pin 22k
+RB2 pin 0 10k
+RE1 pin e1 2
+RE2 pin e2 2
+D1 e1 vdd DESD
+D2 0 e2 DESD
+RF pin out 1k
+CF out 0 100p
+RL out 0 100k
+VS vs 0 3.3
+LS vs vs1 5n Rser=0
+RS vs1 vdd 20m
+CD vdd cd1 100n
+LD cd1 cd2 0.5n Rser=0
+RD cd2 0 10m
+.model DESD D(IS=1e-14 N=1.05 CJO=2p VJ=0.7 M=0.4 TT=1n)
+.hb 2.5Meg order=63
+.end

@@ -118,7 +118,7 @@ python -m pip install fastspice
 **[Browser SDK](https://www.npmjs.com/package/@fastspice/browser)** · JavaScript and TypeScript with WebAssembly
 
 ```sh
-npm install @fastspice/browser@1.1.0
+npm install @fastspice/browser@1.2.0
 ```
 
 **[Rust CLI](https://crates.io/crates/fastspice)** · Rust 1.93+ on arm64
@@ -233,7 +233,7 @@ of one worker across 109 decks on x86-64 Linux (geometric mean).
 
 ## Explore the playground
 
-[Browse 40 simulated circuits](https://xuio.github.io/fastspice/gallery/). Each page
+[Browse 43 simulated circuits](https://xuio.github.io/fastspice/gallery/). Each page
 has a waveform, an experiment to try and a downloadable netlist. Open a circuit in
 the playground to change a component and rerun it without disturbing your saved work.
 
@@ -262,16 +262,16 @@ the playground to change a component and rerun it without disturbing your saved 
 [Accuracy report and known limitations](docs/VALIDATION.md#numerical-validation)
 
 FastSpice reads LTspice `.net` and `.cir` files, including many PSpice model libraries.
-Draw schematics in LTspice and export the netlist for simulation.
+Schematics drawn in LTspice (`.asc`) run directly.
 
 | Area | Support |
 | :--- | :--- |
-| Analyses | Transient, AC, DC sweep, operating point, noise, transfer function, `.meas`, `.four`, `.fra`, `.step` and `.machine` |
-| Models | Passives and parasitics, coupled inductors, sources, diodes, BJTs, JFETs, MOSFETs (levels 1–3, BSIM3, BSIM4, VDMOS), switches, transmission lines, behavioral sources, A-devices and Verilog-A |
-| Networks and links | S-parameters of a circuit (`.net`), Touchstone files as parts and as SPICE subcircuits, lossy coupled lines, IBIS drivers and receivers, eye diagrams |
+| Analyses | Transient, AC, DC sweep, operating point, noise, transfer function, `.meas`, `.four`, `.fra`, `.step`, `.machine` and harmonic balance (`.hb`) |
+| Models | Passives and parasitics, coupled inductors, sources, diodes, BJTs, JFETs, MOSFETs (levels 1–3, BSIM3, BSIM4, VDMOS), IGBTs, switches, transmission lines, behavioral sources, A-devices and Verilog-A. All released builds (programs, Python wheels, npm package, playground) also have coils on a magnetic core with hysteresis and the memory interface test, and the programs also `fastspice link`; a build from source has none of them |
+| Networks and links | S-parameters of a circuit (`.net`), Touchstone files as parts and as SPICE subcircuits, lossy coupled lines, IBIS drivers and receivers, eye diagrams, memory interface test with the real supply network (`fastspice ddr`), eye of a fast data link, also with IBIS-AMI models (`fastspice link`) |
 | Design studies | Optimizer (`fastspice opt`) and tolerance study (`fastspice tol`), from the command line and Python |
 | Signal analysis | Settling, jitter, stability, distortion, noise, power, FFT and short-time spectra |
-| EMC | CISPR 16 receiver, CISPR 32 conducted limits and immunity test pulses |
+| EMC | CISPR 16 receiver, emission limits, immunity test pulses and test plans for a board (`fastspice emc`) |
 | Execution | Native CLI, Python, WebAssembly, SSH and TLS-pinned workers |
 
 Unsupported features stop the run with **exit code 3** and a diagnostic key such as
@@ -310,7 +310,7 @@ Simulation errors fail the step. Check design limits separately with the
 
 The reference is LTspice 17.2.4 in batch mode. Tests compare measurements and waveforms.
 Cross-platform bitwise equality was verified during 1.0 development on macOS arm64,
-Linux x86-64 and arm64, and Windows x64 and arm64. The v1.1.0 release binaries have
+Linux x86-64 and arm64, and Windows x64 and arm64. The v1.2.0 release binaries have
 not been rechecked for cross-platform bitwise equality.
 
 </details>

@@ -12,6 +12,10 @@
 //!
 //! x86-64-v3 = v2 + AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, OSXSAVE (and the OS must
 //! save the YMM state: XCR0 bits 1 and 2).
+//!
+//! The WebAssembly builds with relaxed SIMD have the same kind of gate: their fma is
+//! `f64x2.relaxed_madd`, which a host may compute unfused (other bits). `fs_libm::fma_ready`
+//! decides once, here ([`NOT_FUSED`]).
 #![allow(unsafe_code)] // one call into the assembly function below
 
 /// True when the CPU has everything x86-64-v3 code may use (always true on other ISAs and for
@@ -33,9 +37,26 @@ pub const MESSAGE: &str = "fastspice: this build needs an x86-64-v3 CPU (AVX2, F
 or AMD Excavator/Zen and later, with an OS that enables AVX). This CPU or virtual machine does \
 not provide them, so the engine cannot run here (it would stop with an illegal instruction).\n";
 
+/// Exit code of a relaxed-SIMD WebAssembly build on a host that does not fuse
+/// `f64x2.relaxed_madd`. The npm package runs the plain build then (`probes.ts` `EXIT_NOT_FUSED`).
+pub const NOT_FUSED: i32 = 7;
+
 /// Exit with [`MESSAGE`] unless [`baseline_ok`]. Only std (baseline code) on the failure path.
+/// A relaxed-SIMD WebAssembly build: exit with [`NOT_FUSED`] where its fma would not be exact
+/// (`FASTSPICE_WASM_FMA=soft`, a diagnostic, acts as such a host).
 #[inline(never)]
 pub fn gate() {
+    if cfg!(all(target_family = "wasm", target_feature = "relaxed-simd"))
+        && (std::env::var_os("FASTSPICE_WASM_FMA").is_some_and(|v| v == "soft")
+            || !fs_libm::fma_ready())
+    {
+        eprintln!(
+            "fastspice: this WebAssembly build needs a host whose relaxed SIMD multiply-add is \
+             fused; this one's is not, so the results would differ. Use the plain build \
+             (fastspice.wasm)."
+        );
+        std::process::exit(NOT_FUSED);
+    }
     if !baseline_ok() {
         use std::io::Write;
         let _ = std::io::stderr().write_all(MESSAGE.as_bytes());

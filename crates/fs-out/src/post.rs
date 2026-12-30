@@ -249,7 +249,7 @@ pub fn analyze_fra(s: &mut StepOutput, smooth: bool, drop_rows: bool) -> Result<
 fn axis_name(kind: AnalysisKind) -> &'static str {
     match kind {
         AnalysisKind::Tran => "time",
-        AnalysisKind::Ac | AnalysisKind::Noise => "frequency",
+        AnalysisKind::Ac | AnalysisKind::Noise | AnalysisKind::Hb => "frequency",
         _ => "sweep",
     }
 }
@@ -446,7 +446,9 @@ pub fn write_raw_file(
             let t = if Some(i) == first.axis {
                 match first.kind {
                     AnalysisKind::Tran => "time".to_string(),
-                    AnalysisKind::Ac | AnalysisKind::Noise => "frequency".to_string(),
+                    AnalysisKind::Ac | AnalysisKind::Noise | AnalysisKind::Hb => {
+                        "frequency".to_string()
+                    }
                     _ => "voltage".to_string(),
                 }
             } else {
@@ -496,7 +498,7 @@ fn raw_vars(d: &AnalysisData, columns: &[String]) -> Vec<(String, String)> {
     } else if !matches!(kind, AnalysisKind::Op | AnalysisKind::Tf) {
         let t = match kind {
             AnalysisKind::Tran => "time",
-            AnalysisKind::Ac | AnalysisKind::Noise => "frequency",
+            AnalysisKind::Ac | AnalysisKind::Noise | AnalysisKind::Hb => "frequency",
             _ => "voltage",
         };
         vars.push((axis_name(kind).to_string(), t.to_string()));
@@ -603,10 +605,21 @@ fn write_raw_rows_file(
         offset,
     );
     let lead = lead.then_some(());
+    // a step whose devices stand in another order: its rows in the order of the header
+    let turned: Vec<Option<RowStore>> = (parts.iter())
+        .map(|&(_, rows, _)| {
+            if rows.columns() == first_rows.columns() {
+                return Ok(None);
+            }
+            rows.in_order(first_rows.columns()).map(Some)
+        })
+        .collect::<Result<_, _>>()
+        .map_err(std::io::Error::other)?;
     let rp: Vec<RowsPart> = parts
         .iter()
-        .map(|&(d, rows, values)| RowsPart {
-            rows,
+        .zip(&turned)
+        .map(|(&(d, rows, values), turned)| RowsPart {
+            rows: turned.as_ref().unwrap_or(rows),
             axis_offset: axis_offset(d.kind, d.tstart),
             // every step point lists the same sweeps in the same order
             lead: lead
@@ -667,9 +680,12 @@ fn measure_step(
     sel: &MeasSel,
     s: &StepOutput,
     v: &[RowStore],
-) -> Result<(Vec<MeasResult>, Vec<Vec<crate::meas::SwSpike>>), String> {
+) -> Result<(Vec<MeasResult>, crate::meas::MeasNotes), String> {
     if sel.specs.is_empty() {
-        return Ok((evaluate(&sel.specs, Plots::default(), &s.env), Vec::new()));
+        return Ok((
+            evaluate(&sel.specs, Plots::default(), &s.env),
+            Default::default(),
+        ));
     }
     let f32 = job.meas_precision == MeasPrecision::Float32;
     let build = |keep: bool| -> Result<Vec<Plot>, String> {
@@ -723,10 +739,11 @@ fn measure_step(
 pub struct PointPost {
     /// One result per `.meas` card.
     pub results: Vec<MeasResult>,
-    /// The step's own notices: G6 Def Con ([`crate::log::defcon_notice`]) switch
+    /// The step's own notices: G6 Def Con ([`crate::log::defcon_notice`]) measurements
+    /// that ordered by magnitude ([`crate::log::order_notices`]) switch
     /// spikes ([`crate::log::swspike_notice`]).
     pub notices: Vec<String>,
-    /// The `.four` lines of the log.
+    /// The `.four` and `.print hb` lines of the log.
     pub fourier: Vec<String>,
     /// `.tran tstart > 0`: tstart and the last saved time on the measurement axis.
     pub saved: Option<(f64, f64)>,
@@ -739,7 +756,7 @@ fn point_post(
     s: &StepOutput,
     v: &[RowStore],
 ) -> Result<PointPost, String> {
-    let (results, spikes) = measure_step(job, sel, s, v)?;
+    let (results, notes) = measure_step(job, sel, s, v)?;
     // G6 Def Con notice and the switch-spike notice: text only, after the
     // point's run messages
     let mut notices: Vec<String> = crate::log::defcon_notice(
@@ -751,10 +768,15 @@ fn point_post(
     )
     .into_iter()
     .collect();
-    notices.extend(crate::log::swspike_notice(&sel.specs, &spikes, s.sw_hj));
+    notices.extend(crate::log::swspike_notice(
+        &sel.specs,
+        &notes.spikes,
+        s.sw_hj,
+    ));
+    notices.extend(crate::log::order_notices(&sel.specs, &notes.order));
     let tran = || (s.data.iter().zip(v)).find(|(d, _)| d.kind == AnalysisKind::Tran);
     // `.four` sees the stored values (float32 unless numdgt > 6), all columns of the transient
-    let fourier = if s.fours.is_empty() {
+    let mut fourier = if s.fours.is_empty() {
         Vec::new()
     } else {
         let f32 = job.meas_precision == MeasPrecision::Float32;
@@ -763,6 +785,25 @@ fn point_post(
             .transpose()?;
         crate::four::log_lines(&s.fours, plot.as_ref())
     };
+    if !s.hb_tables.is_empty() {
+        let hb = (s.data.iter().zip(v)).find(|(d, _)| d.kind == AnalysisKind::Hb);
+        let plot = hb.map(|(d, r)| store_plot(d, r, false, None)).transpose()?;
+        for items in &s.hb_tables {
+            let (lines, warnings) = crate::hb::table(items, plot.as_ref(), &s.env);
+            fourier.extend(lines);
+            notices.extend(warnings);
+        }
+    }
+    if let Some(parts) = &s.parts {
+        let hb = (s.data.iter().zip(v)).find(|(d, _)| d.kind == AnalysisKind::Hb);
+        let plot = (hb.or_else(tran))
+            // the values `.meas` reads
+            .map(|(d, r)| store_plot(d, d.meas_rows.as_ref().unwrap_or(r), false, None))
+            .transpose()?;
+        let (lines, warnings) = crate::parts::table(parts, plot.as_ref());
+        fourier.extend(lines);
+        notices.extend(warnings);
+    }
     let saved = tran().and_then(|(d, r)| {
         let last = *r.scale().last()?;
         (d.tstart > 0.0).then_some((d.tstart, last - d.tstart))
@@ -980,8 +1021,20 @@ pub struct StepOutput {
     /// (`fs_swloc=0`), the flips of hard switches whose closure is a capacitive spike
     /// ([`crate::log::swloc_off_notice`]).
     pub sw_capflips: u64,
+    /// The `.hb` solution of this point has a WARNING of its own (too few harmonics, not
+    /// stable, not checked): its `.meas hb` functions say so ([`crate::meas::hb::across`]).
+    pub hb_doubt: bool,
+    /// `.hb ... save`: this point's part of `<deck>.hbs` ([`fs_ir::hbfile`]).
+    pub saved: String,
+    /// The files of this point's `.savebias` and `.wave` cards: name on the card and bytes. The caller writes
+    /// them.
+    pub files: Vec<(String, Vec<u8>)>,
     /// `.four` cards of this point (the circuit's `fours`; [`crate::four`]).
     pub fours: Vec<fs_ir::FourCard>,
+    /// The items of each `.print hb` card (the circuit's `hb_tables`; [`crate::hb::table`]).
+    pub hb_tables: Vec<Vec<String>>,
+    /// The `.print parts` table of this point ([`crate::parts::table`]).
+    pub parts: Option<crate::parts::PartsJob>,
     /// `@` FRA devices of a `.fra` analysis (the circuit's `fras`; [`crate::fra`]).
     pub fras: Vec<fs_ir::FraDev>,
     /// Their analysis when it is done already ([`analyze_fra`], at the end of the point); else
@@ -1178,6 +1231,19 @@ fn finish_impl(
         }
     }
     let specs = sel.specs;
+    if specs.iter().any(|s| s.hb.is_some()) {
+        let mut all: Vec<crate::meas::hb::HbStep<'_>> = (steps.iter().zip(&mut results))
+            .zip(notices.iter_mut().zip(&mut fourier))
+            .map(|((s, results), (notices, log))| crate::meas::hb::HbStep {
+                values: &s.values,
+                doubt: s.hb_doubt,
+                results,
+                notices,
+                log,
+            })
+            .collect();
+        crate::meas::hb::across(&specs, &mut all);
+    }
     // the `fs_swloc=0` notice once per run (first step with a capacitive switch closure)
     if let Some(i) = steps.iter().position(|s| s.sw_capflips > 0) {
         notices[i].push(crate::log::swloc_off_notice(steps[i].sw_capflips));
@@ -1200,6 +1266,9 @@ fn finish_impl(
         }
         let runs: Vec<(&[fs_ir::FraDev], &crate::fra::FraRun)> =
             steps.iter().map(|s| &s.fras[..]).zip(&fra).collect();
+        for (n, w) in notices.iter_mut().zip(crate::fra::margin_notices(&runs)) {
+            n.extend(w);
+        }
         if steps.len() > 1 {
             for (n, w) in notices.iter_mut().zip(crate::fra::step_notices(&runs)) {
                 n.extend(w);
@@ -1231,6 +1300,7 @@ fn finish_impl(
                     stepped,
                     k == 0,
                 );
+                rs.hub.columns(k, r.columns());
                 let mut tap = crate::fsrs::PointTap::new(std::sync::Arc::clone(&rs.hub), k);
                 tap.begin(b);
                 let scale = r.scale();
@@ -1262,6 +1332,40 @@ fn finish_impl(
             .map_or(0.0, |d| d.tstart);
         ph.mark("four");
         write_raw_rows_file(p, job, &first, offset, threads)?;
+    }
+    // `.hb ... wave`: the waveforms next to the spectrum (a stream's target names no such file)
+    let file = |rs: &RawStream| rs.hub.is_file();
+    if let Some(p) = raw_path.filter(|_| job.raw_stream.as_ref().is_none_or(file)) {
+        let waves: Vec<RowsStep<'_>> = (steps.iter().zip(&stores))
+            .filter_map(|(s, v)| match (&s.data[..], &v[..]) {
+                ([a, w], [_, r]) if (a.kind, w.kind) == (AnalysisKind::Hb, AnalysisKind::Tran) => {
+                    Some((w, r, &s.values[..]))
+                }
+                _ => None,
+            })
+            .collect();
+        let title = job.title.trim_start_matches("* ");
+        let job = JobSpec {
+            title: format!("{}{title}", crate::hb::WAVE_TITLE),
+            ..job.clone()
+        };
+        let path = p.with_extension(crate::hb::WAVE_EXT);
+        write_raw_rows_file(&path, &job, &waves, 0.0, threads)?;
+    }
+    // `.hb ... save` and `.tran ... save`: a point without a solution has no part in the file
+    if let Some(p) = raw_path.or(log_path)
+        && steps.iter().any(|s| !s.saved.is_empty())
+    {
+        let all: String = steps.iter().map(|s| s.saved.as_str()).collect();
+        let (text, ext) = if all.starts_with(".state") {
+            let text = fs_ir::transtate::file(&all, crate::PRODUCT_VERSION);
+            (text, fs_ir::transtate::EXT)
+        } else {
+            (fs_ir::hbfile::head() + &all, crate::hb::SAVE_EXT)
+        };
+        let path = p.with_extension(ext);
+        std::fs::write(&path, text)
+            .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
     }
     ph.mark("raw");
     let mut log_elapsed_s = elapsed_s;
@@ -1485,6 +1589,7 @@ mod tests {
     use super::*;
     use crate::log::{LogValue, decode_log, parse_log};
     use crate::meas::{Num, ParamDef};
+    use fs_ir::output::RowSink as _;
 
     fn rc_waves(r: f64, tstart: f64) -> Waveforms {
         // exact RC step response sampled unevenly: v = 1 - exp(-t/(r*1e-7))
@@ -1602,6 +1707,77 @@ mod tests {
             nv[1].starts_with("vector v(nonode) not in the data"),
             "{nv:?}"
         );
+    }
+
+    /// `.meas` on a `.hb` result: one line of the spectrum, never a value between two lines.
+    #[test]
+    fn harmonic_balance_lines() {
+        let dir = std::env::temp_dir().join(format!("fs-out-hb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cards = [
+            ".meas mean FIND V(out) AT=0",
+            ".meas HB one FIND V(out) AT=1Meg",
+            ".meas HB mag FIND mag(V(out)) AT 1Meg",
+            ".meas HB twice PARAM 2*mag",
+            ".meas HB between FIND V(out) AT 1.5Meg",
+            ".meas HB top MAX mag(V(out))",
+            ".meas HB last PARAM V(out)",
+        ];
+        let job = JobSpec {
+            title: "* hb".into(),
+            meas: (cards.iter())
+                .map(|t| MeasCard {
+                    text: t.to_string(),
+                    loc: None,
+                })
+                .collect(),
+            default_analysis: AnalysisKind::Hb,
+            method: None,
+            tnom: 27.0,
+            temp: 27.0,
+            raw_double: false,
+            plotwinsize0: false,
+            date: "Thu Oct 15 23:05:17 2026".into(),
+            program: "fastspice test".into(),
+            option_lines: vec![],
+            meas_precision: MeasPrecision::Double,
+            cplx_fmt: Default::default(),
+            meas_digits: Default::default(),
+            raw_stream: None,
+        };
+        let mut rows = RowStore::default();
+        rows.begin("hb", &["V(out)".into()]);
+        for (f, re, im) in [(0.0, 0.25, 0.0), (1e6, 0.0, -0.5), (2e6, 0.125, 0.0)] {
+            rows.row(f, &[re, im]);
+        }
+        rows.end();
+        let steps = vec![StepOutput {
+            data: vec![AnalysisData {
+                kind: AnalysisKind::Hb,
+                rows: Some(rows),
+                tstart: 0.0,
+                ..AnalysisData::default()
+            }],
+            ..StepOutput::default()
+        }];
+        let log = dir.join("hb.log");
+        let res = finish_job(&job, &steps, None, Some(&log), 0.5).unwrap();
+        let text = decode_log(&std::fs::read(&log).unwrap());
+        std::fs::remove_dir_all(&dir).ok();
+        for want in [
+            "mean: v(out)=0.25 at 0",
+            "one: v(out)=(0.5,-90",
+            "mag: mag(v(out))=0.5 at 1e+06",
+            "twice: 2*mag=1",
+        ] {
+            assert!(text.contains(want), "{want}: {text}");
+        }
+        let all = format!("{text} {:?}", res.diags);
+        assert!(
+            all.contains("no line of the .hb result at 1.5e6 Hz"),
+            "{all}"
+        );
+        assert_eq!(all.matches("takes only FIND").count(), 2, "{all}");
     }
 
     #[test]

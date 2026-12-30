@@ -2,9 +2,10 @@
 //! ports from the OS): a batch on a listening worker writes the outputs, stderr and exit code of
 //! the local `--jobs 1` batch in mode A (pinned fingerprints both ways) and mode B (`--no-auth`);
 //! a wrong worker fingerprint, an unknown coordinator and a mode mismatch stop the batch with a
-//! usage error (exit 2) naming the fingerprints, without a retry; a busy worker answers
-//! `R_FAIL busy`; a peer without an accepted key never takes the session; a connection cut
-//! while a deck runs requeues it. Every TLS key is generated in a temp dir by the test. The workers run in this process (`tcp::serve_listener`); the
+//! usage error (exit 2) naming the fingerprints, without a retry; a worker serves several
+//! coordinators, and one with eight answers `R_FAIL busy`; a peer without an accepted key never
+//! takes a session; a connection cut while a deck runs requeues it. Every TLS key is generated in
+//! a temp dir by the test. The workers run in this process (`tcp::serve_listener`); the
 //! coordinator is the `fastspice` binary. Normalised as tests/e2e_hosts.rs.
 #![cfg(not(target_family = "wasm"))] // no sockets / TLS on wasm32
 
@@ -286,6 +287,23 @@ fn tls_refusals_are_usage_errors() {
     }
 }
 
+/// Two coordinators at once on one worker: each gets its own results, nobody is told "busy".
+#[test]
+fn two_coordinators_share_a_worker() {
+    let ids = Ids::new("two");
+    let p = worker(&ids, ids.pinned(&ids.c), "a");
+    let h = hosts(&[format!("tcp://127.0.0.1:{p}?fp={}", ids.w.fp)]);
+    let (one, _) = run("two-one", &DECKS, &[], &ids.cdir());
+    std::thread::scope(|s| {
+        let both = ["two-a", "two-b"].map(|t| s.spawn(|| run(t, &DECKS, &h, &ids.cdir())));
+        for t in both {
+            let (par, w) = t.join().unwrap();
+            same(&one, &par, "one of two coordinators");
+            assert!(!w.contains("busy"), "{w}");
+        }
+    });
+}
+
 #[test]
 fn busy_worker_says_busy() {
     let ids = Ids::new("busy");
@@ -302,8 +320,8 @@ fn busy_worker_says_busy() {
         )
         .unwrap()
     };
-    // the first coordinator holds the session; a second one is told so
-    let _held = dial();
+    // eight coordinators hold a session each; one more is told so
+    let _held: Vec<_> = (0..8).map(|_| dial()).collect();
     let mut second = dial();
     let (kind, len) = wire::read_head(&mut second.from).unwrap().unwrap();
     assert_eq!(kind, wire::R_FAIL);
@@ -322,10 +340,10 @@ fn busy_worker_says_busy() {
     assert!(!w.contains("TLS refused"), "{w}");
 }
 
-/// Only a finished handshake takes the worker's session. Peers that connect and stay
+/// Only a finished handshake takes a session of the worker. Peers that connect and stay
 /// silent, or start a TLS record and stop, and a coordinator that is not allowed do not keep an
-/// allowed one out; while that one holds the session, the next allowed one is still told "busy",
-/// and the session is free again when it ends.
+/// allowed one out; with all sessions held the next allowed one is still told "busy", and a
+/// session is free again when it ends.
 #[test]
 fn unauthenticated_peers_do_not_block_the_worker() {
     use std::io::Write as _;
@@ -359,23 +377,23 @@ fn unauthenticated_peers_do_not_block_the_worker() {
     let (par, w) = run("silent", &DECKS, &h, &ids.cdir());
     assert!(!w.contains("busy"), "{w}");
     same(&one, &par, "worker with silent peers");
-    // a held session: the next allowed coordinator is refused, a not allowed one changes nothing
+    // all sessions held: the next allowed coordinator is refused, a not allowed one changes nothing
     let busy = |sp: &mut tls::Split| {
         let (kind, len) = wire::read_head(&mut sp.from).unwrap().unwrap();
         assert_eq!(kind, wire::R_FAIL);
         let msg = wire::read_payload(&mut sp.from, len).unwrap();
         assert!(wire::Dec(&msg).str().unwrap().starts_with("busy"));
     };
-    let held = dial(&ids.c).unwrap();
+    let held: Vec<_> = (0..8).map(|_| dial(&ids.c).unwrap()).collect();
     busy(&mut dial(&ids.c).unwrap());
     let e = dial(&ids.x).err().expect("not allowed");
     assert!(tls::refusal(&e).is_some(), "{e}");
     busy(&mut dial(&ids.c).unwrap());
-    // the slot is free again once the held session has ended (the batch retries a "busy" that
-    // it may still get in that moment)
+    // free again once they have ended (the batch retries a "busy" that it may still get in that
+    // moment)
     drop(held);
     let (par, _) = run("silent-after", &DECKS, &h, &ids.cdir());
-    same(&one, &par, "after the held session ended");
+    same(&one, &par, "after the held sessions ended");
     drop(silent);
 }
 

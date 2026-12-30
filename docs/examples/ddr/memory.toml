@@ -1,0 +1,66 @@
+# Eye of a memory interface with its supply:  fastspice ddr memory.toml --html eye.html
+deck = "memory.cir"
+rate = 2400e6                      # bits per second and line
+settle = "20n"                     # the supply comes to rest before the first bit
+
+# the supply nodes at the chips, inside the packages
+[supply.vddq]
+voltage = "{vddq}"
+power = ["vddc", "vddm"]
+ground = ["vssc", "vssm"]
+max_noise = "160m"
+
+# what sends, and where it arrives: at the die, against the ground of that chip
+[strobe.dqs]
+write = { source = "Vwt", inverse = "Vwc", at = "V(xmt.die,xmc.die)" }
+read = { source = "Vrt", inverse = "Vrc", at = "V(xct.die,xcc.die)" }
+
+[line.dq0]
+write = { source = "Vw0", at = "V(xm0.die,vssm)" }
+read = { source = "Vr0", at = "V(xc0.die,vssc)" }
+[line.dq1]
+write = { source = "Vw1", at = "V(xm1.die,vssm)" }
+read = { source = "Vr1", at = "V(xc1.die,vssc)" }
+[line.dq2]
+write = { source = "Vw2", at = "V(xm2.die,vssm)" }
+read = { source = "Vr2", at = "V(xc2.die,vssc)" }
+[line.dq3]
+write = { source = "Vw3", at = "V(xm3.die,vssm)" }
+read = { source = "Vr3", at = "V(xc3.die,vssc)" }
+[line.dq4]
+write = { source = "Vw4", at = "V(xm4.die,vssm)" }
+read = { source = "Vr4", at = "V(xc4.die,vssc)" }
+[line.dq5]
+write = { source = "Vw5", at = "V(xm5.die,vssm)" }
+read = { source = "Vr5", at = "V(xc5.die,vssc)" }
+[line.dq6]
+write = { source = "Vw6", at = "V(xm6.die,vssm)" }
+read = { source = "Vr6", at = "V(xc6.die,vssc)" }
+[line.dq7]
+write = { source = "Vw7", at = "V(xm7.die,vssm)" }
+read = { source = "Vr7", at = "V(xc7.die,vssc)" }
+
+[test.write]
+values = { wr = 1 }
+launch = 0.5                       # the strobe leaves in the middle of the bit
+sample = "trained"
+level = "trained"
+
+[test.read]
+values = { wr = 0 }
+launch = 0                         # the strobe leaves with the bit, the controller shifts it
+sample = "trained"
+level = "trained"
+
+# yours: no limits of a standard are built in
+[limit]
+mask = { width = 0.32, height = "208m" }
+setup = "60p"
+hold = "60p"
+
+[pattern]
+use = ["prbs", "together", "bursts", "blocks"]
+bursts = [2, 4, 8, 16]
+
+[condition]
+corner = [0, 1, 2]

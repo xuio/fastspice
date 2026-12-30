@@ -20,14 +20,17 @@
 //! expression is evaluated per iteration (fs-expr T0, shared by both tiers) and stamped
 //! linearized (ITER).
 
+mod delayed;
 pub mod hexpr;
+pub mod split;
 
 use fs_expr::{Canon, EvalOut, T0};
 use fs_ir::{ExprNode, ExprPool, InstId, InstKind, Leaf, Op, UnknownId, UnknownKind, Value};
 
+use self::delayed::{Block, DelayLane};
 use crate::api::{
     CellId, Class, Decisions, Decline, DeviceKind, Diagnostic, EvalError, Group, Init, IterCx,
-    IterStatus, PhaseCx, PlanCx, States, Tier,
+    IterStatus, Phase, PhaseCx, PlanCx, States, StepCx, Tier,
 };
 
 /// The normalized realization of one H(s).
@@ -161,6 +164,11 @@ pub fn linear_form(pool: &ExprPool, id: u32) -> Option<Vec<(UnknownId, f64)>> {
     linear_form_with(pool, id, false)
 }
 
+/// Is `id` linear in node voltages and branch currents ([`linear_form_with`], a constant 0 allowed)?
+pub fn linear_input(pool: &ExprPool, id: u32) -> bool {
+    linear_form_with(pool, id, true).is_some()
+}
+
 /// [`linear_form`]; `zero_const`: a constant `0.0` term (the ground of `V(a,0)`) is allowed and
 /// contributes nothing (the frequency-domain lanes).
 fn linear_form_with(pool: &ExprPool, id: u32, zero_const: bool) -> Option<Vec<(UnknownId, f64)>> {
@@ -281,6 +289,9 @@ fn poly_jw(c: &[f64], w: f64) -> (f64, f64) {
 
 struct LapGroup {
     lanes: Vec<Lane>,
+    /// The lanes with delays in a deck with `.tran`.
+    delayed: Vec<DelayLane>,
+    phase: Phase,
     temp: f64,
     /// The explicit `time` is held at the OP time 0 (pseudo-transient OP;
     /// `Group::hold_sources`).
@@ -395,6 +406,29 @@ impl Lane {
 }
 
 impl Group for LapGroup {
+    /// The state unknowns carry linear capacitances, which the core keeps; a delay keeps its input.
+    fn memory(&self) -> crate::memory::Memory {
+        if self.delayed.is_empty() {
+            crate::memory::Memory::Nothing
+        } else {
+            crate::memory::Memory::Own
+        }
+    }
+    fn memory_save(&self, sink: &mut dyn FnMut(InstId, crate::memory::Pack)) {
+        for l in &self.delayed {
+            sink(l.inst, l.save());
+        }
+    }
+    fn memory_load(
+        &mut self,
+        inst: InstId,
+        t: f64,
+        w: &mut crate::memory::Unpack,
+        _s0: &mut [f64],
+    ) -> Result<(), String> {
+        let l = self.delayed.iter_mut().find(|l| l.inst == inst);
+        l.ok_or("no such delay")?.load(t, w)
+    }
     fn diagnostics(&self, sink: &mut dyn FnMut(&Diagnostic)) {
         for l in self.lanes.iter().filter(|l| l.dc_trouble) {
             sink(&Diagnostic {
@@ -406,9 +440,11 @@ impl Group for LapGroup {
                           Laplacian at DC.\")",
             });
         }
-        for l in self.lanes.iter().filter(|l| l.unstable) {
+        let plain = self.lanes.iter().filter(|l| l.unstable).map(|l| l.inst);
+        let delayed = self.delayed.iter().filter(|l| l.unstable).map(|l| l.inst);
+        for inst in plain.chain(delayed) {
             sink(&Diagnostic {
-                inst: l.inst,
+                inst,
                 key: "lt:laplace:unstable",
                 count: 1,
                 message: "NOTICE: Laplace H(s) has a pole in the right half plane: its transient \
@@ -424,7 +460,10 @@ impl Group for LapGroup {
     /// capacitances is exact in AC (`G + jwC` gives `H(jw)`); lanes singular at DC add
     /// `H(jw)` directly per frequency.
     fn ac_support(&self) -> crate::api::AcSupport {
-        if self.lanes.iter().any(|l| l.direct.is_some()) {
+        if !self.delayed.is_empty() {
+            // (planned only for `.tran`, and a deck has one analysis)
+            crate::api::AcSupport::No
+        } else if self.lanes.iter().any(|l| l.direct.is_some()) {
             crate::api::AcSupport::Frequency
         } else {
             crate::api::AcSupport::Static
@@ -456,6 +495,13 @@ impl Group for LapGroup {
     }
     fn begin_phase(&mut self, cx: &PhaseCx) {
         self.temp = cx.run.temp;
+        // as the T line: a new history with every operating point, and with a transient that does
+        // not follow its own
+        let fresh = cx.phase != Phase::Tran || self.phase != Phase::TranOp;
+        self.phase = cx.phase;
+        if fresh {
+            self.delayed.iter_mut().for_each(DelayLane::clear);
+        }
         for l in &mut self.lanes {
             if let Some(g) = l.inp.as_mut() {
                 g.have_last = false;
@@ -469,6 +515,65 @@ impl Group for LapGroup {
                 out[c as usize] = v;
             }
         }
+        for l in &self.delayed {
+            l.eval_const(out);
+        }
+    }
+
+    fn eval_step(&mut self, cx: &StepCx, _st: &mut States, out: &mut [f64]) {
+        let tran = self.phase == Phase::Tran;
+        for l in &mut self.delayed {
+            l.eval_step(cx, tran, out);
+        }
+    }
+
+    fn accept(&mut self, cx: &StepCx, x: &[f64], _st: &mut States) {
+        for l in &mut self.delayed {
+            l.accept(cx.t, x);
+        }
+    }
+
+    fn commit(&mut self, cx: &StepCx) {
+        for l in &mut self.delayed {
+            l.commit(cx);
+        }
+    }
+
+    fn on_breakpoint(&mut self, _cx: &StepCx) {
+        for l in &mut self.delayed {
+            l.on_breakpoint();
+        }
+    }
+
+    fn breakpoints(&mut self, _cx: &StepCx, sink: &mut dyn FnMut(f64)) {
+        for l in &mut self.delayed {
+            l.breakpoints(sink);
+        }
+    }
+
+    fn max_step(&self, cx: &StepCx, _x: &[f64], _st: &States) -> f64 {
+        if !matches!(self.phase, Phase::Tran | Phase::TranOp) {
+            return f64::INFINITY;
+        }
+        let h = self.delayed.iter().map(|l| l.max_step(cx));
+        h.fold(f64::INFINITY, fs_spec::fmin)
+    }
+
+    fn longest_delay(&self, _st: &States) -> f64 {
+        let d = self.delayed.iter().map(DelayLane::longest_delay);
+        d.fold(0.0, fs_spec::fmax)
+    }
+
+    fn trunc(&self, cx: &StepCx, _x: &[f64], _st: &States) -> f64 {
+        let mut h = f64::INFINITY;
+        for l in &self.delayed {
+            let e = l.trunc(cx);
+            if e.is_nan() {
+                return e;
+            }
+            h = fs_spec::fmin(h, e);
+        }
+        h
     }
 
     fn eval_iter(
@@ -567,6 +672,11 @@ impl Group for LapGroup {
                 sink(l.inst, "I");
             }
         }
+        for l in &self.delayed {
+            if matches!(l.out, Output::I(..)) {
+                sink(l.inst, "I");
+            }
+        }
     }
 
     fn currents(&self, x: &[f64], _st: &States, out: &mut [f64]) {
@@ -585,11 +695,110 @@ impl Group for LapGroup {
             out[k] = y;
             k += 1;
         }
+        for l in &self.delayed {
+            if matches!(l.out, Output::I(..)) {
+                out[k] = l.output(x);
+                k += 1;
+            }
+        }
     }
 }
 
 fn decline(i: InstId, key: &str, msg: impl Into<String>) -> Decline {
     Decline::new(key, Some(i), msg)
+}
+
+fn output_of(i: InstId, inst: &fs_ir::Instance) -> Result<Output, Decline> {
+    match crate::params::get(&inst.params, "output") {
+        Some(Value::Str(s)) if s == "v" => {
+            let no = "voltage output without a branch";
+            let b = inst.branch;
+            Ok(Output::V(
+                b.ok_or_else(|| decline(i, "lt:elem:laplace:branch", no))?,
+            ))
+        }
+        Some(Value::Str(s)) if s == "i" => Ok(Output::I(inst.terminals[0], inst.terminals[1])),
+        _ => Err(decline(i, "lt:elem:laplace:output", "unknown output kind")),
+    }
+}
+
+/// A lane whose H(s) is a sum of fractions with delays, for `.tran`.
+fn delay_lane(
+    i: InstId,
+    inst: &fs_ir::Instance,
+    h: &fs_ir::HExpr,
+    lin: Vec<(UnknownId, f64)>,
+    cx: &mut dyn PlanCx,
+) -> Result<DelayLane, Decline> {
+    let refused = |r: split::Refusal| decline(i, r.0, format!("{}: {}", inst.name, r.1));
+    let parts = split::split(h)
+        .and_then(|t| split::parts(&t))
+        .map_err(refused)?;
+    let mut blocks = Vec::new();
+    let mut n = 0;
+    for part in parts {
+        let r = realize(&part.num, &part.den).map_err(|why| {
+            let msg = format!("{}: Laplace H(s) {why}", inst.name);
+            decline(i, "lt:laplace:value", msg)
+        })?;
+        let w = (n..n + r.alpha.len())
+            .map(|k| cx.internal(i, &format!("w{k}"), UnknownKind::Internal))
+            .collect();
+        n += r.alpha.len();
+        blocks.push(Block::new(part, r, w));
+    }
+    let mut l = DelayLane::new(i, output_of(i, inst)?, blocks);
+    let (p, n) = (inst.terminals[0], inst.terminals[1]);
+    let (mut ccells, mut cvals) = (Vec::new(), Vec::new());
+    let mut put = |cx: &mut dyn PlanCx, row, col, v: f64| {
+        let c = cx.matrix(i, row, col, Class::Const);
+        ccells.push(c);
+        cvals.push(v);
+        c
+    };
+    // the rows of the output, and the sign of `y` on their matrix side
+    let rows = match l.out {
+        Output::V(b) => {
+            put(cx, p, b, 1.0);
+            put(cx, n, b, -1.0);
+            put(cx, b, p, 1.0);
+            put(cx, b, n, -1.0);
+            vec![(b, -1.0)]
+        }
+        Output::I(p, n) => vec![(p, 1.0), (n, -1.0)],
+    };
+    for b in &l.blocks {
+        let mut a = Vec::new();
+        for (k, &w) in b.w.iter().enumerate() {
+            cx.capacitance(i, w, fs_ir::GROUND, b.r.tau, true);
+            if let Some(&next) = b.w.get(k + 1) {
+                put(cx, w, next, -1.0);
+                continue;
+            }
+            for (&w0, &alpha) in b.w.iter().zip(&b.r.alpha) {
+                put(cx, w, w0, alpha);
+            }
+            for &(u, c) in &lin {
+                a.push((cx.matrix(i, w, u, Class::Step), -c));
+            }
+        }
+        l.in_a.push(a);
+        let last = b.w.last();
+        l.in_b.push(last.map(|&w| cx.rhs(i, w, Class::Step)));
+        for (&w, &beta) in b.w.iter().zip(&b.r.beta) {
+            for &(row, sign) in &rows {
+                put(cx, row, w, sign * beta);
+            }
+        }
+    }
+    for &(row, sign) in &rows {
+        for &(u, c) in &lin {
+            l.out_a.push((cx.matrix(i, row, u, Class::Step), sign * c));
+        }
+        l.out_b.push((cx.rhs(i, row, Class::Step), -sign));
+    }
+    (l.ccells, l.cvals, l.lin) = (ccells, cvals, lin);
+    Ok(l)
 }
 
 impl DeviceKind for Laplace {
@@ -606,6 +815,7 @@ impl DeviceKind for Laplace {
     ) -> Result<Option<Box<dyn Group>>, Decline> {
         let temp = cx.run().temp;
         let mut lanes = Vec::new();
+        let mut delayed = Vec::new();
         for &i in insts {
             let inst = cx.circuit().instances[i as usize].clone();
             crate::params::check_known(&inst, i, &["output"], "lt:elem:laplace")?;
@@ -625,21 +835,12 @@ impl DeviceKind for Laplace {
                 .iter()
                 .any(|a| matches!(a, fs_ir::Analysis::Tran { .. }));
             let lin0 = linear_form_with(&cx.circuit().exprs, lp.input, true);
-            // A non-rational H (front `laplace::direct`) runs in `.ac` and the OP only:
-            // the static gain H(0) plus `H(jw) - H(0)` per frequency (`Direct::tree`)
+            // A non-rational H (front `laplace::direct`): in `.ac` and the OP the static gain
+            // H(0) plus `H(jw) - H(0)` per frequency (`Direct::tree`); with `.tran` a sum of
+            // fractions with delays (`DelayLane`)
             let mut tree = None;
             let mut dc_trouble = false;
             if let Some(h) = &lp.h {
-                if has_tran {
-                    return Err(decline(
-                        i,
-                        "lt:laplace:non-rational",
-                        format!(
-                            "{}: a non-rational Laplace H(s) is supported in .ac and the operating point only, not in .tran",
-                            inst.name
-                        ),
-                    ));
-                }
                 if lin0.is_none() {
                     return Err(decline(
                         i,
@@ -650,7 +851,16 @@ impl DeviceKind for Laplace {
                         ),
                     ));
                 }
-                let (mut h0, h0i) = hexpr::eval(h, (0.0, 0.0));
+                if has_tran {
+                    let lin = lin0.unwrap_or_default();
+                    delayed.push(delay_lane(i, &inst, h, lin, cx)?);
+                    continue;
+                }
+                let (mut h0, mut h0i) = hexpr::eval(h, (0.0, 0.0));
+                // 0/0 of a pole that cancels (a zero-order hold): the limit
+                if let (true, Some(v)) = (h0.is_nan(), split::limit_at_dc(h)) {
+                    (h0, h0i) = (v, 0.0);
+                }
                 // H(0) not finite (`1/sqrt(s)`, NaN): output 0 at DC like the pole at s = 0
                 // above (LTspice: "Trouble evaluating Laplacian at DC.", inf.net),
                 // with a WARNING (`Group::diagnostics`)
@@ -699,17 +909,7 @@ impl DeviceKind for Laplace {
                 }
             };
             let (p, n) = (inst.terminals[0], inst.terminals[1]);
-            let out = match crate::params::get(&inst.params, "output") {
-                Some(Value::Str(s)) if s == "v" => Output::V(inst.branch.ok_or_else(|| {
-                    decline(
-                        i,
-                        "lt:elem:laplace:branch",
-                        "voltage output without a branch",
-                    )
-                })?),
-                Some(Value::Str(s)) if s == "i" => Output::I(p, n),
-                _ => return Err(decline(i, "lt:elem:laplace:output", "unknown output kind")),
-            };
+            let out = output_of(i, &inst)?;
             let unstable = unstable(&r);
             let ns = r.alpha.len();
             let w: Vec<UnknownId> = (0..ns)
@@ -887,6 +1087,8 @@ impl DeviceKind for Laplace {
         }
         Ok(Some(Box::new(LapGroup {
             lanes,
+            delayed,
+            phase: Phase::Tran,
             temp,
             time_held: false,
             eo: EvalOut::default(),

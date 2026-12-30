@@ -1,6 +1,15 @@
 //! Conducted mains-port limits (CISPR 32 / EN 55032 classes A and B, and the 9-150 kHz rows of
 //! IEC 61000-6-3:2026), dBuV levels and the final-measurement table (port of
-//! web/playground/src/viewer/emc.ts).
+//! web/playground/src/viewer/emc.ts). All other limits are data: [`Table`], one file per standard.
+
+mod cispr11;
+mod cispr14_1;
+mod cispr15;
+mod cispr32;
+mod iec61000_6_3;
+mod table;
+
+pub use table::{Detector, Quantity, Seg, Table, With, all, field, find, missing};
 
 use std::f64::consts::SQRT_2;
 
@@ -12,6 +21,8 @@ pub enum LimitClass {
     /// IEC 61000-6-3:2026 Table 4 (clause 4.3), AC mains port, only the rows below 150 kHz:
     /// QP limits over 9-150 kHz (CISPR 16 band A receiver), no AVG limit.
     Iec61000_6_3Lf,
+    /// A voltage or a current limit of a table.
+    Table(&'static Table),
 }
 
 impl LimitClass {
@@ -20,7 +31,10 @@ impl LimitClass {
             "cispr32b" | "b" | "classb" | "en55032b" => Some(LimitClass::Cispr32B),
             "cispr32a" | "a" | "classa" | "en55032a" => Some(LimitClass::Cispr32A),
             "iec61000-6-3-lf" => Some(LimitClass::Iec61000_6_3Lf),
-            _ => None,
+            // a field or a power is not read from one trace
+            s => find(s)
+                .filter(|t| matches!(t.quantity, Quantity::Voltage | Quantity::Current))
+                .map(LimitClass::Table),
         }
     }
     pub fn id(self) -> &'static str {
@@ -28,6 +42,7 @@ impl LimitClass {
             LimitClass::Cispr32A => "cispr32a",
             LimitClass::Cispr32B => "cispr32b",
             LimitClass::Iec61000_6_3Lf => "iec61000-6-3-lf",
+            LimitClass::Table(t) => t.id,
         }
     }
     pub fn label(self) -> &'static str {
@@ -35,6 +50,7 @@ impl LimitClass {
             LimitClass::Cispr32A => "CISPR 32 Class A",
             LimitClass::Cispr32B => "CISPR 32 Class B",
             LimitClass::Iec61000_6_3Lf => "IEC 61000-6-3:2026 9-150 kHz",
+            LimitClass::Table(t) => t.label,
         }
     }
     /// Lowest and highest frequency (Hz) with a limit of this class.
@@ -42,12 +58,44 @@ impl LimitClass {
         match self {
             LimitClass::Cispr32A | LimitClass::Cispr32B => (LIMIT_F0, LIMIT_F1),
             LimitClass::Iec61000_6_3Lf => (9e3, 150e3),
+            LimitClass::Table(t) => t.range(),
+        }
+    }
+    /// The ends of the range and every frequency between them where a limit starts, ends or steps:
+    /// the receiver reads these points as well ([`limit_at`] has the lower limit there).
+    pub fn breaks(self) -> Vec<f64> {
+        let mut v = match self {
+            LimitClass::Cispr32A | LimitClass::Cispr32B => vec![LIMIT_F0, 500e3, 5e6, LIMIT_F1],
+            LimitClass::Iec61000_6_3Lf => vec![9e3, 50e3, 150e3],
+            LimitClass::Table(t) => (t.peak.iter().chain(t.qp).chain(t.average))
+                .flat_map(|s| [s.f0, s.f1])
+                .collect(),
+        };
+        v.sort_by(f64::total_cmp);
+        v.dedup();
+        v
+    }
+    /// The unit of the readings it limits.
+    pub fn unit(self) -> &'static str {
+        match self {
+            LimitClass::Table(t) => t.quantity.unit(),
+            _ => Quantity::Voltage.unit(),
+        }
+    }
+    /// The network it is measured with.
+    pub fn with(self) -> With {
+        match self {
+            LimitClass::Table(t) => t.with,
+            _ => With::Lisn,
         }
     }
     /// Whether the class has AVG limits. Without them AVG readings are not judged: the AVG
     /// verdict is "not applicable", never a PASS.
     pub fn has_avg(self) -> bool {
-        !matches!(self, LimitClass::Iec61000_6_3Lf)
+        match self {
+            LimitClass::Table(t) => !t.average.is_empty(),
+            c => c != LimitClass::Iec61000_6_3Lf,
+        }
     }
 }
 
@@ -79,6 +127,10 @@ pub fn limit_at(cls: LimitClass, f: f64) -> Option<Limit> {
         return None;
     }
     match cls {
+        LimitClass::Table(t) => Some(Limit {
+            qp: t.at(Detector::QuasiPeak, f)?,
+            avg: t.at(Detector::Average, f),
+        }),
         LimitClass::Iec61000_6_3Lf => {
             let qp = if f < 50e3 {
                 log_interp(f, 9e3, 120.5, 50e3, 110.0)
@@ -152,6 +204,12 @@ impl FinalRow {
         };
         if a < b { a } else { b }
     }
+
+    /// Whether this row has to be shown instead of `o`: it fails and `o` does not, or its margin
+    /// is clearly smaller.
+    pub fn worse_than(&self, o: &FinalRow) -> bool {
+        (!self.pass && o.pass) || self.margin() < o.margin() - 0.1
+    }
 }
 
 /// Pre-scan margin window for re-tuning: the 1.5 dB scalloping loss of a line midway between two
@@ -174,7 +232,12 @@ fn fin(v: Option<f64>) -> f64 {
     }
 }
 
-fn final_row(cls: LimitClass, f: f64, q: Option<f64>, v: Option<f64>) -> Option<FinalRow> {
+pub(crate) fn final_row(
+    cls: LimitClass,
+    f: f64,
+    q: Option<f64>,
+    v: Option<f64>,
+) -> Option<FinalRow> {
     let l = limit_at(cls, f)?;
     let a = if fin(q).is_finite() {
         l.qp - fin(q)
@@ -208,7 +271,8 @@ fn cmp(a: f64, b: f64) -> std::cmp::Ordering {
 /// restricted to frequencies with a limit; the `n` smallest margins are returned, sorted by
 /// frequency. With `retune` (a receiver's final measurement: peak search near the candidate, then
 /// QP / AVG there), rows carry the re-tuned frequency and readings and are ranked by the re-tuned
-/// margins. `qp` / `av` are dBuV per scan point.
+/// margins; a candidate whose own reading is the worse one (a limit step between the two points)
+/// keeps it. `qp` / `av` are dBuV per scan point.
 pub fn final_table(
     freq: &[f64],
     qp: Option<&[f64]>,
@@ -267,6 +331,7 @@ pub fn final_table(
     };
     // Re-tune the n worst candidates plus any whose pre-scan margin is within RETUNE_WINDOW_DB of
     // the n-th (re-tuning can raise a reading by up to the scan's scalloping loss), at most 2n.
+    // The table is for reading only: `judge` looks for everything that can fail.
     let cut = if cand.len() > n && n > 0 {
         m[cand[n - 1]] + RETUNE_WINDOW_DB
     } else {
@@ -277,12 +342,20 @@ pub fn final_table(
         if k >= n && m[i] > cut {
             break;
         }
-        let r = retune(freq[i])
-            .and_then(|t| final_row(cls, t.f, t.qp, t.av))
-            .or_else(|| at(i));
-        let Some(r) = r else { continue };
+        let own = at(i);
+        let r = match (
+            retune(freq[i]).and_then(|t| final_row(cls, t.f, t.qp, t.av)),
+            own,
+        ) {
+            (Some(r), Some(o)) if o.worse_than(&r) => o,
+            (Some(r), _) | (None, Some(r)) => r,
+            (None, None) => continue,
+        };
         // two candidates may climb to the same maximum: keep it once (within half a scan step)
-        let step = (freq[(i + 1).min(len - 1)] - freq[i.saturating_sub(1)]).abs() / 2.0;
+        let step = crate::record::larger(
+            (freq[(i + 1).min(len - 1)] - freq[i]).abs(),
+            (freq[i] - freq[i.saturating_sub(1)]).abs(),
+        );
         if !rows.iter().any(|x| (x.f - r.f).abs() <= step / 2.0) {
             rows.push(r);
         }
@@ -312,3 +385,6 @@ pub fn worst_margin(
     }
     best
 }
+
+#[cfg(test)]
+mod tests;

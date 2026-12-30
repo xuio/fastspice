@@ -177,6 +177,9 @@ impl Window {
     }
 }
 impl Group for WinGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn defcon_gmin_vmax(&self, _x: &[f64]) -> Option<f64> {
         Some(self.vmax)
     }
@@ -897,6 +900,9 @@ impl DeviceKind for ZeroG {
     }
 }
 impl Group for ZeroGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn eval_iter(
         &mut self,
         _tier: Tier,
@@ -984,6 +990,9 @@ impl DeviceKind for &'static Jump {
     }
 }
 impl Group for JumpGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn eval_step(&mut self, cx: &StepCx, _st: &mut States, out: &mut [f64]) {
         let v = if cx.t > self.j.tj { self.j.amp } else { 0.0 };
         for &r in &self.rhs {
@@ -1095,6 +1104,9 @@ impl DeviceKind for NanStrict {
     }
 }
 impl Group for NanStrictGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn trunc_strict(&self, cx: &StepCx, _x: &[f64], _st: &States) -> f64 {
         if cx.order >= 2 {
             f64::NAN

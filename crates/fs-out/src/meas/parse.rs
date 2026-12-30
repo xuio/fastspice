@@ -17,6 +17,8 @@ pub enum MeasOp {
     Rms,
     Integ,
     TrigTarg,
+    /// A function of a `.hb` result ([`super::hb`]).
+    Hb(super::hb::HbOp),
 }
 
 impl MeasOp {
@@ -77,6 +79,8 @@ pub struct MeasSpec {
     pub at: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
+    /// The words of [`MeasOp::Hb`].
+    pub hb: Option<Box<super::hb::HbFn>>,
 }
 
 impl MeasSpec {
@@ -111,6 +115,7 @@ impl MeasSpec {
         texts.extend(self.at.iter());
         texts.extend(self.from.iter());
         texts.extend(self.to.iter());
+        texts.extend(self.hb.iter().flat_map(|h| h.texts()));
         for c in conds.into_iter().flatten() {
             texts.extend(c.lhs.iter());
             texts.extend(c.rhs.iter());
@@ -335,7 +340,17 @@ pub fn parse_meas(line: &str, default_analysis: AnalysisKind) -> Result<MeasSpec
         at: None,
         from: None,
         to: None,
+        hb: None,
     };
+    if analysis == AnalysisKind::Hb
+        && let Some(r) = super::hb::read(&toks)
+    {
+        let (expr, f) = r?;
+        spec.op = MeasOp::Hb(f.op);
+        spec.expr = Some(expr);
+        spec.hb = Some(Box::new(f));
+        return Ok(spec);
+    }
     let Some(first) = toks.first() else {
         return Err("incomplete .meas".into());
     };

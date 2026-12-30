@@ -176,6 +176,19 @@ impl StepRules {
                         r.pulses.push(pu);
                     }
                 }
+                // each tone caps the step like a SINE of its own
+                WaveKind::Tones => {
+                    let Ok(Waveform::Tones(s)) = Waveform::tones(&w.args) else {
+                        continue;
+                    };
+                    r.sins.extend(s.tones.iter().map(|t| SinCap {
+                        freq: t.freq,
+                        period: 1.0 / t.freq,
+                        td: 0.0,
+                        end: f64::INFINITY,
+                        phi: t.phi * (std::f64::consts::PI / 180.0),
+                    }));
+                }
                 WaveKind::Fra => {
                     if let Ok(s) = fs_spec::fra::Schedule::decode(&w.args) {
                         r.fras.push(s);

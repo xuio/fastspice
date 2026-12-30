@@ -1,17 +1,17 @@
 #!/bin/sh
 # Install a pinned CLI release into a user-owned directory. No shell profile changes.
 set -eu
-version=1.1.0
+version=1.2.0
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64)
     target=x86_64-unknown-linux-musl
-    digest=f0402229be9b9dd6364c6258ec73e939ea845a6124b51787429437c6405cf2ed ;;
+    digest=60d5f0ee0999d6bfb60bbb2b03bb0f96164abcf3ac0d27edb74f6fba437826d5 ;;
   Linux/aarch64|Linux/arm64)
     target=aarch64-unknown-linux-musl
-    digest=5f7295b573e515a00a88248ea53d12fb5c23bb6dac1ac27b6beb1291cdc30e0c ;;
+    digest=98331b3f88ad6fabb1c47a88e340479818c1708dddc37b353e4566e5efdb17f0 ;;
   Darwin/arm64)
     target=aarch64-apple-darwin
-    digest=9c06c449a01f1d3ba26622328599c68901bf0c0f74de72de9c52a328214e7eca ;;
+    digest=9a80f7d61b6f2566fdbf7cd136f5be6129937eea635e81c94e5f16af9f8814da ;;
   *) echo "FastSpice requires Linux x86-64-v3, Linux arm64 or macOS arm64." >&2; exit 2 ;;
 esac
 dest=${FASTSPICE_BIN_DIR:-"$HOME/.local/bin"}
@@ -36,8 +36,12 @@ if command -v sha256sum >/dev/null 2>&1; then
 else
   echo "$digest  $name.tar.gz" | shasum -a 256 -c -
 fi
-tar -xzf "$name.tar.gz" "$name/fastspice"
+tar -xzf "$name.tar.gz"
 "./$name/fastspice" --version
+# other programs of the release stay beside fastspice
+for extra in "$name"/fastspice-*; do
+  [ ! -f "$extra" ] || mv -f "$extra" "$dest/"
+done
 mv -f "$name/fastspice" "$dest/fastspice"
 echo "Installed $dest/fastspice"
 case ":$PATH:" in

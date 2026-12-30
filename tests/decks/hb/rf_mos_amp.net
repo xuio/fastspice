@@ -1,0 +1,25 @@
+* rf_mos_amp: MOS amplifier (level 1) with a tuned load near compression
+*# purpose: MOS amplifier (level 1) with a tuned load near compression
+*# kind: solved
+*# out: V(g) V(out)
+*# period: 2e-08
+*# settle: 400
+*# steps: 2000
+*# grid: 61
+VDD vdd 0 3.3
+V1 s 0 SINE(0 0.8 50Meg)
+RS s ss 50
+CI ss g 100p
+VG vg 0 1.1
+RG vg g 5k
+M1 d g 0 0 NM W=300u L=1u
+CGS g 0 0.6p
+CGD g d 0.1p
+LD vdd d 200n Rser=0
+RD vdd d 600
+CD d 0 50p
+CO d out 100p
+RL out 0 1k
+.model NM NMOS(LEVEL=1 VTO=0.7 KP=100u LAMBDA=0.03)
+.hb 50Meg order=15
+.end

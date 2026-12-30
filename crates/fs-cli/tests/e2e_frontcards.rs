@@ -99,7 +99,7 @@ fn loadbias_acts_as_include() {
     lb("lb_elem").near("vn", 0.416667);
     let r = lb("lb_gone");
     r.near("vx", 5.0);
-    let line = "WARNING: lt:nodeset:unknown-node at gone.nds:1: unknown node gone";
+    let line = "2 of 3 names are nodes of this circuit, left out: gone";
     assert!(r.log.contains(line), "{}", r.log);
     let r = lb("lb_insub");
     r.near("vx", 5.0);
@@ -112,15 +112,13 @@ fn loadbias_without_its_file_declines() {
     run("loadbias/lb_extra.net", &[]).declines("lt:include:open");
 }
 
+/// (Before a notice and no file.)
 #[test]
-fn savebias_says_that_no_file_is_written() {
+fn savebias_writes_its_file() {
     let r = run("loadbias/lb_save.net", &[]);
     assert_eq!(r.code, 0, "{}", r.stderr);
     r.near("vx", 5.0);
-    assert!(!r.dir_files.iter().any(|f| f == "out.nds"));
-    let line = "NOTICE: lt:dot:savebias at lb_save.net:";
-    assert!(r.stderr.contains(line), "{}", r.stderr);
-    assert!(r.log.contains(line), "{}", r.log);
+    assert!(r.dir_files.iter().any(|f| f == "out.nds"));
 }
 
 #[test]

@@ -23,8 +23,9 @@
 //! | a compile failure or panic never affects results | `cache`: errors and panics become `Err`, the caller stays on the VM |
 #![allow(unsafe_code)]
 // Generated-code entry points; every unsafe block has a SAFETY comment.
-// WebAssembly (D34): no executable memory, so no cranelift-jit there; every compile returns
-// `JitError::Unsupported` and the caller stays on the VM (same as fs-jit).
+// WebAssembly (D34): no executable memory, so no cranelift-jit there; `wasm.rs` emits a module
+// that the host compiles (same as fs-jit). Without such a host every compile returns
+// `JitError::Unsupported` and the caller stays on the VM.
 #![cfg_attr(target_family = "wasm", allow(dead_code, unused_imports))]
 
 use std::sync::Arc;
@@ -42,6 +43,8 @@ pub mod cache;
 pub mod cost;
 mod emit;
 pub mod policy;
+#[cfg(target_family = "wasm")]
+mod wasm;
 mod wrappers;
 
 pub use cache::{Cache, Pending};
@@ -75,6 +78,20 @@ pub struct Options {
     pub verifier: bool,
     /// Keep the disassembly (`ExprJit::disasm`).
     pub disasm: bool,
+    /// WebAssembly: the column stride ([`Vm::capacity`]) the code is made for; a VM of another
+    /// capacity is not run by it. Native code takes the stride at run time: 0.
+    pub cap: usize,
+}
+
+impl Options {
+    /// These options for a VM of capacity `cap` (unchanged where the code does not depend on it).
+    pub fn for_cap(self, cap: usize) -> Options {
+        if cfg!(target_family = "wasm") {
+            Options { cap, ..self }
+        } else {
+            self
+        }
+    }
 }
 
 impl Default for Options {
@@ -83,6 +100,7 @@ impl Default for Options {
             speed: false,
             verifier: true,
             disasm: false,
+            cap: 0,
         }
     }
 }
@@ -100,6 +118,7 @@ pub struct Report {
     pub fused_in_code: Option<usize>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 type EntryFn = unsafe extern "C" fn(*const Ctx);
 
 /// Owner of the executable memory.
@@ -131,9 +150,13 @@ pub struct ExprJit {
     key: Vec<u64>,
     key_hash: u64,
     n_regs: usize,
+    #[cfg(not(target_family = "wasm"))]
     has_tables: bool,
     opts: Options,
+    #[cfg(not(target_family = "wasm"))]
     entry: EntryFn,
+    #[cfg(target_family = "wasm")]
+    code: wasm::Code,
     report: Report,
     disasm: Option<String>,
     /// Shared by every program of one batch module ([`batch`]); freed with the last of them.
@@ -234,14 +257,42 @@ impl ExprJit {
     /// Compile `p`. Errors leave nothing behind (the caller stays on the VM).
     pub fn compile(p: &Program, opts: &Options) -> Result<ExprJit, JitError> {
         #[cfg(target_family = "wasm")]
-        {
-            let _ = (p, opts);
-            Err(JitError::Unsupported(
-                "no Cranelift JIT on WebAssembly (T2 is native only)".into(),
-            ))
-        }
+        return Self::compile_wasm(p, opts);
         #[cfg(not(target_family = "wasm"))]
         Self::compile_native(p, opts)
+    }
+
+    /// The program as a WebAssembly module, compiled by the host (`wasm.rs`).
+    #[cfg(target_family = "wasm")]
+    fn compile_wasm(p: &Program, opts: &Options) -> Result<ExprJit, JitError> {
+        if !wasm::Code::can_install() {
+            return Err(JitError::Unsupported(
+                "no run-time compiler in this WebAssembly host".into(),
+            ));
+        }
+        let t0 = Instant::now();
+        wasm::supported(p, opts.cap).map_err(JitError::Program)?;
+        let h = p.key_hash() ^ (opts.cap as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let tag = (h ^ (h >> 32)) as i32;
+        let (module, _, calls) = wasm::emit(p, opts.cap, tag);
+        let code = wasm::Code::install(&module, tag, p.n_regs(), opts.cap)?;
+        Ok(ExprJit {
+            key: p.key(),
+            key_hash: p.key_hash(),
+            n_regs: p.n_regs(),
+            opts: *opts,
+            code,
+            report: Report {
+                instructions: p.len(),
+                inline_ops: p.len() - calls,
+                calls,
+                stores: p.output_regs().len(),
+                code_bytes: module.len(),
+                compile_ns: t0.elapsed().as_nanos() as u64,
+                fused_in_code: None,
+            },
+            disasm: None,
+        })
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -335,6 +386,37 @@ impl ExprJit {
     /// slots `0..lanes.len()` (inputs set by the caller as for the VM). `p` must be the program
     /// this code was compiled from (checked by its key hash; the full key is compared when the
     /// caller attaches the code, see [`ExprJit::matches`]).
+    #[cfg(target_family = "wasm")]
+    pub fn run_lanes(
+        &self,
+        vm: &mut Vm,
+        p: &Program,
+        c: &Consts,
+        lanes: &[u32],
+        _: &mut TableScratch,
+    ) {
+        assert_eq!(
+            p.key_hash(),
+            self.key_hash,
+            "fs-exprjit: code of another program"
+        );
+        assert_eq!(
+            vm.n_regs(),
+            self.n_regs,
+            "fs-exprjit: VM of another program"
+        );
+        // another thread's function table, or a VM of another capacity: the VM's own code
+        if !self.code.usable(vm.capacity()) {
+            return vm.run_lanes(p, c, lanes);
+        }
+        vm.run_lanes_with(p, c, lanes, |val, slot| self.code.run(val, slot));
+    }
+
+    /// Drop-in for [`Vm::run_lanes`]: gather the varying constants of `lanes`, then evaluate
+    /// slots `0..lanes.len()` (inputs set by the caller as for the VM). `p` must be the program
+    /// this code was compiled from (checked by its key hash; the full key is compared when the
+    /// caller attaches the code, see [`ExprJit::matches`]).
+    #[cfg(not(target_family = "wasm"))]
     pub fn run_lanes(
         &self,
         vm: &mut Vm,
@@ -407,6 +489,5 @@ impl ExprJit {
 /// Shared handle (the cache hands these out).
 pub type Shared = Arc<ExprJit>;
 
-#[cfg(all(test, not(target_family = "wasm")))]
-// T2 is native only: no Cranelift JIT on wasm32
+#[cfg(test)]
 mod tests;

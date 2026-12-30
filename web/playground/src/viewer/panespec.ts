@@ -11,11 +11,11 @@ import type { EdgeOpts } from "./edge";
 export type { PaneOpts, PaneType } from "./settings";
 
 const isTimeReal = (p: RawPlot) => p.variables[0]?.type === "time" && !p.complex;
-const isAcPlot = (p: RawPlot) => p.complex && !!p.imag && p.variables[0]?.type === "frequency";
+const isAcPlot = (p: RawPlot) => p.plotname !== "Harmonic Balance" && p.complex && !!p.imag && p.variables[0]?.type === "frequency";
 
 /** Pane types in menu order: id, label, available for this plot. */
 export const PANE_TYPES: { id: PaneType; label: (p: RawPlot) => string; ok: (p: RawPlot) => boolean }[] = [
-  { id: "wave", label: (p) => (isAcPlot(p) ? "AC magnitude / phase" : "Waveform"), ok: (p) => p.points > 0 },
+  { id: "wave", label: (p) => (isAcPlot(p) ? "AC magnitude / phase" : p.plotname === "Harmonic Balance" ? "Lines (magnitude / phase)" : "Waveform"), ok: (p) => p.points > 0 },
   { id: "fft", label: () => "FFT spectrum", ok: isTimeReal },
   { id: "emc", label: () => "EMC receiver (dBµV, limits)", ok: isTimeReal },
   { id: "stft", label: () => "Spectrogram (short-time FFT)", ok: isTimeReal },

@@ -21,5 +21,9 @@ cranelift-native = "0.132"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 cranelift-jit = "0.132"
 
+# there the host compiles a generated module: module format and host file are fs-jit's (wasm.rs)
+[target.'cfg(target_family = "wasm")'.dependencies]
+fs-jit.workspace = true
+
 [lints]
 workspace = true

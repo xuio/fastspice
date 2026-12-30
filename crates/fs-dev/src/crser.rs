@@ -36,6 +36,7 @@ use crate::api::{
     CellId, Class, Decline, DeviceKind, Group, PhaseCx, PlanCx, StateId, States, StepCx,
 };
 use crate::linear::CAP_IC_HOLD_G;
+use crate::memory::{Pack, Unpack};
 use crate::params;
 
 const PREFIX: &str = "lt:elem:C:rser";
@@ -57,6 +58,7 @@ pub const OPTIONS: &[&str] = &["fs_crser"];
 pub struct CapRser;
 
 struct Dev {
+    inst: InstId,
     a: UnknownId,
     b: UnknownId,
     br: UnknownId,
@@ -100,6 +102,32 @@ fn history(cx: &StepCx, st: &States, q: usize, i: usize) -> f64 {
 }
 
 impl Group for CrGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::Own
+    }
+    /// The charge with the capacitance it belongs to: with another one the voltage stays.
+    fn memory_save(&self, sink: &mut dyn FnMut(InstId, Pack)) {
+        for d in &self.devs {
+            let mut p = Pack::default();
+            p.f(d.c);
+            sink(d.inst, p);
+        }
+    }
+    fn memory_load(
+        &mut self,
+        inst: InstId,
+        _t: f64,
+        w: &mut Unpack,
+        s0: &mut [f64],
+    ) -> Result<(), String> {
+        let d = (self.devs.iter().find(|d| d.inst == inst)).ok_or("no such capacitor")?;
+        let c = w.f()?;
+        if c != d.c {
+            let q = &mut s0[d.st as usize];
+            *q = if c == 0.0 { 0.0 } else { d.c * (*q / c) };
+        }
+        w.end()
+    }
     fn ac_support(&self) -> crate::api::AcSupport {
         crate::api::AcSupport::Static
     }
@@ -290,6 +318,7 @@ impl DeviceKind for CapRser {
                 },
             ));
             devs.push(Dev {
+                inst: i,
                 a,
                 b,
                 br,

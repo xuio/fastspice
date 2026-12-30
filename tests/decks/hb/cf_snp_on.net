@@ -1,0 +1,21 @@
+* cf_snp_on: S-parameter file with rows on every harmonic: exact
+*# purpose: S-parameter file with rows on every harmonic: exact
+*# kind: closed
+*# out: V(p1) V(p2)
+*# period: 2e-08
+*# settle: 40
+*# steps: 4000
+*# grid: 9
+V1 a 0 SINE(0.1 0.6 50Meg)
+B1 0 p1 I=5e-3*(V(a)+0.5*V(a)**2+0.4*V(a)**3)
+X1 p1 p2 NW
+R2 p2 0 75
+.snp NW "cf_snp_on.s2p"
+*= Rx1 p1 x1 5
+*= Lx1 x1 x2 100n Rser=0
+*= Cx1 x2 0 22p
+*= Rx2 x2 p2 3
+*= Cx2 p2 0 10p
+*= Rx3 p1 0 10k
+.hb 50Meg order=3
+.end

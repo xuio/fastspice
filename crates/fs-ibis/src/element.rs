@@ -106,9 +106,10 @@ pub struct Element {
     pub isso_pd: Option<Pwl>,
     /// Clamps and terminations while the driver is off (0) and on (1).
     pub clamps: [Vec<Branch>; 2],
-    /// Charges of the clamps (transit times).
-    pub charges: Vec<Branch>,
-    /// Capacitances from the pad to a rail.
+    /// Charges of the clamps (transit times), each while the driver is off (0) and on (1): the
+    /// clamps of `odt=` bring their own.
+    pub charges: Vec<([bool; 2], Branch)>,
+    /// Capacitances from the pad to a rail, with [`SupplyCurrent::c_up`] at the supply.
     pub caps: Vec<(usize, f64)>,
     pub drive: Option<Drive>,
     /// Current from `supply` to `ground` while the driver is on, next to those of the tables.
@@ -183,25 +184,42 @@ impl IbisPart {
             high(s.power_clamp),
             low(s.gnd_clamp),
         ];
-        let t = &self.terminator;
         let mut charges = vec![];
-        for (p, tt, rail) in [
-            (&self.power_clamp, t.ttpower, POWER_CLAMP),
-            (&self.gnd_clamp, t.ttgnd, GND_CLAMP),
-        ] {
-            if let (Some(p), true) = (p, tt > 0.0) {
-                let f = Pwl {
-                    x: p.x.clone(),
-                    y: p.y.iter().map(|y| tt * y).collect(),
-                    lo: tt * p.lo,
-                    hi: tt * p.hi,
-                };
-                charges.push(Branch { rail, f });
+        for (of, active) in [(Some(self), [odt.is_none(), true]), (odt, [true, false])] {
+            let Some(of) = of else { continue };
+            let t = &of.terminator;
+            for (p, tt, rail) in [
+                (&of.power_clamp, t.ttpower, POWER_CLAMP),
+                (&of.gnd_clamp, t.ttgnd, GND_CLAMP),
+            ] {
+                if let (Some(p), true) = (p, tt > 0.0) {
+                    let f = Pwl {
+                        x: p.x.clone(),
+                        y: p.y.iter().map(|y| tt * y).collect(),
+                        lo: tt * p.lo,
+                        hi: tt * p.hi,
+                    };
+                    charges.push((active, Branch { rail, f }));
+                }
             }
         }
         let caps = match self.c_comp {
             CComp::Lumped(c) => vec![(PULLDOWN, c)],
             CComp::Split(c) => c.into_iter().enumerate().collect(),
+        };
+        // what `[Composite Current]` found at the supply is no longer at the ground: one capacitor
+        // from the pad to each of the two
+        let caps = match &self.supply_current {
+            Some(i) if i.c_up != 0.0 => {
+                let at = |high: bool| {
+                    (caps.iter().filter(|c| rails[c.0].high == high)).fold(0.0, |s, c| s + c.1)
+                };
+                vec![
+                    (POWER_CLAMP, at(true) + i.c_up),
+                    (GND_CLAMP, at(false) - i.c_up),
+                ]
+            }
+            _ => caps,
         };
         let caps = caps.into_iter().filter(|c| c.1 != 0.0).collect();
         let enable = (self.model_type.can_disable()).then_some(self.enable_active_low);
@@ -284,7 +302,10 @@ impl IbisPart {
     }
 
     fn comparator(&self) -> Option<Receiver> {
-        let t = self.thresholds?;
+        // the levels of a pair say nothing about one pin, and the defaults of the format neither
+        let t = self
+            .thresholds
+            .filter(|t| !(t.assumed && t.vdiff.is_some()))?;
         let rail = |s: Supply| match s {
             Supply::Pullup => Some(PULLUP),
             Supply::Pulldown => Some(PULLDOWN),
@@ -352,11 +373,14 @@ impl Writer {
         self.list(&p.y);
         self.0.extend([p.lo, p.hi]);
     }
+    fn branch(&mut self, b: &Branch) {
+        self.n(b.rail);
+        self.pwl(&b.f);
+    }
     fn branches(&mut self, v: &[Branch]) {
         self.n(v.len());
         for b in v {
-            self.n(b.rail);
-            self.pwl(&b.f);
+            self.branch(b);
         }
     }
     fn curve(&mut self, c: &Curve) {
@@ -423,13 +447,14 @@ impl Reader<'_> {
         let n = self.n(self.0.len())?;
         (0..n).map(|_| f(self)).collect()
     }
-    fn branches(&mut self) -> Option<Vec<Branch>> {
-        self.many(|r| {
-            Some(Branch {
-                rail: r.n(3)?,
-                f: r.pwl()?,
-            })
+    fn branch(&mut self) -> Option<Branch> {
+        Some(Branch {
+            rail: self.n(3)?,
+            f: self.pwl()?,
         })
+    }
+    fn branches(&mut self) -> Option<Vec<Branch>> {
+        self.many(Reader::branch)
     }
     fn active(&mut self) -> Option<[bool; 2]> {
         Some([self.b()?, self.b()?])
@@ -482,7 +507,7 @@ fn rising(x: &[f64]) -> bool {
 }
 
 /// First number of the list: version of the layout.
-const LAYOUT: f64 = 3.0;
+const LAYOUT: f64 = 4.0;
 
 impl Element {
     /// All numbers of the element in a fixed order. How a table was found is not part of it.
@@ -499,7 +524,11 @@ impl Element {
         for c in &self.clamps {
             w.branches(c);
         }
-        w.branches(&self.charges);
+        w.n(self.charges.len());
+        for (active, b) in &self.charges {
+            w.active(*active);
+            w.branch(b);
+        }
         w.n(self.caps.len());
         for (rail, c) in &self.caps {
             w.n(*rail);
@@ -564,7 +593,7 @@ impl Element {
             isso_pu: r.opt(Reader::pwl)?,
             isso_pd: r.opt(Reader::pwl)?,
             clamps: [r.branches()?, r.branches()?],
-            charges: r.branches()?,
+            charges: r.many(|r| Some((r.active()?, r.branch()?)))?,
             caps: {
                 let n = r.n(4)?;
                 (0..n)

@@ -119,13 +119,23 @@ pub(super) struct PackagePin {
     /// Name prefix of the (sub)circuit instance the part stands in.
     circuit: String,
     name: String,
+    /// The component of the pin: another one is another chip.
+    component: Option<String>,
     /// The pin's name in the file.
     label: String,
     at: Coupled,
     pin: u32,
     die: u32,
     ground: u32,
+    /// The ports and pins whose current passes through `pin` and `ground`.
+    tags: [Vec<u32>; 2],
     loc: SrcLoc,
+}
+
+/// Terminals 0 and 1 of the elements of a package: nodes with the ports and pins behind them, in the
+/// form of `term_pending`.
+fn at_pins(a: (u32, &[u32]), b: (u32, &[u32])) -> Vec<(u32, u32, Vec<u32>)> {
+    vec![(0, a.0, a.1.to_vec()), (1, b.0, b.1.to_vec())]
 }
 
 /// The parameters of an X line.
@@ -332,7 +342,10 @@ impl Elab<'_> {
             notes.push("the driver cannot be switched off: en is not used".into());
         }
         if !open[3] && e.receiver.is_none() {
-            let msg = format!("{name}: rx is connected, but the model has no receiver");
+            let msg = format!(
+                "{name}: rx is connected, but the model has no receiver with a level for one pin \
+                 (none at all, or differential thresholds only: compare the two pads in the netlist)"
+            );
             return Err(err("ibis:pin:rx", msg));
         }
         if a.own_supply && !open[4] {
@@ -390,12 +403,28 @@ impl Elab<'_> {
         let mut t = [0; 6];
         for (k, n) in nodes.iter().enumerate() {
             if !open[k] {
+                self.term_seq = k as u32;
                 t[k] = self.term(env, n);
             }
         }
         if a.own_supply {
             self.own_supply(&name, e, &mut t, open[5], loc)?;
         }
+        // `I1` and `I6` of the part are the currents into its pins: with what the package has there
+        let tags = [(0, "I1"), (5, "I6")].map(|(k, current)| {
+            let pin = super::PIN_TAG + self.pin_terms.len() as u32;
+            let node = self.nodes[t[k as usize] as usize].0.clone();
+            self.pin_terms.push((name.clone(), current, node, vec![]));
+            match self.term_pending.iter_mut().find(|p| p.0 == k) {
+                Some(p) => p.2.push(pin),
+                None => self.term_pending.push((k, t[k as usize], vec![pin])),
+            }
+            let own = self.term_pending.iter().find(|p| p.0 == k);
+            own.map_or(vec![], |p| p.2.clone())
+        });
+        let pad = t[0];
+        let mut of_part = std::mem::take(&mut self.term_pending);
+        self.term_pending = at_pins((pad, &tags[0]), (t[5], &tags[1]));
         t[0] = match &p.coupled {
             None => self.package(&name, p, t[0], t[5], loc)?,
             Some(at) => {
@@ -408,11 +437,13 @@ impl Elab<'_> {
                     card,
                     circuit: self.envs[env].prefix.clone(),
                     name: name.clone(),
+                    component: chosen.component.clone(),
                     label: a.q.pin.clone().unwrap_or_default(),
                     at: at.clone(),
                     pin: t[0],
                     die,
                     ground: t[5],
+                    tags: tags.clone(),
                     loc,
                 });
                 die
@@ -440,6 +471,11 @@ impl Elab<'_> {
                 loc,
             )?;
         }
+        if die != pad {
+            // the part is not at the pin
+            of_part.retain(|p| p.0 != 0);
+        }
+        self.term_pending = of_part;
         let model = self.models.len() as u32;
         self.models.push(Model {
             name: format!("{name}@{}", ready.name),
@@ -466,19 +502,27 @@ impl Elab<'_> {
         Ok(())
     }
 
-    /// The coupled packages: the parts of one `.ibis` name in one (sub)circuit are the pins of one
-    /// chip.
+    /// The coupled packages: the parts of one `.ibis` name and one component in one (sub)circuit are
+    /// the pins of one chip.
     pub(super) fn ibis_packages(&mut self) {
         let mut pins = std::mem::take(&mut self.ibis_pins);
         while !pins.is_empty() {
-            let (card, circuit) = (pins[0].card, pins[0].circuit.clone());
-            let (group, rest): (Vec<_>, Vec<_>) =
-                (pins.into_iter()).partition(|p| p.card == card && p.circuit == circuit);
+            let first = pins.remove(0);
+            let one_chip = |p: &PackagePin| {
+                p.card == first.card
+                    && p.circuit == first.circuit
+                    && p.component == first.component
+                    && (p.at.file, &p.at.name) == (first.at.file, &first.at.name)
+            };
+            let (more, rest): (Vec<_>, Vec<_>) = pins.into_iter().partition(one_chip);
+            let mut group = vec![first];
+            group.extend(more);
             pins = rest;
             if let Err(e) = self.ibis_package(&group) {
                 self.diags.push(e.sev, e.key, Some(group[0].loc), e.msg);
             }
         }
+        self.term_pending.clear();
     }
 
     fn ibis_package(&mut self, g: &[PackagePin]) -> Result<(), LErr> {
@@ -568,6 +612,8 @@ impl Elab<'_> {
     /// R and L from the pins to the dies with their couplings, C at the pins.
     fn ibis_network(&mut self, g: &[PackagePin], n: &Network) -> Result<(), LErr> {
         for (i, p) in g.iter().enumerate() {
+            // these elements come after all X cards: the ports are those of this pin
+            self.term_pending = at_pins((p.pin, &p.tags[0]), (p.ground, &p.tags[1]));
             let loc = p.loc;
             if n.c[i] > 0.0 {
                 let v = Value::Num(n.c[i]);
@@ -616,6 +662,7 @@ impl Elab<'_> {
         }
         for &(i, j, c) in &n.c_mutual {
             let (a, b) = (&g[i], &g[j]);
+            self.term_pending = at_pins((a.pin, &a.tags[0]), (b.pin, &b.tags[0]));
             let role = format!("cpkg{j}");
             let v = Value::Num(c);
             self.synth(&a.name, &role, InstKind::Capacitor, a.pin, b.pin, v, a.loc)?;

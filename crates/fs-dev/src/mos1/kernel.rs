@@ -1153,6 +1153,10 @@ impl Mos1Group {
 }
 
 impl Group for Mos1Group {
+    /// The evaluation records are no memory: they only spare work.
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::States
+    }
     fn eval_lanes(&self) -> Option<(u32, u32)> {
         Some(self.evald)
     }
@@ -1215,6 +1219,42 @@ impl Group for Mos1Group {
                 );
             }
         }
+    }
+    /// Flicker noise follows the channel current (its direction: the mode); in the linear region
+    /// the channel has the thermal noise of its conductance ([`crate::api::noise::channel`]).
+    fn noise_moving(
+        &mut self,
+        cx: &crate::api::AcCx,
+        x: &[f64],
+        st: &States,
+        sink: &mut dyn FnMut(crate::api::noise::Moving),
+    ) {
+        use crate::api::noise::{Moving, Psd, channel, thermal};
+        let now: Vec<(f64, Option<Psd>)> = (self.lanes.iter().zip(&self.p))
+            .map(|(l, p)| {
+                let s0 = &st.s0[l.st as usize..l.st as usize + N_STATES];
+                let vds = s0[S_VDS];
+                let fwd = vds >= 0.0;
+                let vgs = if fwd { s0[S_VGS] } else { s0[S_VGS] - vds };
+                let vbs = if fwd { s0[S_VBS] } else { s0[S_VBS] - vds };
+                let at = |vds: f64| super::channel(p, vgs, vds, vbs);
+                let c = at(vds.abs());
+                let linear = (c.vgst > vds.abs()).then(|| {
+                    let g = channel(1.0 - vds.abs() / c.vgst, at(0.0).gds, at(c.vgst).gm);
+                    Psd::White(thermal(p.noise[3], g))
+                });
+                (1f64.copysign(vds), linear)
+            })
+            .collect();
+        self.ac_noise(cx, x, st, &mut |k, a, b, psd| {
+            let mut m = Moving::new(k, a, b, psd);
+            let (sign, linear) = now[k as usize / 6];
+            m.sign = Some(sign);
+            if let (4, Some(psd)) = (k % 6, linear) {
+                (m.plain, m.psd) = (Some(m.psd), psd);
+            }
+            sink(m);
+        });
     }
     fn ac_load(
         &mut self,
@@ -1696,6 +1736,7 @@ pub(super) fn plan(
             cx.charge(i, st + S_QG as u32, st + S_IQG as u32);
             cx.charge(i, st + S_QB as u32, st + S_IQB as u32);
             cx.charge(i, st + S_QD as u32, st + S_IQD as u32);
+            cx.own_charge(i, st + S_QS as u32);
         }
         // region changes are C1-smooth: crossing-only decisions (no order-1 restart)
         let dec = [cx.crossing(i), cx.crossing(i), cx.crossing(i)];

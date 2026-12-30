@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use fs_analysis::json::{self, Obj};
-use fs_analysis::opt::{Goal, Param, Reached, Score, Stop, Want};
+use fs_analysis::opt::{Goal, Param, Reached, Score, Slopes, Stop, Want};
 
 use super::input::{Input, Start, method_name};
 use super::{Done, Outcome, Tolerance};
@@ -140,6 +140,24 @@ fn why(o: &Outcome) -> String {
     }
 }
 
+/// How many designs of the search came from steps along slopes.
+fn along_slopes(o: &Outcome) -> usize {
+    match o.slopes {
+        Slopes::No => 0,
+        Slopes::All => o.searched,
+        Slopes::Until(n) => n,
+    }
+}
+
+fn way(o: &Outcome) -> String {
+    let went = match o.slopes {
+        Slopes::No => return String::new(),
+        Slopes::All => "along slopes".into(),
+        Slopes::Until(n) => format!("along slopes up to design {n}, then without them"),
+    };
+    format!("searched {went}; method = \"simplex\" never uses slopes\n")
+}
+
 fn headline(o: &Outcome) -> String {
     let goals = o.input.goals.goals();
     let mut effort = format!("{}, {}", count(o.searched, "design"), count(o.runs, "run"));
@@ -274,6 +292,7 @@ fn warnings(o: &Outcome) -> Vec<String> {
 pub fn text(o: &Outcome) -> String {
     let mut s = headline(o);
     s.push('\n');
+    s.push_str(&way(o));
     let goals = o.input.goals.goals();
     let params = o.input.space.params();
     if let Some(b) = o.best().filter(|b| b.score.class < 2) {
@@ -569,6 +588,7 @@ pub fn json(o: &Outcome) -> String {
         .str("deck", &o.deck)
         .raw("seed", o.seed.to_string())
         .str("method", method_name(o.method))
+        .int("designs_along_slopes", along_slopes(o))
         .str("result", result)
         .str("reason", reason)
         .int("designs", o.searched)

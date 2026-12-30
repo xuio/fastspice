@@ -390,7 +390,7 @@ fn nothing_grows() {
             let close = p.iter().zip(l).all(|(p, l)| (p - l).abs() <= 0.02 * l);
             assert!(close, "{method}{fmax} {c}: {p:?}, ladder {l:?}");
         }
-        let notice = r.log.contains("the edges that switches make (s1)");
+        let notice = r.log.contains("(switches, logic, IBIS drivers: s1)");
         assert_eq!(notice, fmax.is_empty(), "{}", r.log);
     }
 }
@@ -785,4 +785,53 @@ fn o_and_p_refusals() {
             Err(e) => assert!(e.contains(key), "{key}:\n{e}\n{card}"),
         }
     }
+}
+
+/// A vertical step of a PWL source counts in the choice of the highest frequency, as do the default
+/// time constants of EXP. The right arrival is the delay `l sqrt(L C)`; the front of a line with a constant
+/// `R` is `exp(-R l / (2 Z))` high and stays a step.
+#[test]
+fn a_vertical_step_sets_the_band() {
+    let deck = |wave: &str, len: f64, keys: &str| {
+        format!(
+            "* step\nV1 in 0 {wave}\nRs in a 50\nW1 a 0 b 0 RLGCMODEL=m N=1 L={len} {keys}\nRl b 0 50\n\
+             .model m W MODELTYPE=RLGC N=1 Lo=250n Co=100p Ro=1\n.options plotwinsize=0\n.tran 0 10u\n.end\n"
+        )
+    };
+    // first time at which V(b) reaches `v`
+    let reaches = |r: &Run, v: f64| {
+        let (t, b) = (col(r, "time"), col(r, "v(b)"));
+        let k = (1..t.len()).find(|k| b[*k] >= v).expect("no edge");
+        t[k - 1] + (v - b[k - 1]) / (b[k] - b[k - 1]) * (t[k] - t[k - 1])
+    };
+    for len in [0.02, 0.1, 2.0] {
+        let r = run("line_vertical", &deck("PWL(0 0 1n 0 1n 1)", len, ""));
+        let front = 0.5 * fs_libm::exp(-len / 100.0);
+        let delay = len * (250e-9_f64 * 100e-12).sqrt();
+        // twice 1/fmax, which is 1/1000 of the delay or 1 ps
+        let tolerance = top(2e-12, 2.5e-3 * delay);
+        let (low, middle, high) = (
+            reaches(&r, 0.1 * front),
+            reaches(&r, 0.5 * front),
+            reaches(&r, 0.9 * front),
+        );
+        eprintln!("{len} m: {middle:e} s, rise {:e} s", high - low);
+        assert!((middle - 1e-9 - delay).abs() < tolerance, "{len}: {middle}");
+        assert!(high - low < tolerance, "{len}: rise {}", high - low);
+        assert!(
+            r.log.contains("the vertical step of v1 counts as an edge"),
+            "{}",
+            r.log
+        );
+        assert!(!r.log.contains("is faster than"), "{}", r.log);
+    }
+    let r = run("line_vertical", &deck("PWL(0 0 1n 0 1n 1)", 0.1, "fmax=3g"));
+    let want = "WARNING: lossy line w1: the edge of v1 (vertical, counts as 1.000e-12 s)";
+    assert!(r.log.contains(want), "{}", r.log);
+    // two points at one time and one value are no step
+    let r = run("line_vertical", &deck("PWL(0 0 1u 0 1u 0 3u 1)", 0.1, ""));
+    assert!(r.log.contains("1.000e8 Hz (1000 / stop time)"), "{}", r.log);
+    // the default time constant of EXP: 1e-3 of the largest step, stop time / 1024
+    let r = run("line_vertical", &deck("EXP(0 1 1n)", 0.1, ""));
+    assert!(r.log.contains("9.766e-12 s of v1"), "{}", r.log);
 }

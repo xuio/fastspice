@@ -19,6 +19,14 @@ use crate::convert::Kind;
 pub use read::{read, read_with};
 pub use write::{WriteOptions, Written, write};
 
+/// How the comment line of a file with large-signal S-parameters begins (`.net ... hb`).
+pub const LARGE_SIGNAL: &str = "large-signal S-parameters";
+/// What whoever uses such numbers as a network must know.
+pub const LARGE_SIGNAL_WARNING: &str = "these are large-signal S-parameters: they hold only for the \
+     levels and terminations they were computed with. Cascading, de-embedding, another reference \
+     impedance, mixed mode, stability and passivity are the algebra of linear networks and give \
+     wrong results with them";
+
 /// Format of the number pairs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Format {

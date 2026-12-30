@@ -1,0 +1,10 @@
+Version 4
+SymbolType CELL
+SYMATTR Prefix C
+SYMATTR Value C
+PIN 16 0 NONE 0
+PINATTR PinName A
+PINATTR SpiceOrder 1
+PIN 16 64 NONE 0
+PINATTR PinName B
+PINATTR SpiceOrder 2

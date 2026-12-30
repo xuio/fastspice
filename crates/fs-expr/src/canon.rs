@@ -797,6 +797,21 @@ impl Canon {
             .collect()
     }
 
+    /// The expression has a function with a steep part between two flat ones (`limit`, `uramp`,
+    /// `min`, `max`, `tanh`, `atan`, `table`), so its value can pass an edge that no comparison
+    /// shows. False with a stateful function (`ddt`, `idt`, `delay`,
+    /// ..): its value depends on the step, not on the inputs alone.
+    pub fn steep(&self) -> bool {
+        self.calls.is_empty()
+            && self.nodes.iter().any(|n| {
+                let CNode::Op(op, _) = n else { return false };
+                matches!(
+                    op,
+                    Op::Limit | Op::Uramp | Op::Min | Op::Max | Op::Tanh | Op::Atan | Op::Table
+                )
+            })
+    }
+
     /// Per node: a comparison (`<`, `<=`, `>`, `>=`) at whose crossing the expression does not
     /// jump: every use of it is the condition of an `if` whose two branches are the same
     /// where the two sides are equal, as in `if(x>0, k*x, 0)`, which is `k*max(x,0)`. None in an

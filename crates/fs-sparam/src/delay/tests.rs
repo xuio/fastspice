@@ -131,6 +131,31 @@ fn case(name: &str) -> Test {
                 ..case("eight")
             }
         }
+        // six delays, constant R, no loss else
+        "constant six" => {
+            let at = |own: f64, next: f64, power: i32| -> Vec<f64> {
+                let one = |d: usize| {
+                    if d == 0 {
+                        own
+                    } else {
+                        next / fs_libm::powi(d as f64, power)
+                    }
+                };
+                (0..36)
+                    .map(|e: usize| one((e / 6).abs_diff(e % 6)))
+                    .collect()
+            };
+            Test {
+                n: 6,
+                l: at(0.35 * U, 0.07 * U, 2),
+                c: at(125.0 * P, -9.0 * P, 2),
+                r0: at(5.0, 0.0, 1),
+                rs: vec![0.0; 36],
+                g0: 0.0,
+                tand: 0.0,
+                sum: false,
+            }
+        }
         // every conductor has its own delay, and neighbours couple
         "nine" => {
             let at = |f: &dyn Fn(usize, usize) -> f64| -> Vec<f64> {
@@ -271,8 +296,50 @@ fn case(name: &str) -> Test {
     }
 }
 
+/// A bus of uneven conductors with constant resistances and no loss else.
+fn uneven(n: usize, seed: u64) -> Test {
+    let mut s = seed * 7919 + 13;
+    let mut u = || {
+        s = s
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (s >> 33) as f64 / (1u64 << 31) as f64
+    };
+    let (sl, sc) = (0.3 * u(), 0.3 * u());
+    let (kl, kc) = (0.1 + 0.2 * u(), 0.05 + 0.08 * u());
+    let mut row = |f: &dyn Fn(f64) -> f64| (0..n).map(|_| f(u())).collect::<Vec<f64>>();
+    let l = row(&|u| 0.33 * (1.0 + sl * (u - 0.5)));
+    let c = row(&|u| 125.0 * (1.0 + sc * (u - 0.5)));
+    let r = row(&|u| 2.0 + 8.0 * u);
+    let full = |own: &[f64], k: f64, unit: f64| -> Vec<f64> {
+        let at = |e: usize| {
+            let (i, j) = (e / n, e % n);
+            let falling = (1..i.abs_diff(j)).fold(k, |v, _| 0.4 * v);
+            unit * if i == j {
+                own[i]
+            } else {
+                (own[i] * own[j]).sqrt() * falling
+            }
+        };
+        (0..n * n).map(at).collect()
+    };
+    Test {
+        n,
+        l: full(&l, kl, U),
+        c: full(&c, -kc, P),
+        r0: full(&r, 0.0, 1.0),
+        rs: vec![0.0; n * n],
+        g0: 0.0,
+        tand: 0.0,
+        sum: false,
+    }
+}
+
 fn run(name: &str, len: f64, f_max: f64) -> (Model, Report) {
-    let t = case(name);
+    run_of(&case(name), len, f_max)
+}
+
+fn run_of(t: &Test, len: f64, f_max: f64) -> (Model, Report) {
     let law = |w: f64, z: &mut [C64], y: &mut [C64]| t.law(w, z, y);
     // C at high frequency = the constant of the law
     let line = Line {
@@ -331,9 +398,11 @@ fn lines_of_all_kinds() {
         let (dense, at) = passive::largest(&m, &grid, if m.n > 4 { 4 } else { 10 });
         let dense = dense - 1.0;
         let asymmetry = passive::asymmetry(&m, r.band.1);
+        // no line here has a conductance to ground at 0 Hz
+        let open = 1.0 - crate::dense::largest_singular_value(m.n, &m.ends(0.0).0);
         let text = format!(
             "{name:8} {len:5} m {f:.1e} Hz: {} delay(s), order {} {:?} {:?}, error {:.1e}, sigma-1 {:.1e} \
-             -> {:.1e}, dense {dense:.1e}, {} rounds, {} fits, asymmetry {asymmetry:.1e}, largest at {:.2} x the band",
+             -> {:.1e}, dense {dense:.1e}, {} rounds, {} fits, asymmetry {asymmetry:.1e}, leakage {open:.1e}, largest at {:.2} x the band",
             m.delays.len(),
             m.p.order(),
             q(&m.a),
@@ -347,8 +416,12 @@ fn lines_of_all_kinds() {
         );
         let basis = m.states() - m.c.iter().map(Rational::order).sum::<usize>();
         let fits = !is_large(m.n, m.delays.len(), basis, m.states() - basis);
-        let good =
-            fits && r.passivity.passive && dense <= 1e-7 && r.error <= limit && asymmetry < 1e-4;
+        let good = fits
+            && r.passivity.passive
+            && dense <= 1e-7
+            && r.error <= limit
+            && asymmetry < 1e-4
+            && open.abs() < 1e-8;
         (good, text)
     });
     for (_, t) in &results {
@@ -356,6 +429,76 @@ fn lines_of_all_kinds() {
     }
     let bad: Vec<&String> = results.iter().filter(|r| !r.0).map(|r| &r.1).collect();
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// A lossy bus without leakage takes one fit, as with the margin at 0 Hz, and its leakage is `10^8` times its
+/// impedance or more. Without the
+/// margin in the fit it took refits: 28 poles in place of 8, 10 x the time and 7 x the error.
+#[test]
+fn no_leakage_costs_no_refit() {
+    let (m, r) = run("constant six", 0.5, 3.333e10);
+    let open = 1.0 - crate::dense::largest_singular_value(m.n, &m.ends(0.0).0);
+    assert!(open.abs() < 1e-8, "{open:e}");
+    assert!(r.passivity.passive && r.fits == 1, "{r:?}");
+    assert!(r.error < 1e-3 && m.p.order() < 16, "{r:?}");
+}
+
+/// Uneven buses with constant resistances: no leakage at 0 Hz, without refits and rounds of the correction for it. The
+/// rows are fitted one by one, so the slopes of `Se` and `So` at 0 Hz are not quite symmetric, and that alone is
+/// above 1 where all singular values are 1.
+#[test]
+fn an_uneven_bus_keeps_its_open_end() {
+    for (n, seed, len, f) in [(3, 1, 0.3, 1e10), (3, 2, 0.1, 2e10), (6, 1, 0.3, 1e10)] {
+        let (m, r) = run_of(&uneven(n, seed), len, f);
+        let (e, o) = m.ends(0.0);
+        let norm = |s: &[C64]| crate::dense::largest_singular_value(n, s);
+        assert!(
+            (norm(&e) - 1.0).abs() < 1e-14 && norm(&o) < 1.0,
+            "{n} {seed}: {:e}",
+            norm(&e) - 1.0
+        );
+        assert!(
+            r.passivity.passive && r.fits == 1 && r.passivity.rounds < 3,
+            "{r:?}"
+        );
+        assert!(r.error < 1e-3, "{r:?}");
+        let (top, w) = passive::largest(&m, &[1e-3 * r.band.0, r.band.1], 1);
+        assert!(top < 1.0 + 1e-12, "{n} {seed}: {:e} at {w:e}", top - 1.0);
+    }
+}
+
+/// Three different conductors with constant R (deck pl_three): the plain fit is 2e-9 above 1 next to 0 Hz, and a round of
+/// the correction for that made 7e-2 of it, eight rounds 20.
+#[test]
+fn a_tiny_excess_takes_no_round() {
+    let t = Test {
+        n: 3,
+        l: full(3, &[350.0, 70.0, 320.0, 10.0, 60.0, 300.0], 1e-9),
+        c: full(3, &[120.0, -9.0, 130.0, -1.0, -8.0, 140.0], 1e-12),
+        r0: full(3, &[5.0, 0.0, 5.0, 0.0, 0.0, 5.0], 1.0),
+        rs: vec![0.0; 9],
+        g0: 0.0,
+        tand: 0.0,
+        sum: false,
+    };
+    let (_, r) = run_of(&t, 0.5, 3.333e10);
+    assert!(
+        r.passivity.passive && r.fits == 1 && r.passivity.rounds == 0 && r.error < 1e-3,
+        "{r:?}"
+    );
+}
+
+/// Modes that share a delay although theirs differ by up to 2 rad at the top. The poles that make up for that
+/// grew to 3.6 above the band, and no correction ended.
+#[test]
+fn modes_close_together_without_skin_effect() {
+    for seed in [2, 5] {
+        let (m, r) = run_of(&uneven(6, seed), 0.05, 1e10);
+        assert!(r.passivity.passive && r.error < 5e-3, "{seed}: {r:?}");
+        assert!(m.delays.len() > 3, "{seed}: {:?}", m.delays);
+        let (top, w) = passive::largest(&m, &[r.band.0, r.band.1], 1);
+        assert!(top < 1.0 + 1e-12, "{seed}: {:e} at {w:e}", top - 1.0);
+    }
 }
 
 /// The same bits on every platform (the digest was checked on arm64 and x86-64).
@@ -384,7 +527,7 @@ fn the_bits_are_fixed() {
             f.coef.iter().chain(&f.d).for_each(|v| put(*v));
         }
     }
-    assert_eq!(d, 0x4d87_2f5f_7b14_4599, "{d:#x}");
+    assert_eq!(d, 0x7326_38c0_7280_7c75, "{d:#x}");
 }
 
 // ------------------------------------------------------------------ files
@@ -606,6 +749,61 @@ fn files_that_are_no_line() {
     assert!(r.is_ok_and(|m| m.model.delays[0] < 1e-8));
 }
 
+/// A line without leakage has none in the model either, and one without resistance no
+/// resistance. Closed form at 0 Hz: a series resistance `R l` between the ports and nothing to
+/// ground, so `Se(0) = 1` and `So(0) = (R l / 2 zr - 1) / (R l / 2 zr + 1)`. With the old distance of 2^-20
+/// the input of a 64 ohm line had 64 x 2^20 ohm = 67 Mohm to ground.
+#[test]
+fn lines_without_loss_at_dc() {
+    let mut seed = 1944u64;
+    let mut random = |a: f64, b: f64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        a + (b - a) * (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let list: Vec<(Test, f64)> = (0..24)
+        .map(|k| {
+            // 15 to 200 ohm, 3 to 20 ns
+            let (z, t) = (random(15.0, 200.0), random(3e-9, 20e-9));
+            let mut line = one(z * 5e-9 / U, 5e-9 / z / P, 0.0, 0.0, 0.0);
+            if k % 3 > 0 {
+                line.r0[0] = random(0.1, 10.0);
+                line.rs[0] = random(1e-4, 1e-3);
+            }
+            if k % 3 > 1 {
+                line.tand = random(1e-3, 2e-2);
+            }
+            (line, t / 5e-9)
+        })
+        .collect();
+    let results = crate::linalg::each(list.len(), 1e9, |k| {
+        let (t, len) = &list[k];
+        let (net, s0) = file_of(|w| chain(&[(t, *len)], (0.0, 0.0), w), 5e6, 400, 0.0);
+        let r = fit_file(&net, &s0, 1e-3, 1e-2, 0.0);
+        let good = r.as_ref().is_ok_and(|m| {
+            let (e, o) = m.model.ends(0.0);
+            let zr = m.model.w[0] * m.model.w[0];
+            let half = 0.5 * t.r0[0] * len / zr;
+            let w = [5e6, 2e9].map(|f| std::f64::consts::TAU * f);
+            let dense = passive::largest(&m.model, &w, 3);
+            println!(
+                "{k}: 1-Se(0) {:.1e}, So(0) {:.1e} off, sigma-1 {:.1e}",
+                1.0 - e[0].re,
+                o[0].re - (half - 1.0) / (half + 1.0),
+                dense.0 - 1.0
+            );
+            (e[0].re - 1.0).abs() < 1e-13
+                && (o[0].re - (half - 1.0) / (half + 1.0)).abs() < 1e-12
+                && m.report.leak.is_none()
+                && dense.0 <= 1.0 + 1e-7
+        });
+        (good, tell(&format!("{k}"), &r))
+    });
+    for (good, t) in &results {
+        println!("{good} {t}");
+    }
+    assert!(results.iter().all(|r| r.0));
+}
+
 /// Different references per port: the same line, and S(0) in the references of the file.
 #[test]
 fn a_file_with_two_references() {
@@ -765,7 +963,7 @@ fn echoes_by_blocks() {
         w_inv: real(&w_inv),
     };
     let own: Vec<f64> = tau.iter().map(|t| t * 0.2).collect();
-    let (d, _) = prepare(&x, &own, 6e7, 6e10, false, 1.0).unwrap();
+    let (d, _) = prepare(&x, &own, 6e7, 6e10, false, 1.0, SHARED).unwrap();
     assert!(d.members.len() > 1);
     let of = |blocks: bool| {
         let (m, _) = fit_parts(&d, (&w, &w_inv), 1e-3, None, blocks).unwrap();
@@ -799,7 +997,7 @@ fn large_solves_the_same_problem() {
             w_inv: real(&w_inv),
         };
         let own: Vec<f64> = tau.iter().map(|t| t * len).collect();
-        let (d, _) = prepare(&x, &own, 1e-3 * w_max, w_max, false, 1.0).unwrap();
+        let (d, _) = prepare(&x, &own, 1e-3 * w_max, w_max, false, 1.0, SHARED).unwrap();
         // far from the solution at the start
         let mut m = once(&d, (&w, &w_inv), 1e-3).unwrap();
         for v in

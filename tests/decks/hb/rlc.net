@@ -1,0 +1,13 @@
+* .hb: linear network = .ac
+V1 in 0 SINE(1 2 3Meg 0 0 25) AC 2 -65
+R1 in a 50
+L1 a b 1u Rser=0.2
+C1 b 0 1n
+L2 c 0 2u
+K1 L1 L2 0.4
+R2 c 0 75
+E1 d 0 b c 3
+R3 d f 10
+C2 f 0 220p
+.hb 3Meg order=3
+.end

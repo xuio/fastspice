@@ -2,10 +2,12 @@
 //! network of the line: [`fs_sparam::line`]; stamps
 //! and noise: [`crate::nport`]; tables: [`fit`].
 //!
-//! `.op`, `.dc`, `.tf`, `.ac` and `.noise` use the exact line, `.tran` a model of it up to a highest
-//! frequency: delays and poles ([`fs_sparam::delay`], [`tran`], [`band`]).
+//! `.op`, `.dc`, `.tf`, `.ac` and `.noise` use the exact line, with the rows of a table as they are
+//! ([`rows`]); `.tran` a model of it up to a highest frequency: delays and poles, from the fit of the
+//! table ([`fs_sparam::delay`], [`tran`], [`band`]).
 
 pub mod fit;
+mod rows;
 pub(crate) mod tran;
 
 use fs_ir::{Analysis, Circuit, InstId, InstKind, Instance, Value};
@@ -16,14 +18,16 @@ use fs_sparam::{C64, delay, stored, work};
 use crate::api::{Decline, DeviceKind, Group, PlanCx};
 use crate::nport::{NPortGroup, Port, Rows, Source};
 use crate::params;
+use crate::snptran::{Fast, speeds};
 use fit::{Foster, Reactive, min_eigen_scaled};
+use rows::{Given, TableRows};
 
 const KEY: &str = "line:elem:W";
 /// Most conductors (without the reference): both ends have names for their currents.
 pub const MAX_N: usize = fs_ir::MOST_CURRENTS / 2 - 1;
-/// Corners of the constant loss tangent of `Gd` (rad/s: 1 kHz, 1 THz), and the frequency at which
-/// the capacitance is `Co` (1 GHz).
-const LOSS_LO: f64 = 2.0 * std::f64::consts::PI * 1e3;
+/// Corners of the constant loss tangent of `Gd` (rad/s: 10 mHz, 1 THz), and the frequency at which
+/// the capacitance is `Co` (1 GHz). `G = Go + f Gd` holds within 1 % from 1 Hz to 15 GHz ([`off_law`]).
+const LOSS_LO: f64 = 2.0 * std::f64::consts::PI * 1e-2;
 const LOSS_HI: f64 = 2.0 * std::f64::consts::PI * 1e12;
 const LOSS_AT: f64 = 2.0 * std::f64::consts::PI * 1e9;
 /// Smallest eigenvalue (matrix scaled to a unit diagonal) that still counts as semidefinite:
@@ -32,6 +36,8 @@ const PSD_TOL: f64 = 1e-6;
 /// Largest S error of the fit at the table's own frequencies: warning, decline.
 const MISFIT_WARN: f64 = 1e-2;
 const MISFIT_MAX: f64 = 5e-2;
+/// Largest relative error of R and of the attenuation in the fit for `.tran`: warning.
+const LOSS_WARN: f64 = 0.1;
 /// Fewest table rows.
 const MIN_ROWS: usize = 4;
 
@@ -140,6 +146,12 @@ fn dielectric(w: f64) -> (f64, f64) {
     (log_ratio(w) - dielectric_offset(), im)
 }
 
+/// By how much the loss of `Gd` at `f` (Hz) is below `f Gd`, relative.
+fn off_law(f: f64) -> f64 {
+    use std::f64::consts::PI;
+    1.0 + 2.0 / PI * dielectric(2.0 * PI * f).1
+}
+
 fn foster_at(f: &Foster, w: f64, out: &mut [C64]) {
     for (k, o) in out.iter_mut().enumerate() {
         *o = C64::new(f.r0[k], w * f.linf[k]);
@@ -163,6 +175,8 @@ struct ExactLine {
     /// Without inductance (`r` is then only a resistance of the right size).
     no_l: bool,
     law: Law,
+    /// The table as it is; `law` is its fit.
+    rows: Option<TableRows>,
     z: Vec<C64>,
     y: Vec<C64>,
 }
@@ -183,6 +197,7 @@ impl ExactLine {
             r,
             no_l,
             law,
+            rows: None,
             z: vec![C64::new(0.0, 0.0); n * n],
             y: vec![C64::new(0.0, 0.0); n * n],
         }
@@ -207,6 +222,9 @@ impl Source for ExactLine {
     fn rows(&mut self, omega: f64, rows: &mut Rows) {
         let (n, r) = (self.n, self.r);
         self.law.at(omega, &mut self.z, &mut self.y);
+        if let Some(t) = &self.rows {
+            t.follow(omega, &mut self.z, &mut self.y);
+        }
         let Some(s) = uniform_line(n, &self.z, &self.y, self.len, r) else {
             rows.p.fill(C64::new(f64::NAN, f64::NAN));
             return;
@@ -474,9 +492,10 @@ fn resolve(c: &Circuit, i: InstId) -> Result<Resolved, Decline> {
     if fall > 0.0 {
         notices.push(format!(
             "NOTICE: lossy line {}: Gd > 0: C(f) equals Co at 1 GHz and falls by {} {fall:.2} % per \
-             decade (the C that belongs to the loss)",
+             decade (the C that belongs to the loss); G = Go + f Gd within 1 % from 1 Hz to 15 GHz{}",
             inst.name,
-            if n > 1 { "up to" } else { "about" }
+            if n > 1 { "up to" } else { "about" },
+            outside_law(c)
         ));
     }
     Ok(Resolved {
@@ -485,6 +504,45 @@ fn resolve(c: &Circuit, i: InstId) -> Result<Resolved, Decline> {
         table_end: None,
         notices,
     })
+}
+
+/// Where a sweep of the deck leaves the range in which the loss is `f Gd`.
+fn outside_law(c: &Circuit) -> String {
+    let mut out = String::new();
+    let (mut lo, mut hi) = (f64::INFINITY, 0.0);
+    for a in &c.analyses {
+        if let Analysis::Ac {
+            fstart,
+            fstop,
+            list,
+            ..
+        }
+        | Analysis::Noise {
+            fstart,
+            fstop,
+            list,
+            ..
+        } = a
+        {
+            for f in list.iter().chain([fstart, fstop]).filter(|f| **f > 0.0) {
+                lo = fs_spec::fmin(lo, *f);
+                hi = fs_spec::fmax(hi, *f);
+            }
+        }
+    }
+    let mut said = f64::NAN;
+    for f in [lo, hi] {
+        if f.is_finite() && f > 0.0 && f != said && off_law(f) > 0.01 {
+            use std::fmt::Write as _;
+            let _ = write!(
+                out,
+                "; at {f:.3e} Hz the part f Gd is {:.1} % smaller",
+                100.0 * off_law(f)
+            );
+            said = f;
+        }
+    }
+    out
 }
 
 /// The largest S difference of two lines `(z, y)` at one frequency.
@@ -558,7 +616,16 @@ fn table(
     cx.check("C at infinite frequency from the table", "", &y.linf, true)?;
     let mut notices = Vec::new();
     let name = &cx.inst.name;
-    let line = ExactLine::new(n, len, Law::Table { z, y });
+    let given = Given {
+        f: &f,
+        r: &r,
+        l: &l,
+        g: &g,
+        c: &cc,
+    };
+    let rows = TableRows::new(&given, &z, &y, causal_rg);
+    let mut line = ExactLine::new(n, len, Law::Table { z, y });
+    line.rows = Some(rows);
     let Law::Table { z, y } = &line.law else {
         return Err(bad());
     };
@@ -670,6 +737,17 @@ fn table(
         }
         notices.push(format!("WARNING: lossy line {name}: {what}"));
     }
+    if has_tran(c) {
+        let mut off = LossError::default();
+        for k in (0..f.len()).filter(|&k| f[k] > 0.0) {
+            line.law.at(2.0 * PI * f[k], &mut za, &mut ya);
+            let (zt, yt) = raw(k);
+            for i in (0..n).map(|i| i * n + i) {
+                off.see(f[k], (za[i], ya[i]), (zt[i], yt[i]));
+            }
+        }
+        notices.push(off.line(name, len, worst));
+    }
     if causal_rg {
         let w = 2.0 * PI * f[usize::from(f[0] == 0.0)];
         let change = |m: &Foster, t: &[Vec<f64>]| {
@@ -695,13 +773,15 @@ fn table(
             Analysis::Ac { fstop, list, .. } | Analysis::Noise { fstop, list, .. } => {
                 Some(list.iter().fold(*fstop, |m, v| fs_spec::fmax(m, *v)))
             }
-            _ => None,
+            _ => a.hb_range().map(|r| r.1),
         })
-        .fold(0.0, fs_spec::fmax);
+        .fold(0.0, fs_spec::fmax)
+        + fs_ir::sideband_shift(&c.analyses);
     if sweep_top > f_top * (1.0 + 1e-9) {
         notices.push(format!(
             "WARNING: lossy line {name}: the table ends at {f_top:.3e} Hz, the analysis goes to \
-             {sweep_top:.3e} Hz: the values above the end are the continuation of the fit"
+             {sweep_top:.3e} Hz: the values above the end are the continuation of the fit, joined to \
+             the last row"
         ));
     }
     Ok(Resolved {
@@ -710,6 +790,68 @@ fn table(
         table_end: Some(f_top),
         notices,
     })
+}
+
+/// What the fit for `.tran` does to R and to the attenuation of each conductor by itself. The error
+/// of the waves alone hides them where they are small beside the reactance.
+#[derive(Default)]
+struct LossError {
+    /// Relative error, frequency, fit and table: of R (ohm/m) and of the attenuation (Np/m).
+    r: (f64, f64, f64, f64),
+    a: (f64, f64, f64, f64),
+}
+
+impl LossError {
+    fn see(&mut self, f: f64, fit: (C64, C64), table: (C64, C64)) {
+        let alpha = |(z, y): (C64, C64)| {
+            // Re sqrt(p) without cancellation: p = z y is near the negative real axis
+            let p = C64::new(z.re * y.re - z.im * y.im, z.re * y.im + z.im * y.re);
+            let m = fs_libm::hypot(p.re, p.im);
+            if p.re > 0.0 {
+                (0.5 * (m + p.re)).sqrt()
+            } else {
+                p.im / (2.0 * (m - p.re)).sqrt()
+            }
+        };
+        for (worst, a, b) in [
+            (&mut self.r, fit.0.re, table.0.re),
+            (&mut self.a, alpha(fit), alpha(table)),
+        ] {
+            let e = if a == b { 0.0 } else { a / b - 1.0 };
+            if e.abs() > worst.0.abs() {
+                *worst = (e, f, a, b);
+            }
+        }
+    }
+
+    fn line(&self, name: &str, len: f64, waves: f64) -> String {
+        let bad = self.r.0.abs() > LOSS_WARN || self.a.0.abs() > LOSS_WARN;
+        let db = len * 20.0 / std::f64::consts::LN_10;
+        let ((_, fr, r, rt), (_, fa, a, at)) = (self.r, self.a);
+        format!(
+            "{}: lossy line {name}: the fit of the table for .tran, largest errors at its rows: \
+             waves {waves:.1e}, R {} at {fr:.3e} Hz ({r:.4e} for {rt:.4e} ohm/m), attenuation {} at \
+             {fa:.3e} Hz ({:.4e} for {:.4e} dB){}",
+            if bad { "WARNING" } else { "NOTICE" },
+            percent(self.r.0),
+            percent(self.a.0),
+            a * db,
+            at * db,
+            if bad {
+                ": the losses in .tran are not those of the table; .ac uses the table itself"
+            } else {
+                ""
+            }
+        )
+    }
+}
+
+fn percent(e: f64) -> String {
+    if e.is_finite() {
+        format!("{:+.2} %", 100.0 * e)
+    } else {
+        "above 0".into()
+    }
 }
 
 fn za_at(f: &Foster, w: f64) -> Vec<C64> {
@@ -778,46 +920,53 @@ fn has_tran(c: &Circuit) -> bool {
         .any(|a| matches!(a, Analysis::Tran { .. }))
 }
 
-/// The fastest edge of the independent sources (s) and its source; `1 / (5 f)` for a sine.
-fn fastest_edge(c: &Circuit) -> Option<(f64, &str)> {
-    use fs_ir::WaveKind;
-    use fs_spec::wave::Waveform;
-    let mut best: Option<(f64, &str)> = None;
-    for inst in &c.instances {
-        let Some(w) = inst.source.as_ref().and_then(|s| s.wave.as_ref()) else {
-            continue;
+/// A vertical step counts as an edge of this part of the delay of the line: the band then moves an
+/// arrival by less than that.
+const STEP_OF_DELAY: f64 = 1e-3;
+/// The shortest edge that a vertical step counts as (s).
+const STEP_MIN: f64 = 1e-12;
+
+/// The fastest edge of the independent sources ([`speeds`]).
+struct Edge<'a> {
+    /// Its length (s); for a sine `1 / (5 f)`.
+    t: f64,
+    source: &'a str,
+    /// Two points of a PWL at one time; `t` is then what the step counts as.
+    vertical: bool,
+}
+
+/// The edge (s) that a vertical step counts as on this line. No band holds the step itself.
+fn step_counts_as(r: &Resolved) -> f64 {
+    let (l, c) = r.line.law.high();
+    let (n, len) = (r.n, r.line.len);
+    let slowest = (0..n)
+        .map(|i| match &r.line.law {
+            // the time constant of a line without inductance
+            Law::Constants { ro, .. } if r.line.no_l => {
+                0.5 * ro[i * n + i] * c[i * n + i] * len * len
+            }
+            _ => fs_spec::fmax(l[i * n + i] * c[i * n + i], 0.0).sqrt() * len,
+        })
+        .fold(0.0, fs_spec::fmax);
+    fs_spec::fmax(STEP_OF_DELAY * slowest, STEP_MIN)
+}
+
+fn fastest_edge<'a>(c: &'a Circuit, r: &Resolved) -> Option<Edge<'a>> {
+    let edges = speeds(c).into_iter().map(|(source, x)| {
+        let (t, vertical) = match x {
+            Fast::Edge(0.0) => (step_counts_as(r), true),
+            Fast::Edge(t) => (t, false),
+            Fast::Sine(f) => (1.0 / (PER_SINE * f), false),
         };
-        let a = |k: usize| w.args.get(k).copied().unwrap_or(0.0);
-        let mut see = |t: f64| {
-            if t > 0.0 && t.is_finite() && best.is_none_or(|b| t < b.0) {
-                best = Some((t, &inst.name));
-            }
-        };
-        match w.kind {
-            WaveKind::Pulse => {
-                if let Ok(Waveform::Pulse(p)) = Waveform::pulse(&w.args, w.ncycles)
-                    && p.v1 != p.v2
-                {
-                    see(p.tr);
-                    see(p.tf);
-                }
-            }
-            WaveKind::Sin | WaveKind::Sffm => see(1.0 / (PER_SINE * a(2))),
-            WaveKind::Exp => {
-                see(a(3));
-                see(a(5));
-            }
-            WaveKind::Pwl => {
-                for p in w.pwl.windows(2) {
-                    if p[0].1 != p[1].1 {
-                        see(p[1].0 - p[0].0);
-                    }
-                }
-            }
-            WaveKind::Fra => {}
+        Edge {
+            t,
+            source,
+            vertical,
         }
-    }
-    best
+    });
+    edges
+        .filter(|e| e.t > 0.0 && e.t.is_finite())
+        .reduce(|a, b| if b.t < a.t { b } else { a })
 }
 
 /// The highest frequency of the model (Hz) and where it comes from.
@@ -831,19 +980,41 @@ fn band(cx: &Cx, c: &Circuit, r: &Resolved) -> Result<(f64, String), Decline> {
     if let Some(f) = r.table_end {
         return Ok((f, "end of the table".into()));
     }
-    let run = c.analyses.iter().find_map(|a| match a {
-        Analysis::Tran { tstop, .. } if *tstop > 0.0 => Some(PER_RUN / tstop),
-        _ => None,
-    });
+    let run = (c.tran_scale()).and_then(|(tstop, _)| (tstop > 0.0).then_some(PER_RUN / tstop));
     let run = run.unwrap_or(0.0);
-    match fastest_edge(c) {
-        Some((t, name)) if 1.0 / t > run => Ok((
+    let need = match fastest_edge(c, r) {
+        Some(Edge {
+            t,
+            source,
+            vertical,
+        }) if 1.0 / t > run => Ok((
             1.0 / t,
-            format!("1 / fastest source edge, {t:.3e} s of {name}"),
+            if vertical {
+                format!("the vertical step of {source} counts as an edge of {t:.3e} s")
+            } else {
+                format!("1 / fastest source edge, {t:.3e} s of {source}")
+            },
         )),
         _ if run > 0.0 => Ok((run, format!("{PER_RUN} / stop time"))),
         _ => Err(cx.no("fmax", "no highest frequency for the model: give fmax=")),
+    };
+    // The states belong to the fit of the run that was saved
+    let old = (c.tran_start.iter().flat_map(|s| &s.parts)).find(|p| p.name == *cx.inst.name);
+    let Some(&f) = old.and_then(|p| p.words.first()) else {
+        return need;
+    };
+    let (f, (more, why)) = (f64::from_bits(f), need?);
+    if more > f * (1.0 + 1e-9) {
+        return Err(cx.no(
+            "fmax",
+            format!(
+                "the model of the saved state goes up to {f:.3e} Hz and this run needs {more:.3e} \
+                 Hz ({why}): give fmax={more:.3e} on the line in both runs, the one that saves and \
+                 this one"
+            ),
+        ));
     }
+    Ok((f, "as in the run of the saved state".into()))
 }
 
 /// A fit expected to take longer than this on one core (s) is announced before it starts.
@@ -868,8 +1039,9 @@ fn long_fit(name: &str, n: usize, fit: &Expected) -> Option<String> {
     };
     Some(format!(
         "NOTICE: lossy line {name}: the fit of the .tran model of {n} conductors with {} different \
-         delays takes {time} on one core. Shorter: {SHORTER}",
-        fit.delays
+         delays takes {time} {}. Shorter: {SHORTER}",
+        fit.delays,
+        crate::snptran::OLD_CORE,
     ))
 }
 
@@ -1037,6 +1209,9 @@ impl LineModel {
         let modes: Vec<String> = (self.report.modes.iter())
             .map(|(np, t)| format!("{t:.4e} s, {:.3} dB", np * 20.0 / std::f64::consts::LN_10))
             .collect();
+        let leak = m.leak().map_or_else(String::new, |r| {
+            format!("; it leaks to ground at 0 Hz, through about {r:.1e} times the impedance of the line")
+        });
         let orders = |f: &[fs_sparam::rational::Rational]| {
             let v: Vec<String> = f.iter().map(|f| f.order().to_string()).collect();
             v.join("+")
@@ -1044,7 +1219,7 @@ impl LineModel {
         out.push(format!(
             "NOTICE: lossy line {name}: .tran model up to {:.3e} Hz ({}): delay and attenuation \
              there: {}; {}, order {}/{}/{}, S error {:.1e}, largest singular value 1 {:+.1e} (before \
-             the correction {:+.1e}); a crosstalk below the S error is not resolved",
+             the correction {:+.1e}); a crosstalk below the S error is not resolved{leak}",
             self.f_max,
             self.why,
             modes.join(" | "),
@@ -1060,28 +1235,37 @@ impl LineModel {
             self.report.passivity.after - 1.0,
             self.report.passivity.before - 1.0
         ));
-        if let Some((t, source)) = fastest_edge(c) {
+        if let Some(Edge {
+            t,
+            source,
+            vertical,
+        }) = fastest_edge(c, r)
+        {
             let k = t * self.f_max;
             if k < 1.0 - 1e-9 {
                 let level = if k < 0.5 { "WARNING" } else { "NOTICE" };
                 out.push(format!(
-                    "{level}: lossy line {name}: the edge of {source} ({t:.3e} s) is faster than the \
+                    "{level}: lossy line {name}: the edge of {source} ({}{t:.3e} s) is faster than the \
              model's band ({:.3e} Hz) allows; edges below {:.1e} s are not reliable",
+                    if vertical { "vertical, counts as " } else { "" },
                     self.f_max,
                     1.0 / self.f_max
                 ));
             }
         }
-        let switch = |i: &&fs_ir::Instance| {
-            use fs_ir::InstKind::{LtCSwitch, LtSwitch, PCSwitch, PSwitch};
-            matches!(i.kind, LtSwitch | LtCSwitch | PSwitch | PCSwitch)
+        let makes_edges = |i: &&fs_ir::Instance| {
+            use fs_ir::InstKind::{Ibis, LtADevice, LtCSwitch, LtSwitch, PCSwitch, PSwitch};
+            matches!(
+                i.kind,
+                LtSwitch | LtCSwitch | PSwitch | PCSwitch | LtADevice | Ibis
+            )
         };
         if params::get(&cx.inst.params, "fmax").is_none()
-            && let Some(s) = c.instances.iter().find(switch)
+            && let Some(s) = c.instances.iter().find(makes_edges)
         {
             out.push(format!(
-                "NOTICE: lossy line {name}: the edges that switches make ({}) are not considered in \
-                 the model's band: set fmax= to 1 / the fastest edge",
+                "NOTICE: lossy line {name}: the edges that parts make (switches, logic, IBIS drivers: \
+                 {}) are not considered in the model's band: set fmax= to 1 / the fastest edge",
                 s.name
             ));
         }
@@ -1144,7 +1328,9 @@ impl DeviceKind for LossyLine {
             let me = Cx { inst, i, n: r.n };
             let tran = if has_tran(c) {
                 let m = model(&me, c, &r)?;
-                Some(Box::new(tran::LineTran::new(&m.model)))
+                let mut l = tran::LineTran::new(&m.model);
+                l.f_max = m.f_max;
+                Some(Box::new(l))
             } else {
                 None
             };

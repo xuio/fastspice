@@ -28,7 +28,9 @@
 //! Admission: at most `slots` deck processes on a CPU; a deck process asks for its memory
 //! estimate (`fs-admit <bytes>`, [`pool::worker_admit`]) and runs once it fits next to the
 //! admitted ones (or none holds any), heavy decks capped as in [`pool`]; a waiting process gives
-//! its CPU slot back and at most `2 * slots` are alive (the rules of [`pool::run`]).
+//! its CPU slot back and at most `2 * slots` are alive (the rules of [`pool::run`]). When other
+//! batches use this machine and cache, the memory is shared, and `R_PROBED`, `R_DONE` and `R_PONG`
+//! end with the runs this one may have now ([`crate::share`]); the coordinator sends that many.
 //!
 //! Cache layout (default [`default_cache`]): `blobs/<hex[..2]>/<hex>`, `runs/<pid>-<unit>/`
 //! (a deck process's output directory and `run.spec`; at start, those of workers that ended
@@ -41,13 +43,14 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::bundle::{self, Bundle, RawMode};
 use crate::pool;
+use crate::share::Share;
 use crate::wire::{self, Dec, Enc};
 
 /// A worker host's configuration (`fastspice worker [--cache DIR] [--jobs N] [--jobs-mem MIB]`).
@@ -64,6 +67,30 @@ pub struct WorkerConfig {
     pub cache_max: u64,
     /// The scheduling class of the worker and its deck processes (`--qos`, [`crate::qos`]).
     pub qos: crate::qos::Class,
+}
+
+impl WorkerConfig {
+    /// The command of a worker process with these settings; a number of runs that was asked for
+    /// holds for all such processes together, as the memory does ([`crate::share`]).
+    pub fn command(&self) -> Command {
+        use pool::JobsSpec::{Auto, Max};
+        let mut c = Command::new(&self.exe);
+        let same = [(Auto, "auto"), (Max, "max")].into_iter().find(|&(s, _)| {
+            let p = pool::profile(s);
+            (p.workers, p.heavy_cap) == (self.slots, self.heavy_cap)
+        });
+        let n = self.slots.to_string();
+        let jobs = same.map_or(n.as_str(), |(_, name)| name);
+        if same.is_none() {
+            c.env(crate::share::MOST, &n);
+        }
+        c.arg("worker").arg("--cache").arg(&self.cache);
+        c.args(["--jobs", jobs, "--qos", self.qos.name()]);
+        c.args(["--jobs-mem", &(self.mem >> 20).max(1).to_string()]);
+        let gib = self.cache_max as f64 / (1u64 << 30) as f64;
+        c.args(["--cache-max", &gib.to_string()]);
+        c
+    }
 }
 
 /// The default cache directory: `%LOCALAPPDATA%\fastspice\cache` on Windows,
@@ -93,7 +120,7 @@ pub fn blob_path(cache: &Path, sha: &[u8; 32]) -> PathBuf {
 }
 
 /// The built-in speed-probe deck (nonlinear transient: a diode-RC ladder, ~0.1-0.5 s).
-const PROBE_DECK: &str = "\
+pub(crate) const PROBE_DECK: &str = "\
 * fastspice worker speed probe
 V1 in 0 SIN(0 2 10k)
 R0 in n0 100
@@ -120,17 +147,26 @@ X8 n7 n8 st
 struct Sched {
     on_cpu: usize,
     alive: usize,
+    /// Decks among them whose estimate is not known yet.
+    loading: usize,
     heavy_used: usize,
     mem_used: u64,
 }
 
+#[derive(Default)]
 struct RunCtl {
     child: Option<Arc<Mutex<Child>>>,
     cancelled: bool,
+    /// The input of a study's worker.
+    lines: Option<ChildStdin>,
 }
+
+/// What starts a study's worker, next to its bundle: bytes of one run, its first lines.
+type Talk = (u64, Vec<u8>);
 
 struct Shared {
     cfg: WorkerConfig,
+    share: Share,
     out: Mutex<Box<dyn Write + Send>>,
     sched: Mutex<Sched>,
     cv: Condvar,
@@ -165,6 +201,8 @@ struct Slot {
     on_cpu: bool,
     held: u64,
     heavy: bool,
+    /// No estimate yet.
+    loading: bool,
 }
 
 impl Shared {
@@ -182,15 +220,23 @@ impl Shared {
         }
         s.on_cpu += 1;
         s.alive += 1;
+        s.loading += 1;
+        self.tell(&s);
         Slot {
             on_cpu: true,
             held: 0,
             heavy: false,
+            loading: true,
         }
     }
 
     /// `fs-admit bytes`: the old estimate released first, the CPU slot given back while waiting.
     fn admit(&self, slot: &mut Slot, bytes: u64) {
+        self.take(slot, bytes, true);
+    }
+
+    /// Room for `bytes`; without `wait` maybe not.
+    fn take(&self, slot: &mut Slot, bytes: u64, wait: bool) -> bool {
         let mut s = self.sched.lock().unwrap_or_else(|e| e.into_inner());
         let n = self.cfg.slots.max(1);
         let cap = self.cfg.heavy_cap.clamp(1, n);
@@ -203,12 +249,18 @@ impl Shared {
         self.cv.notify_all();
         let heavy = bytes >= pool::HEAVY_BYTES && cap < n;
         loop {
-            let fits = s.mem_used == 0 || s.mem_used.saturating_add(bytes) <= self.cfg.mem;
+            let mem = self.share.memory(self.cfg.mem);
+            let fits = s.mem_used == 0 || s.mem_used.saturating_add(bytes) <= mem;
             let heavy_ok = !heavy || slot.heavy || s.heavy_used < cap;
             if fits && heavy_ok && s.on_cpu < n {
                 break;
             }
-            s = self.cv.wait(s).unwrap_or_else(|e| e.into_inner());
+            if !wait {
+                return false;
+            }
+            // not for ever: another batch may have ended
+            let w = self.cv.wait_timeout(s, Duration::from_secs(1));
+            s = w.unwrap_or_else(|e| e.into_inner()).0;
         }
         s.on_cpu += 1;
         slot.on_cpu = true;
@@ -218,6 +270,9 @@ impl Shared {
         }
         s.mem_used = s.mem_used.saturating_add(bytes);
         slot.held = bytes;
+        s.loading -= usize::from(std::mem::take(&mut slot.loading));
+        self.tell(&s);
+        true
     }
 
     fn end(&self, slot: Slot) {
@@ -230,7 +285,27 @@ impl Shared {
             s.heavy_used -= 1;
         }
         s.alive -= 1;
+        s.loading -= usize::from(slot.loading);
+        self.tell(&s);
         self.cv.notify_all();
+    }
+
+    /// The runs and their memory for the other batches ([`crate::share`]).
+    fn tell(&self, s: &Sched) {
+        let unknown = s.loading as u64 * pool::HEAVY_BYTES;
+        self.share.set(s.alive, s.mem_used.saturating_add(unknown));
+    }
+
+    fn pong(&self) -> io::Result<()> {
+        let mut e = Enc::default();
+        self.places(&mut e);
+        self.send(wire::R_PONG, &e.0)
+    }
+
+    /// Appends the present places to an answer.
+    fn places(&self, e: &mut Enc) {
+        let (runs, others) = self.share.places();
+        e.u32(runs as u32).u32(others as u32);
     }
 
     fn cancelled(&self, unit: u64) -> bool {
@@ -246,6 +321,8 @@ enum End {
     NoCode(String),
     /// The host's problem (could not prepare or start it): the reason.
     Host(String),
+    /// No room for a study's worker now.
+    Full,
 }
 
 /// What a deck process left behind.
@@ -257,8 +334,15 @@ struct Ran {
 }
 
 /// Run one deck process (`args`, the admission protocol answered) in `dir`; `unit` registers
-/// the child for `CANCEL` (`None`: the probe).
-fn run_child(sh: &Shared, args: &[String], dir: &Path, unit: Option<u64>) -> Ran {
+/// the child for `CANCEL` (`None`: the probe). With `talk` it is a study's worker: its input
+/// stays open for `LINE`, its lines are sent on.
+fn run_child(
+    sh: &Shared,
+    args: &[String],
+    dir: &Path,
+    unit: Option<u64>,
+    talk: Option<&Talk>,
+) -> Ran {
     let t0 = Instant::now();
     let mut slot = sh.start();
     let fail = |sh: &Shared, slot, end: End| {
@@ -272,6 +356,9 @@ fn run_child(sh: &Shared, args: &[String], dir: &Path, unit: Option<u64>) -> Ran
     };
     if unit.is_some_and(|u| sh.cancelled(u)) {
         return fail(sh, slot, End::NoCode("cancelled".into()));
+    }
+    if talk.is_some_and(|t| !sh.take(&mut slot, t.0, false)) {
+        return fail(sh, slot, End::Full);
     }
     let mut cmd = Command::new(&sh.cfg.exe);
     if sh.cfg.qos != crate::qos::Class::Default {
@@ -294,7 +381,7 @@ fn run_child(sh: &Shared, args: &[String], dir: &Path, unit: Option<u64>) -> Ran
             );
         }
     };
-    let (Some(mut stdin), Some(stdout), Some(mut stderr)) =
+    let (Some(stdin), Some(stdout), Some(mut stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
         let _ = child.kill();
@@ -302,10 +389,18 @@ fn run_child(sh: &Shared, args: &[String], dir: &Path, unit: Option<u64>) -> Ran
         return fail(sh, slot, End::Host("deck process pipes missing".into()));
     };
     let child = Arc::new(Mutex::new(child));
+    let mut stdin = Some(stdin);
     if let Some(u) = unit {
         let mut r = sh.runs.lock().unwrap_or_else(|e| e.into_inner());
         match r.get_mut(&u) {
-            Some(c) if !c.cancelled => c.child = Some(child.clone()),
+            Some(c) if !c.cancelled => {
+                c.child = Some(child.clone());
+                if let (Some(t), Some(mut i)) = (talk, stdin.take_if(|_| talk.is_some())) {
+                    // one that ended already ends its stdout too
+                    let _ = i.write_all(&t.1);
+                    c.lines = Some(i);
+                }
+            }
             _ => {
                 let _ = child.lock().unwrap_or_else(|e| e.into_inner()).kill();
             }
@@ -325,18 +420,31 @@ fn run_child(sh: &Shared, args: &[String], dir: &Path, unit: Option<u64>) -> Ran
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
+        if let (Some(u), Some(_)) = (unit, talk) {
+            let mut e = Enc::default();
+            sh.places(e.u64(u).str(&line));
+            // the coordinator is gone: `serve` ends the child
+            let _ = sh.send(wire::R_LINE, &e.0);
+            continue;
+        }
         match line
             .strip_prefix("fs-admit ")
             .and_then(|v| v.trim().parse::<u64>().ok())
         {
             Some(bytes) => {
                 sh.admit(&mut slot, bytes);
+                // the size of a deck is known: other batches may make a difference now
+                if unit.is_some() && sh.share.places().1 > 0 {
+                    let _ = sh.pong();
+                }
                 // a process that died meanwhile ends its stdout: the loop sees EOF
-                let _ = stdin.write_all(b"go\n").and_then(|()| stdin.flush());
+                let _ = (stdin.as_mut()).map(|i| i.write_all(b"go\n").and_then(|()| i.flush()));
             }
             None => stray.extend_from_slice(line.as_bytes()),
         }
     }
+    // closes the pipe before the wait (WebAssembly has no processes: its type has no Drop)
+    #[cfg_attr(target_family = "wasm", allow(clippy::drop_non_drop))]
     drop(stdin);
     let stderr = err_thread.join().unwrap_or_default();
     let st = child.lock().unwrap_or_else(|e| e.into_inner()).wait();
@@ -371,6 +479,7 @@ pub fn serve(
     evict_blobs(&cfg.cache.join("blobs"), BLOB_MAX_AGE);
     let size = evict_to_cap(&cfg.cache.join("blobs"), cfg.cache_max, &HashSet::new());
     let sh = Arc::new(Shared {
+        share: Share::join(Some(&cfg.cache), cfg.slots),
         cfg,
         out: Mutex::new(Box::new(output)),
         sched: Mutex::new(Sched::default()),
@@ -448,7 +557,7 @@ fn handle(
         wire::PROBE => {
             let secs = probe(sh).unwrap_or(-1.0);
             let mut e = Enc::default();
-            e.f64(secs);
+            sh.places(e.f64(secs));
             sh.send(wire::R_PROBED, &e.0)
         }
         wire::CANCEL => {
@@ -464,9 +573,22 @@ fn handle(
             sh.cv.notify_all();
             Ok(())
         }
-        wire::RUN => {
+        wire::LINE => {
+            let unit = d.u64()?;
+            let mut runs = sh.runs.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(i) = runs.get_mut(&unit).and_then(|c| c.lines.as_mut()) {
+                // one that ended says so with its `R_DONE`
+                let _ = i.write_all(d.0);
+            }
+            Ok(())
+        }
+        wire::RUN | wire::TALK => {
             let unit = d.u64()?;
             let b = Bundle::decode(&mut d)?;
+            let talk = match kind {
+                wire::TALK => Some((d.u64()?, d.bytes()?)),
+                _ => None,
+            };
             let cache = &sh.cfg.cache;
             let missing: Vec<[u8; 32]> = b
                 .blobs()
@@ -498,17 +620,11 @@ fn handle(
                     *p.running.entry(s).or_insert(0) += 1;
                 }
             }
-            sh.runs.lock().unwrap_or_else(|e| e.into_inner()).insert(
-                unit,
-                RunCtl {
-                    child: None,
-                    cancelled: false,
-                },
-            );
+            (sh.runs.lock().unwrap_or_else(|e| e.into_inner())).insert(unit, RunCtl::default());
             let sh = sh.clone();
             threads.retain(|t| !t.is_finished());
             threads.push(std::thread::spawn(move || {
-                if let Err(e) = run_unit(&sh, unit, &b) {
+                if let Err(e) = run_unit(&sh, unit, &b, talk.as_ref()) {
                     // stdout is gone (the coordinator): nothing can be reported any more
                     eprintln!("fastspice worker: unit {unit}: {e}");
                     std::process::exit(bundle::HOST_FAIL);
@@ -516,7 +632,11 @@ fn handle(
             }));
             Ok(())
         }
-        wire::PING => sh.send(wire::R_PONG, &[]),
+        wire::PING => {
+            // also ends the claim of a batch that starts and gets no deck
+            sh.tell(&sh.sched.lock().unwrap_or_else(|e| e.into_inner()));
+            sh.pong()
+        }
         k => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("unexpected frame kind {k}"),
@@ -577,7 +697,7 @@ fn recv_blob(sh: &Shared, r: &mut impl Read, len: u64) -> io::Result<()> {
     Ok(())
 }
 
-fn run_unit(sh: &Shared, unit: u64, b: &Bundle) -> io::Result<()> {
+fn run_unit(sh: &Shared, unit: u64, b: &Bundle, talk: Option<&Talk>) -> io::Result<()> {
     let dir = sh
         .cfg
         .cache
@@ -591,11 +711,14 @@ fn run_unit(sh: &Shared, unit: u64, b: &Bundle) -> io::Result<()> {
     let ran = match prepared {
         Ok(()) => {
             let mut args = b.args.clone();
-            args.push(pool::WORKER_FLAG.into());
+            args.push(match talk {
+                Some(_) => crate::study::RUN_WORKER_FLAG.into(),
+                None => pool::WORKER_FLAG.into(),
+            });
             args.push(bundle::RUN_FLAG.into());
             args.push(dir.join("run.spec").to_string_lossy().into_owned());
             args.push(b.deck.clone());
-            let mut ran = run_child(sh, &args, &dir, Some(unit));
+            let mut ran = run_child(sh, &args, &dir, Some(unit), talk);
             // a blob evicted by another worker on this cache meanwhile: not the deck's error
             let gone = || {
                 b.blobs()
@@ -649,6 +772,7 @@ fn reply(sh: &Shared, unit: u64, b: &Bundle, dir: &Path, ran: &Ran) -> io::Resul
         End::Code(c) => (0, *c, String::new()),
         End::NoCode(e) => (1, -1, e.clone()),
         End::Host(e) => (2, -1, e.clone()),
+        End::Full => (3, -1, String::new()),
     };
     let mut files: Vec<(String, std::fs::File, u64)> = Vec::new();
     if kind == 0 {
@@ -674,6 +798,7 @@ fn reply(sh: &Shared, unit: u64, b: &Bundle, dir: &Path, ran: &Ran) -> io::Resul
         .str(&note)
         .f64(ran.wall)
         .u32(files.len() as u32);
+    sh.places(&mut e);
     let mut o = sh.out.lock().unwrap_or_else(|e| e.into_inner());
     wire::write_frame(&mut *o, wire::R_DONE, &e.0)?;
     for (ext, f, len) in &mut files {
@@ -800,7 +925,7 @@ fn probe_one(sh: &Shared, k: usize) -> Option<f64> {
     let args: Vec<String> = ["-b", "--no-raw", pool::WORKER_FLAG, "probe.net"]
         .map(String::from)
         .to_vec();
-    let ran = run_child(sh, &args, &dir, None);
+    let ran = run_child(sh, &args, &dir, None, None);
     let _ = std::fs::remove_dir_all(&dir);
     match ran.end {
         End::Code(0) => Some(ran.wall),
@@ -1162,6 +1287,7 @@ mod tests {
     #[test]
     fn admission_rules() {
         let sh = Shared {
+            share: Share::join(None, 2),
             cfg: WorkerConfig {
                 cache: PathBuf::new(),
                 slots: 2,

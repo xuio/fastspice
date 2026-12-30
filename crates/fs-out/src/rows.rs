@@ -602,6 +602,33 @@ impl RowStore {
         out
     }
 
+    /// The rows with the columns in the order `names`; `Err`: other columns than those.
+    pub fn in_order(&self, names: &[String]) -> Result<RowStore, String> {
+        if names.len() != self.columns.len() {
+            let (a, b) = (names.len(), self.columns.len());
+            return Err(format!(
+                "raw: a step has {b} columns, the first one {a} (columns differ)"
+            ));
+        }
+        let order = crate::fsrs::places(names, &self.columns)
+            .map_err(|n| format!("raw: a step has no column {n} (columns differ)"))?;
+        let mut out = RowStore::default();
+        out.begin(&self.analysis, names);
+        let wide = if self.complex { 2 } else { 1 };
+        let mut own = Vec::with_capacity(self.ncols);
+        let mut k = 0;
+        self.for_each_row(|r| {
+            own.clear();
+            for &c in &order {
+                own.extend((0..wide).map(|i| r.get(wide * c + i)));
+            }
+            out.push_row(self.scale[k], &own);
+            k += 1;
+        })?;
+        out.finish();
+        Ok(out)
+    }
+
     /// Columns `cols` (indices, in this order) as vectors, each mapped by `f`, in one pass.
     pub fn columns_mapped(
         &self,
@@ -758,7 +785,11 @@ impl RowStore {
         } else {
             data.first().map_or(0, Vec::len)
         };
-        let width = if w.analysis == "ac" { 2 } else { 1 };
+        let width = if matches!(w.analysis.as_str(), "ac" | "hb") {
+            2
+        } else {
+            1
+        };
         if data.iter().any(|c| c.len() != width * n) {
             return Err("plot: columns differ in length".into());
         }
@@ -960,7 +991,7 @@ impl RowSink for RowStore {
     fn begin(&mut self, analysis: &str, columns: &[String]) {
         self.analysis = analysis.to_string();
         self.columns = columns.to_vec();
-        self.complex = analysis == "ac";
+        self.complex = matches!(analysis, "ac" | "hb");
         self.ncols = columns.len() * if self.complex { 2 } else { 1 };
         self.rows_per_block = (self.block_values / self.ncols.max(1)).max(1);
         self.blocks = Blocks::F64(Vec::new());

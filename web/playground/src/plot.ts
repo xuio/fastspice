@@ -1,6 +1,8 @@
 // Waveform viewer: one uPlot chart over one plot of the .raw, with LTspice-like units per axis,
 // trace expressions, two cursors, zoom history and plot tools. The class is the adapter other
 // viewer code talks to: data, series list with units, step info, the uPlot instance, add/remove trace.
+import { hideSmallLines, isHb, lineHz } from "./hb";
+import { stemOpts } from "./stems";
 import { plotSvg, tracePath, type SvgAxis, type SvgSeries } from "./svgexport";
 import type { RawPlot } from "fastspice";
 import uPlot from "uplot";
@@ -13,7 +15,11 @@ import { cursors } from "./cursorbox";
 import { frameCoalescer, planSeries, TraceColors, traceKey } from "./viewer/selection";
 import { REF_DASH, refLabel, refMismatch, refStroke, resample } from "./refrun";
 
-export type ComplexMode = "db" | "phase" | "re" | "im";
+/** A sample that is drawn; null leaves the line out. */
+const drawn = (v: number): number | null => (Number.isFinite(v) ? v : null);
+const sameLines = (a: RawPlot, b: RawPlot): boolean => isHb(b) && a.points === b.points && a.x.every((v, i) => v === b.x[i]);
+
+export type ComplexMode = "db" | "mag" | "phase" | "re" | "im";
 
 /** One plotted series (one trace of one .step run). */
 export interface SeriesInfo {
@@ -321,8 +327,25 @@ export class Scope {
     return !!this.plot?.complex;
   }
 
+  /** `.hb`: single lines, drawn as stems; nothing lies between them. */
+  get isLines(): boolean {
+    return isHb(this.plot);
+  }
+
+  /** `.hb`: the name of every line (`2f1-f2`) by its frequency, for the readout. */
+  lineNames: Map<number, string> | null = null;
+
+  private stems(): Partial<uPlot.Series> {
+    return this.isLines ? stemOpts(() => this.mode === "db" || this.logY) : {};
+  }
+
   get isNoise(): boolean {
     return /noise/i.test(this.plot?.plotname ?? "");
+  }
+
+  private lineLabel(f: number): string {
+    const name = this.lineNames?.get(f);
+    return name ? `${lineHz(f)} (${name})` : lineHz(f);
   }
 
   /** Unit of a raw variable (null if unknown). */
@@ -379,8 +402,10 @@ export class Scope {
     for (let k = 0; k < re.length; k++) {
       if (mode === "db") out[k] = 20 * Math.log10(Math.hypot(re[k], im[k]));
       else if (mode === "phase") out[k] = (Math.atan2(im[k], re[k]) * 180) / Math.PI;
+      else if (mode === "mag") out[k] = Math.hypot(re[k], im[k]);
       else out[k] = mode === "re" ? re[k] : im[k];
     }
+    if (isHb(p)) hideSmallLines(p, re, im, out);
     const u = mode === "db" ? "dB" : mode === "phase" ? "°" : unit;
     return { y: out, unit: u };
   }
@@ -416,7 +441,7 @@ export class Scope {
     const ref = this.ref;
     this.refNote = "";
     if (!ref || ref === p) return { list, opts };
-    const why = unstepped ? refMismatch(p, ref) : "reference overlays are not drawn for .step runs";
+    const why = isHb(p) && !sameLines(p, ref) ? "the reference run has lines at other frequencies" : unstepped ? refMismatch(p, ref) : "reference overlays are not drawn for .step runs";
     if (why) {
       this.refNote = why;
       return { list, opts };
@@ -444,6 +469,7 @@ export class Scope {
         width: 1.25,
         points: { show: false },
         value: (_u, v) => (v == null ? "--" : eng(v, u === "?" ? "" : u)),
+        ...this.stems(),
       });
     }
     return { list, opts };
@@ -542,6 +568,7 @@ export class Scope {
       show: !(stepped && this.runHidden(si)),
       points: { show: false },
       value: (_u, v) => (v == null ? "--" : eng(v, u === "?" ? "" : u)),
+      ...this.stems(),
     });
     for (const t of this.traces) {
       // a trace the chart already shows (same data and settings): its columns are reused, a
@@ -570,10 +597,10 @@ export class Scope {
       steps.forEach((s, si) => {
         if (stepped && !runShown(t, si)) return; // V(x)@N draws run N only
         let col: Float64Array | (number | null)[];
-        if (!stepped) col = y.subarray(0, p.points);
+        if (!stepped) col = this.isLines ? Array.from(y.subarray(0, p.points), drawn) : y.subarray(0, p.points);
         else {
           col = new Array(this.xs.length).fill(null);
-          for (let j = s.start; j < s.end; j++) col[index[si][j - s.start]] = y[j];
+          for (let j = s.start; j < s.end; j++) col[index[si][j - s.start]] = this.isLines ? drawn(y[j]) : y[j];
         }
         list.push({ trace: t, step: si, unit: u, scale, data: col });
         opts.push(opt(t, si, u, scale));
@@ -725,7 +752,7 @@ export class Scope {
     const refs = this.collectRef(p, steps.length === 1);
     this.refSeries = refs.list;
     const data: (Float64Array | (number | null)[])[] = [this.xs, ...got.list.map((s) => s.data), ...refs.list.map((s) => s.data)];
-    const series: uPlot.Series[] = [{ label: p.variables[0]?.name ?? "x", value: (_u, v) => (v == null ? "--" : eng(v, xUnit)) }, ...got.opts, ...refs.opts];
+    const series: uPlot.Series[] = [{ label: p.variables[0]?.name ?? "x", value: (_u, v) => (v == null ? "--" : this.isLines ? this.lineLabel(v) : eng(v, xUnit)) }, ...got.opts, ...refs.opts];
     const fg = css("--fg", "#222");
     const gridc = css("--grid", "rgba(0,0,0,0.08)");
     const axisBase = { stroke: fg, grid: { show: this.grid, stroke: gridc, width: 1 }, ticks: { stroke: gridc, width: 1 } };
@@ -784,6 +811,7 @@ export class Scope {
     const chart = this.chart;
     this.detachCursors = cursors.attach({
       u: chart,
+      lines: this.isLines ? (f) => this.lineNames?.get(f) ?? "" : undefined,
       xUnit: () => this.varUnit(0).unit ?? "",
       unit: (i) => {
         const s = this.series[i - 1];

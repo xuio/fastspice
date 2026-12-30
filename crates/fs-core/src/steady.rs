@@ -18,14 +18,25 @@
 //! forgets it with 0.5 s) and the rule then sees a circuit that is not steady. Any [`KEEP`] whole
 //! periods are as good as any others. At the end the rule must still hold, else the run goes on.
 //! The points before the end are those of the same run without `steady`.
+//!
+//! **Delays** (lines, `.sNp` parts in the form of a line, `delay()`, `laplace=`). What goes into a delay shows
+//! at its end only: with one longer than the periods looked at the circuit looks steady while the
+//! first wave is still on its way. The last third of the time, which the rule looks at, has to hold
+//! the longest delay twice ([`DELAYS`]): there and back, as the far end may be shorted.
+//!
+//! **After the end** [`crate::steadycheck`] may ask for further periods, with half the steps
+//! and without the default inductor damping, to see whether the result depends on them.
 
 use fs_ir::{ExprNode, InstKind, Leaf, SteadyStop, Value, WaveKind};
 use fs_spec::breakpoints::BreakTable;
-use fs_spec::steady::{Detector, KEEP, Verdict};
+use fs_spec::steady::{Ahead, Detector, KEEP, Verdict};
 use fs_spec::wave::Waveform;
 use fs_spec::{fmax, fmin};
 
 use crate::plan::Plan;
+use crate::steadycheck::{At, Check, Start, What};
+use crate::steadyjump::{Ask, Lead, PHASE, WORTH};
+use crate::transtate::Loaded;
 
 /// Periods that do not divide each other are accepted when the longer one holds this many of the
 /// shorter: a period's mean then changes by less than 1 % of the short one's ripple.
@@ -34,6 +45,9 @@ const BEAT_FREE: f64 = 100.0;
 const MAX_MULT: u32 = 64;
 /// Relative tolerance on "an integer number of periods" (decimal input values).
 const RATIO_TOL: f64 = 1e-9;
+
+/// Not steady before this many times the longest delay.
+const DELAYS: f64 = 6.0;
 
 /// Finder: first interval looked at (fraction of tstop), crossings needed in one, largest
 /// spread of their distances, hysteresis (fraction of the range).
@@ -51,13 +65,31 @@ pub struct SteadyReport {
     pub from: Option<f64>,
     /// One log line.
     pub message: String,
+    /// What the checks of the settled result found: WARNING and NOTICE lines.
+    pub checks: Vec<String>,
+    /// Points and Newton iterations of the checks; the other statistics do not have them.
+    pub check_points: u64,
+    pub check_iterations: u64,
+    /// Of a run that did not stop by itself, per signal: how far it will still move, about, as a
+    /// share of its largest value ([`Detector::ahead`]). No output shows it.
+    pub ahead: Vec<(String, Ahead)>,
+    /// The period, of a run that ended at its steady state and has one.
+    pub period: Option<f64>,
+}
+
+impl SteadyReport {
+    /// The log lines.
+    pub fn lines(&self) -> Vec<String> {
+        let first = std::iter::once(&self.message);
+        first.chain(&self.checks).cloned().collect()
+    }
 }
 
 /// What the sources say about the period.
 #[derive(Clone, Debug, PartialEq)]
 enum Clock {
-    /// Periods of this length from this time on; a remark for the log.
-    Sources(f64, f64, String),
+    /// Periods of this length from this time on; a remark for the log; the sources' periods.
+    Sources(f64, f64, String, Vec<f64>),
     /// Constant sources from this time on.
     Own(f64),
 }
@@ -77,6 +109,8 @@ fn source_events(w: &fs_ir::Wave, tstop: f64, exp_h: f64) -> (Vec<f64>, f64) {
         WaveKind::Pwl => Waveform::pwl(&w.pwl),
         WaveKind::Sffm => Waveform::sffm(&w.args),
         WaveKind::Fra => Waveform::fra(&w.args),
+        WaveKind::Tones => Waveform::tones(&w.args),
+        WaveKind::File => Waveform::file(w),
     };
     match wave {
         Ok(Waveform::Pulse(p)) if p.v1 != p.v2 => match p.per {
@@ -88,10 +122,35 @@ fn source_events(w: &fs_ir::Wave, tstop: f64, exp_h: f64) -> (Vec<f64>, f64) {
             }
         },
         Ok(Waveform::Sin(s)) if s.va != 0.0 && s.freq > 0.0 => rep(s.td, 1.0 / s.freq, s.ncycles),
-        Ok(Waveform::Sffm(s)) if s.va != 0.0 && s.fc != 0.0 => {
-            let mut v = vec![1.0 / s.fc.abs()];
+        // a negative frequency is a sine that runs backwards; Ncycles does not end it
+        Ok(Waveform::Sin(s)) if s.va != 0.0 && s.freq < 0.0 => rep(s.td, -1.0 / s.freq, None),
+        // without a frequency: Va sin(Phi) up to Td, from there on it decays with Theta
+        Ok(Waveform::Sin(s)) if s.va != 0.0 && s.theta != 0.0 && s.phi != 0.0 => {
+            if s.theta < 0.0 && s.td < tstop {
+                (vec![], f64::INFINITY)
+            } else {
+                (vec![], last(&[s.td]))
+            }
+        }
+        Ok(Waveform::Sffm(s)) if s.va != 0.0 && (s.fc != 0.0 || (s.mdi != 0.0 && s.fs != 0.0)) => {
+            let mut v = Vec::new();
+            if s.fc != 0.0 {
+                v.push(1.0 / s.fc.abs());
+            }
             if s.mdi != 0.0 && s.fs != 0.0 {
                 v.push(1.0 / s.fs.abs());
+            }
+            (v, 0.0)
+        }
+        Ok(Waveform::Tones(s)) => {
+            let f: Vec<f64> = (s.tones.iter())
+                .filter(|t| t.va != 0.0)
+                .map(|t| t.freq)
+                .collect();
+            let mut v: Vec<f64> = f.iter().map(|f| 1.0 / f).collect();
+            // a slowly modulated carrier: far more than MAX_MULT periods of any tone
+            if common_period(&v).is_none() {
+                v.extend(tones_period(&f));
             }
             (v, 0.0)
         }
@@ -103,9 +162,29 @@ fn source_events(w: &fs_ir::Wave, tstop: f64, exp_h: f64) -> (Vec<f64>, f64) {
             let ev = (p.pts.windows(2)).filter(|v| v[0].1 != v[1].1 && v[0].0 < tstop);
             (vec![], ev.fold(0.0, |a, v| fmax(a, v[1].0)))
         }
+        Ok(Waveform::File(s)) => (vec![], s.time(s.pcm.frames() - 1)),
         Ok(Waveform::Fra(_)) | Err(_) => (vec![], f64::INFINITY),
         Ok(_) => (vec![], 0.0),
     }
+}
+
+/// The common period of the tones of one source (Hz), from the numbers of its card: whole mHz
+/// within the rounding of a sum or difference of two of them. `None`: there are finer ones.
+fn tones_period(f: &[f64]) -> Option<f64> {
+    let top = f.iter().fold(0.0, |a, &x| fmax(a, x)) * 1e3;
+    let mut g = 0u64;
+    for x in f.iter().map(|x| x * 1e3) {
+        let n = x.round();
+        if !(n >= 1.0 && top < 9e15 && (x - n).abs() <= 4.0 * f64::EPSILON * top) {
+            return None;
+        }
+        let (mut a, mut b) = (g, n as u64);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        g = a;
+    }
+    (g > 0).then(|| 1e3 / g as f64)
 }
 
 /// The common period of `per` (each > 0): the period and a remark, or None.
@@ -200,7 +279,7 @@ fn clock(p: &Plan, tstop: f64, maxstep: f64) -> Result<Clock, String> {
     }
     let (t, note) =
         common_period(&per).ok_or("the periods of the sources have no usable common multiple")?;
-    Ok(Clock::Sources((from / t).ceil() * t, t, note))
+    Ok(Clock::Sources((from / t).ceil() * t, t, note, per))
 }
 
 /// Rising crossings of `level`, re-armed below `level - hyst`.
@@ -368,10 +447,15 @@ enum Marks {
 }
 
 /// The state of one run (module docs).
+#[derive(Clone)]
 pub(crate) struct SteadyRun {
     mode: SteadyStop,
     tol: f64,
     tstop: f64,
+    /// Not steady before this time ([`DELAYS`]).
+    settles: f64,
+    /// The longest delay of the circuit.
+    delay: f64,
     /// No window before it (`tstart` with `nodiscard`: only rows from there on are written).
     not_before: f64,
     /// Time tolerance for a landing.
@@ -399,6 +483,22 @@ pub(crate) struct SteadyRun {
     note: String,
     /// Why there is no early stop.
     why: Option<String>,
+    maxstep: f64,
+    gear: bool,
+    /// The fastest source (or the circuit's own clock), rad/s.
+    omega: f64,
+    /// Step errors: so far, at the last period's end, of each of the last [`KEEP`] periods.
+    step: f64,
+    step0: f64,
+    steps: [f64; KEEP as usize],
+    ends: u64,
+    check: Option<Box<Check>>,
+    /// A check runs: the kept window is complete.
+    probe: bool,
+    /// `steady jump`: the periods so far; or why the run can only wait.
+    pub(crate) lead: Option<Result<Box<Lead>, String>>,
+    /// The period whose state was asked for last.
+    asked: usize,
 }
 
 /// The periods kept.
@@ -422,13 +522,16 @@ pub(crate) enum Mark {
 }
 
 impl SteadyRun {
-    /// `x`: the solution at t = 0.
+    /// `x`: the solution at the start of the run, `from`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         p: &Plan,
+        from: f64,
         tstop: f64,
         tstart: f64,
         maxstep: f64,
         slack: f64,
+        delay: f64,
         x: &[f64],
     ) -> Option<Self> {
         let mode = p.tran?.steady;
@@ -443,30 +546,48 @@ impl SteadyRun {
         let mut floor = vec![p.opts.vntol; nv];
         floor.resize(idx.len(), p.opts.abstol);
         let (mut note, mut why) = (String::new(), None);
+        let mut tones = Vec::new();
+        let mut begin = from;
         let marks = match clock(p, tstop, maxstep) {
-            Ok(Clock::Sources(t0, period, n)) => {
+            Ok(Clock::Sources(t0, period, n, per)) => {
                 note = n;
-                Marks::Grid { t0, period, k: 0 }
+                tones = per;
+                begin = fmax(t0, from);
+                let k = fmax((from - t0) / period - 1e-9, 0.0).ceil() as u64;
+                Marks::Grid { t0, period, k }
             }
-            Ok(Clock::Own(from)) => Marks::Find(Finder::new(nv, from, FIND_FIRST * tstop)),
+            Ok(Clock::Own(t)) => {
+                begin = fmax(t, from);
+                Marks::Find(Finder::new(nv, fmax(t, from), FIND_FIRST * (tstop - from)))
+            }
             Err(e) => {
                 why = Some(e);
                 Marks::Off
             }
         };
         let x0: Vec<f64> = idx.iter().map(|&u| x[u as usize]).collect();
+        let lead = (mode == SteadyStop::Jump && why.is_none()).then(|| match marks {
+            Marks::Grid { .. } => Lead::new(p, &idx, nv, delay).map(Box::new),
+            _ => Err("the circuit has a clock of its own".into()),
+        });
         Some(SteadyRun {
             mode,
             tol: p.opts.sstol,
             tstop,
-            not_before: if mode == SteadyStop::All { tstart } else { 0.0 },
+            settles: begin + DELAYS * delay,
+            delay,
+            not_before: if mode == SteadyStop::All {
+                tstart
+            } else {
+                from
+            },
             slack,
             find_tol: [p.opts.reltol, p.opts.vntol],
             nv,
             floor,
             marks,
             det: None,
-            t: 0.0,
+            t: from,
             y: x0.clone(),
             x: x0,
             idx,
@@ -478,26 +599,211 @@ impl SteadyRun {
             no_room: None,
             note,
             why,
+            maxstep,
+            gear: p.opts.method == fs_ir::Method::Gear,
+            omega: tones.iter().fold(0.0, |a, t| fmax(a, 1.0 / t)) * 2.0 * std::f64::consts::PI,
+            step: 0.0,
+            step0: 0.0,
+            steps: [0.0; KEEP as usize],
+            ends: 0,
+            check: None,
+            probe: false,
+            lead,
+            asked: 0,
         })
+    }
+
+    /// Rows are kept from `t` on: the run went on from a computed state.
+    pub(crate) fn keep_from(&mut self, t: f64) {
+        self.kept = Some(t);
+    }
+
+    /// At an accepted point: does the settled state follow from the periods so far, or did a
+    /// computed one hold? `last`: the time of the point before; `state`: the state of the circuit
+    /// so far on the way from there.
+    pub(crate) fn ask(
+        &mut self,
+        p: &Plan,
+        last: f64,
+        state: impl FnOnce(f64) -> Result<Loaded, String>,
+    ) -> Ask {
+        let Some(Ok(lead)) = &mut self.lead else {
+            return Ask::Nothing;
+        };
+        if lead.testing() {
+            return lead.tested();
+        }
+        let Marks::Grid { t0, period, k } = self.marks else {
+            return Ask::Nothing;
+        };
+        let at = t0 + (k as f64 - 1.0 + PHASE) * period;
+        if self.window != Window::None || self.asked == lead.periods() || self.t < at {
+            return Ask::Nothing;
+        }
+        self.asked = lead.periods();
+        // (a new state needs room for the stop rule)
+        if at < last || !lead.wants_state() || self.tstop - self.t < WORTH * period {
+            return Ask::Nothing;
+        }
+        match state((at - last) / (self.t - last)) {
+            Ok(s) => lead.state(p, s),
+            Err(why) => {
+                self.lead = Some(Err(why));
+                Ask::Nothing
+            }
+        }
+    }
+
+    /// Periods left out by jumps.
+    fn left_out(&self) -> f64 {
+        match &self.lead {
+            Some(Ok(l)) => l.left_out,
+            _ => 0.0,
+        }
+    }
+
+    /// For the log: was the state computed?
+    fn computed(&self) -> String {
+        match &self.lead {
+            None => String::new(),
+            Some(Ok(l)) if l.jumps > 0 => {
+                let run = l.spent + self.det.as_ref().map_or(0, |d| d.periods() as usize);
+                let from = format!("{} jump(s) from the first {} periods on", l.jumps, l.before);
+                let what = match self.stopped {
+                    true => format!("the settled state was computed, not waited for: {from}"),
+                    false => format!("{from} to a computed state, where the circuit did not stay"),
+                };
+                format!("; {what}, {run} periods run in all (.tran ... steady wait turns this off)")
+            }
+            Some(Ok(l)) => format!("; only waited, nothing computed: {}", l.why),
+            Some(Err(why)) => format!("; only waited, nothing computed: {why}"),
+        }
     }
 
     pub(crate) fn stopped(&self) -> bool {
         self.stopped
     }
 
-    /// The accepted point `(t, x)`; posts the window's end to `bt`.
-    pub(crate) fn point(&mut self, t: f64, x: &[f64], bt: &mut BreakTable) -> Mark {
+    /// The next check of the settled result and the time it ends. Its points are not
+    /// part of the result. Call when [`SteadyRun::stopped`].
+    pub(crate) fn next_check(&mut self, p: &Plan) -> Option<(What, f64)> {
+        let c = self.check.as_mut()?;
+        let what = c.next()?;
+        let end = self.t + f64::from(c.left()) * self.period();
+        if end > self.tstop && !self.same_after(p, end) {
+            if let Some(c) = &mut self.check {
+                c.fail("a source changes after tstop");
+            }
+            return None;
+        }
+        self.probe = true;
+        self.stopped = false;
+        Some((what, end))
+    }
+
+    /// The sources go on as they are until `t`, past tstop.
+    fn same_after(&self, p: &Plan, t: f64) -> bool {
+        let at = |t| clock(p, t, self.maxstep).ok();
+        at(1.01 * t).is_some_and(|c| Some(c) == at(self.tstop))
+    }
+
+    /// The running check cannot end.
+    pub(crate) fn fail_check(&mut self, why: &str) {
+        if let Some(c) = &mut self.check {
+            c.fail(why);
+        }
+    }
+
+    /// The report of the stop with what the checks found so far.
+    pub(crate) fn with_checks(&self, p: &Plan, stop: &SteadyReport) -> SteadyReport {
+        let mut r = stop.clone();
+        if let Some(c) = &self.check {
+            let (tail, lines) = c.report(p, &|k| self.name(p, k));
+            r.message += &tail;
+            r.checks = lines;
+        }
+        r
+    }
+
+    /// The step errors of the last periods.
+    fn count(&mut self) {
+        if let Marks::Cross { period, .. } = self.marks {
+            self.omega = 2.0 * std::f64::consts::PI / period;
+        }
+        let n = self.det.as_ref().map_or(0, Detector::periods);
+        if n > self.ends {
+            let new = (n - self.ends).min(u64::from(KEEP));
+            for k in n - new..n {
+                self.steps[(k % u64::from(KEEP)) as usize] =
+                    (self.step - self.step0) / (n - self.ends) as f64;
+            }
+        }
+        if n != self.ends {
+            (self.ends, self.step0) = (n, self.step);
+        }
+    }
+
+    /// The checks of the kept window that starts at the last point.
+    fn plan_checks(&self, p: &Plan, full: &[f64]) -> Box<Check> {
+        let period = self.period();
+        let start = Start {
+            plan: p,
+            periods: self.t / period + self.left_out(),
+            period,
+            own: matches!(self.marks, Marks::Cross { .. }),
+            step: self.steps.iter().sum::<f64>() / f64::from(KEEP),
+            omega: self.omega,
+            tol: self.tol,
+            gear: self.gear,
+            idx: &self.idx,
+            floor: &self.floor,
+            slack: self.slack,
+        };
+        Check::new(&start, self.t, full)
+    }
+
+    /// The accepted point `(t, x)`, made with a step of this `order` (`plain`: its row is not blended); posts the window's end to
+    /// `bt`.
+    pub(crate) fn point(
+        &mut self,
+        p: &Plan,
+        t: f64,
+        order: u32,
+        plain: bool,
+        x: &[f64],
+        bt: &mut BreakTable,
+    ) -> Mark {
         if matches!(self.marks, Marks::Off) {
             return Mark::No;
         }
         for (y, &u) in self.y.iter_mut().zip(&self.idx) {
             *y = x[u as usize];
         }
+        if let Some(c) = &mut self.check
+            && c.point(&At {
+                t,
+                order,
+                plain,
+                x: &self.y,
+                full: x,
+            })
+        {
+            self.stopped = true;
+        }
+        if self.probe {
+            self.t = t;
+            return Mark::No;
+        }
+        self.step += fs_spec::steady::step_error(self.omega * (t - self.t), order, self.gear);
         self.periods(t);
+        self.count();
         std::mem::swap(&mut self.x, &mut self.y);
         self.t = t;
         let slack = fmax(self.slack, 1e-15 * t);
-        if self.window == Window::None && self.det.as_ref().is_some_and(Detector::steady) {
+        if self.window == Window::None
+            && t >= self.settles
+            && self.det.as_ref().is_some_and(Detector::steady)
+        {
             self.window = Window::From(self.next_start(t));
         }
         match self.window {
@@ -510,8 +816,9 @@ impl SteadyRun {
                     return Mark::No;
                 }
                 bt.set(t, end);
+                self.check = Some(self.plan_checks(p, x));
                 self.window = Window::Open { start: t, end };
-                if self.mode == SteadyStop::Window {
+                if self.mode != SteadyStop::All {
                     self.kept = Some(t);
                     return Mark::Begin(t);
                 }
@@ -524,6 +831,7 @@ impl SteadyRun {
                     self.resumed += 1;
                     self.broke = last;
                     self.window = Window::None;
+                    self.check = None;
                 }
             }
             _ => {}
@@ -565,6 +873,9 @@ impl SteadyRun {
                     Some(d) => {
                         d.advance(tc, &xc);
                         d.end_period();
+                        if let Some(Ok(l)) = &mut self.lead {
+                            l.period(d.mean());
+                        }
                     }
                 }
                 *k += 1;
@@ -610,6 +921,7 @@ impl SteadyRun {
                     // the clock stopped or left its level: look again
                     self.det = None;
                     self.window = Window::None;
+                    self.check = None;
                     self.marks = Marks::Find(Finder::new(self.nv, t, fmax(d, t / 8.0)));
                     return;
                 }
@@ -665,13 +977,14 @@ impl SteadyRun {
                 "Steady state: stopped at t = {t:.6e} s after {} periods of {period:.6e} s{}; {what}. \
                  Largest possible distance from the steady state: {:.2} of the tolerance \
                  (.options sstol = {}), at {}; parts with time constants up to {:.3e} s are \
-                 covered{again}",
+                 covered{again}{}",
                 d.periods(),
                 self.note,
                 v.ratio,
                 self.tol,
                 self.name(p, v.signal),
                 fs_spec::steady::SLOW * v.window as f64 * period,
+                self.computed(),
             )
         } else {
             let why = if let Some(w) = &self.why {
@@ -682,7 +995,7 @@ impl SteadyRun {
                 "no periodic source and no regular oscillation found, so there is no period to \
                  compare"
                     .into()
-            } else if let Some((_, v)) = last {
+            } else if let Some((_, v)) = last.filter(|_| t >= self.settles) {
                 let what = match v.rule {
                     1 => "still changes from period to period",
                     _ => "drifts",
@@ -705,10 +1018,19 @@ impl SteadyRun {
                     self.tol
                 )
             } else {
-                format!(
+                let few = format!(
                     "too few periods of {period:.6e} s ({})",
                     self.det.as_ref().map_or(0, Detector::periods)
-                )
+                );
+                match self.delay > 0.0 && t < self.settles {
+                    true => format!(
+                        "{few}: {} {:.3e} s, so nothing is known before t = {:.3e} s",
+                        fs_spec::steady::DELAYED,
+                        self.delay,
+                        self.settles
+                    ),
+                    false => few,
+                }
             };
             let rows = match self.kept {
                 Some(a) => format!("rows kept from {a:.6e} s on"),
@@ -716,19 +1038,28 @@ impl SteadyRun {
             };
             format!(
                 "NOTICE: lt:tran:steady: no early stop, the run went to tstop = {t:.6e} s: \
-                 {why}{again}; {rows}"
+                 {why}{again}; {rows}{}",
+                self.computed()
             )
         };
         SteadyReport {
             stopped: self.stopped,
             from: self.kept,
             message,
+            period: (self.stopped && period > 0.0).then_some(period),
+            ahead: match &self.det {
+                Some(d) if !self.stopped => (d.ahead().into_iter().enumerate())
+                    .map(|(k, a)| (self.name(p, k), a))
+                    .collect(),
+                _ => Vec::new(),
+            },
+            ..Default::default()
         }
     }
 }
 
 /// The straight line from `(ta, a)` to `(tb, b)` at `t`.
-fn between(ta: f64, a: &[f64], tb: f64, b: &[f64], t: f64) -> Vec<f64> {
+pub(crate) fn between(ta: f64, a: &[f64], tb: f64, b: &[f64], t: f64) -> Vec<f64> {
     if t >= tb || tb <= ta {
         return b.to_vec();
     }
@@ -762,6 +1093,7 @@ mod tests {
                 ncycles: n,
                 pwl: pwl.to_vec(),
                 pwl_repeat: None,
+                samples: None,
             };
             source_events(&w, 1.0, 1e-7)
         };
@@ -788,10 +1120,102 @@ mod tests {
             w(WaveKind::Sin, &[0.0, 1.0, 4.0, 0.5], &[], None),
             (vec![0.25], 0.5)
         );
+        // Backwards; a level that decays from Td on; one that grows; a constant
+        let sin = |a: &[f64]| w(WaveKind::Sin, a, &[], None);
+        assert_eq!(sin(&[0.0, 1.0, -4.0, 0.5]), (vec![0.25], 0.5));
+        assert_eq!(sin(&[0.0, 1.0, 0.0, 0.5, 9.0, 90.0]), (vec![], 0.5));
+        assert_eq!(sin(&[0.0, 1.0, 0.0, 5.0, 9.0, 90.0]), (vec![], 0.0));
+        assert!(sin(&[0.0, 1.0, 0.0, 0.5, -9.0, 90.0]).1 >= 1.0);
+        assert_eq!(sin(&[0.0, 1.0, 0.0, 0.5, 0.0, 90.0]), (vec![], 0.0));
+        // a carrier of 0 Hz still moves with the signal
+        let sffm = |a: &[f64]| w(WaveKind::Sffm, a, &[], None);
+        assert_eq!(sffm(&[0.0, 1.0, 0.0, 2.0, 4.0]), (vec![0.25], 0.0));
+        assert_eq!(sffm(&[0.0, 1.0, 8.0, 2.0, 4.0]), (vec![0.125, 0.25], 0.0));
         let pwl = [(0.0, 0.0), (0.1, 1.0), (0.3, 1.0), (0.4, 1.0)];
         assert_eq!(w(WaveKind::Pwl, &[], &pwl, None), (vec![], 0.1));
+        // 80 % AM: the common period of the three tones; a tone without a level is no event
+        let am = |fam: f64| {
+            let t = [
+                0.0,
+                1.0,
+                80e6,
+                0.0,
+                0.4,
+                80e6 - fam,
+                90.0,
+                0.4,
+                80e6 + fam,
+                -90.0,
+            ];
+            common_period(&w(WaveKind::Tones, &t, &[], None).0).map(|(t, n)| (t, n.is_empty()))
+        };
+        assert_eq!(am(1e3), Some((1e-3, true)));
+        assert_eq!(am(1e6), Some((1e-6, true)));
+        assert_eq!(am(0.4), Some((2.5, true)));
+        assert_eq!(
+            w(
+                WaveKind::Tones,
+                &[1.0, 0.0, 3.0, 0.0, 1.0, 4.0, 0.0],
+                &[],
+                None
+            ),
+            (vec![0.25], 0.0)
+        );
         // still moving at tstop
         assert!(w(WaveKind::Pwl, &[], &[(0.0, 0.0), (3.0, 1.0)], None).1 >= 1.0);
+    }
+
+    /// 200 random sines and SFFMs, also of 0 Hz and backwards: after its event a source repeats
+    /// with its periods (or rests).
+    #[test]
+    fn a_source_repeats_after_its_event() {
+        let u = |k: usize, i: usize| (k * 7919 + i * 104729) as f64 * 0.618034 % 1.0;
+        for k in 0..200 {
+            let pick = |i: usize, v: &[f64]| v[(u(k, i) * v.len() as f64) as usize];
+            let freq = [-5.0, -4.0, 0.0, 4.0, 10.0];
+            let (kind, args): (WaveKind, Vec<f64>) = if k % 2 == 0 {
+                let a = [0.3, 1.0, pick(0, &freq), pick(1, &[0.0, 0.2, 0.4]), 0.0];
+                (
+                    WaveKind::Sin,
+                    [&a[..], &[pick(2, &[0.0, 30.0, 90.0])][..]].concat(),
+                )
+            } else {
+                let a = [
+                    0.3,
+                    1.0,
+                    pick(0, &freq),
+                    pick(1, &[0.0, 1.5]),
+                    pick(2, &freq),
+                ];
+                (WaveKind::Sffm, a.to_vec())
+            };
+            let w = fs_ir::Wave {
+                kind,
+                args: args.clone(),
+                ncycles: None,
+                pwl: vec![],
+                pwl_repeat: None,
+                samples: None,
+            };
+            let (per, from) = source_events(&w, 10.0, 1e-7);
+            let y = match kind {
+                WaveKind::Sin => Waveform::sin(&args, None),
+                _ => Waveform::sffm(&args),
+            }
+            .unwrap();
+            let t = if per.is_empty() {
+                0.37
+            } else {
+                common_period(&per).unwrap().0
+            };
+            for j in 0..50 {
+                let a = from + 0.013 + 0.0371 * f64::from(j);
+                assert!(
+                    (y.value(a) - y.value(a + t)).abs() < 1e-9,
+                    "{k} {args:?} {per:?} {a}"
+                );
+            }
+        }
     }
 
     #[test]

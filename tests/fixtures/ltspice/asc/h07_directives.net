@@ -1,0 +1,26 @@
+V1 N001 0 PULSE(0 1 0 1u 1u 1m 2m)
+XX1 N001 N002 blk7
+Rload N002 0 10k
+
+* block symbol definitions
+.subckt blk7 IN OUT
+R1 IN N001 1k
+R2 N001 OUT 2k
+C1 N001 0 1n
+D1 NC_01 NC_02 MYD
+Q1 NC_03 NC_04 NC_05 0 NPN
+.param K=2
+.model MYD D(Is=1n)
+.ic V(OUT)=0.1
+.global VCCG
+.ends blk7
+
+.model D D
+.lib standard.dio
+.model NPN NPN
+.model PNP PNP
+.lib standard.bjt
+.tran 1m
+.param K=5
+.backanno
+.end

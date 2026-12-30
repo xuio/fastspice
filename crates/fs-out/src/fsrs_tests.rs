@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::plot::AnalysisKind;
-use crate::raw::{RowsPart, write_raw_rows};
+use crate::raw::{RowsPart, var_type, write_raw_rows};
 use crate::rows::RowStore;
 use fs_ir::output::RowSink;
 use std::sync::atomic::AtomicUsize;
@@ -630,4 +630,106 @@ fn a_killed_run_leaves_a_raw_marked_incomplete() {
         "the rows sent before the kill are in the file"
     );
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The devices of a step can stand in another order than those of the first one (`enabled=` of an
+/// `@` source): every value goes under its own name, whichever point runs first.
+#[test]
+fn columns_in_another_order_keep_their_names() {
+    let names = ["V(a)", "I(R1)", "I(R1)", "I(C1)"];
+    let turned = ["V(a)", "I(C1)", "I(R1)", "I(R1)"];
+    let shape = |double: bool, complex: bool| RecordShape {
+        double,
+        complex,
+        nvars: 5,
+        axis_offset: Some(0.0),
+        lead: None,
+        complex_rows: complex,
+    };
+    let n = |v: &[&str]| -> Vec<String> { v.iter().map(ToString::to_string).collect() };
+    for (double, complex) in [(false, false), (true, false), (true, true)] {
+        // a value names its point, its column and its row
+        let value = |k: usize, c: usize, row: usize| (100 * k + 10 * c + row) as f64;
+        let records = |order: &[usize]| -> Vec<Vec<f64>> {
+            (0..2)
+                .map(|row| {
+                    let v = order.iter().map(|&c| value(1, c, row));
+                    if complex {
+                        v.flat_map(|v| [v, -v]).collect()
+                    } else {
+                        v.collect()
+                    }
+                })
+                .collect()
+        };
+        let run = |own: &[&str], order: &[usize], late: bool, spill: bool| {
+            let out = Shared::default();
+            let hub = Hub::new(out.clone()).expect("hub");
+            hub.set_points(vec!["a".into(), "b".into()]);
+            if spill {
+                hub.set_held(1);
+            }
+            let mut header = tran_case(double, 1, 1).header;
+            (header.double, header.complex) = (double, complex);
+            header.vars = (std::iter::once("time").chain(names))
+                .map(|v| (v.to_string(), var_type(v).to_string()))
+                .collect();
+            let point = |k: usize, names: &[&str], rows: &[Vec<f64>]| {
+                let mut tap = PointTap::new(Arc::clone(&hub), k);
+                hub.columns(k, &n(names));
+                tap.begin(PointBegin {
+                    shape: shape(double, complex),
+                    header: (k == 0).then(|| header.clone()),
+                });
+                rows.iter()
+                    .enumerate()
+                    .for_each(|(i, r)| tap.row(i as f64, r));
+                tap.finish();
+            };
+            let first = || point(0, &names, &records(&[0, 1, 2, 3]));
+            let second = || point(1, own, &records(order));
+            if late {
+                second();
+                assert_eq!(hub.spilled_blocks() > 0, spill);
+                first();
+            } else {
+                first();
+                second();
+            }
+            hub.end()
+                .map(|()| to_file_bytes(&out.bytes()).expect("oracle"))
+        };
+        let want = run(&names, &[0, 1, 2, 3], false, false).expect("the same order");
+        for (late, spill) in [(false, false), (true, false), (true, true)] {
+            // (the first I(R1) stays the first one)
+            let got = run(&turned, &[0, 3, 1, 2], late, spill).expect("another order");
+            assert!(got == want, "{double} {complex} {late} {spill}");
+            let other = ["V(a)", "I(R1)", "I(R2)", "I(C1)"];
+            let e = run(&other, &[0, 1, 2, 3], late, spill).expect_err("another name");
+            assert!(e.contains("no column I(R1)"), "{e}");
+        }
+    }
+}
+
+#[test]
+fn rows_in_another_order() {
+    let n = |v: &[&str]| -> Vec<String> { v.iter().map(ToString::to_string).collect() };
+    for (kind, wide) in [("tran", 1), ("ac", 2)] {
+        let row = |t: usize, order: [usize; 3]| -> Vec<f64> {
+            (order.iter())
+                .flat_map(|c| (0..wide).map(move |i| (100 * t + 10 * c + i) as f64))
+                .collect()
+        };
+        let mut s = RowStore::default();
+        s.begin(kind, &n(&["b", "c", "a"]));
+        (0..5).for_each(|t| s.row(t as f64, &row(t, [1, 2, 0])));
+        s.end();
+        let got = s.in_order(&n(&["a", "b", "c"])).expect("the same names");
+        assert_eq!((got.len(), got.scale()), (5, s.scale()));
+        for (t, r) in got.rows().enumerate() {
+            assert_eq!(r.to_f64().to_vec(), row(t, [0, 1, 2]), "{kind} {t}");
+        }
+        assert!(s.in_order(&n(&["a", "b", "d"])).is_err());
+        assert!(s.in_order(&n(&["a", "b"])).is_err());
+    }
 }

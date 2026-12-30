@@ -222,6 +222,20 @@ pub fn net_type(word: &str) -> Option<&'static str> {
     ok.then_some(ty)
 }
 
+/// One row of the `.print parts` table; columns in lower case.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub name: String,
+    /// The voltage between its main pins (two pins: these; `c`-`e`, `d`-`s` of a transistor):
+    /// two columns, `None` = the reference node.
+    pub across: Option<[Option<String>; 2]>,
+    /// The current into the first of them: column and sign.
+    /// (several: the parallel parasitics that the element's own column leaves out).
+    pub through: Vec<(String, f64)>,
+    /// The power into it is the sum of `sign * V * I` over these: voltage, current, sign.
+    pub power: Vec<(String, String, f64)>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,6 +256,7 @@ mod tests {
             ports: vec![port; n],
             noise: n == 2,
             stab: n == 2,
+            hb: false,
             loc: None,
         }
     }

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
-use fs_analysis::opt::Stop;
+use fs_analysis::opt::{Slopes, Stop};
 use fs_cli::engine::Mode;
 use fs_cli::job::Opts;
 use fs_cli::opt::{Error, Outcome, Request, Tolerance, optimize};
@@ -48,6 +48,7 @@ fn request(study: &Path) -> Result<Request, Error> {
         mem: None,
         max_designs: None,
         restart: false,
+        hosts: None,
     })
 }
 
@@ -184,6 +185,60 @@ fn same_journal_for_any_jobs_after_a_kill_and_in_every_tier() {
     assert_eq!(o.text(), text);
 }
 
+/// Limits only: steps along slopes, at two operating conditions and two `.step` points. The same
+/// journal for any number of jobs and after a kill; `method = "simplex"` needs many more runs.
+#[test]
+fn limits_only_goes_along_slopes() {
+    let cir = "* RC low-pass behind a loaded divider\n.param Rx=1k Ry=1k Cx=1n Rl=100k\n\
+        V1 in 0 AC 1\nR1 in a {Rx}\nR2 a 0 {Ry}\nC1 a 0 {Cx}\nR3 a 0 {Rl}\n\
+        .step param g list 1 1.02\n.ac list 100 {10k*g} 100k\n\
+        .meas ac low find db(v(a)) at 100\n.meas ac mid find db(v(a)) at 10k*g\n\
+        .meas ac high find db(v(a)) at 100k\n.end\n";
+    let toml = "[param]\nRx = { min = 100, max = \"100k\" }\nRy = { min = 100, max = \"100k\" }\n\
+        Cx = { min = \"10p\", max = \"100n\" }\n[condition]\nRl = [\"100k\", \"200k\"]\n\
+        [goal]\nlow = { min = -6.3, max = -6.1 }\nmid = { min = -9.5, max = -9.1 }\n\
+        high = { min = -26.3, max = -25.9 }\n";
+    let d = TempDir::new("fs-e2e-opt-slopes");
+    let s = put(&d, cir, toml);
+    let one = ok(&s, |r| r.jobs = 1);
+    let (all, text) = (journal(&s), one.text());
+    assert_eq!(
+        (one.stop, one.slopes),
+        (Some(Stop::LimitsMet), Slopes::All),
+        "{text}"
+    );
+    assert_eq!(
+        text.lines().nth(1),
+        Some("searched along slopes; method = \"simplex\" never uses slopes")
+    );
+    assert!(one.searched <= 25, "{text}");
+    ok(&s, |r| (r.jobs, r.restart) = (4, true));
+    assert!(journal(&s) == all, "4 jobs");
+    std::fs::write(s.with_extension("runs.jsonl"), &all[..all.len() / 2]).unwrap();
+    let o = ok(&s, |_| {});
+    assert!(o.from_journal > 5 && o.from_journal < o.runs && journal(&s) == all);
+    assert_eq!(o.text(), text);
+    let j: serde_json::Value = serde_json::from_str(&o.json()).unwrap();
+    assert_eq!(j["designs_along_slopes"], j["designs"]);
+
+    let s = put(
+        &d,
+        cir,
+        &format!("[optimize]\nmethod = \"simplex\"\n{toml}"),
+    );
+    let old = ok(&s, |r| r.restart = true);
+    assert_eq!((old.stop, old.slopes), (Some(Stop::LimitsMet), Slopes::No));
+    assert!(
+        old.searched > 2 * one.searched,
+        "{} {}",
+        old.searched,
+        one.searched
+    );
+    assert!(!old.text().contains("searched along"));
+    let j: serde_json::Value = serde_json::from_str(&old.json()).unwrap();
+    assert_eq!(j["designs_along_slopes"], 0);
+}
+
 /// Colpitts oscillator, many designs do not start: no frequency.
 const COLPITTS: &str = "* colpitts
 .model QN NPN(Is=6.7f Bf=200 Vaf=74 Ikf=67m Cje=4.5p Cjc=3.6p Tf=300p Rb=10 Re=0.2)
@@ -273,14 +328,15 @@ fn traps_of_meas() {
     );
     assert!(!o.text().contains("built-in"));
 
-    // the same level written in four ways is the same number
+    // the same level written in many ways (also inside if()) is the same number
     let deck = "* t\n.param Cx=1n\nV1 a 0 AC 1\nR1 a b 1k\nC1 b 0 {Cx}\n.ac lin 3 100k 300k\n\
         .meas ac plain find V(b) at 200k\n.meas ac level find db(V(b)) at 200k\n\
         .meas ac half find db(V(b))/1 at 200k\n.meas ac m find mag(V(b)) at 200k\n\
+        .meas ac choice find if(1,db(V(b)),db(V(a))) at 200k\n\
         .meas ac calc param 20*log10(m)\n.meas ac again param level\n.end\n";
     let toml = "[param]\nCx = { values = [\"0.5n\", \"1n\", \"2n\"], start = \"1n\" }\n[goal]\n\
         plain = { max = -3 }\nlevel = { max = -3 }\nhalf = { max = -3 }\ncalc = { max = -3 }\n\
-        again = { max = -3 }\n";
+        again = { max = -3 }\nchoice = { max = -3 }\n";
     let d = TempDir::new("fs-e2e-opt-db");
     let o = ok(&put(&d, deck, toml), |_| {});
     let w = 2.0 * std::f64::consts::PI * 200e3 * 1e3;
@@ -291,6 +347,24 @@ fn traps_of_meas() {
             let v = r.value.unwrap();
             assert!((v - db).abs() < 1e-5, "{}: {v}, should be {db}", g.name);
         }
+    }
+}
+
+/// A goal on the dB of a negative voltage: V(b) = -1 V * 1k / (Rx + 1k).
+#[test]
+fn a_level_of_a_negative_voltage() {
+    let deck = "* t\n.param Rx=1k\nV1 a 0 -1\nR1 a b {Rx}\nR2 b 0 1k\n.tran 1u\n\
+        .meas tran hi find max(db(V(b)),-30) at 0.5u\n.end\n";
+    let toml = "[param]\nRx = { values = [\"1k\", \"9k\", \"99k\"], start = \"1k\" }\n[goal]\n\
+        hi = { max = -25 }\n";
+    let d = TempDir::new("fs-e2e-opt-negdb");
+    let o = ok(&put(&d, deck, toml), |_| {});
+    assert!(!o.designs.is_empty());
+    for x in &o.designs {
+        let db = 20.0 * fs_libm::log10(1e3 / (x.values[0] + 1e3));
+        let want = if db < -30.0 { -30.0 } else { db };
+        let v = x.reached[0].value.unwrap();
+        assert!((v - want).abs() < 1e-5, "{v}, should be {want}");
     }
 }
 

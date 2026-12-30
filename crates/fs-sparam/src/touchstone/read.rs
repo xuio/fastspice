@@ -267,6 +267,8 @@ struct Reader<'a> {
     from_comment: bool,
     /// The frequency units in headings of the columns (decimal exponents), each with its first line.
     headings: Vec<(usize, i64)>,
+    /// The marker of large-signal data and the comments that belong to it.
+    large: Vec<String>,
     open: Open,
     n: Option<usize>,
     order: Option<TwoPortOrder>,
@@ -303,6 +305,7 @@ impl<'a> Reader<'a> {
             commented: Vec::new(),
             from_comment: false,
             headings: Vec::new(),
+            large: Vec::new(),
             open: Open::No,
             n: None,
             order: None,
@@ -389,6 +392,21 @@ impl<'a> Reader<'a> {
 
     /// A comment line: before the data it may be the heading of the columns, or hold the option line.
     fn comment(&mut self, line: usize, l: &[u8]) {
+        let text = trim(l.strip_prefix(b"!").unwrap_or(l));
+        if text.starts_with(super::LARGE_SIGNAL.as_bytes())
+            && self
+                .notices
+                .iter()
+                .all(|n| n.msg != super::LARGE_SIGNAL_WARNING)
+        {
+            self.warning(line, super::LARGE_SIGNAL_WARNING.into());
+        }
+        // the marker and the lines that belong to it go with the network into the next file
+        if text.starts_with(super::LARGE_SIGNAL.as_bytes())
+            || (!self.large.is_empty() && belongs(text))
+        {
+            self.large.push(String::from_utf8_lossy(text).into_owned());
+        }
         if self.phase == Phase::Header
             && self.option.is_none()
             && self.commented.len() < 2
@@ -1179,6 +1197,7 @@ impl<'a> Reader<'a> {
         if !self.modes.is_empty() {
             net = net.with_modes(self.modes)?;
         }
+        net = net.with_large_signal(self.large);
         Ok(Touchstone {
             net,
             version: self.version,
@@ -1187,6 +1206,15 @@ impl<'a> Reader<'a> {
             notices: self.notices,
         })
     }
+}
+
+/// A comment that `.net ... hb --snp` writes below the marker of large-signal data.
+fn belongs(text: &[u8]) -> bool {
+    let t = String::from_utf8_lossy(text);
+    (t.starts_with("port ") && t.contains(": driven alone with "))
+        || t.starts_with("the ports have different frequencies")
+        || t.starts_with("no solution, no row: ")
+        || t.starts_with("step: ")
 }
 
 /// `S3`, `D1,2`, `C1,2` (1-based, any case).

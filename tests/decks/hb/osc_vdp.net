@@ -1,0 +1,6 @@
+* van der Pol, e = 1: 1/6.66328685932313 Hz
+L1 t 0 1 Rser=0
+C1 t 0 1
+B1 t 0 I=V(t)**3/3-V(t)
+.hb 0.16 osc=V(t) order=31
+.end

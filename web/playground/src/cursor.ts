@@ -50,6 +50,16 @@ export function snap(xs: ArrayLike<number>, ys: Ys, x: number, logX = false): { 
   return { x, y: ya + (yb - ya) * t };
 }
 
+/** Snap x to the nearest valid sample: a spectrum of single lines has nothing between them. */
+export function snapNearest(xs: ArrayLike<number>, ys: Ys, x: number): { x: number; y: number } | null {
+  if (!Number.isFinite(x)) return null;
+  let best = -1;
+  for (let i = 0; i < Math.min(xs.length, ys.length); i++) {
+    if (ok(ys[i]) && (best < 0 || Math.abs(xs[i] - x) < Math.abs(xs[best] - x))) best = i;
+  }
+  return best < 0 ? null : { x: xs[best], y: ys[best] as number };
+}
+
 /**
  * The next valid sample's x strictly beyond x in direction dir (one-sample nudge); a cursor
  * between two samples moves onto the neighbour in that direction. null at the trace's end.

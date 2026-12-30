@@ -321,6 +321,9 @@ function severityOf(word: string | undefined): DeckDiagnostic["severity"] {
   return word === "Note" ? "info" : word === "Warning" ? "warning" : "error";
 }
 
+/** WARNINGs of harmonic balance runs: the numbers may be wrong. */
+const HB_WARNING = /^(?:fastspice: )?WARNING: (\.(?:hb|ac hb|noise hb|net hb|meas hb)\b.*)$/;
+
 /**
  * Located problems from engine output (stdout/stderr/log), in output order, duplicates dropped
  * (the same finding appears on stderr and in the .log):
@@ -353,6 +356,8 @@ export function parseProblems(output: string, deckName: string): Problem[] {
       const un = lt ? null : UNLOCATED.exec(line);
       if (lt) p = mk(null, Number(lt[1]), "error", lt[2] || line);
       // An engine error without file:line still gets a row (line 0: no jump, no mark)
+      // what a .hb run says about its result has no line of the deck either
+      else if (HB_WARNING.test(line)) p = { ...mk(null, 0, "warning", HB_WARNING.exec(line)![1]), line: 0 };
       else if (un) p = { ...mk(null, 0, "error", `${un[1]}: ${un[2]}`), line: 0 };
     }
     if (!p || !(p.line >= 1 || p.line === 0) || !p.file || p.file === "-") continue;

@@ -1,0 +1,17 @@
+* 24 V to 5 V buck converter, 500 kHz, without an input filter
+V1 vin 0 24
+C2 vin 0 4.7u Rser=5m Lser=1n
+Lh vin d 5n
+S1 d sw g 0 swm
+D1 0 sw dm
+L1 sw out 22u Rser=50m
+C3 out 0 22u Rser=10m
+R1 out 0 5
+Rsn sw sn 10
+Csn sn 0 470p
+Vg g 0 PULSE(0 1 0 20n 20n 400n 2u)
+.model swm SW(Ron=50m Roff=1meg Vt=0.5 Vh=-0.4)
+.model dm D(IS=1e-9 RS=20m CJO=200p VJ=0.6 M=0.45)
+.ic V(out)=4.7 I(L1)=0.7
+.tran 0 100u
+.end

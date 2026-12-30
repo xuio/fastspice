@@ -2,6 +2,7 @@
 // Fastspice.analyze, the same as `fastspice analyze KIND`) on the finished run's .raw. One kind at
 // a time, a few options per kind, the report as tables (analyze.ts), the spectrogram and the eye as images.
 import type { AnalysisKind, AnalysisReports, EyeReport, RawPlot, StftReport } from "fastspice";
+import { isHb, isRebuilt } from "../hb";
 import { type AnaKind, buildOptions, cellText, familyOf, kindsFor, numbersIn, reportSections, verdictOf } from "./analyze";
 import { eng, visibleX } from "./chart";
 import { spiceNum } from "./command";
@@ -14,7 +15,9 @@ import { noData, type View, viewTraces } from "./views";
 
 /** The kinds this plot offers (.step statistics only with several runs). */
 export function plotKinds(p: RawPlot): AnaKind[] {
-  return kindsFor(familyOf(p.variables, p.complex)).filter((k) => k.id !== "stats" || p.steps.length > 1);
+  if (isRebuilt(p)) return [];
+  // a .hb spectrum is no transfer function: only the statistics over the .step points
+  return kindsFor(familyOf(p.variables, p.complex)).filter((k) => (k.id === "stats" ? p.steps.length > 1 : !isHb(p)));
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] => {

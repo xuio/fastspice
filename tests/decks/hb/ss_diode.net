@@ -1,0 +1,9 @@
+* small signal on a diode under a large sine: conversion = Bessel functions (closed form)
+V1 a m SINE(0.3 0.2 1Meg)
+VS m 0 0 AC 1m
+D1 a 0 DX
+.model DX D(IS=1e-12)
+.hb 1Meg order=12 oversample=8
+.ac list 10k 300k 1.4Meg hb
+.options fs_hbside=6
+.end

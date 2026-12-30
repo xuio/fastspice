@@ -1,0 +1,17 @@
+* .hb: chopper with hard switches: S1 (voltage, Vh=0 by default) and W1 (current) only compare their control
+VLO lo 0 SINE(0.1 1 1Meg)
+VS s 0 0.5
+R1 s a 100
+S1 a b lo 0 SX
+R2 b 0 1k
+C1 b 0 20p
+RI lo m 1k
+VI m 0 0
+W1 a c VI WX
+R3 c 0 2k
+B1 d 0 V=if(V(lo)>0.4,V(b),-V(b))
+R4 d 0 1k
+.model SX SW(Ron=10 Roff=10Meg Vt=0.3)
+.model WX CSW(Ron=20 Roff=10Meg It=-0.2m)
+.hb 1Meg order=127
+.end

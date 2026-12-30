@@ -112,6 +112,11 @@ impl Cache {
     /// Compile in the background (cache hit: completes immediately).
     pub fn compile_background(self: &Arc<Self>, p: &Program, opts: Options) -> Pending {
         let (tx, rx) = mpsc::channel();
+        // a WebAssembly module goes into the function table of the thread that asks for it
+        if cfg!(target_family = "wasm") {
+            let done = Some(self.get_or_compile(p, &opts));
+            return Pending { rx, done };
+        }
         if let Some(j) = self.get(p, &opts) {
             let _ = tx.send(Ok(j));
             return Pending { rx, done: None };

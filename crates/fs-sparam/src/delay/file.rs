@@ -19,6 +19,7 @@ use super::{
 };
 use crate::dense::{Lu, ZERO, abs, add, div, finite, matmul, mul, scale, sub};
 use crate::model::{DcSource, dc_text, hz, matrix, seconds};
+use crate::ohms::{Spread, resistances, uncertain};
 use crate::rational::{MIN_SAMPLES, noise_level};
 use crate::{C64, NPort, convert};
 
@@ -47,6 +48,8 @@ pub struct FileReport {
     pub leaves: Option<f64>,
     /// Noise of the data (deviation of a real or imaginary part), the delay taken out.
     pub noise: f64,
+    /// The error of a row at 0 Hz by the noise of the data.
+    pub spread: Spread,
     /// Largest difference between values that are equal for a line with equal ends.
     pub unlike: f64,
     /// Per mode: impedance (ohm, middle of the upper half of the band), phase delay (s) and
@@ -56,6 +59,9 @@ pub struct FileReport {
     /// value asked for.
     pub s0: Vec<f64>,
     pub s0_change: f64,
+    /// The resistance (ohm) from one end to the reference that the model adds at 0 Hz to a line without
+    /// leakage, and the one it adds in series to a line without resistance; `None`: it adds none.
+    pub leak: Option<(f64, f64)>,
     pub passivity: Correction,
     pub fits: usize,
     /// S(0) means more loss than the first points show: `(expected, seen)` in Np.
@@ -114,8 +120,8 @@ fn shift(s: C64, r: f64) -> C64 {
 }
 
 /// Impedance, propagation and delay of a mode; `r0` = the reference of the data. `Err` = why it is
-/// no line with a delay.
-fn identify(w: &[f64], q: &Half, r0: f64) -> Result<Mode, String> {
+/// no line with a delay. `S(0)` of the mode keeps the distance `margin` to 1.
+fn identify(w: &[f64], q: &Half, r0: f64, margin: f64) -> Result<Mode, String> {
     let kk = w.len();
     let one = real(1.0);
     let mut zc = Vec::with_capacity(kk);
@@ -210,7 +216,7 @@ fn identify(w: &[f64], q: &Half, r0: f64) -> Result<Mode, String> {
         .iter()
         .map(|z| div(sub(*z, real(zr)), add(*z, real(zr))))
         .collect();
-    let limit = 1.0 - DC_MARGIN;
+    let limit = 1.0 - margin;
     let inside = |s: f64| {
         let v = shift(real(s), r).re;
         if v > limit {
@@ -307,14 +313,27 @@ fn class(ports: &[usize], i: usize, j: usize) -> usize {
 }
 
 /// Data of a file: `s[k * p * p + ..]` in one common reference.
-struct Table {
+struct Table<'a> {
     p: usize,
     w: Vec<f64>,
     s: Vec<C64>,
     s0: Vec<f64>,
     r0: f64,
-    /// The references of the data.
-    z0: Vec<f64>,
+    /// The references of the data, and `s` and `s0` with them, as in the file.
+    z0: &'a [f64],
+    own: &'a [C64],
+    own0: &'a [f64],
+}
+
+impl Table<'_> {
+    /// A matrix of the common reference in those of the data. The two differ by a function that is not
+    /// linear, so an error that is small in one can be large in the other (4e-3 and 4e-2).
+    fn as_given(&self, s: Vec<C64>) -> Vec<C64> {
+        if self.z0.iter().all(|z| *z == self.r0) {
+            return s;
+        }
+        convert::renormalize_matrix(&s, None, &vec![self.r0; self.p], self.z0).0
+    }
 }
 
 /// The mean of every class of entries, and the largest distance of an entry from its mean.
@@ -363,13 +382,31 @@ fn density(w: &[f64]) -> Vec<f64> {
     v.into_iter().map(|x| (x / mean).sqrt()).collect()
 }
 
-/// The fit for one order of the ports.
-fn attempt(
+/// The fit for one order of the ports. A line without loss at 0 Hz stays without loss there; only
+/// if no passive model comes out of that, `S(0)` keeps [`DC_MARGIN`] to 1, which is a leakage
+/// ([`FileReport::leak`]).
+fn attempt(t: &Table, ports: Vec<usize>, limits: [f64; 3]) -> Result<FileModel, String> {
+    let exact = attempt_with(t, ports.clone(), limits, 0.0)?;
+    let edge = |m: &FileModel| {
+        let (e, o) = m.model.ends(0.0);
+        let near = |s: &[C64]| crate::dense::largest_singular_value(m.model.n, s) > 1.0 - DC_MARGIN;
+        near(&e) || near(&o)
+    };
+    if exact.fault().is_none() || !edge(&exact) {
+        return Ok(exact);
+    }
+    match attempt_with(t, ports, limits, DC_MARGIN) {
+        Ok(m) if m.fault().is_none() => Ok(m),
+        _ => Ok(exact),
+    }
+}
+
+/// [`attempt`] with a given distance of `S(0)` to 1; `limits` = target, `max_error`, `allow`.
+fn attempt_with(
     t: &Table,
     ports: Vec<usize>,
-    target: f64,
-    max_error: f64,
-    allow: f64,
+    [target, max_error, allow]: [f64; 3],
+    margin: f64,
 ) -> Result<FileModel, String> {
     let n = t.p / 2;
     let kk = t.w.len();
@@ -389,7 +426,7 @@ fn attempt(
                 so: mean.iter().map(|c| part(c, -1.0)).collect(),
                 zero: (dc(1.0), dc(-1.0)),
             };
-            identify(&t.w, &half, t.r0)
+            identify(&t.w, &half, t.r0, margin)
         })
         .collect::<Result<Vec<Mode>, String>>()?;
     // the noise is seen best on the wave that went through, without its delay
@@ -534,19 +571,22 @@ fn attempt(
                     usual,
                     leaves: None,
                     noise,
+                    spread: Spread::default(),
                     unlike: unlike.0,
                     modes: (modes.iter())
                         .map(|m| (m.zr, m.phase_delay, m.loss))
                         .collect(),
                     s0: Vec::new(),
                     s0_change: 0.0,
+                    // (1 + s) / (1 - s) = 2 / margin per half line, both halves together
+                    leak: (margin > 0.0).then(|| (modes[0].zr / margin, modes[0].zr * margin)),
                     passivity,
                     fits,
                     dc_doubt,
                     band: (t.w[0] / turn, last / turn),
                     points: kk,
                     longest_delay: 0.5 * turn / widest,
-                    z0: t.z0.clone(),
+                    z0: t.z0.to_vec(),
                 },
             };
             m.measure(t);
@@ -585,13 +625,13 @@ fn attempt(
 }
 
 impl FileModel {
-    /// Fills in the errors against the data and S(0).
+    /// Fills in the errors against the data and S(0), all with the references of the data.
     fn measure(&mut self, t: &Table) {
         let p = t.p;
         let mut top = (0.0, 0, 0.0);
         let mut leaves = None;
-        for (w, s) in t.w.iter().zip(t.s.chunks(p * p)) {
-            for (e, (a, b)) in self.eval(*w, t.r0).iter().zip(s).enumerate() {
+        for (w, s) in t.w.iter().zip(t.own.chunks(p * p)) {
+            for (e, (a, b)) in t.as_given(self.eval(*w, t.r0)).iter().zip(s).enumerate() {
                 let d = abs(sub(*a, *b));
                 if leaves.is_none() && !(d <= self.report.usual) {
                     leaves = Some(w / std::f64::consts::TAU);
@@ -601,9 +641,10 @@ impl FileModel {
                 }
             }
         }
-        let s0: Vec<f64> = self.eval(0.0, t.r0).iter().map(|v| v.re).collect();
+        let s0 = t.as_given(self.eval(0.0, t.r0));
+        let s0: Vec<f64> = s0.iter().map(|v| v.re).collect();
         let mut change = 0.0;
-        for (a, b) in s0.iter().zip(&t.s0) {
+        for (a, b) in s0.iter().zip(t.own0) {
             let d = (a - b).abs();
             if d > change || d.is_nan() {
                 change = d;
@@ -614,9 +655,7 @@ impl FileModel {
         r.error = top.0;
         r.error_at = (top.1 / p, top.1 % p);
         r.error_f = top.2 / std::f64::consts::TAU;
-        let s0: Vec<C64> = s0.iter().map(|v| real(*v)).collect();
-        let own = convert::renormalize_matrix(&s0, None, &vec![t.r0; p], &t.z0).0;
-        r.s0 = own.into_iter().map(|v| v.re).collect();
+        r.s0 = s0;
         r.s0_change = change;
     }
 
@@ -694,13 +733,20 @@ pub fn fit_file(
         s,
         s0: turn(&zero).into_iter().map(|v| v.re).collect(),
         r0,
-        z0: r.to_vec(),
+        z0: r,
+        own: &net.s()[start * p * p..],
+        own0: s0,
+    };
+    let limits = [target, max_error, allow];
+    let done = |mut m: FileModel| {
+        m.report.spread = Spread::of_row(net);
+        m
     };
     if p == 2 {
-        let m = attempt(&t, vec![0, 1], target, max_error, allow)?;
+        let m = attempt(&t, vec![0, 1], limits)?;
         return match m.fault() {
             Some(why) => Err(why),
-            None => Ok(m),
+            None => Ok(done(m)),
         };
     }
     // the far end of port 1 passes most at 0 Hz; both ways to place the other two are tried
@@ -712,8 +758,8 @@ pub fn fit_file(
     }
     let rest: Vec<usize> = (1..4).filter(|j| *j != to).collect();
     let tries = [
-        attempt(&t, vec![0, rest[0], to, rest[1]], target, max_error, allow),
-        attempt(&t, vec![0, rest[1], to, rest[0]], target, max_error, allow),
+        attempt(&t, vec![0, rest[0], to, rest[1]], limits),
+        attempt(&t, vec![0, rest[1], to, rest[0]], limits),
     ];
     let mut good: Option<FileModel> = None;
     let mut closest: Option<(f64, String)> = None;
@@ -737,7 +783,8 @@ pub fn fit_file(
             closest = Some((error, why));
         }
     }
-    good.ok_or_else(|| closest.map_or_else(String::new, |c| c.1))
+    good.map(done)
+        .ok_or_else(|| closest.map_or_else(String::new, |c| c.1))
 }
 
 impl FileModel {
@@ -766,6 +813,14 @@ impl FileModel {
         }
         let (i, j) = (r.error_at.0 + 1, r.error_at.1 + 1);
         let s0 = matrix(&r.s0, 2 * self.model.n);
+        let leak = r.leak.map_or_else(String::new, |(g, r)| {
+            format!(
+                "; no passive model without loss at 0 Hz: a line without loss there gets {} to ground and \
+                 {} in series",
+                crate::model::ohm(g),
+                crate::model::ohm(r)
+            )
+        });
         vec![
             format!(
                 "uniform line with a real delay: {text} at {}{ends}",
@@ -784,9 +839,9 @@ impl FileModel {
                 r.passivity.before, r.passivity.after
             ),
             format!(
-                "DC {}: S(0) = {s0}; {}",
+                "DC {}: S(0) = {s0}; {}{leak}",
                 dc_text(from),
-                crate::model::resistances(&r.s0, &r.z0)
+                resistances(&r.s0, &r.z0, &self.spread(from))
             ),
             format!(
                 "band {} to {}, {} points; delays above {} cannot be told from shorter ones on this grid",
@@ -796,6 +851,19 @@ impl FileModel {
                 seconds(r.longest_delay)
             ),
         ]
+    }
+
+    /// The error of S(0) by the noise of the data.
+    fn spread(&self, from: DcSource) -> Spread {
+        match from {
+            DcSource::Data => self.report.spread.clone(),
+            _ => Spread::default(),
+        }
+    }
+
+    /// Small resistances at 0 Hz that the noise hides ([`uncertain`]).
+    pub fn hidden(&self, from: DcSource) -> Option<String> {
+        uncertain(&self.report.s0, &self.report.z0, &self.spread(from))
     }
 
     /// What is worth a warning.

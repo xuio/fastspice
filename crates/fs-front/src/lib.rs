@@ -10,9 +10,11 @@
 //! expressions parsed by [`ast`] into the hash-consed, exactly folded [`pool`].
 #![forbid(unsafe_code)]
 
+pub mod asc;
 pub mod ast;
 pub mod diag;
 pub mod elab;
+mod files;
 pub mod laplace;
 pub mod lex;
 pub mod library;
@@ -86,6 +88,9 @@ pub struct Swaps {
     /// Values of the operating point that a goal names itself, as `V(out)`: each is read as if
     /// the deck had the card `.meas op V(out) max V(out)`.
     pub values: Vec<String>,
+    /// Read instead of the deck's file: a deck made from it ([`typed::rewire`]). Its includes are
+    /// found from the folder of the deck.
+    pub text: Option<std::sync::Arc<[u8]>>,
 }
 
 /// Another type for one part: its card gets the name `model` instead of its own.
@@ -98,6 +103,20 @@ pub struct Swap {
 }
 
 impl FrontOptions {
+    /// These options with the netlist of `path` as its text ([`Swaps::text`]), if `path` is a
+    /// schematic that can be read: what rewrites a deck works on a netlist.
+    fn netlisted(&self, path: &Path) -> Self {
+        let mut o = self.clone();
+        if o.swaps.text.is_none()
+            && let Ok(Some(Schematic {
+                netlist: Some(n), ..
+            })) = schematic(path, self)
+        {
+            o.swaps.text = Some(n.into_bytes().into());
+        }
+        o
+    }
+
     /// Appends the local LTspice installation's library directories that exist, in this order
     /// ([`ltspice_lib_candidates`]), after the ones already given (`--lib DIR` wins). Used by
     /// `fastspice -b` and `fastspice ir` unless `--no-ltspice-lib` (as
@@ -213,6 +232,34 @@ fn set_source_dc(c: &mut fs_ir::Circuit, diags: &mut diag::Diags, name: &str, v:
     }
 }
 
+/// What [`schematic`] made of a sheet.
+pub struct Schematic {
+    /// The netlist; `None` if the sheet cannot be read, for the reasons in `messages`.
+    pub netlist: Option<String>,
+    /// Their lines are lines of the sheet.
+    pub messages: Vec<Diagnostic>,
+}
+
+/// The netlist of the schematic at `path` ([`asc`]). `None`: the file is not a schematic.
+pub fn schematic(path: &Path, opts: &FrontOptions) -> std::io::Result<Option<Schematic>> {
+    let mut diags = diag::Diags::default();
+    let raw = match &opts.vfs {
+        Some(v) => v.read(path)?,
+        None => std::fs::read(path)?,
+    };
+    let (text, _) = source::decode(&raw);
+    if source::is_lt_binary(&raw) || !asc::is_sheet(&text) {
+        return Ok(None);
+    }
+    let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let net = library::Loader::new(opts, &mut diags, &dir).schematic(path, &text);
+    let failed = diags.worst() >= Some(Severity::Unsupported);
+    Ok(Some(Schematic {
+        netlist: (!failed).then_some(net),
+        messages: diags.list,
+    }))
+}
+
 /// Every answer the loader got from the file system for a deck ([`vfs`]; fs-cli `bundle`).
 #[derive(Debug, Clone, Default)]
 pub struct Inputs {
@@ -220,6 +267,8 @@ pub struct Inputs {
     pub opened: Vec<(PathBuf, PathBuf)>,
     /// (include target as written, canonical path of the including file, result as opened).
     pub resolved: Vec<(String, PathBuf, Option<PathBuf>)>,
+    /// A card writes a file of a name of its own (`.savebias`, `.wave`).
+    pub writes: bool,
 }
 
 /// The file-system answers of loading `path` ([`Inputs`]): the include structure only, nothing
@@ -243,6 +292,7 @@ pub fn input_files(path: &Path, opts: &FrontOptions) -> std::io::Result<Inputs> 
         ));
     }
     Ok(Inputs {
+        writes: (lib.directives.iter()).any(|d| matches!(&*d.word, "savebias" | "wave")),
         opened: lib.opened,
         resolved: lib.resolved,
     })
@@ -411,6 +461,23 @@ impl Source {
             self.crser,
             &mut elab::Vary::None,
         )
+    }
+
+    /// The deck without its `.step` cards: the settling run of `.tran ... then=`.
+    pub fn unstepped(&mut self) -> (Circuit, diag::Diags) {
+        let mut diags = diag::Diags::default();
+        self.cache.rng = self.seed.clone();
+        let c = point_circuit(
+            &self.lib,
+            &mut self.cache,
+            &mut diags,
+            &[],
+            &fs_ir::StepPoint::default(),
+            self.temp,
+            self.crser,
+            &mut elab::Vary::None,
+        );
+        (c, diags)
     }
 
     /// The [`Deck`] of `circuits` with the messages `diags`.
@@ -587,6 +654,7 @@ fn point_circuit(
         ),
         Err(_) => {}
     }
+    files::choose(&mut c, specs, p, diags);
     if let Err(e) = c.validate() {
         diags.push(
             Severity::Error,

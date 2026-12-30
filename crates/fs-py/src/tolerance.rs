@@ -12,22 +12,23 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use super::{install_panic_hook, parse_mode, plain, watched};
+use super::{StudyHosts, Text, install_panic_hook, parse_mode, places, plain, watched, with_text};
 
 fn open(
     study: &Bound<'_, PyDict>,
     mode: &str,
     lib_dirs: Vec<PathBuf>,
+    text: &Text,
 ) -> PyResult<(StudyFile, StudyOptions)> {
     install_panic_hook();
     let f = StudyFile::from_table(plain::table(study)?, "", Path::new(""))
         .map_err(|p| PyValueError::new_err(p.to_string()))?;
-    let o = StudyOptions::new(Opts {
+    let opts = Opts {
         mode: parse_mode(mode)?,
         lib_dirs,
         ..Opts::default()
-    });
-    Ok((f, o))
+    };
+    Ok((f, StudyOptions::new(with_text(opts, text))))
 }
 
 /// Every run of a study as a line of the journal, those of other parts after the deck's own.
@@ -47,7 +48,7 @@ fn lost() -> Failure {
 /// text, every run as a line of the journal. A wrong study raises ValueError; any other problem
 /// gives (code, "", message, []).
 #[pyfunction]
-#[pyo3(signature = (study, *, jobs=None, mode="run", lib_dirs=vec![], only=None, freeze=0, starts=None))]
+#[pyo3(signature = (study, *, jobs=None, mode="run", lib_dirs=vec![], only=None, freeze=0, starts=None, hosts=None, text=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn _tolerance(
     py: Python<'_>,
@@ -58,13 +59,11 @@ pub fn _tolerance(
     only: Option<&str>,
     freeze: usize,
     starts: Option<usize>,
+    hosts: Option<StudyHosts>,
+    text: Text,
 ) -> PyResult<(i32, String, String, Vec<String>)> {
-    let (f, mut so) = open(study, mode, lib_dirs)?;
-    so.jobs = match jobs {
-        Some(0) => return Err(PyValueError::new_err("jobs must be at least 1")),
-        Some(j) => j,
-        None => std::thread::available_parallelism().map_or(1, |n| n.get()),
-    };
+    let (f, mut so) = open(study, mode, lib_dirs, &text)?;
+    (so.jobs, so.hosts) = places(jobs, hosts, &so.opts)?;
     let mut o = Options {
         freeze,
         ..Options::default()
@@ -100,7 +99,7 @@ pub fn _tolerance(
 /// Does the run `run` (a line of [`_tolerance`]) again and writes its `.raw` to `raw` and its
 /// `.log` next to it: (0, "") or (exit code, message).
 #[pyfunction]
-#[pyo3(signature = (study, run, raw, *, mode="run", lib_dirs=vec![]))]
+#[pyo3(signature = (study, run, raw, *, mode="run", lib_dirs=vec![], text=None))]
 pub fn _tolerance_run(
     py: Python<'_>,
     study: &Bound<'_, PyDict>,
@@ -108,8 +107,9 @@ pub fn _tolerance_run(
     raw: PathBuf,
     mode: &str,
     lib_dirs: Vec<PathBuf>,
+    text: Text,
 ) -> PyResult<(i32, String)> {
-    let (f, so) = open(study, mode, lib_dirs)?;
+    let (f, so) = open(study, mode, lib_dirs, &text)?;
     let old = Entry::from_line(run).ok_or_else(|| PyValueError::new_err("not a run"))?;
     let done = watched(py, |_| {
         let c = Config::read(&f)?;

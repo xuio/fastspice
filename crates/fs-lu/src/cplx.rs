@@ -39,8 +39,17 @@ use crate::{pivot_ok, screen_fold};
 /// whose 512 KB L2 no longer holds the lane factors).
 #[cfg(target_arch = "aarch64")]
 pub const AC_LANES: usize = 16;
+/// Systems per [`ComplexLu::factor_solve_lanes`] call (T1); see the aarch64 definition. In
+/// WebAssembly with `relaxed-simd` 8 (ac_step, Node on the M4 Pro: 4 lanes
+/// 326 ms, 8 lanes 297 ms, 16 lanes 292 ms; the module also runs on x86-64, where 8 was slower
+/// than 4 natively on Zen 2, so not the last 2 %).
+#[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+pub const AC_LANES: usize = 8;
 /// Systems per [`ComplexLu::factor_solve_lanes`] call (T1); see the aarch64 definition.
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(not(any(
+    target_arch = "aarch64",
+    all(target_family = "wasm", target_feature = "relaxed-simd")
+)))]
 pub const AC_LANES: usize = 4;
 
 /// The lane count the G14 tape budget assumes on every platform: the largest [`AC_LANES`] of

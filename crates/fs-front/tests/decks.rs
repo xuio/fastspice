@@ -708,12 +708,16 @@ fn has_diag(d: &Deck, key: &str, sev: Severity) -> bool {
 /// `.tran` modifiers `steady` and `nodiscard`.
 #[test]
 fn tran_steady_modifiers() {
-    use fs_ir::SteadyStop::{All, Off, Window};
+    use fs_ir::SteadyStop::{All, Jump, Off, Window};
     for (card, want) in [
         (".tran 1m", Off),
-        (".tran 0 1m 0 steady", Window),
+        (".tran 0 1m 0 steady", Jump),
         (".tran 0 1m 0 1u uic steady nodiscard", All),
         (".tran 1m nodiscard steady", All),
+        // The settled state is computed on request only
+        (".tran 1m steady jump", Jump),
+        (".tran 1m steady wait", Window),
+        (".tran 1m steady jump nodiscard", All),
         (".tran 1m nodiscard", Off),
     ] {
         let text = format!("* t\nV1 a 0 SIN(0 1 1k)\nR1 a 0 1k\n{card}\n.end\n");

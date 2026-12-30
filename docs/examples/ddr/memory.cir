@@ -1,0 +1,83 @@
+* memory interface: a controller and a memory with 8 data lines and a strobe pair, 1.2 V, and what feeds them
+* all parts are invented; parts.ibs is one driver (fs_ibis::selfmade), used by both chips
+*   fastspice ddr memory.toml --html eye.html
+.param wr=1                                 ; 1: write (controller to memory), 0: read
+.param corner=0                             ; of the chips: 0 typical, 1 slow, 2 fast
+.param vddq={table(corner,0,1.2,1,1.14,2,1.26)}
+.ibis ctl file="parts.ibs"
+.ibis mem file="parts.ibs"
+
+* what is sent: fastspice ddr puts its patterns in place of these sources
+Vw0 w0 0 0
+Vw1 w1 0 0
+Vw2 w2 0 0
+Vw3 w3 0 0
+Vw4 w4 0 0
+Vw5 w5 0 0
+Vw6 w6 0 0
+Vw7 w7 0 0
+Vwt wt 0 0
+Vwc wc 0 0
+Vr0 r0 0 0
+Vr1 r1 0 0
+Vr2 r2 0 0
+Vr3 r3 0 0
+Vr4 r4 0 0
+Vr5 r5 0 0
+Vr6 r6 0 0
+Vr7 r7 0 0
+Vrt rt 0 0
+Vrc rc 0 0
+Venw enw 0 {wr}
+Venr enr 0 {1-wr}
+
+* chips; pins: pad in en rx supply ground
+Xc0 c0 w0 enw NC vddc vssc ctl pin=1 corner={corner}
+Xc1 c1 w1 enw NC vddc vssc ctl pin=2 corner={corner}
+Xc2 c2 w2 enw NC vddc vssc ctl pin=3 corner={corner}
+Xc3 c3 w3 enw NC vddc vssc ctl pin=4 corner={corner}
+Xc4 c4 w4 enw NC vddc vssc ctl pin=5 corner={corner}
+Xc5 c5 w5 enw NC vddc vssc ctl pin=6 corner={corner}
+Xc6 c6 w6 enw NC vddc vssc ctl pin=7 corner={corner}
+Xc7 c7 w7 enw NC vddc vssc ctl pin=8 corner={corner}
+Xct ct wt enw NC vddc vssc ctl pin=9 corner={corner}
+Xcc cc wc enw NC vddc vssc ctl pin=10 corner={corner}
+Xm0 m0 r0 enr NC vddm vssm mem pin=1 corner={corner}
+Xm1 m1 r1 enr NC vddm vssm mem pin=2 corner={corner}
+Xm2 m2 r2 enr NC vddm vssm mem pin=3 corner={corner}
+Xm3 m3 r3 enr NC vddm vssm mem pin=4 corner={corner}
+Xm4 m4 r4 enr NC vddm vssm mem pin=5 corner={corner}
+Xm5 m5 r5 enr NC vddm vssm mem pin=6 corner={corner}
+Xm6 m6 r6 enr NC vddm vssm mem pin=7 corner={corner}
+Xm7 m7 r7 enr NC vddm vssm mem pin=8 corner={corner}
+Xmt mt rt enr NC vddm vssm mem pin=9 corner={corner}
+Xmc mc rc enr NC vddm vssm mem pin=10 corner={corner}
+
+* board: 40 mm, two groups of four data lines, the strobe pair between them
+W1 c0 c1 c2 c3 0 m0 m1 m2 m3 0 N=4 L=40m RLGCMODEL=four fmax=15g
+W2 ct cc 0 mt mc 0 N=2 L=40m RLGCMODEL=two fmax=15g
+W3 c4 c5 c6 c7 0 m4 m5 m6 m7 0 N=4 L=40m RLGCMODEL=four fmax=15g
+.model four W MODELTYPE=RLGC N=4
++ Lo=330n  55n 330n  14n 55n 330n  5n 14n 55n 330n
++ Co=130p  -14p 132p  -1.5p -14p 132p  -0.4p -1.5p -14p 130p
++ Ro=6  0 6  0 0 6  0 0 0 6
++ Rs=1e-3  0 1e-3  0 0 1e-3  0 0 0 1e-3
+.model two W MODELTYPE=RLGC N=2
++ Lo=330n 55n 330n  Co=130p -14p 130p  Ro=6 0 6  Rs=1e-3 0 1e-3
+
+* supply: regulator, bulk and ceramic capacitors, plane
+Vreg reg 0 {vddq}
+Lreg reg vdd 10n Rser=3m
+C1 vdd 0 220u Rser=6m Lser=2n
+C2 vdd 0 40u Rser=1m Lser=0.3n
+C3 vdd 0 1u Rser=5m Lser=0.06n
+Cpl vdd 0 1n Rser=5m
+* package and the capacitance on each chip
+Lpc vdd vddc 200p Rser=8m
+Lgc vssc 0 120p Rser=6m
+Cc vddc vssc 250p Rser=60m
+Lpm vdd vddm 250p Rser=10m
+Lgm vssm 0 150p Rser=8m
+Cm vddm vssm 150p Rser=80m
+.tran 0 50n
+.end

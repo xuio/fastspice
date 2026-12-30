@@ -86,3 +86,44 @@ fn tl_operating_point() {
     }
     run_deck("tl_op", &["--mode", "check"]).expect("check mode");
 }
+
+/// A lossless line that reflects everything, shorted at one end and open at the other. Its
+/// wave is 2 V for ever. THE BOUND HERE IS THE SIZE OF A KNOWN FAULT, not a wanted value: the
+/// history is read with a parabola through three points (LTspice's rule), and with steps that repeat
+/// unevenly the wave grows, by up to 0.041 % per round trip (12 % in 500 delays, the worst of 67
+/// patterns). LTspice 17.2.4 loses 35 % of it on the same deck. The test holds that it gets no
+/// worse, that even steps short against the delay keep the wave, and that a loss of 0.1 % of Z0
+/// stops the growth, as the guide says.
+#[test]
+fn a_resonant_line_grows_no_more_than_known() {
+    let run = |steps: [f64; 3], loss: f64, max: &str| {
+        let [rise, on, fall] = steps;
+        let period = rise + on + fall;
+        let r = try_run_text(
+            "tl_resonant",
+            &format!(
+                "* resonant line\nV1 in 0 PULSE(0 1 0 0.3u 0.3u 0.4u)\nRs in x {loss}\n\
+                 T1 x 0 out 0 Td=1u Z0=50\nR1 out 0 1T\n\
+                 Vc c 0 PULSE(0 1 0 {rise}u {fall}u {on}u {period:.6}u)\nRc c 0 1k\n\
+                 .tran 0 500u 0 {max}\n.options plotwinsize=0\n\
+                 .meas tran early MAX abs(V(out)) FROM 2u TO 22u\n\
+                 .meas tran late MAX abs(V(out)) FROM 480u TO 500u\n.end\n"
+            ),
+            &[],
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let m = meas_lines(r.log.lines());
+        let get = |n: &str| m.iter().find(|(k, _)| k == n).unwrap().1;
+        (get("early"), get("late"))
+    };
+    let uneven = [[0.1651, 0.1242, 0.1145], [0.138, 0.057, 0.033]];
+    for steps in uneven {
+        let (early, late) = run(steps, 1e-9, "0.5u");
+        assert!((early - 2.0).abs() < 0.05, "{steps:?}: {early}");
+        assert!(late < 1.12 * early, "{steps:?}: {early} {late}");
+        let (early, late) = run(steps, 0.05, "0.5u");
+        assert!(late < early, "{steps:?} with a loss: {early} {late}");
+    }
+    let (early, late) = run([0.2; 3], 1e-9, "0.05u");
+    assert!((late / early - 1.0).abs() < 1e-3, "{early} {late}");
+}

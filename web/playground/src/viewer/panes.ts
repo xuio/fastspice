@@ -22,6 +22,8 @@ import { FFT_VIEW } from "./fftview";
 import { EDGE_VIEW, type EdgeLink } from "./edgeview";
 import { XY_VIEW } from "./xyview";
 import { cursors } from "../cursorbox";
+import { isHb } from "../hb";
+import { stemOpts } from "../stems";
 import { cursorSpectrum, type CursorSpectrum, STFT_VIEW, stftFields, type StftLink, stftModels, stftOpts, TimeCursor } from "./stftview";
 import { fRange, stftPlanFor } from "./fft";
 import { addPane, ensurePanes, PANE_TYPES, paneMaxOf, paneMinHeight, paneSettings, paneTypeOf, paneUiOf, removePane, setPaneOpts, setPaneType, setPaneUi, viewIdOf, type PaneType } from "./panespec";
@@ -279,7 +281,8 @@ export const PANES_VIEW: View = {
           inf.push(...bi.slice(1));
           const sc = m === "db" ? "db" : "ph";
           const dashed = mode === "both" && m === "phase";
-          series.push(...seriesOpts(ctx, bi, dashed ? { scale: sc, dash: [5, 3] } : { scale: sc }, dashed ? "∠ " : ""));
+          const lines = isHb(p) ? stemOpts(() => m === "db") : {};
+          series.push(...seriesOpts(ctx, bi, dashed ? { scale: sc, dash: [5, 3], ...lines } : { scale: sc, ...lines }, dashed ? "∠ " : ""));
           scales[sc] = {};
           axes.push({ scale: sc, side: k === 0 ? 3 : 1, label: m === "db" ? "Magnitude (dB)" : "Phase (°)", size: 60, values: ticks(), grid: { show: k === 0 } });
         });

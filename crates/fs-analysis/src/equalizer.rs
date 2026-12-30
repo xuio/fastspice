@@ -279,41 +279,105 @@ pub struct Decisions {
     pub feedback: Vec<f64>,
 }
 
-/// Runs the DFE on the values `v` of the bits at the sampling phase; None when the decisions
-/// never become independent of the bits before the first.
-pub fn decide(v: &[f64], level: f64, taps: &[f64]) -> Option<Decisions> {
+/// Why no bit has a sure decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lost {
+    /// Two histories before the first bit give different decisions up to the last one.
+    Holds,
+    /// More histories are left than can be followed.
+    TooMany,
+}
+
+/// Up to this many unknown bits all histories are followed one by one.
+const ALL_HISTORIES: u32 = 16;
+/// Most tap products spent on it.
+const HISTORY_WORK: usize = 200_000_000;
+
+/// The bit `k` after which the last `taps.len()` decisions are the same for every history before the
+/// first bit. The decisions do not rise or fall with those of the past (a tap may have either sign),
+/// so two histories that agree prove nothing: all of them are followed. With more than
+/// [`ALL_HISTORIES`] taps the bits that are the same for all values of the unknown ones are found
+/// first, until few enough are left.
+fn in_step(v: &[f64], level: f64, taps: &[f64]) -> Result<usize, Lost> {
     let n = taps.len();
-    let run = |before: bool| {
-        let mut ones: Vec<bool> = Vec::with_capacity(v.len());
-        let mut feedback = Vec::with_capacity(v.len() + 1);
-        for k in 0..=v.len() {
+    // bit i: the decision i + 1 bits back
+    let mask = if n >= 64 { u64::MAX } else { (1 << n) - 1 };
+    let (mut known, mut ones) = (0u64, 0u64);
+    let mut k = 0;
+    while (mask & !known).count_ones() > ALL_HISTORIES {
+        let Some(&u) = v.get(k) else {
+            return Err(Lost::TooMany);
+        };
+        let (mut f, mut open) = (0.0, 0.0);
+        for (i, d) in taps.iter().enumerate() {
+            if (known >> i) & 1 == 0 {
+                open += d.abs();
+            } else {
+                f += if (ones >> i) & 1 == 1 { *d } else { -d };
+            }
+        }
+        // rounding of the sums
+        open += 1e-12 * (u.abs() + level.abs() + f.abs() + open);
+        let (one, zero) = (u - f - open > level, u - f + open <= level);
+        known = ((known << 1) | u64::from(one || zero)) & mask;
+        ones = ((ones << 1) | u64::from(one)) & mask;
+        k += 1;
+    }
+    let free: Vec<u32> = (0..n as u32).filter(|i| (known >> i) & 1 == 0).collect();
+    let mut all: Vec<u64> = (0..1u64 << free.len())
+        .map(|h| {
+            let set = |s, (j, i): (usize, &u32)| s | (((h >> j) & 1) << i);
+            free.iter().enumerate().fold(ones, set)
+        })
+        .collect();
+    let mut work = 0;
+    while all.len() > 1 {
+        let Some(&u) = v.get(k) else {
+            return Err(Lost::Holds);
+        };
+        work += all.len() * n;
+        if work > HISTORY_WORK {
+            return Err(Lost::TooMany);
+        }
+        for s in &mut all {
             let mut f = 0.0;
             for (i, &d) in taps.iter().enumerate() {
-                let b = if i < k { ones[k - 1 - i] } else { before };
-                f += if b { d } else { -d };
+                f += if (*s >> i) & 1 == 1 { d } else { -d };
             }
-            feedback.push(f);
-            if k < v.len() {
-                ones.push(v[k] - f > level);
-            }
+            *s = ((*s << 1) | u64::from(u - f > level)) & mask;
         }
-        (ones, feedback)
-    };
-    let ((a, feedback), (b, _)) = (run(true), run(false));
-    let mut same = 0;
-    for k in 0..v.len() {
-        same = if a[k] == b[k] { same + 1 } else { 0 };
-        if same >= n {
-            // bit k + 1 is the first with a sure feedback; its trace starts in that bit's
-            // predecessor, so the eye starts one bit later
-            return Some(Decisions {
-                first: k + 2,
-                ones: a,
-                feedback,
-            });
+        all.sort_unstable();
+        all.dedup();
+        k += 1;
+    }
+    // k >= 1: one tap or more has two histories
+    Ok(k.saturating_sub(1))
+}
+
+/// Runs the DFE on the values `v` of the bits at the sampling phase; an error when the decisions
+/// never become independent of the bits before the first.
+pub fn decide(v: &[f64], level: f64, taps: &[f64]) -> Result<Decisions, Lost> {
+    let sure = in_step(v, level, taps)?;
+    // any history will do: they agree from bit `sure` on, and the bits before are not used
+    let mut ones: Vec<bool> = Vec::with_capacity(v.len());
+    let mut feedback = Vec::with_capacity(v.len() + 1);
+    for k in 0..=v.len() {
+        let mut f = 0.0;
+        for (i, &d) in taps.iter().enumerate() {
+            f += if i >= k || ones[k - 1 - i] { d } else { -d };
+        }
+        feedback.push(f);
+        if k < v.len() {
+            ones.push(v[k] - f > level);
         }
     }
-    None
+    Ok(Decisions {
+        // the bit after `sure` is the first with a sure feedback; its trace starts in that bit's
+        // predecessor, so the eye starts one bit later
+        first: sure + 2,
+        ones,
+        feedback,
+    })
 }
 
 /// The waveform after the DFE from half a UI before bit `d.first` to half a UI after the last bit;

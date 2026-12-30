@@ -1,0 +1,16 @@
+* The gain of a weak signal beside a strong one; run amp_big.cir first (user guide 4.8)
+VCC vcc 0 5
+V1 s 0 TONE(100Meg dbm=0) TONE(101Meg dbm=-60) Rser=50
+CI s b 1n
+RB1 vcc b 15k
+RB2 b 0 4.7k
+Q1 c b e NRF
+RE e 0 47
+RC vcc c 220
+CO c out 1n
+RL out 0 500
+.model NRF NPN(IS=1e-15 BF=120 VAF=60 CJE=1p CJC=0.4p TF=20p)
+.hb 100Meg 101Meg order=31,1 start=amp_big.hbs
+.meas hb strong GAIN P(RL) AT=100Meg IN=-P(V1)
+.meas hb weak GAIN P(RL) AT=101Meg IN=-P(V1)
+.end

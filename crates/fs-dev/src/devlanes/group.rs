@@ -16,7 +16,8 @@ use super::{F2, Mask, Real};
 use crate::api::{
     AcCx, AcFreq, AcProbe, AcStamp, AcSupport, CellId, Class, DecisionId, Decisions, Diagnostic,
     EvalError, Group, Init, IterCx, IterStatus, Phase, PhaseCx, RunCx, StateId, States, StepCx,
-    Tier, class_index, noise::Psd,
+    Tier, class_index,
+    noise::{Moving, Psd},
 };
 
 /// Group-uniform context of one kernel evaluation.
@@ -314,6 +315,16 @@ pub trait Kernel: Send + Sync + 'static {
         _temp: f64,
         _sink: &mut dyn FnMut(usize, usize, usize, Psd),
     ) {
+    }
+    /// The direction of the current that modulates the instance's flicker noise, and the channel
+    /// noise `(component, PSD)` where it is not that of [`Kernel::noise`]
+    /// ([`crate::api::Group::noise_moving`]).
+    fn noise_moving(
+        _p: &Self::P<f64>,
+        _s0: &[f64],
+        _temp: f64,
+    ) -> (Option<f64>, Option<(usize, Psd)>) {
+        (None, None)
     }
 }
 
@@ -1277,6 +1288,10 @@ impl<K: Kernel> LaneGroup<K> {
 }
 
 impl<K: Kernel> Group for LaneGroup<K> {
+    /// The evaluation records are no memory: they only spare work.
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::States
+    }
     fn lin_check(&self) -> bool {
         K::LIN_CHECK && self.run.s1_lanes >= K::S1_LEVEL
     }
@@ -1631,6 +1646,28 @@ impl<K: Kernel> Group for LaneGroup<K> {
                 &mut |c, a, b, psd| sink(base + c as u32, li.nodes[a], li.nodes[b], psd),
             );
         }
+    }
+
+    fn noise_moving(&mut self, cx: &AcCx, x: &[f64], st: &States, sink: &mut dyn FnMut(Moving)) {
+        let now: Vec<_> = (self.lanes.iter().zip(&self.p1))
+            .filter(|(_, p)| K::noisy(p))
+            .map(|(li, p)| {
+                let s = li.st as usize;
+                K::noise_moving(p, &st.s0[s..s + K::NS], cx.run.temp)
+            })
+            .collect();
+        let nc = K::NOISE.len();
+        self.ac_noise(cx, x, st, &mut |k, a, b, psd| {
+            let mut m = Moving::new(k, a, b, psd);
+            let (sign, channel) = now[k as usize / nc];
+            m.sign = m.sign.or(sign);
+            if let Some((c, psd)) = channel
+                && c == k as usize % nc
+            {
+                (m.plain, m.psd) = (Some(m.psd), psd);
+            }
+            sink(m);
+        });
     }
 
     fn ac_freq(&mut self, _cx: &AcCx, omega: f64, out: &mut AcFreq) {

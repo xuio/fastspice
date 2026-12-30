@@ -1,0 +1,22 @@
+M1 NC_01 NC_02 NC_03 NC_04 NMOS
+M§U2 NC_05 NC_06 NC_07 NC_08 XX
+Q3 NC_09 NC_10 NC_11 0 PNP
+Q§T4 NC_12 NC_13 NC_14 [NC_15] YY
+J5 NC_16 NC_17 NC_18 NJF
+A6 0 0 0 0 0 0 0 0 AND
+D§LED1 NC_19 NC_20 D
+D1 NC_21 NC_22 MBR
+.model D D
+.lib standard.dio
+.model NPN NPN
+.model PNP PNP
+.lib standard.bjt
+.model NJF NJF
+.model PJF PJF
+.lib standard.jft
+.model NMOS NMOS
+.model PMOS PMOS
+.lib standard.mos
+.op
+.backanno
+.end

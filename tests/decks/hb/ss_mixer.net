@@ -1,0 +1,15 @@
+* diode mixer with a line and a bond inductor: RF 110 MHz +- , LO 100 MHz, IF = V(out@-1)
+VLO lo 0 SINE(0.2 0.8 100Meg)
+VRF rf 0 0 AC 1
+R1 lo a 50
+R2 rf a 50
+D1 a b DX
+L1 b c 5n Rser=0.2
+T1 c 0 out 0 Z0=60 Td=0.3n
+R3 out 0 200
+C3 out 0 2p
+.model DX D(IS=1e-12 N=1.05 CJO=2p TT=0.2n RS=4)
+.hb 100Meg order=31
+.ac lin 11 101Meg 121Meg hb
+.meas ac conv FIND V(out@-1) AT=111Meg
+.end

@@ -164,10 +164,14 @@ fn blend_alternation_counted() {
 
 /// The probe's stiff buffer node V(ctl) alternates point to point in
 /// the solver (not only in the blended rows); counted in stats.json, never a WARNING (the
-/// sweep found the same signature on decision chatter and ordinary trap ringing).
+/// sweep found the same signature on decision chatter and ordinary trap ringing). With the edge of
+/// the `tanh` located the node does not ring, so the counter is tested without that.
 #[test]
 fn voltage_alternation_counted() {
-    let r = run("tests/decks/notice/blend_ring.net");
+    let r = run_with(
+        "tests/decks/notice/blend_ring.net",
+        &["--option", "fs_bedge=0"],
+    );
     assert_eq!(r.code, 0, "{}", r.stderr);
     assert!(
         counter(&r.stats, "valt_sustained").is_some_and(|n| n > 0),

@@ -1,0 +1,13 @@
+* sensor input of a board with clamp diodes
+Vs s 0 1.2
+Rs s sig 1k
+D1 0 sig clamp
+D2 sig vdd clamp
+R1 sig adc 10k
+C1 adc 0 1n
+Vdd vsup 0 3.3
+Rv vsup vdd 1
+Cv vdd 0 1u
+.model clamp D(IS=1e-12 RS=2 CJO=2p)
+.tran 0 200u
+.end

@@ -51,6 +51,9 @@ impl DeviceKind for Picky {
     }
 }
 impl Group for PickyGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn eval_iter(
         &mut self,
         _tier: Tier,

@@ -1,0 +1,29 @@
+R9 N001 0 1k
+XU1 N001 N002 m6 params: v=9 a=1 b=8 c=3
+Rload N002 0 1k
+XU2 NC_01 NC_02 m1 params: v=1
+
+* block symbol definitions
+.subckt m6 IN OUT
+R1 IN OUT 1k
+.ends m6
+
+.subckt m1 IN OUT
+R1 IN OUT 1k
+.func f(x)={2*x}
+.lib in.lib
+.inc in.inc
+.include in2.inc
+.nodeset V(OUT)=1
+.params z=1
+.subckt s a b
+Rs a b 1
+.ends s
+R77 IN OUT 5
+.machine
+.endmachine
+.ends m1
+
+.op
+.backanno
+.end

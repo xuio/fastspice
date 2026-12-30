@@ -529,5 +529,44 @@
     "body": "Follow the envelope output of an eight-band spectrum analyzer built from 384 MOSFETs.",
     "experiment": "Plot V(envl2) with V(envl4) and compare which band responds most strongly during each part of the input signal.",
     "source": "web/playground/examples/tl_filtbank_b3.net"
+  },
+  {
+    "id": "hbclip",
+    "slug": "two-tone-diode-clipper",
+    "name": "Two-tone diode clipper",
+    "group": "RF and EMC",
+    "kind": "Harmonic balance",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "See the mixing products that two antiparallel diodes make of two tones, computed by harmonic balance.",
+    "experiment": "Give D1 a model of its own with IS=4u. The clipper is no longer symmetric, so a mean value and products such as f2-f1 appear.",
+    "source": "web/playground/examples/hb_clipper.net"
+  },
+  {
+    "id": "hbip3",
+    "slug": "rf-amplifier-ip3",
+    "name": "RF amplifier intercept point",
+    "group": "RF and EMC",
+    "kind": "Harmonic balance",
+    "traces": [
+      "V(out)"
+    ],
+    "body": "Measure gain and output IP3 of a 100 MHz transistor stage with two tones at three levels.",
+    "experiment": "Raise RE from 47 to 100 ohm. Compare how much gain is lost and how far the intercept point oip3 moves.",
+    "source": "web/playground/examples/hb_amp_ip3.net"
+  },
+  {
+    "id": "hbrf",
+    "slug": "rf-immunity-clamped-input",
+    "name": "RF immunity of a sensor input",
+    "group": "RF and EMC",
+    "kind": "Harmonic balance",
+    "traces": [
+      "V(pin)"
+    ],
+    "body": "Watch 80 MHz interference shift the DC reading of an input with clamp diodes.",
+    "experiment": "Add 470 ohm between the coupling capacitor and the pin. Compare the shift at 3 V and 5 V with the original circuit.",
+    "source": "web/playground/examples/hb_immunity.net"
   }
 ]

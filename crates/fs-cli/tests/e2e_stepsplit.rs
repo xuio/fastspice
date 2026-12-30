@@ -124,6 +124,34 @@ fn split_runs_give_the_serial_outputs() {
     serial_vs_split("op", op, 3);
 }
 
+/// A point's process elaborates that point alone, so an error in point 5 does not reach the
+/// others; the count, that point and the merge report it as the plain run does.
+#[test]
+fn a_point_run_makes_its_own_circuit_only() {
+    let dir = work("own");
+    let deck = dir.join("d.net");
+    let text = "* own\nV1 a 0 1\nR1 a b 1k\nC1 b 0 1n Rser={(4.5-k)**0.5}\n.step param k 0 7 1\n\
+                .tran 1u\n.end\n";
+    std::fs::write(&deck, text).unwrap();
+    let plain = fastspice(&deck, &[]);
+    let said = String::from_utf8_lossy(&plain.stderr);
+    assert_ne!(plain.status.code(), Some(0));
+    assert!(said.contains("negative base"), "{said}");
+    for args in [
+        &["--step-count"][..],
+        &["--step-only", "5"],
+        &["--step-merge"],
+    ] {
+        let o = fastspice(&deck, args);
+        assert_eq!(o.status.code(), plain.status.code(), "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&o.stderr), said, "{args:?}");
+    }
+    let o = fastspice(&deck, &["--step-only", "2"]);
+    let e = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(0), "{e}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn unstepped_deck_does_not_split() {
     let dir = work("unstepped");

@@ -45,6 +45,16 @@ pub(crate) fn div(a: C64, b: C64) -> C64 {
 pub(crate) fn abs2(a: C64) -> f64 {
     a.re * a.re + a.im * a.im
 }
+/// `1 - |a|^2` to the last digits also where `|a|` is next to 1: the rounding errors of the two
+/// squares are taken along (T. J. Dekker, "A Floating-Point Technique for Extending the Available
+/// Precision", Numer. Math. 18, 1971).
+pub(crate) fn one_less_abs2(a: C64) -> f64 {
+    let (p, q) = (a.re * a.re, a.im * a.im);
+    let (dp, dq) = (fs_libm::fma(a.re, a.re, -p), fs_libm::fma(a.im, a.im, -q));
+    let (big, small) = if p > q { (p, q) } else { (q, p) };
+    let v = ((1.0 - big) - small) - dp - dq;
+    if v.is_nan() { 1.0 - abs2(a) } else { v }
+}
 pub(crate) fn abs(a: C64) -> f64 {
     fs_libm::hypot(a.re, a.im)
 }

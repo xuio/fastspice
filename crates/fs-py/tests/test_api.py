@@ -636,3 +636,25 @@ def test_raw_dir_clears_each_decks_stale_fra_raws(tmp_path):
     assert all(r.ok for r in fastspice.run_many(decks, jobs=2, raw_dir=out))
     assert sorted(p.name for p in out.iterdir()) == [
         "d0.raw", "d1.raw", "d2.fra_1.raw", "d2.raw", "else.fra_1.raw"]
+
+
+def test_schematic(tmp_path):
+    """An LTspice schematic is a deck: the results of its netlist (USER-GUIDE 4.12)."""
+    sheet = tmp_path / "a.asc"
+    sheet.write_text(
+        "Version 4\nSHEET 1 880 680\nWIRE 96 96 0 96\nWIRE 256 96 176 96\nFLAG 0 176 0\n"
+        "FLAG 256 160 0\nFLAG 256 96 out\nSYMBOL voltage 0 80 R0\nSYMATTR InstName V1\n"
+        "SYMATTR Value PULSE(0 1 0 1u 1u 1m 2m)\nSYMBOL res 192 80 R90\nSYMATTR InstName R1\n"
+        "SYMATTR Value 1k\nSYMBOL cap 240 96 R0\nSYMATTR InstName C1\nSYMATTR Value 100n\n"
+        "TEXT 0 300 Left 2 !.tran 1m\\n.meas tran top MAX V(out)\n"
+    )
+    net = tmp_path / "b.cir"
+    net.write_text(
+        "* a\nV1 N001 0 PULSE(0 1 0 1u 1u 1m 2m)\nR1 out N001 1k\nC1 out 0 100n\n.tran 1m\n"
+        ".meas tran top MAX V(out)\n.end\n"
+    )
+    a, b = (fastspice.run(p, vectors=["time", "V(out)", "V(n001)"]) for p in (sheet, net))
+    assert meas_bits(a) == meas_bits(b) and a.steps[0].meas["top"] > 0.99
+    assert [vec_bytes(v) for v in a.steps[0].vectors.values()] == [
+        vec_bytes(v) for v in b.steps[0].vectors.values()
+    ]

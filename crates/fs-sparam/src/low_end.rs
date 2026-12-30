@@ -20,13 +20,18 @@
 //! * the form with the smallest error counts. Another one within the limit that leads to a different
 //!   `S(0)` makes the result undecided.
 //!
+//! S hardly shows the growth of a small quantity: 10 uF in series with 5 mohm is a short to ground at 10 MHz
+//! up to 6e-5. The caller therefore asks the small impedances and admittances themselves
+//! ([`turning`](crate::small::turning)) and corrects the value ([`turned`]).
+//!
 //! A conductance at 0 Hz below the measured error is no conductance: a capacitor is then an open
 //! circuit, not a leak of some kiloohm made of rounding.
 
 use crate::C64;
 use crate::block::{FLAT, GROWTH, RISING};
-use crate::convert::{Kind, s_to_h, s_to_y, s_to_z, to_s};
+use crate::convert::{Kind, renormalize_matrix, s_to_h, s_to_y, s_to_z, to_s};
 use crate::dense::{ONE, ZERO, abs, conj, div, finite, mul, sub, svd};
+use crate::small::{CERTAIN, Turning};
 
 /// Between which two ideal cases a value of [`likely`] was chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +46,9 @@ pub enum Likely {
     Shunt,
     /// The same decision for every eigenmode of a reciprocal network ([`modes`]).
     Modes,
+    /// A small impedance in the data has a capacitor in series, or a small admittance an inductor in
+    /// parallel ([`turned`]).
+    Turned,
     /// The form of [`low_end`] with the smallest error.
     Form,
     /// The real part at the lowest point.
@@ -52,6 +60,11 @@ pub enum Likely {
 const SINGLE: f64 = 0.02;
 /// [`modes`]: largest `|Sij - Sji|` of a reciprocal network.
 const SKEW: f64 = 0.1;
+/// A conductance (times the reference resistance) counts from [`CERTAIN`] deviations of the data on, above the
+/// measured error; the limit is between these two, 17 and 0.5 Mohm at 50 ohm.
+const LEAK: [f64; 2] = [3e-6, 1e-4];
+/// [`turned`]: `v^T S(0) v` this near to its value is right.
+const TURNED: f64 = 0.02;
 /// A form with a larger error says less than the lowest point itself.
 const VAGUE: f64 = 0.3;
 
@@ -131,9 +144,10 @@ pub fn low_end(
 /// The most likely `S(0)` where [`low_end`] has none, for lossy or noisy data and a short band: a
 /// single part between the ports or to ground by the sign of its reactance, else every eigenmode of a
 /// reciprocal network in the same way ([`modes`]), else the form with the smallest error, else the real
-/// part at the lowest point. `f` rises, 1 to 3 points.
+/// part at the lowest point. `f` rises, 1 to 3 points; `z0`: the reference resistances of `s`.
 /// The error is a guess: the distance to the lowest point, for a form the measured one.
-pub fn likely(n: usize, f: &[f64], s: &[&[C64]], noise: f64, passive: bool) -> (LowEnd, Likely) {
+pub fn likely(f: &[f64], s: &[&[C64]], z0: &[f64], noise: f64, passive: bool) -> (LowEnd, Likely) {
+    let n = z0.len();
     let end = |v: Vec<C64>, error: f64, how| {
         let v = if passive {
             clipped(n, v.clone()).unwrap_or(v)
@@ -144,7 +158,7 @@ pub fn likely(n: usize, f: &[f64], s: &[&[C64]], noise: f64, passive: bool) -> (
         (LowEnd { s0, error }, how)
     };
     if n == 2
-        && let Some((v, how)) = single(f, s, noise)
+        && let Some((v, how)) = part(f, s, z0, noise)
     {
         let error = distance(&v, &real(s[0]));
         return end(v, error, how);
@@ -164,8 +178,51 @@ pub fn likely(n: usize, f: &[f64], s: &[&[C64]], noise: f64, passive: bool) -> (
     end(real(s[0]), error, Likely::Lowest)
 }
 
-/// A two-port that is one part in series or to ground. Both references are taken as equal, as in the
-/// files of such parts.
+/// [`single`] for any two references: decided with the geometric mean at both ports, and the result
+/// turned back. In S of unequal references neither `S11 + S21 = 1` nor `S11 = S22` holds for such a part.
+fn part(f: &[f64], s: &[&[C64]], z0: &[f64], noise: f64) -> Option<(Vec<C64>, Likely)> {
+    if z0[0] == z0[1] {
+        return single(f, s, noise);
+    }
+    let mean = [(z0[0] * z0[1]).sqrt(); 2];
+    let same: Vec<Vec<C64>> = (s.iter())
+        .map(|s| renormalize_matrix(s, None, z0, &mean).0)
+        .collect();
+    let same: Vec<&[C64]> = same.iter().map(Vec::as_slice).collect();
+    let (v, how) = single(f, &same, noise)?;
+    Some((renormalize_matrix(&v, None, &mean, z0).0, how))
+}
+
+/// `S(0)` with `v^T S(0) v = 1` for each small impedance of the data that has a capacitor in series, and
+/// `-1` for each small admittance with an inductor in parallel ([`turning`](crate::small::turning)); what
+/// belongs to the other patterns of the ports stays. `None` if `s0` has all of it already.
+pub fn turned(s0: &[f64], all: &[Turning]) -> Option<Vec<f64>> {
+    let mut out = s0.to_vec();
+    let mut changed = false;
+    for t in all {
+        let (v, n) = (&t.d.v, t.d.v.len());
+        let to = if t.d.impedance { 1.0 } else { -1.0 };
+        let left: Vec<f64> = (0..n)
+            .map(|j| (0..n).map(|i| v[i] * out[i * n + j]).sum())
+            .collect();
+        let right: Vec<f64> = (0..n)
+            .map(|i| (0..n).map(|j| out[i * n + j] * v[j]).sum())
+            .collect();
+        let now: f64 = left.iter().zip(v).map(|(a, b)| a * b).sum();
+        if (now - to).abs() <= TURNED {
+            continue;
+        }
+        changed = true;
+        for i in 0..n {
+            for j in 0..n {
+                out[i * n + j] += (now + to) * v[i] * v[j] - v[i] * left[j] - right[i] * v[j];
+            }
+        }
+    }
+    changed.then_some(out)
+}
+
+/// A two-port that is one part in series or to ground, for equal references.
 fn single(f: &[f64], s: &[&[C64]], noise: f64) -> Option<(Vec<C64>, Likely)> {
     let mean = |a: C64, b: C64| C64::new(0.5 * (a.re + b.re), 0.5 * (a.im + b.im));
     let (mut series, mut shunt) = (0.0, 0.0);
@@ -430,11 +487,16 @@ fn forms(
         if !(error <= ERROR + noise) {
             continue;
         }
-        // conductances below the error
+        // conductances below the error; `noise` is six deviations
+        let sure = match CERTAIN / 6.0 * noise {
+            x if x < LEAK[0] => LEAK[0],
+            x if x < LEAK[1] => x,
+            _ => LEAK[1],
+        };
         let mut g = real(&a);
         for (k, g) in g.iter_mut().enumerate() {
             let conductance = kind == Kind::Y || (kind == Kind::H && k == 3);
-            if conductance && abs(*g) <= error + 1e-4 {
+            if conductance && abs(*g) <= error + sure {
                 *g = ZERO;
             }
         }

@@ -462,3 +462,79 @@ fn json_is_valid_and_stable() {
     // deterministic: the same input gives the same bytes
     assert_eq!(j, rep.json());
 }
+
+/// A clock of period `a` up to `change`, then `b`, as crossing times. The last half of the
+/// window by time decides whether it is regular, and no window reaches over the change.
+#[test]
+fn a_clock_that_changes_is_judged_by_time() {
+    use crate::cycles::{Cycles, IRREGULAR_SPREAD};
+    let run = |rises: &[f64], end: f64| {
+        // -1 halfway between two rises, a straight line through 0 at each
+        let (mut x, mut y) = (vec![0.0], vec![-1.0]);
+        for (i, t) in rises.iter().enumerate() {
+            let next = rises.get(i + 1).copied().unwrap_or(end + (end - t));
+            let d = 0.2 * fs_spec::fmin(next - t, if i > 0 { t - rises[i - 1] } else { *t });
+            x.extend([t - d, t + d]);
+            y.extend([-1.0, 1.0]);
+        }
+        while *x.last().unwrap() > end {
+            x.pop();
+            y.pop();
+        }
+        if *x.last().unwrap() < end {
+            x.push(end);
+            y.push(-1.0);
+        }
+        Cycles::from_crossings(&x, &y, 0.0, end, Some(0.0), None).unwrap()
+    };
+    // the finding: 10 ms up to 71 ms, then 1 ms up to 81 ms, in a run of 82 ms
+    let mut t: Vec<f64> = (0..8).map(|i| 1e-3 + 10e-3 * i as f64).collect();
+    t.extend((1..=10).map(|i| 71e-3 + 1e-3 * i as f64));
+    let c = run(&t, 82e-3);
+    assert!(
+        c.irregular() && (c.spread - 9.0).abs() < 1e-6,
+        "{}",
+        c.spread
+    );
+    let u = |k: usize, i: usize| crate::draw::uniform("clocks", &[&k, &i]);
+    let (mut good, mut bad) = (0, 0);
+    for k in 0..60 {
+        let a = 1.0 + 9.0 * u(k, 0);
+        let b = a * if k % 2 == 0 {
+            0.15 + 0.7 * u(k, 1)
+        } else {
+            1.2 + 3.0 * u(k, 1)
+        };
+        let (change, end) = (100.0 * (0.1 + 0.8 * u(k, 2)), 100.0);
+        let mut t = vec![0.7 * a];
+        while t[t.len() - 1] < change {
+            t.push(t[t.len() - 1] + a);
+        }
+        let at = t[t.len() - 1];
+        while t[t.len() - 1] + b < end - 0.3 * b {
+            t.push(t[t.len() - 1] + b);
+        }
+        let c = run(&t, end);
+        let mixed = at > 50.0 && t[t.len() - 1] > at;
+        assert_eq!(c.irregular(), mixed, "{k}: {a} {b} {at} {}", c.spread);
+        if mixed {
+            bad += 1;
+            continue;
+        }
+        good += 1;
+        let w = c.window(None, None, None).unwrap();
+        let mean = (w.t1 - w.t0) / w.n_cycles as f64;
+        assert!(
+            (mean - c.period).abs() < IRREGULAR_SPREAD * c.period,
+            "{k}: {mean} {}",
+            c.period
+        );
+        if t[t.len() - 1] > at {
+            assert!(
+                (w.t0 - at).abs() < 1e-9 && (c.period - b).abs() < 1e-9,
+                "{k}: {w:?}"
+            );
+        }
+    }
+    assert!(good > 15 && bad > 15, "{good} {bad}");
+}

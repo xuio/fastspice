@@ -1960,6 +1960,7 @@ impl DeviceKind for Mos23Kind {
             cx.charge(i, st + S_QG as u32, st + S_IQG as u32);
             cx.charge(i, st + S_QB as u32, st + S_IQB as u32);
             cx.charge(i, st + S_QD as u32, st + S_IQD as u32);
+            cx.own_charge(i, st + S_QS as u32);
             let dec = vec![cx.crossing(i), cx.crossing(i), cx.crossing(i)];
             lanes.push(LaneInfo {
                 inst: i,

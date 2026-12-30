@@ -4,7 +4,8 @@
 // dragged (position in localStorage), closed (the Cursors toggle reopens it); the maths is in
 // cursor.ts.
 import type uPlot from "uplot";
-import { complexAt, deltas, nearestIndex, nearestPoint, polar, snap, stepIndex, stepSample, wrapDeg } from "./cursor";
+import { lineHz } from "./hb";
+import { complexAt, deltas, nearestIndex, nearestPoint, polar, snap, snapNearest, stepIndex, stepSample, wrapDeg } from "./cursor";
 import { eng } from "./plot";
 import { storeSet } from "./storage";
 
@@ -22,6 +23,11 @@ export interface CursorChart {
    * frequency of that sample from `complex(i).xs`, so it stays put across views.
    */
   indexed?: boolean;
+  /**
+   * The chart shows single lines (`.hb`): a cursor sits on the nearest one, never between two, and
+   * the box has the line's name ("" without one) instead of slope and group delay.
+   */
+  lines?(x: number): string;
 }
 
 interface Cur {
@@ -394,6 +400,7 @@ export class Cursors {
 
   private at(h: Hit, x: number): { x: number; y: number } | null {
     if (h.c.indexed) return null;
+    if (h.c.lines) return snapNearest(h.c.u.data[0] as ArrayLike<number>, h.c.u.data[h.i] as ArrayLike<number | null>, x);
     return snap(h.c.u.data[0] as ArrayLike<number>, h.c.u.data[h.i] as ArrayLike<number | null>, x, logX(h.c.u));
   }
 
@@ -567,9 +574,10 @@ export class Cursors {
       vals.push(s ? { ...s, h, ac } : null);
       const xu = h.c.xUnit();
       const rows: [string, string][] = [
-        ["Horz", num(s?.x, xu)],
+        ["Horz", h.c.lines && s ? lineHz(s.x) : num(s?.x, xu)],
         ["Vert", num(s?.y, h.c.unit(h.i))],
       ];
+      if (h.c.lines) rows.push(["Line", (s && h.c.lines(s.x)) || "--"]);
       if (ac) rows.push(["Mag", fixed(ac.db, " dB")], ["Phase", fixed(ac.deg, "°")]);
       fill(sec.tbl, rows);
     });
@@ -591,17 +599,18 @@ export class Cursors {
     const ua = a.h.c.unit(a.h.i), ub = b.h.c.unit(b.h.i);
     const yu = ua === ub ? ua : "";
     const d = deltas(a, b, xu === "s");
+    const lines = !!a.h.c.lines && !!b.h.c.lines;
     const rows: [string, string][] = [
-      ["Horz", num(d.dx, xu)],
+      ["Horz", lines ? `${d.dx < 0 ? "-" : ""}${lineHz(Math.abs(d.dx))}` : num(d.dx, xu)],
       ["Vert", num(d.dy, yu)],
     ];
     if (d.freq !== null) rows.push(["Freq", `${num(d.freq, "Hz")} (1/Δx)`]);
-    rows.push(["Slope", num(d.slope, yu && xu ? `${yu}/${xu}` : "")]);
+    if (!lines) rows.push(["Slope", num(d.slope, yu && xu ? `${yu}/${xu}` : "")]);
     if (a.ac && b.ac) {
       const dph = wrapDeg(b.ac.deg - a.ac.deg);
       rows.push(["Mag", fixed(b.ac.db - a.ac.db, " dB")], ["Phase", fixed(dph, "°")]);
       // group delay between the cursors: −Δφ/Δω
-      if (xu === "Hz" && d.dx !== 0) rows.push(["Group delay", num(-(dph / 360) / d.dx, "s")]);
+      if (xu === "Hz" && d.dx !== 0 && !lines) rows.push(["Group delay", num(-(dph / 360) / d.dx, "s")]);
     }
     fill(this.diff, rows);
   }

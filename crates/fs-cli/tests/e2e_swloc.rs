@@ -260,3 +260,46 @@ fn a_flip_inside_a_gate_edge_is_timed_within_the_edge() {
     assert!((get("iavg") / 0.69312 - 1.0).abs() < 3e-4, "{m:?}");
     assert!((get("vavg") / 8.3188 - 1.0).abs() < 1e-4, "{m:?}");
 }
+
+/// The first step of a run is accepted without the step rules: a switch that flips in it switched
+/// at its end, up to 10 ns late here, whatever `fs_swlocj` was (the gap for `fs_bloc`).
+/// The crossing times are exact: the control is a straight line.
+#[test]
+fn a_flip_in_the_first_step_is_located() {
+    let mut bad = Vec::new();
+    for k in 0..24 {
+        let u = fs_analysis::draw::uniform("swfirst", &[&k]);
+        // the control reaches it at 0.2 .. 30 ns; the first step is about 10 ns
+        let th = 0.2e-6 * fs_libm::pow(150.0, u);
+        let (ctl, vt, vh) = match k % 4 {
+            // closes; all sources 0 at t = 0 but the supply
+            0 => ("PWL(0 0 1m 1)", th, 0.0),
+            1 => ("PWL(0 0 1m 1)", th / 2.0, th / 2.0),
+            // opens, from a solved operating point
+            2 => ("PWL(0 1 1m 0)", 1.0 - th, 0.0),
+            // the supply is the same ramp: the operating point is found by inspection
+            _ => ("PWL(0 0 1m 1)", th, 0.0),
+        };
+        let (supply, half) = match k % 4 {
+            3 => ("PWL(0 0 1m 1)", th / 2.0),
+            _ => ("1", 0.5),
+        };
+        for (opt, tol) in [("", 0.55), ("fs_swlocj=6", 0.02)] {
+            let deck = format!(
+                "* first\nVr r 0 {ctl}\nV1 a 0 {supply}\nS1 a out r 0 SX\nR1 out 0 1k\n\
+                 .model SX SW(Ron=1m Roff=1e9 Vt={vt:.15e} Vh={vh:.15e})\n\
+                 .options plotwinsize=0 fs_meassmooth=0 numdgt=15 measdgt=12 {opt}\n\
+                 .tran 0 1m\n.meas tran edge WHEN V(out)={half:e}\n.end\n"
+            );
+            let r = common::try_run_text("swfirst", &deck, &[]).unwrap_or_else(|e| panic!("{e}"));
+            let line = r.log.lines().find(|l| l.starts_with("edge:")).unwrap();
+            let t: f64 = line.rsplit_once("AT ").unwrap().1.trim().parse().unwrap();
+            let want = th * 1e-3;
+            // a jump step is no longer than the time since the start; WHEN reads its middle
+            if (t - want).abs() > tol * want + 2e-12 {
+                bad.push(format!("{k} {opt}: {t:e}, not {want:e}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

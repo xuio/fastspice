@@ -1,0 +1,6 @@
+V1 N001 0 PULSE(0 1 0 1u 1u 1m 2m)
+XX1 N001 N002 blk10
+Rload N002 0 10k
+.tran 1m
+.backanno
+.end

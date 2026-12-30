@@ -2,32 +2,40 @@
 //! that fall between two points), and the impedance of a part from a two-port file.
 //!
 //! **Lines.** Between two points `|Z|` and the target are straight lines in log-log scale (linear
-//! where a frequency or a value is 0). Margins and band edges are exact for these lines; nothing
-//! else is assumed about the values between the points.
+//! where a frequency or a value is 0). Margins and band edges are exact for these lines, also where
+//! the one is straight in log-log scale and the other in plain numbers; nothing else is assumed
+//! about the values between the points. Beside a point at which `Z` does not exist there is no
+//! line: that part of the range is a gap ([`Check::gaps`]) and never passes.
 //!
 //! **Peaks between two points.** A line does not show a resonance that is narrower than the grid,
 //! so every interval is examined, with rules for the impedance seen into a port of a passive
 //! network:
-//! 1. `Z = R + sL + 1/(sC) + (r1 s + r0)/(s^2 + c1 s + c2)`, one pole pair on a smooth background,
-//!    through the two points on either side: 8 real equations, linear in 7 unknowns after
-//!    multiplying out, solved by least squares. It counts if the pole pair lies in the interval,
-//!    is stable, and `Re Z` stays positive there.
-//! 2. Else, where the reactance goes from inductive to capacitive: an inductive and a capacitive
-//!    branch in parallel, `Im Y = a w - b/w`, `Re Y = c w^2 + d/w^2`, exact at the two points.
-//! 3. Else, where the model of rule 1 does not describe the points, a proof without an estimate: for a network without losses `X w` and `X/w` rise between
-//!    two points unless a pole lies between them (R. M. Foster, "A Reactance Theorem", Bell System
-//!    Technical Journal, 1924). A drop that is larger than the losses explain is a hidden
-//!    resonance. What losses explain: a phase that is off by `d` radians changes the slope of
-//!    `ln |Z|` over `ln w` by `2 d/pi` (H. W. Bode, "Relations Between Attenuation and Phase in
-//!    Feedback Amplifier Design", Bell System Technical Journal, 1940), taken three times.
+//! 1. `Z = R + sL + 1/(sC) + SUM (r1 s + r0)/(s^2 + c1 s + c2)`, one, two or three pole pairs on a
+//!    smooth background, through the 4, 6 or 8 points around the interval: multiplied out linear in
+//!    7, 11 or 15 unknowns with 8, 12 or 16 real equations, solved by least squares. The first one
+//!    counts that describes all its points within 1e-3 (with two or three pairs also the points
+//!    beside them within 10 %), has no growing pole in the interval and none too sharp for the
+//!    points to tell its height, and a `Re Z` that stays positive there. Its top between the two points is the estimate.
+//! 2. Else nothing shows that the interval is empty: it counts as a hidden resonance.
+//! 3. With fewer than four points there is no model, and the interval is empty only if two points
+//!    show it: `R + sL + 1/(sC)` with positive values describes both within 1e-3; or the reactance
+//!    goes from capacitive to inductive; or it is larger than the resistance and `|Z|` does not drop
+//!    more than the losses explain. For a network without losses `X w` and `X/w` rise between two points unless a pole
+//!    lies between them (R. M. Foster, "A Reactance Theorem", Bell System Technical Journal, 1924).
+//!    What losses explain: a phase that is off by `d` radians changes the slope of `ln |Z|` over
+//!    `ln w` by `2 d/pi` (H. W. Bode, "Relations Between Attenuation and Phase in Feedback Amplifier
+//!    Design", Bell System Technical Journal, 1940), taken three times.
+//! 4. Beside a point where `Z` is exactly 0: above it a network without a pole is inductive, below
+//!    it capacitive (Foster again). The opposite sign is a hidden resonance.
 //!
 //! With the scatter of a measured file a resonance must stand out from it: if `R + sL + 1/(sC)`
 //! alone describes the four points within 6 deviations there is none.
 //!
-//! Checked on random supply networks (regulator, 1 to 4 kinds of capacitors, planes): of the peaks
-//! that exceed both neighbours by 25 % rules 1 to 3 miss 6 % at 5 points per decade, 1 % at 10 and
-//! none from 20 on, with no false alarm from 20 on; the estimate is within 4 % for most. An estimate never fails a network, it leaves the
-//! verdict open ([`Verdict::Undecided`]).
+//! Checked on random supply networks (regulator, capacitors, planes, tanks, ladders): of the peaks
+//! that exceed both neighbours by 20 % none was missed or estimated wrong by 25 % or more; at 5
+//! points per decade 4 % of the intervals without one stay open, at 10 below 1 %, from 20 on none.
+//! A plane with a resonance in nearly every interval can deceive the rules. An estimate never fails a
+//! network, it leaves the verdict open ([`Verdict::Undecided`]).
 //!
 //! **A part in a two-port file.** With the part in series between the ports `S11 + S21 = 1`, with
 //! the part from the line to ground `S21 - S11 = 1`, at every frequency (from the wave
@@ -35,12 +43,13 @@
 //! `Z = 2 R (1 - S21)/S21` and `Z = (R/2) S21/(1 - S21)`.
 
 use crate::dense::{NAN, ONE, abs, add, div, finite, mul, scale, sub};
-use crate::linalg::{Mat, least_squares};
+use crate::linalg::{Mat, eigenvalues, least_squares};
 use crate::{C64, Error, NPort};
 
-const TAU: f64 = std::f64::consts::TAU;
 /// A maximum of the points counts as a peak if `|Z|` falls by this factor on both sides.
 const PROMINENCE: f64 = 1.05;
+/// Share of an estimated height that is not sure ([`Peak::may_exceed`]).
+const UNSURE: f64 = 0.1;
 /// Relative tolerance of a frequency range (ends that were computed in different ways).
 const F_TOL: f64 = 1e-9;
 
@@ -60,6 +69,22 @@ fn line((xa, ya): (f64, f64), (xb, yb): (f64, f64), x: f64) -> f64 {
     } else {
         ya + (yb - ya) * ((x - xa) / (xb - xa))
     }
+}
+
+/// True where [`line`] is a power of the frequency (a constant is one too), else it is linear.
+fn is_power((xa, ya): (f64, f64), (_, yb): (f64, f64)) -> bool {
+    ya == yb || xa > 0.0 && ya > 0.0 && yb > 0.0
+}
+
+/// Where the ratio of a power of `x` through `(a, p.0)`, `(b, p.1)` to a straight line through
+/// `(a, l.0)`, `(b, l.1)` has its only extremum, if that is between `a` and `b`. From
+/// `k/x = d/(c + d x)` for `x^k` and `c + d x`.
+fn turn(a: f64, b: f64, p: (f64, f64), l: (f64, f64)) -> Option<f64> {
+    let k = fs_libm::log(p.1 / p.0) / fs_libm::log(b / a);
+    let d = (l.1 - l.0) / (b - a);
+    let c = l.0 - d * a;
+    let x = k * c / (d * (1.0 - k));
+    (x > a && x < b).then_some(x)
 }
 
 /// The largest allowed `|Z|` over frequency.
@@ -144,10 +169,23 @@ impl Target {
         }
     }
 
-    /// The value at `f`, at a step the smaller one.
+    /// The value at `f`, at a step the smaller one. A frequency that differs from that of the step
+    /// by rounding only is at the step.
     pub fn at(&self, f: f64) -> f64 {
-        let (a, b) = (self.left(f), self.right(f));
-        if a < b { a } else { b }
+        let mut least = self.left(f);
+        let mut see = |z: f64| {
+            if z < least {
+                least = z;
+            }
+        };
+        see(self.right(f));
+        for w in self.points.windows(2) {
+            if w[0].0 == w[1].0 && (w[0].0 - f).abs() <= F_TOL * f {
+                see(w[0].1);
+                see(w[1].1);
+            }
+        }
+        least
     }
 }
 
@@ -200,6 +238,15 @@ pub struct Peak {
 }
 
 impl Peak {
+    /// Whether the peak may be above the target: an estimate is unsure by [`UNSURE`] of what it
+    /// adds to the highest point, or of itself where no point is near its top.
+    pub fn may_exceed(&self) -> bool {
+        let z = self.top().1;
+        let more = self
+            .between
+            .map_or(0.0, |_| z - self.point.map_or(0.0, |p| p.1));
+        self.target.is_some_and(|t| z + UNSURE * more > t)
+    }
     /// Frequency and height: the estimate if there is one.
     pub fn top(&self) -> (f64, f64) {
         (self.between.or(self.point)).unwrap_or((f64::NAN, f64::NAN))
@@ -244,6 +291,8 @@ pub struct Check {
     pub covered: Option<(f64, f64)>,
     /// Points in the range at which Z does not exist.
     pub undefined: usize,
+    /// Parts of the covered range without a value, beside such points.
+    pub gaps: Vec<(f64, f64)>,
     /// The smallest margin at the points and on the lines between them.
     pub margin: Option<Margin>,
     pub bands: Vec<Band>,
@@ -266,7 +315,6 @@ pub struct Report {
 struct Resonance {
     f: f64,
     z: f64,
-    q: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -274,149 +322,257 @@ enum Between {
     Nothing,
     /// A resonance; `true`: |Z| has its top between the points.
     Top(Resonance, bool),
-    /// A resonance without an estimate of its height.
+    /// A resonance without an estimate of its height, or nothing that shows that there is none.
     Hidden,
+}
+
+/// Pole pairs of the largest model of rule 1.
+const PAIRS: usize = 3;
+/// Largest deviation of a model from the points of its window, next to 6 deviations of theirs.
+const FITS: f64 = 1e-3;
+/// Largest deviation of a model with more than one pole pair at the points beside its window.
+const FORETELLS: f64 = 0.1;
+
+/// `Z = num(s) / (s den(s))` with `s = j f/mid`; coefficients from the constant one on.
+#[derive(Clone, Debug)]
+struct Fit {
+    mid: f64,
+    num: Vec<f64>,
+    den: Vec<f64>,
+}
+
+impl Fit {
+    /// `R + sL + K/s` and `pairs` pole pairs, multiplied out: linear in the coefficients.
+    fn new(f: &[f64], z: &[C64], mid: f64, pairs: usize) -> Fit {
+        let (rows, d) = (f.len(), 2 * pairs);
+        let cols = 2 * d + 3;
+        let turn = |v: C64, x: f64| C64::new(-v.im * x, v.re * x);
+        let mut a = Mat::zeros(2 * rows, cols);
+        let mut b = vec![0.0; 2 * rows];
+        for k in 0..rows {
+            let w = 1.0 / abs(z[k]);
+            let x = f[k] / mid;
+            let mut put = |c: usize, v: C64| {
+                let col = a.col_mut(c);
+                (col[k], col[k + rows]) = (v.re, v.im);
+            };
+            let mut p = turn(scale(z[k], w), x);
+            for c in 0..d {
+                put(c, p);
+                p = turn(p, x);
+            }
+            (b[k], b[k + rows]) = (-p.re, -p.im);
+            let mut p = C64::new(-w, 0.0);
+            for c in d..cols {
+                put(c, p);
+                p = turn(p, x);
+            }
+        }
+        let mut den = least_squares(a, &b);
+        let num = den.split_off(d);
+        den.push(1.0);
+        Fit { mid, num, den }
+    }
+
+    fn at(&self, f: f64) -> C64 {
+        let s = C64::new(0.0, f / self.mid);
+        let poly = |c: &[f64]| {
+            (c.iter().rev()).fold(C64::new(0.0, 0.0), |p, c| add(mul(p, s), C64::new(*c, 0.0)))
+        };
+        div(poly(&self.num), mul(s, poly(&self.den)))
+    }
+
+    /// Largest relative deviation from points.
+    fn misfit(&self, f: &[f64], z: &[C64]) -> f64 {
+        let mut worst = 0.0;
+        for (f, z) in f.iter().zip(z) {
+            let e = abs(sub(self.at(*f), *z)) / abs(*z);
+            if !e.is_finite() {
+                return f64::INFINITY;
+            }
+            worst = up(worst, e);
+        }
+        worst
+    }
+
+    /// The pole pairs: natural frequency and real part, both in Hz.
+    fn poles(&self) -> Option<Vec<(f64, f64)>> {
+        let d = self.den.len() - 1;
+        let mut m = vec![0.0; d * d];
+        for i in 0..d {
+            if i > 0 {
+                m[i * d + i - 1] = 1.0;
+            }
+            m[i * d + d - 1] = -self.den[i];
+        }
+        let all = eigenvalues(d, &m)?;
+        Some(
+            (all.iter().filter(|p| p.im > 0.0))
+                .map(|p| (abs(*p) * self.mid, p.re * self.mid))
+                .collect(),
+        )
+    }
+
+    /// Frequencies that show the shape of the model between `lo` and `hi`.
+    fn samples(&self, lo: f64, hi: f64, poles: &[(f64, f64)]) -> Vec<f64> {
+        let step = fs_libm::log(hi / lo) / 40.0;
+        let mut x: Vec<f64> = (1..40)
+            .map(|i| lo * fs_libm::exp(step * f64::from(i)))
+            .collect();
+        for (w, re) in poles {
+            x.extend((-20..=20).map(|i| w + re * f64::from(i) / 10.0));
+        }
+        x.retain(|x| *x > lo && *x < hi);
+        x.extend([lo, hi]);
+        x.sort_by(f64::total_cmp);
+        x
+    }
+
+    /// The largest `|Z|` over the samples `x`, made exact between its neighbours, and the smallest
+    /// real part.
+    fn top(&self, x: &[f64]) -> (Resonance, f64) {
+        let (mut best, mut low) = (0, 0.0);
+        let mut z = -1.0;
+        for (i, x) in x.iter().enumerate() {
+            let v = self.at(*x);
+            let h = abs(v);
+            if !h.is_finite() {
+                let r = Resonance {
+                    f: *x,
+                    z: f64::INFINITY,
+                };
+                return (r, low);
+            }
+            if h > z {
+                (best, z) = (i, h);
+            }
+            if v.re < low {
+                low = v.re;
+            }
+        }
+        let mut f = x[best];
+        let (mut a, mut b) = (x[best.saturating_sub(1)], x[(best + 1).min(x.len() - 1)]);
+        for _ in 0..60 {
+            let (p, q) = (a + (b - a) / 3.0, b - (b - a) / 3.0);
+            let (zp, zq) = (abs(self.at(p)), abs(self.at(q)));
+            for (x, h) in [(p, zp), (q, zq)] {
+                if h > z {
+                    (f, z) = (x, h);
+                }
+            }
+            if zp < zq {
+                a = p;
+            } else {
+                b = q;
+            }
+        }
+        (Resonance { f, z }, low)
+    }
 }
 
 /// The outcome of rule 1.
 enum Model {
-    /// A pole pair in the interval. `true`: |Z| has its top inside the interval.
-    Pole(Resonance, bool),
-    /// The model describes the points and has no pole pair in the interval.
+    /// The model describes the points; its poles.
+    Good(Fit, Vec<(f64, f64)>),
+    /// Without a resonance in the interval.
     Clean,
-    /// No model that a passive network can have, or not a good one.
+    /// No model that a network can have describes the points.
     Bad,
 }
 
-/// Rule 1 for the interval from `at` to `at + 1` of four points. `noise`: relative deviation.
-fn pole_pair(f: &[f64], z: &[C64], at: usize, seen: Seen, noise: f64) -> Model {
-    let mid = (f[at] * f[at + 1]).sqrt();
-    let turn = |v: C64| C64::new(-v.im, v.re);
-    let mut a = Mat::zeros(8, 7);
-    let mut b = [0.0; 8];
-    // R + sL + K/s alone
-    let mut a0 = Mat::zeros(8, 3);
-    let mut b0 = [0.0; 8];
-    for k in 0..4 {
+/// Rule 1 for the interval from point `k` to `k + 1`; `None` without four points around it.
+/// `noise`: relative deviation of the points there.
+fn model(f: &[f64], z: &[C64], k: usize, seen: Seen, noise: f64) -> Option<Model> {
+    let n = f.len();
+    let good = |i: usize| f[i] > 0.0 && finite(z[i]) && abs(z[i]) > 0.0;
+    // the interval in the middle of the window, at the ends of the data beside the other points
+    let window = |pairs: usize| {
+        let w = 2 * pairs + 2;
+        let a = k.saturating_sub(pairs).min(n.saturating_sub(w));
+        (n >= w && (a..a + w).all(good)).then_some(a..a + w)
+    };
+    let four = window(1)?;
+    let (lo, hi) = (f[k], f[k + 1]);
+    let mid = (lo * hi).sqrt();
+    // computed data without a trace of a pole: a model with one would have it anywhere
+    let same = up(6.0 * noise, 1e-9);
+    if smooth(&f[four.clone()], &z[four], mid, same).is_some() {
+        return Some(Model::Clean);
+    }
+    let ends = up(abs(z[k]), abs(z[k + 1]));
+    let mut clean = false;
+    for pairs in 1..=PAIRS {
+        let Some(w) = window(pairs) else { continue };
+        let fit = Fit::new(&f[w.clone()], &z[w.clone()], mid, pairs);
+        let off = fit.misfit(&f[w.clone()], &z[w.clone()]);
+        if !(off <= FITS + 6.0 * noise) {
+            continue;
+        }
+        // with more unknowns some curves of many resonances fit by chance
+        let beside = [w.start.checked_sub(1), Some(w.end)];
+        let foretold = (beside.into_iter().flatten())
+            .filter(|&i| i < n && good(i))
+            .all(|i| fit.misfit(&f[i..=i], &z[i..=i]) <= FORETELLS + 6.0 * noise);
+        if pairs > 1 && !foretold {
+            continue;
+        }
+        let Some(poles) = fit.poles() else { continue };
+        let (top, low) = fit.top(&fit.samples(lo, hi, &poles));
+        // grows, or so sharp that the points, met within `off`, do not tell its height
+        let unsure = |p: &(f64, f64)| p.0 > lo && p.0 < hi && !(-p.1 > off * (hi - lo));
+        if top.z.is_finite()
+            && !poles.iter().any(unsure)
+            && (seen == Seen::Transfer || low >= -1e-3 * top.z)
+        {
+            return Some(Model::Good(fit, poles));
+        }
+        // More unknowns than the network has: a pole and a zero that cancel may lie anywhere. The
+        // curve beside them is right.
+        let flat = |i: i32| {
+            let x = lo * fs_libm::exp(fs_libm::log(hi / lo) * f64::from(i) / 40.0);
+            abs(fit.at(x)) <= 1.02 * ends
+        };
+        clean |= off < 1e-6 && (0..=40).all(flat);
+    }
+    Some(if clean { Model::Clean } else { Model::Bad })
+}
+
+/// `R`, `L`, `K` of `R + sL + K/s` with `s = j f/mid` if that describes the points, each part within
+/// `same`.
+fn smooth(f: &[f64], z: &[C64], mid: f64, same: f64) -> Option<[f64; 3]> {
+    let rows = f.len();
+    let mut a = Mat::zeros(2 * rows, 3);
+    let mut b = vec![0.0; 2 * rows];
+    for k in 0..rows {
         let w = 1.0 / abs(z[k]);
-        let u = scale(z[k], w);
         let x = f[k] / mid;
-        // z s, z s^2, z s^3 with s = j x
-        let z1 = scale(turn(u), x);
-        let z2 = scale(turn(z1), x);
-        let z3 = scale(turn(z2), x);
-        let put = |a: &mut Mat, c: usize, v: C64| {
-            let col = a.col_mut(c);
-            (col[k], col[k + 4]) = (v.re, v.im);
-        };
-        put(&mut a, 0, z2);
-        put(&mut a, 1, z1);
-        let mut p = C64::new(-w, 0.0);
-        for c in 0..5 {
-            put(&mut a, 2 + c, p);
-            p = scale(turn(p), x);
-        }
-        (b[k], b[k + 4]) = (-z3.re, -z3.im);
-        put(&mut a0, 0, C64::new(w, 0.0));
-        put(&mut a0, 1, C64::new(0.0, w * x));
-        put(&mut a0, 2, C64::new(0.0, -w / x));
-        (b0[k], b0[k + 4]) = (u.re, u.im);
+        a.col_mut(0)[k] = w;
+        a.col_mut(1)[k + rows] = w * x;
+        a.col_mut(2)[k + rows] = -w / x;
+        (b[k], b[k + rows]) = (z[k].re * w, z[k].im * w);
     }
-    if noise > 0.0 {
-        let v = least_squares(a0.clone(), &b0);
-        let off = |i: usize| (0..3).map(|c| a0.at(i, c) * v[c]).sum::<f64>() - b0[i];
-        if (0..8).all(|i| off(i).abs() <= 6.0 * noise) {
-            return Model::Clean;
-        }
-    }
-    let v = least_squares(a, &b);
-    let (c1, c2) = (v[0], v[1]);
-    if !(v.iter().all(|x| x.is_finite()) && c1 > 0.0 && c2 > 0.0) {
-        return Model::Bad;
-    }
-    let model = |x: f64| {
-        let s = C64::new(0.0, x);
-        let mut p = C64::new(v[6], 0.0);
-        for c in (0..4).rev() {
-            p = add(mul(p, s), C64::new(v[2 + c], 0.0));
-        }
-        div(p, mul(s, C64::new(c2 - x * x, c1 * x)))
-    };
-    let w0 = c2.sqrt();
-    let (lo, hi) = (f[at] / mid, f[at + 1] / mid);
-    let ends = up(abs(model(lo)), abs(model(hi)));
-    let (mut top, mut place, mut low) = (0.0, lo, 0.0);
-    let mut look = |x: f64| {
-        let z = model(x);
-        let h = abs(z);
-        if h > top {
-            (top, place) = (h, x);
-        }
-        if z.re < low {
-            low = z.re;
-        }
-    };
-    let step = fs_libm::log(hi / lo) / 40.0;
-    for i in 0..=40 {
-        look(lo * fs_libm::exp(step * f64::from(i)));
-    }
-    for i in -20..=20 {
-        let x = w0 + c1 * f64::from(i) / 20.0;
-        if x > lo && x < hi {
-            look(x);
-        }
-    }
-    if !top.is_finite() || seen == Seen::Port && low < -1e-3 * top {
-        return Model::Bad;
-    }
-    if lo < w0 && w0 < hi {
-        let r = Resonance {
-            f: place * mid,
-            z: top,
-            q: w0 / c1,
-        };
-        return Model::Pole(r, top > ends * (1.0 + 1e-9));
-    }
-    let good = (0..4).all(|k| {
-        let d = sub(model(f[k] / mid), z[k]);
-        abs(d) <= (1e-3 + 3.0 * noise) * abs(z[k])
-    });
-    if good { Model::Clean } else { Model::Bad }
+    let v = least_squares(a.clone(), &b);
+    let off = |i: usize| (0..3).map(|c| a.at(i, c) * v[c]).sum::<f64>() - b[i];
+    ((0..2 * rows).all(|i| off(i).abs() <= same)).then(|| [v[0], v[1], v[2]])
 }
 
-/// Rule 2, for two points with an inductive and a capacitive impedance.
-fn two_branches(f: [f64; 2], z: [C64; 2]) -> Option<Resonance> {
-    let [y0, y1] = z.map(|z| div(ONE, z));
-    let (w0, w1) = (TAU * f[0], TAU * f[1]);
-    // Im Y = a w - b/w, Re Y = c w^2 + d/w^2
-    let d2 = w1 * w1 - w0 * w0;
-    let a = (y1.im * w1 - y0.im * w0) / d2;
-    let b = w0 * w1 * (y1.im * w0 - y0.im * w1) / d2;
-    let (s0, s1) = (w0 * w0, w1 * w1);
-    let d4 = s1 * s1 - s0 * s0;
-    let c = (y1.re * s1 - y0.re * s0) / d4;
-    let d = s0 * s1 * (y0.re * s1 - y1.re * s0) / d4;
-    if !(a > 0.0 && b > 0.0) {
-        return None;
-    }
-    let w = (b / a).sqrt();
-    let g = c * w * w + d / (w * w);
-    (w > w0 && w < w1 && g > 0.0).then(|| Resonance {
-        f: w / TAU,
-        z: 1.0 / g,
-        q: w * a / g,
-    })
-}
-
-/// Rule 3. `noise`: relative deviation of `|Z|` at the two points.
-fn drops(f: [f64; 2], z: [C64; 2], noise: f64) -> bool {
+/// Rule 3: whether nothing shows that the interval between two points is empty. `noise`: relative
+/// deviation of `|Z|` there.
+fn unproven(f: [f64; 2], z: [C64; 2], noise: f64) -> bool {
     let [a, b] = z;
-    if !(a.im * b.im > 0.0) {
+    // with a negative L or C it is no network: a pole can make the two points look like one
+    let none = -FITS * up(abs(a), abs(b));
+    let parts = smooth(&f, &z, (f[0] * f[1]).sqrt(), FITS + 6.0 * noise);
+    if parts.is_some_and(|v| v[1] >= none && v[2] >= none) {
         return false;
+    }
+    if !(a.im * b.im > 0.0) {
+        // from capacitive to inductive there is a zero of the reactance, and a pole is not needed
+        return !(a.im <= 0.0 && b.im >= 0.0);
     }
     let loss = up((a.re / a.im).abs(), (b.re / b.im).abs());
     if !(loss <= 1.0) {
-        return false;
+        return true;
     }
     let lf = fs_libm::log(f[1] / f[0]);
     let lz = fs_libm::log(abs(b) / abs(a));
@@ -426,42 +582,119 @@ fn drops(f: [f64; 2], z: [C64; 2], noise: f64) -> bool {
 }
 
 /// What lies between the points `k` and `k + 1`.
-fn between(f: &[f64], z: &[C64], k: usize, seen: Seen, noise: &[f64]) -> Between {
+fn between(f: &[f64], z: &[C64], k: usize, seen: Seen, noise: &[f64]) -> (Between, Option<Shape>) {
     let good = |i: usize| f[i] > 0.0 && finite(z[i]) && abs(z[i]) > 0.0;
     if !(good(k) && good(k + 1)) {
-        return Between::Nothing;
+        // rule 4, for computed data: with scatter a zero is not exact
+        let (a, b) = (z[k], z[k + 1]);
+        let wrong = |zero: C64, x: f64, r: f64| abs(zero) == 0.0 && x > 0.0 && r.abs() <= x;
+        let hides = seen == Seen::Port
+            && noise.is_empty()
+            && (wrong(a, -b.im, b.re) || wrong(b, a.im, a.re));
+        let b = if hides {
+            Between::Hidden
+        } else {
+            Between::Nothing
+        };
+        return (b, None);
     }
     let n = |i: usize| noise.get(i).copied().unwrap_or(0.0);
     let rough = up(n(k), n(k + 1));
-    // the interval in the middle of four points, at the ends of the data beside the other two
-    let a = k.saturating_sub(1).min(f.len().saturating_sub(4));
-    let mut clean = false;
-    if f.len() >= 4 && (a..a + 4).all(good) {
-        match pole_pair(&f[a..a + 4], &z[a..a + 4], k - a, seen, rough) {
-            Model::Pole(r, inside) => return Between::Top(r, inside),
-            Model::Clean => clean = true,
-            Model::Bad => {}
+    let found = model(f, z, k, seen, rough);
+    if let Some(Model::Good(fit, poles)) = found {
+        let (lo, hi) = (f[k], f[k + 1]);
+        let ends = up(abs(z[k]), abs(z[k + 1]));
+        let (top, _) = fit.top(&fit.samples(lo, hi, &poles));
+        let pole = poles.iter().any(|p| p.0 > lo && p.0 < hi);
+        let b = if pole || top.z > 1.01 * ends {
+            Between::Top(top, top.z > ends * (1.0 + 1e-9))
+        } else {
+            Between::Nothing
+        };
+        return (b, Some((fit, poles)));
+    }
+    if matches!(found, Some(Model::Clean)) {
+        return (Between::Nothing, None);
+    }
+    // when nothing describes the points, nothing shows that the interval is empty
+    let two = ([f[k], f[k + 1]], [z[k], z[k + 1]]);
+    let hides = found.is_some() || seen == Seen::Port && unproven(two.0, two.1, rough);
+    let b = if hides {
+        Between::Hidden
+    } else {
+        Between::Nothing
+    };
+    (b, None)
+}
+
+/// The model of one interval and its poles.
+type Shape = (Fit, Vec<(f64, f64)>);
+
+/// `f/width` of the peak `(f0, z0)`, with the width at `1/sqrt(2)` of its height on the curve
+/// itself: the models of the intervals, else the straight lines between the points. `None` when
+/// the curve does not fall that far on both sides before it gets higher than the peak or ends.
+fn quality(f: &[f64], m: &[f64], shapes: &[Option<Shape>], (f0, z0): (f64, f64)) -> Option<f64> {
+    let level = z0 * std::f64::consts::FRAC_1_SQRT_2;
+    // the first crossing on one side; intervals in the order away from the peak
+    let cross = |list: &mut dyn Iterator<Item = usize>, up: bool| -> Option<f64> {
+        for k in list {
+            let (lo, hi) = (f[k], f[k + 1]);
+            let line = |x: f64| line((lo, m[k]), (hi, m[k + 1]), x);
+            let value = |x: f64| match &shapes[k] {
+                Some((fit, _)) => abs(fit.at(x)),
+                None => line(x),
+            };
+            let mut x = match &shapes[k] {
+                Some((fit, poles)) => fit.samples(lo, hi, poles),
+                None => vec![lo, hi],
+            };
+            x.retain(|x| if up { *x > f0 } else { *x < f0 });
+            if !up {
+                x.reverse();
+            }
+            let mut last = if f0 > lo && f0 < hi {
+                f0
+            } else if up {
+                lo
+            } else {
+                hi
+            };
+            for x in x {
+                let z = value(x);
+                // the curve may be a little higher than the point on it
+                if !(z <= 1.01 * z0) {
+                    return None;
+                }
+                if z <= level {
+                    let (mut a, mut b) = (last, x);
+                    for _ in 0..60 {
+                        let c = 0.5 * (a + b);
+                        if value(c) > level {
+                            a = c;
+                        } else {
+                            b = c;
+                        }
+                    }
+                    return Some(b);
+                }
+                last = x;
+            }
         }
-    }
-    if seen == Seen::Transfer {
-        return Between::Nothing;
-    }
-    let (ff, zz) = ([f[k], f[k + 1]], [z[k], z[k + 1]]);
-    if z[k].im > 0.0 && z[k + 1].im < 0.0 {
-        if let Some(r) = two_branches(ff, zz) {
-            return Between::Top(r, true);
-        }
-    }
-    if !clean && drops(ff, zz, rough) {
-        return Between::Hidden;
-    }
-    Between::Nothing
+        None
+    };
+    let n = f.len();
+    // the interval of the peak, or those beside its point
+    let right = f.partition_point(|x| *x <= f0).saturating_sub(1);
+    let left = f.partition_point(|x| *x < f0).saturating_sub(1);
+    let a = cross(&mut (0..=left).rev(), false)?;
+    let b = cross(&mut (right..n - 1), true)?;
+    Some(f0 / (b - a))
 }
 
 /// The pairs of neighbouring points `(k, k + 1)` that [`Report::hidden`] would name.
 pub fn hidden_pairs(f: &[f64], z: &[C64], noise: &[f64]) -> Vec<usize> {
     (0..f.len().saturating_sub(1))
-        .filter(|&k| between(f, z, k, Seen::Port, noise) == Between::Hidden)
+        .filter(|&k| between(f, z, k, Seen::Port, noise).0 == Between::Hidden)
         .collect()
 }
 
@@ -488,6 +721,27 @@ fn stands_out(m: &[f64], k: usize) -> bool {
     falls(&mut m[..k].iter().rev()) && falls(&mut m[k + 1..].iter())
 }
 
+/// The parts of `[lo, hi]` beside a point without a value, where there is no line.
+fn gaps(f: &[f64], m: &[f64], lo: f64, hi: f64) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for k in 0..f.len().saturating_sub(1) {
+        if !(m[k].is_nan() || m[k + 1].is_nan()) {
+            continue;
+        }
+        let a = up(f[k], lo);
+        let b = if hi < f[k + 1] { hi } else { f[k + 1] };
+        let point = lo == hi && f[k] < lo && lo < f[k + 1];
+        if !(a < b || point) {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if last.1 == a => last.1 = b,
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
 /// The straight lines of `|Z|` against the target in `[lo, hi]`, both within the data.
 fn compare(f: &[f64], m: &[f64], t: &Target, lo: f64, hi: f64) -> (Option<Margin>, Vec<Band>) {
     let mut nodes: Vec<f64> = vec![lo, hi];
@@ -505,6 +759,30 @@ fn compare(f: &[f64], m: &[f64], t: &Target, lo: f64, hi: f64) -> (Option<Margin
         }
         line((f[i - 1], m[i - 1]), (f[i], m[i]), x)
     };
+    // the kinds of the two lines just above a node
+    let kinds = |x: f64| -> (bool, bool) {
+        let i = f.partition_point(|v| *v <= x);
+        let z = i == 0 || i == f.len() || is_power((f[i - 1], m[i - 1]), (f[i], m[i]));
+        let p = &t.points;
+        let i = p.partition_point(|v| v.0 <= x);
+        (z, i == 0 || i == p.len() || is_power(p[i - 1], p[i]))
+    };
+    // Between two nodes the ratio of two powers or of two straight lines rises or falls all the
+    // way; that of a power and a straight line can turn once: one more node there.
+    let mut turns = Vec::new();
+    for w in nodes.windows(2) {
+        let z = (value(w[0]), value(w[1]));
+        let l = (t.right(w[0]), t.left(w[1]));
+        turns.extend(match kinds(w[0]) {
+            (true, false) => turn(w[0], w[1], z, l),
+            (false, true) => turn(w[0], w[1], l, z),
+            _ => None,
+        });
+    }
+    if !turns.is_empty() {
+        nodes.extend(turns);
+        nodes.sort_by(f64::total_cmp);
+    }
     let mut least: Option<Margin> = None;
     let mut bands: Vec<Band> = Vec::new();
     let mut open: Option<Band> = None;
@@ -527,34 +805,39 @@ fn compare(f: &[f64], m: &[f64], t: &Target, lo: f64, hi: f64) -> (Option<Margin
         to: p.f,
         worst: p,
     };
-    let single = [lo, lo];
-    let pairs = if nodes.len() == 1 {
-        single.windows(2)
-    } else {
-        nodes.windows(2)
+    // At a step of the target both limits hold, and the smaller one decides. The lines below see
+    // both sides of a step inside the range, but only the inner side of one at an end.
+    let end = |x: f64| Margin {
+        f: x,
+        z: value(x),
+        target: t.at(x),
     };
-    for w in pairs {
+    let start = end(lo);
+    see(start, &mut open);
+    if above(&start) {
+        open = Some(first(start));
+    }
+    for w in nodes.windows(2) {
         let (za, zb) = (value(w[0]), value(w[1]));
         let a = Margin {
             f: w[0],
             z: za,
-            target: if w[0] == w[1] {
-                t.at(w[0])
-            } else {
-                t.right(w[0])
-            },
+            target: t.right(w[0]),
         };
         let b = Margin {
             f: w[1],
             z: zb,
-            target: if w[0] == w[1] { a.target } else { t.left(w[1]) },
+            target: t.left(w[1]),
         };
         if za.is_nan() || zb.is_nan() {
-            bands.extend(open.take());
             for p in [a, b] {
-                see(p, &mut None);
                 if above(&p) {
-                    bands.push(first(p));
+                    see(p, &mut open);
+                    // `a` may continue the band before it
+                    bands.push(open.take().unwrap_or(first(p)));
+                } else {
+                    bands.extend(open.take());
+                    see(p, &mut open);
                 }
             }
             continue;
@@ -568,15 +851,36 @@ fn compare(f: &[f64], m: &[f64], t: &Target, lo: f64, hi: f64) -> (Option<Margin
         see(a, &mut open);
         if above(&a) != above(&b) {
             let (ra, rb) = (a.z / a.target, b.z / b.target);
-            let x = if a.f > 0.0 && ra > 0.0 && rb > 0.0 && ra.is_finite() && rb.is_finite() {
-                let (la, lb) = (fs_libm::log(ra), fs_libm::log(rb));
-                a.f * fs_libm::exp(la / (la - lb) * fs_libm::log(b.f / a.f))
-            } else if ra.is_finite() && rb.is_finite() {
-                a.f + (b.f - a.f) * ((ra - 1.0) / (ra - rb))
-            } else if ra.is_finite() {
+            let x = if !ra.is_finite() {
+                b.f
+            } else if !rb.is_finite() {
                 a.f
             } else {
-                b.f
+                match kinds(a.f) {
+                    (true, true) if a.f > 0.0 => {
+                        let (la, lb) = (fs_libm::log(ra), fs_libm::log(rb));
+                        a.f * fs_libm::exp(la / (la - lb) * fs_libm::log(b.f / a.f))
+                    }
+                    // at 0 Hz a power is a constant
+                    (z, l) if z == l || a.f == 0.0 => {
+                        let (da, db) = (a.z - a.target, b.z - b.target);
+                        a.f + (b.f - a.f) * (da / (da - db))
+                    }
+                    _ => {
+                        let (mut p, mut q) = (a.f, b.f);
+                        loop {
+                            let x = p + 0.5 * (q - p);
+                            if !(x > p && x < q) {
+                                break x;
+                            }
+                            if (value(x) > t.right(x)) == above(&a) {
+                                p = x;
+                            } else {
+                                q = x;
+                            }
+                        }
+                    }
+                }
             };
             if let Some(mut band) = open.take() {
                 band.to = x;
@@ -590,6 +894,13 @@ fn compare(f: &[f64], m: &[f64], t: &Target, lo: f64, hi: f64) -> (Option<Margin
             }
         }
         see(b, &mut open);
+    }
+    let stop = end(hi);
+    if lo < hi {
+        see(stop, &mut open);
+        if above(&stop) && open.is_none() && bands.last().is_none_or(|b| b.to < hi) {
+            open = Some(first(stop));
+        }
     }
     bands.extend(open.take());
     (least, bands)
@@ -660,12 +971,12 @@ pub fn examine(
     };
     let limit = |x: f64| target.filter(|_| inside(x)).map(|(t, _)| t.at(x));
 
-    let pairs: Vec<Between> = (0..n - 1)
+    let (pairs, shapes): (Vec<Between>, Vec<Option<Shape>>) = (0..n - 1)
         .map(|k| match between(f, z, k, seen, noise) {
-            Between::Nothing if hidden.contains(&k) => Between::Hidden,
+            (Between::Nothing, shape) if hidden.contains(&k) => (Between::Hidden, shape),
             b => b,
         })
-        .collect();
+        .unzip();
     // an estimate is a peak if it is higher than both points
     let top = |k: usize| match pairs.get(k) {
         Some(Between::Top(r, inside)) => Some((*r, *inside)),
@@ -682,18 +993,23 @@ pub fn examine(
         if local(k) {
             // the resonance is in the interval on either side; it may have its top at the point
             let sides = [k - 1, k];
-            let mut best: Option<Resonance> = None;
-            for r in sides.iter().filter_map(|&i| higher(i)) {
-                if best.is_none_or(|b| r.z > b.z) {
-                    best = Some(r);
-                }
+            let mut tops: Vec<_> = sides.iter().filter_map(|&i| higher(i)).collect();
+            tops.sort_by(|a, b| b.z.total_cmp(&a.z));
+            let best = tops.first().copied();
+            // higher than the point on both sides of it: two peaks
+            if let Some(r) = tops.get(1).filter(|r| r.z > 1.01 * m[k]) {
+                peaks.push(Peak {
+                    point: None,
+                    between: Some((r.f, r.z)),
+                    q: None,
+                    target: None,
+                });
             }
             if best.is_some() || stands_out(&m, k) {
-                let any = best.or_else(|| sides.iter().find_map(|&i| top(i).map(|x| x.0)));
                 peaks.push(Peak {
                     point: Some((f[k], m[k])),
                     between: best.map(|r| (r.f, r.z)),
-                    q: any.map(|r| r.q),
+                    q: None,
                     target: None,
                 });
             }
@@ -703,7 +1019,7 @@ pub fn examine(
                 peaks.push(Peak {
                     point: None,
                     between: Some((r.f, r.z)),
-                    q: Some(r.q),
+                    q: None,
                     target: None,
                 });
             }
@@ -711,6 +1027,7 @@ pub fn examine(
     }
     for p in &mut peaks {
         p.target = limit(p.top().0);
+        p.q = quality(f, &m, &shapes, p.top());
     }
     // nearest to the target first, those outside the range last, by height
     peaks.sort_by(|a, b| {
@@ -731,16 +1048,21 @@ pub fn examine(
         let (t, _) = target.expect("a range comes with a target");
         let (margin, bands) =
             covered.map_or((None, vec![]), |(lo, hi, _)| compare(f, &m, t, lo, hi));
+        let gaps = covered.map_or(vec![], |(lo, hi, _)| gaps(f, &m, lo, hi));
         let undefined = (f.iter().zip(&m))
             .filter(|(f, m)| inside(**f) && m.is_nan())
             .count();
-        let may_exceed = peaks
-            .iter()
-            .any(|p| p.target.is_some_and(|t| p.top().1 > t));
+        let may_exceed = peaks.iter().any(Peak::may_exceed);
         let whole = covered.is_some_and(|c| c.2);
         let verdict = if !bands.is_empty() {
             Verdict::Fail
-        } else if whole && undefined == 0 && hidden.is_empty() && !may_exceed && margin.is_some() {
+        } else if whole
+            && undefined == 0
+            && gaps.is_empty()
+            && hidden.is_empty()
+            && !may_exceed
+            && margin.is_some()
+        {
             Verdict::Pass
         } else {
             Verdict::Undecided
@@ -750,6 +1072,7 @@ pub fn examine(
             range,
             covered: covered.map(|c| (c.0, c.1)),
             undefined,
+            gaps,
             margin,
             bands,
         }

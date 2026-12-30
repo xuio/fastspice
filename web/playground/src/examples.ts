@@ -40,6 +40,9 @@ import distortionPedal from "../examples/distortion_pedal.net?raw";
 import crystalPierce from "../examples/crystal_pierce.net?raw";
 import timer555 from "../examples/timer555_blinker.net?raw";
 import ecgAmp from "../examples/ecg_amp.net?raw";
+import hbClipper from "../examples/hb_clipper.net?raw";
+import hbAmpIp3 from "../examples/hb_amp_ip3.net?raw";
+import hbImmunity from "../examples/hb_immunity.net?raw";
 import { LONG_GROUP } from "./autorun";
 import type { ViewHint } from "./viewer/xy";
 
@@ -62,6 +65,7 @@ const BASICS = "Basics";
 const POWER = "Converters and power";
 const ANALOG = "Analog";
 const MIXED = "Mixed-signal";
+const RF = "RF and EMC: harmonic balance";
 const SWEEPS = "Sweeps and Monte Carlo";
 const LONG = LONG_GROUP;
 
@@ -103,6 +107,9 @@ export const EXAMPLES: Example[] = [
   { id: "opnoise", group: ANALOG, label: "Discrete BJT op-amp, noise analysis", file: "bjt_opamp_noise.net", text: bjtOpampNoise, show: ["V(onoise)", "V(inoise)"] },
   { id: "thd", group: ANALOG, label: "Common-emitter amplifier, THD with .four", file: "ce_amp_thd.net", text: ceAmpThd, show: ["V(in)", "V(out)"] },
   { id: "colpitts", group: ANALOG, label: "Colpitts oscillator start-up, 10 MHz", file: "colpitts.net", text: colpitts, show: ["V(out)"] },
+  { id: "hbclip", group: RF, label: "Diode clipper with two tones: lines and mixing products", file: "hb_clipper.net", text: hbClipper, show: ["V(out)"] },
+  { id: "hbip3", group: RF, label: "RF amplifier: gain and third-order intercept (IP3)", file: "hb_amp_ip3.net", text: hbAmpIp3, show: ["V(out)"] },
+  { id: "hbrf", group: RF, label: "RF immunity of a clamped sensor input, 80 MHz, level stepped", file: "hb_immunity.net", text: hbImmunity, show: ["V(pin)"] },
   { id: "ring", group: MIXED, label: "CMOS ring oscillator and 6-bit counter (a few seconds)", file: "cmos_ring.net", text: cmosRing, slow: true, show: ["V(n1)", "V(div4)", "V(div64)"] },
   { id: "sd", group: MIXED, label: "Sigma-delta modulator and ripple counter", file: "sigma_delta.net", text: sigmaDelta, show: ["V(vin)", "V(rec)", "V(integ)"] },
   { id: "acstep", group: SWEEPS, label: "AC sweep with .step", file: "ac_step.net", text: acStep, show: ["V(out)"] },

@@ -43,10 +43,16 @@ pub struct Batch {
 pub fn compile_batch(ps: &[&Program], opts: &Options, fast_ra: bool) -> Result<Batch, JitError> {
     #[cfg(target_family = "wasm")]
     {
-        let _ = (ps, opts, fast_ra);
-        Err(JitError::Unsupported(
-            "no Cranelift JIT on WebAssembly".into(),
-        ))
+        // one module each (`wasm.rs`)
+        let _ = fast_ra;
+        let t0 = Instant::now();
+        Ok(Batch {
+            jits: ps
+                .iter()
+                .map(|p| ExprJit::compile(p, opts).map(Arc::new))
+                .collect(),
+            compile_ns: t0.elapsed().as_nanos() as u64,
+        })
     }
     #[cfg(not(target_family = "wasm"))]
     compile_native(ps, opts, fast_ra)
@@ -59,6 +65,7 @@ pub fn quick_options() -> Options {
         speed: false,
         verifier: cfg!(debug_assertions),
         disasm: false,
+        cap: 0,
     }
 }
 
@@ -71,9 +78,10 @@ pub fn single_pass() -> bool {
     *SP
 }
 
-/// One program, quick settings (verifier per [`quick_options`], allocator per [`single_pass`]).
-pub fn compile_quick(p: &Program) -> Result<Arc<ExprJit>, JitError> {
-    let mut b = compile_batch(&[p], &quick_options(), single_pass())?;
+/// One program for a VM of capacity `cap`, quick settings (verifier per [`quick_options`],
+/// allocator per [`single_pass`]).
+pub fn compile_quick(p: &Program, cap: usize) -> Result<Arc<ExprJit>, JitError> {
+    let mut b = compile_batch(&[p], &quick_options().for_cap(cap), single_pass())?;
     b.jits
         .pop()
         .unwrap_or_else(|| Err(JitError::Codegen("empty batch".into())))

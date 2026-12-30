@@ -8,6 +8,11 @@
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// How long a worker process has to end by itself. A machine that no longer answers would hold the
+/// end of the batch until its `ssh` gives up (a minute).
+pub const END_GRACE: Duration = Duration::from_secs(10);
 
 /// One worker's byte pipes and how to stop it.
 pub struct Conn {
@@ -15,7 +20,8 @@ pub struct Conn {
     pub from: Box<dyn Read + Send>,
     /// Stop the worker now (cancel); idempotent.
     pub kill: Box<dyn FnMut() + Send>,
-    /// Wait for the worker's end after its input was closed (reaps a process).
+    /// Wait for the worker's end after its input was closed (reaps a process); stops it after
+    /// [`END_GRACE`].
     pub wait: Box<dyn FnMut() + Send>,
 }
 
@@ -49,7 +55,21 @@ impl Conn {
                 let _ = c.wait();
             }),
             wait: Box::new(move || {
-                let _ = w.lock().unwrap_or_else(|e| e.into_inner()).wait();
+                let end = Instant::now() + END_GRACE;
+                loop {
+                    let mut c = w.lock().unwrap_or_else(|e| e.into_inner());
+                    match c.try_wait() {
+                        Ok(None) if Instant::now() < end => {}
+                        Ok(None) => {
+                            let _ = c.kill();
+                            let _ = c.wait();
+                            return;
+                        }
+                        _ => return,
+                    }
+                    drop(c);
+                    std::thread::sleep(Duration::from_millis(2));
+                }
             }),
         })
     }

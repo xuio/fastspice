@@ -212,6 +212,11 @@ impl ModelTran {
 }
 
 impl Transient for ModelTran {
+    /// Everything lies in the slots.
+    fn memory_save(&self, _p: &mut crate::memory::Pack) {}
+    fn memory_load(&mut self, _t: f64, _w: &mut crate::memory::Unpack) -> Result<(), String> {
+        Ok(())
+    }
     fn states(&self) -> u32 {
         (self.ports() * (self.bank.order() + 6)) as u32
     }

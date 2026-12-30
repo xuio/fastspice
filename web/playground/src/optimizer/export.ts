@@ -35,7 +35,7 @@ export function agentTask(s: Spec) {
 
 Use the companion ${s.slug}.py export in a new directory. Inspect the circuit
 and script before execution, especially any user-provided model directives.
-Run with Python and fastspice==1.1.0. Record the platform and software version.
+Run with Python and fastspice==1.2.0. Record the platform and software version.
 
 - Run all ${s.size} designs. X is ${s.x.join(" ")}. ${s.parts ? "Y is inductance in µH. Each row uses a different L1 and C1 pair from spec.parts." : "Y is " + s.y.join(" ") + "."}
 - Objective: ${s.goal} ${s.metric}${s.goal === "target" ? " at " + s.target + " ± " + s.tolerance : ""} ${s.unit}.
@@ -57,7 +57,7 @@ export function python(s: Spec, inputs: Design[], workers: number) {
     study: s.slug === "custom" || s.parts ? null : studyDeck(s),
     inputs: inputs.map((d) => [d.index, String(d.x), String(d.y)]),
   };
-  return `"""Reproduce this FastSpice sweep. Install fastspice==1.1.0. Review the deck before running."""
+  return `"""Reproduce this FastSpice sweep. Install fastspice==1.2.0. Review the deck before running."""
 import json
 import math
 from pathlib import Path

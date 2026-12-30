@@ -1,0 +1,23 @@
+* .hb: amplifier whose supply ramps up, with an enable pulse, a ringing input and a burst that all end
+VCC vcc 0 PWL(0 0 1u 9 1.5u 12)
+VEN en 0 PULSE(3 0 0.5u 10n 10n 0.9u)
+IB 0 b EXP(20u 60u 0.1u 50n 0.6u 80n)
+VR r 0 SINE(0.2 1 7Meg 0 3Meg)
+IX 0 e SINE(100u 200u 5Meg 0.2u 0 0 3.25)
+V1 s 0 SINE(0 0.1 1Meg)
+C1 s b 200p
+R1 en b 47k
+R2 b 0 22k
+R3 r b 100k
+R4 vcc c 1k
+R5 e 0 470
+C2 e 0 1n
+C3 c o 1n
+R6 o 0 2k
+L1 o x 10u Rser=2
+R7 x 0 1k
+Q1 c b e QX
+.model QX NPN(IS=1e-15 BF=120 VAF=60 RB=20 RC=2 CJE=8p CJC=3p TF=0.4n TR=20n)
+.ic V(c)=3 V(o)=1 I(L1)=1m
+.hb 1Meg order=31
+.end

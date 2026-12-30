@@ -230,6 +230,21 @@ fn gen22_default_completes() {
     );
 }
 
+/// The rescue of a Newton-limited crawl comes although accepted points land on the step floor.
+#[test]
+fn a_crawl_on_the_floor_is_rescued() {
+    let deck = "crawl/ncrawl_nojac_pulse.net";
+    let (out, stats, _) = run(deck, &[]).expect("tests/decks/crawl/ncrawl_nojac_pulse.net");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let c = |k: &str| counter(&stats, k).unwrap_or_else(|| panic!("no {k} in {stats}"));
+    assert!(c("g6_ncrawl_raises") >= 1, "{stats}");
+    assert!(c("points") < 10_000, "{stats}");
+}
+
 /// G3 band vetoes are counted (`g3_vetoed`) and bounded (at most
 /// `G3_VETO_MAX` = 3 per accepted point, each taking a slot of the state's firing window), so a
 /// run does not spiral into the noise crawl (the uncounted, unbounded veto took
@@ -327,13 +342,16 @@ fn counter_u64(stats: &str, key: &str) -> u64 {
 /// rejections whose limiting charge state has a frozen history (q1 == q2 bitwise, nonzero
 /// companion current) are retried at order 1; the run takes fewer rejected attempts and fewer
 /// points than with `fs_g21=0` (on gen_39: 577 vs 614 points, 32 vs 40
-/// rejected). The crawl G21 was made for is a corpus deck.
+/// rejected). The crawl G21 was made for is a corpus deck. Without
+/// the retries at located edges, which are in the same counters.
 #[test]
 fn g21_fires_and_saves_attempts() {
-    let Some((on, s_on, _)) = run("guards/g21_frozen_hist.net", &[]) else {
+    let deck = "guards/g21_frozen_hist.net";
+    let plain = ["--option", "fs_bedge=0"];
+    let Some((on, s_on, _)) = run(deck, &plain) else {
         return;
     };
-    let Some((off, s_off, _)) = run("guards/g21_frozen_hist.net", &["--option", "fs_g21=0"]) else {
+    let Some((off, s_off, _)) = run(deck, &[&plain[..], &["--option", "fs_g21=0"]].concat()) else {
         return;
     };
     for o in [&on, &off] {

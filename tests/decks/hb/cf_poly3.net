@@ -1,0 +1,16 @@
+* cf_poly3: square and cubic current source, three tones: exact products
+*# purpose: square and cubic current source, three tones: exact products
+*# kind: closed
+*# out: V(out)
+*# period: 1e-05
+*# settle: 2
+*# steps: 40000
+*# grid: 7,7,7
+V1 a m SINE(0 0.3 10Meg)
+V2 m n SINE(0 0.25 10.7Meg)
+V3 n 0 SINE(0 0.2 12.1Meg)
+B1 0 out I=1e-3*(V(a)+0.8*V(a)**2+0.6*V(a)**3)
+R1 out 0 1k
+C1 out 0 10p
+.hb 10Meg 10.7Meg 12.1Meg order=3 maxorder=3
+.end

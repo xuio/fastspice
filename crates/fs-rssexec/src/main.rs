@@ -129,6 +129,8 @@ mod imp {
                 }
             }
             CHILD.store(0, Ordering::SeqCst);
+            // c_long: 64 bits here, 32 bits on other targets
+            #[allow(clippy::unnecessary_cast)]
             let kib = maxrss_kib(ru.ru_maxrss as i64);
             if let Err(e) = std::fs::write(out, format!("maxrss_kib {kib}\n")) {
                 eprintln!("rssexec: write {}: {e}", out.to_string_lossy());

@@ -1,6 +1,7 @@
 """Regenerate the checked-in graph previews from the same decks the playground opens."""
 
 import json
+import sys
 from pathlib import Path
 
 import fastspice
@@ -25,6 +26,9 @@ windows = {
     "pll": (0.01995, 0.020),
     "classab": (0.9, 0.95),
     "thd": (0.010, 0.014),
+    "hbclip": (0.4e6, 3.6e6),
+    "hbip3": (94e6, 107e6),
+    "hbrf": (0, 1.7e9),
 }
 palette = ["#54efcc", "#ffba62", "#c5a1ff", "#6dbfff", "#ff839e", "#c6ed75"]
 grid = "#22354d"
@@ -33,7 +37,8 @@ grid = "#22354d"
 def preview(circuit, index):
     key, kind = circuit["id"], circuit["kind"]
     xy = kind == "XY"
-    frequency = kind in ("AC sweep", "Noise")
+    lines = kind == "Harmonic balance"
+    frequency = kind in ("AC sweep", "Noise") or lines
     traces = circuit["traces"]
     axis = {"bandgap": "vdd", "curves": "vce"}.get(
         key, "frequency" if frequency else "time"
@@ -55,17 +60,18 @@ def preview(circuit, index):
     for pos in np.linspace(0, 1, 10):
         axes.plot([0, 1], [pos, pos], transform=axes.transAxes, color=grid, lw=0.8)
     axes.margins(x=0.17 if xy else 0.025, y=0.14)
-    if frequency:
+    if frequency and not lines:
         axes.set_xscale("log")
     result.raise_for_error()
     steps = result.steps
     count = len(traces) * len(steps)
     xunit = {"time": "s", "frequency": "Hz"}.get(axis, "V")
     yunit = "A" if traces[0].startswith("I") else "V"
-    if kind == "AC sweep":
+    if kind == "AC sweep" or lines:
         yunit = "dB"
     if kind == "Noise":
         yunit = "V/√Hz"
+    stems = []
     for j, step in enumerate(steps):
         x = step.vectors[axis].real
         sweep = step.vectors["time"] if xy else x
@@ -75,6 +81,14 @@ def preview(circuit, index):
             y = step.vectors[trace][mask]
             if kind == "AC sweep":
                 y = 20 * np.log10(np.maximum(np.abs(y), 1e-30))
+            if lines:
+                # stems, as the playground draws them; far smaller lines are numerical noise
+                mag = np.abs(y)
+                keep = mag > 1e-7 * mag.max()
+                level = 20 * np.log10(mag[keep])
+                color = palette[(index + 2 * k + j) % len(palette)]
+                stems.append((x[mask][keep], level, color))
+                continue
             y = y.real
             if len(y) < 2 or not np.isfinite(y).all():
                 raise ValueError(f"{key}: empty or invalid trace")
@@ -85,6 +99,11 @@ def preview(circuit, index):
             if count <= 4:
                 axes.plot(x[mask], y, lw=line * 3, color=color, alpha=0.08)
             axes.plot(x[mask], y, lw=line, color=color, alpha=0.65 if count > 20 else 1)
+    if lines:
+        floor = min(level.min() for _, level, _ in stems) - 6
+        for x, level, color in reversed(stems):
+            axes.vlines(x, floor, level, color=color, lw=2.8)
+            axes.plot(x, level, "o", color=color, ms=8)
     target = here / "plots" / f"{key}.png"
     figure.savefig(target, pil_kwargs={"optimize": True})
     xmin, ymin, dx, dy = axes.dataLim.bounds
@@ -117,8 +136,11 @@ def preview(circuit, index):
 
 if __name__ == "__main__":
     (here / "plots").mkdir(exist_ok=True)
-    stats = {}
+    wanted = sys.argv[1:]  # ids of new circuits; without any, all of them
+    stats = json.loads((here / "plots.json").read_text()) if wanted else {}
     for i, example in enumerate(json.loads((here / "circuits.json").read_text())):
+        if wanted and example["id"] not in wanted:
+            continue
         print(example["id"], flush=True)
         stats[example["id"]] = preview(example, i)
     (here / "plots.json").write_text(

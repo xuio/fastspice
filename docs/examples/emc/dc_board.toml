@@ -1,0 +1,68 @@
+# fastspice emc dc_board.toml
+# One board, five tests: what it sends into its supply line, and an ESD, a burst, a surge and a
+# radio-frequency tone on its cables. The surge finds the missing protection diode.
+deck = "dc_board.cir"
+
+[board]
+plane = { C = "100p" }
+strays = { sw = "0.1p", nrst = "0.2p" }
+
+[port.dcin]
+wires = ["vin"]
+outside = ["V1"]
+
+[port.sensor]
+wires = ["sig"]
+outside = ["Vs", "Rs"]
+kind = "signal"
+cdn = "cdn_af2"
+
+[pass.regulator]                # its absolute maximum rating
+signal = "V(in)"
+max = 60
+
+[pass.reset]
+signal = "V(nrst)"
+min = 2.4
+outside_for = "100n"
+
+[pass.reading]
+signal = "V(adc)"
+shift = "50m"
+
+[test.emission]
+type = "conducted-emission"
+ports = ["dcin"]
+limits = "cispr32b"
+period = "2u"
+
+[test.esd]
+ports = ["sensor"]
+levels = [2000, 4000]
+cable_L = "1u"
+pass = ["regulator", "reset"]   # the reading may jump for a moment
+tail = "20u"
+
+[test.burst]
+ports = ["dcin"]
+levels = [500, 1000]
+pulses = 2
+pass = ["regulator", "reset"]
+tail = "20u"
+
+[test.surge]
+ports = ["dcin"]
+coupling = "line-line"
+levels = [500]
+pass = ["regulator", "reset"]
+
+[test.rf]
+type = "conducted-rf"
+ports = ["sensor"]
+levels = [3]
+freq = ["1meg", "3meg", "10meg"]
+tail = "3m"                     # it may take that long to settle
+clock = "500k"                  # the converter runs too: the tone moves to a multiple of 1/16 of it
+
+[variant.tvs]
+add = ["D9 0 vin tvs24"]          # compare its peak current with the data sheet

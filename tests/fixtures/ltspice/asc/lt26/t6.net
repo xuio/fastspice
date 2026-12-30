@@ -1,0 +1,12 @@
+R9 N001 0 1k
+XU1 N001 N002 m6 params: cap a=1 b=2 c=3
+Rload N002 0 1k
+
+* block symbol definitions
+.subckt m6 IN OUT
+R1 IN OUT 1k
+.ends m6
+
+.op
+.backanno
+.end

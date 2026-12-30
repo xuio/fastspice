@@ -805,6 +805,15 @@ impl Symbolic {
         m.cap = m.cap.max(cap);
         m.verify |= verify;
     }
+    /// Whether the reorder programs are kept ([`Symbolic::enable_memo`]).
+    pub fn memo_on(&self) -> bool {
+        self.inner
+            .memo
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cap
+            > 0
+    }
     /// Hits and misses of the reorder program memo.
     pub fn memo_stats(&self) -> MemoStats {
         let m = self.inner.memo.lock().unwrap_or_else(|e| e.into_inner());
@@ -1130,6 +1139,10 @@ impl Numeric {
     }
     pub fn factor_entries(&self) -> Vec<(u32, u32, f64)> {
         self.n.factor_entries()
+    }
+    /// The values of [`Numeric::factor_entries`], in its order.
+    pub fn factor_values(&self) -> &[f64] {
+        self.n.factor_values()
     }
     /// Enable NEON 2-lane pairing in the T1 tape (aarch64; exact, measured neutral; tests).
     #[doc(hidden)]

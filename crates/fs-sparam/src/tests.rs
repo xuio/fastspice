@@ -373,8 +373,45 @@ fn mixed_mode_equals_mode_impedances() {
             .is_err()
     );
     assert!(m.mixed(&[Pairing::Single(0)]).is_err());
-    let bad = m.renormalize(&[100.0, 100.0, 50.0, 25.0]).unwrap();
+    let bad = NPort::new(
+        m.f().to_vec(),
+        vec![100.0, 100.0, 50.0, 25.0],
+        m.s().to_vec(),
+    )
+    .and_then(|p| p.with_modes(m.modes().to_vec()))
+    .unwrap();
     assert!(bad.single_ended().is_err());
+}
+
+/// Other references for mixed-mode data are those of the lines: the same as the change before the
+/// lines are joined to pairs. Lines of 100 and 300 ohm to ground at 75 ohm: reflections 1/7 and 3/5, so
+/// Sdd = Scc = (1/7 + 3/5)/2 = 0.3714 and Sdc = (1/7 - 3/5)/2 = -0.2286. (1.1.0 gave both modes 75 ohm.)
+#[test]
+fn mixed_mode_for_other_lines() {
+    let line = |z: f64| (z - 50.0) / (z + 50.0);
+    let s = [line(100.0), 0.0, 0.0, line(300.0)].map(|x| C64::new(x, 0.0));
+    let p = NPort::new(vec![1e9], vec![50.0; 2], s.to_vec()).unwrap();
+    let m = (p.mixed(&[Pairing::Pair(0, 1)]).unwrap())
+        .renormalize(&[75.0, 75.0])
+        .unwrap();
+    assert_eq!(m.z0(), [150.0, 37.5]);
+    let (a, b) = (13.0 / 35.0, -8.0 / 35.0);
+    let right = [a, b, b, a].map(|x| C64::new(x, 0.0));
+    near(m.s(), &right, 1e-15);
+    for seed in 0..24 {
+        let mut g = Rnd(0x5eed + seed);
+        let r = [20.0 + 5.0 * seed as f64, 90.0, 33.0];
+        let p = NPort::new(vec![1.0], vec![50.0, 75.0, 50.0], g.mat(3, 0.4)).unwrap();
+        let pairs = [Pairing::Pair(2, 0), Pairing::Single(1)];
+        // line 1 and line 3 are the pair
+        let to = [r[0], r[1], r[0]];
+        let first = p.renormalize(&to).and_then(|p| p.mixed(&pairs)).unwrap();
+        let last = p.mixed(&pairs).and_then(|p| p.renormalize(&to)).unwrap();
+        assert_eq!(first.z0(), last.z0());
+        near(last.s(), first.s(), 1e-13);
+        let e = (p.mixed(&pairs).unwrap()).renormalize(&r).unwrap_err();
+        assert!(e.msg.contains("different reference"), "{e}");
+    }
 }
 
 /// `Foo + Foi S (1 - Fii S)^-1 Fio` for a fixture with the outer ports first.
@@ -636,5 +673,5 @@ fn golden_digest() {
             }
         }
     }
-    assert_eq!(format!("{digest:016x}"), "35b003ab65cfff08");
+    assert_eq!(format!("{digest:016x}"), "6df2f42f4e997c63");
 }

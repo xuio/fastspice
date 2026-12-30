@@ -1159,6 +1159,7 @@ fn linear_kinds() {
             ncycles: None,
             pwl: vec![],
             pwl_repeat: None,
+            samples: None,
         }),
     });
     c.instances = vec![c1, l1, l2, k, v];

@@ -1,0 +1,15 @@
+# fastspice tol amp_tol.toml
+# How far do the parts move gain and intercept point of the amplifier, and which of them?
+deck = "amp_ip3.cir"
+runs = 300
+
+[tolerance]
+"R*" = "5%"
+"C*" = "10%"
+"Q1(BF)" = "40%"
+VCC = "3%"
+RL = "0"                     # not a part of the board
+
+[goal]
+gain = { min = 13 }          # dB
+oip3 = { min = 14 }          # dBm at the output

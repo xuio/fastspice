@@ -404,6 +404,9 @@ impl Lane {
 }
 
 impl Group for IdGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::States
+    }
     fn eval_lanes(&self) -> Option<(u32, u32)> {
         Some(self.evald)
     }

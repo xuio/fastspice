@@ -2,7 +2,9 @@
 //! for users): `fs-test-ssh [-o OPT|-p PORT|-i FILE]... -- TARGET 'COMMAND LINE'` runs the
 //! POSIX-quoted command line on this machine, without a shell (so the tests run on Windows too).
 //! Targets: one containing `dead` fails like an unreachable host (exit 255), one containing `hang` only after 120 s (a dropped SYN); `dropN@...` forwards
-//! the protocol and cuts the first connection after the N-th `RUN` frame (a lost host).
+//! the protocol and cuts the first connection after the N-th frame with work (`RUN`, or `TALK` and
+//! `LINE` of a study: a lost host); `goneN@...` is dead from then on. One containing `mute` no longer answers
+//! from the goodbye on, for 120 s. One containing `old` is a worker of another version.
 
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -89,25 +91,42 @@ fn main() {
         eprintln!("fs-test-ssh: connect to host {target}: Operation timed out");
         std::process::exit(255);
     }
+    if target.contains("old") {
+        let mut e = fs_cli::wire::Enc::default();
+        for v in [fs_cli::wire::PROTO, "0.9.0", "FSSPEC-0", "abc", "test"] {
+            e.str(v);
+        }
+        e.u32(2);
+        let mut out = std::io::stdout();
+        let _ = fs_cli::wire::write_frame(&mut out, fs_cli::wire::R_HELLO, &e.0);
+        let _ = out.flush();
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        return;
+    }
     let argv = split(cmd);
-    // `dropN@...`: cut after the N-th RUN on the first connection only (a marker next to the
+    // `dropN@...`: cut after the N-th frame with work on the first connection only (a marker next to the
     // worker's --cache records it), so a reconnect then serves the batch
     let mut drop_after: Option<u32> = target
         .strip_prefix("drop")
+        .or(target.strip_prefix("gone"))
         .and_then(|r| r.split('@').next())
         .and_then(|n| n.parse().ok());
     if drop_after.is_some() {
         let cache = argv.iter().skip_while(|a| *a != "--cache").nth(1);
         let marker = format!("{}.dropped", cache.map_or("fs-test-ssh", |c| c.as_str()));
         if std::path::Path::new(&marker).exists() {
+            if target.starts_with("gone") {
+                std::process::exit(255);
+            }
             drop_after = None;
         } else {
             let _ = std::fs::write(&marker, b"");
         }
     }
+    let mute = target.contains("mute");
     let mut c = Command::new(&argv[0]);
     c.args(&argv[1..]);
-    let Some(n) = drop_after else {
+    let Some(n) = drop_after.or(mute.then_some(u32::MAX)) else {
         let st = c.status().unwrap_or_else(|e| {
             eprintln!("fs-test-ssh: {}: {e}", argv[0]);
             std::process::exit(127)
@@ -122,7 +141,7 @@ fn main() {
     let mut cin = child.stdin.take().expect("stdin");
     let mut cout = child.stdout.take().expect("stdout");
     std::thread::spawn(move || pump(&mut cout, &mut std::io::stdout().lock()));
-    // forward frames (kind u8, u64 LE length, payload), counting RUN (kind 5)
+    // forward frames (kind u8, u64 LE length, payload), counting those with work
     let mut stdin = std::io::stdin().lock();
     let mut runs = 0;
     loop {
@@ -133,13 +152,20 @@ fn main() {
         let mut l = [0u8; 8];
         l.copy_from_slice(&h[1..]);
         let len = u64::from_le_bytes(l);
-        if h[0] == 5 {
+        if matches!(
+            h[0],
+            fs_cli::wire::RUN | fs_cli::wire::TALK | fs_cli::wire::LINE
+        ) {
             runs += 1;
             if runs >= n {
                 let _ = child.kill();
                 let _ = child.wait();
                 std::process::exit(255);
             }
+        }
+        if mute && h[0] == fs_cli::wire::BYE {
+            let _ = child.kill();
+            std::thread::sleep(std::time::Duration::from_secs(120));
         }
         if cin.write_all(&h).is_err() {
             break;
@@ -149,6 +175,7 @@ fn main() {
         }
         let _ = cin.flush();
     }
+    #[cfg_attr(target_family = "wasm", allow(clippy::drop_non_drop))] // no Drop there
     drop(cin);
     let st = child.wait().expect("wait");
     std::process::exit(st.code().unwrap_or(255));

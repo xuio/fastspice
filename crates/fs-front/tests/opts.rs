@@ -152,3 +152,38 @@ fn dc_temp_inner_level_points() {
         assert!(diag(&d, Severity::Unsupported, key), "{name}");
     }
 }
+
+/// A coil on a magnetic core with hysteresis is refused by name, never run as a plain
+/// coil; `Flux=` stays as it is.
+#[test]
+fn coil_on_a_magnetic_core_is_refused_by_name() {
+    let core = "Hc=16 Bs=.44 Br=.1 A=25u Lm=20m N=1000";
+    for (k, l1) in [
+        core.to_string(),
+        format!("1m {core}"),
+        "Lm=20m Hc=16".to_string(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let text = format!("t\nV1 a 0 SINE(0 1 50)\nR1 a b 1\nL1 b 0 {l1}\n.tran 20m\n.end\n");
+        let d = load_text(&format!("core{k}"), &text);
+        let said = d
+            .diagnostics
+            .iter()
+            .find(|x| x.severity == Severity::Unsupported && x.key == "lt:elem:L:core")
+            .expect("refused");
+        for part in [
+            "l1: this source build",
+            "released fastspice programs",
+            "Flux=",
+        ] {
+            assert!(said.message.contains(part), "{part}: {}", said.message);
+        }
+    }
+    let d = load_text(
+        "coreflux",
+        "t\nI1 0 b 1\nL1 b 0 Flux=1m*tanh(x)\n.op\n.end\n",
+    );
+    assert!(!diag(&d, Severity::Unsupported, "lt:elem:L:core"));
+}

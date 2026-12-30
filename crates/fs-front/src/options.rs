@@ -35,6 +35,8 @@ pub enum Applied {
     /// `ptrantau` is read and ignored: fastspice's pseudo transient holds the sources
     /// instead of ramping them, so there is no time constant to map it to; warned loudly.
     PtrantauIgnored,
+    /// `baudrate`: LTspice's eye display in its waveform window; no result depends on it.
+    BaudrateIgnored,
     /// `plotwinsize` other than 0 is stored and noted: fs-out never compresses waveforms
     /// the stored value selects nested `.dc`'s point drop.
     PlotwinsizeNoCompression,
@@ -123,6 +125,7 @@ pub fn set_option(o: &mut Options, key: &str, val: OptVal<'_>) -> Result<Applied
             num()?;
             return Ok(Applied::PtrantauIgnored);
         }
+        "baudrate" => return Ok(Applied::BaudrateIgnored),
         "itl1" => o.itl1 = Some(num()? as u32),
         "itl4" => o.itl4 = Some(num()? as u32),
         "maxstep" => o.maxstep = Some(num()?),
@@ -200,6 +203,10 @@ mod tests {
         assert_eq!(
             set_option(&mut o, "ptrantau", OptVal::Num(0.1)),
             Ok(Applied::PtrantauIgnored)
+        );
+        assert_eq!(
+            set_option(&mut o, "baudrate", OptVal::Num(1e9)),
+            Ok(Applied::BaudrateIgnored)
         );
         assert!(o.other.is_empty());
         assert_eq!(

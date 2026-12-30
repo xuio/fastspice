@@ -14,14 +14,20 @@
 //!   usage error naming the host; a host that cannot be reached is dropped with a warning;
 //! - speed: a probe deck per host (`PROBE`), run once per slot at the same time (the speed of
 //!   one slot of a fully loaded host: SMT, shared caches, other load), speed = 1 / mean seconds;
-//!   a host's capacity is `slots x speed`;
-//! - order: decks by work (the `estimates` of a library caller, else the cost: deck bytes +
-//!   include bytes / 8) largest first; free slots are filled fastest host first; a host with at
-//!   least half the fastest host's speed takes the front of the queue, a slower one the back
-//!   (the long decks go to fast hosts); at most `slots` units per host in flight;
+//!   a host's capacity is `slots x speed`; the finished runs then correct it, so a host that
+//!   gets other load loses its rank within a few runs ([`learned_speeds`]);
+//! - order: decks by work (the `estimates` of a library caller, else the seconds remembered from
+//!   earlier batches ([`crate::runtimes`]), else the cost: deck bytes + include bytes / 8)
+//!   largest first; free slots are filled fastest host first; a host with at least half the
+//!   fastest host's speed takes the front of the queue, a slower one the back (the long decks go
+//!   to fast hosts); at most `slots` units per host in flight; with known seconds the ready hosts
+//!   wait a little for one that is still starting, so the first host that answers does not get
+//!   all the long decks ([`start_wait`]);
+//! - other batches on a host: its worker says how many runs this batch may have now
+//!   ([`crate::share`]), and no more than that are sent;
 //! - finish rule: a host leaves a deck to the faster hosts (> 1.25x, one of them may
 //!   run it) when they would finish it sooner: their slots, free once their running units are
-//!   done (the units' work less what the elapsed time did at the batch's observed pace), take
+//!   done (the units' work less what the elapsed time did at the host's learned speed), take
 //!   the queue front first, each deck the slot that ends it first; the deck is left when that
 //!   end comes before `work / speed` on this host. So a slow host with many slots does not
 //!   take the long decks of the batch's end; the fastest host that may run a deck never leaves
@@ -37,20 +43,30 @@
 //! - output: every deck's stderr in deck order (the bytes of a local run), exit code of the
 //!   first failing deck, as `--jobs` (fs-cli `pool`). Host warnings go to stderr at once.
 
+use std::any::Any;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
+use std::thread::Scope;
 use std::time::{Duration, Instant};
 
 use crate::bundle::{self, Bundle, OUTPUT_EXTS, RawMode};
+use crate::pool::HEAVY_BYTES;
+use crate::runtimes::{self, RunTimes};
+use crate::share::{Places, Share};
 use crate::transport::Conn;
 use crate::wire::{self, Dec, Enc};
 
 /// Connection failures after which a host is dropped.
 pub const MAX_HOST_FAILURES: u32 = 3;
+
+/// The longest [`start_wait`], seconds (the `ssh` connect timeout), and its share of the time the
+/// ready hosts would need for all decks.
+const START_WAIT: (f64, f64) = (15.0, 0.02);
 
 /// Host failures of one deck after which it runs in this process (its own error, if any).
 const MAX_UNIT_HOST_FAILURES: usize = 3;
@@ -363,6 +379,8 @@ pub fn worker_command(h: &HostSpec, ssh: &[String], exe: &Path) -> Result<Comman
 /// A multi-machine batch.
 pub struct Dist<'a> {
     pub decks: &'a [PathBuf],
+    /// The texts of decks that are in no file, by the place in `decks`; empty: there are none.
+    pub texts: &'a [Option<std::sync::Arc<[u8]>>],
     /// The deck processes' options (as given; no decks, `--jobs*` or `--hosts*`).
     pub args: &'a [String],
     pub lib_dirs: &'a [PathBuf],
@@ -382,6 +400,44 @@ pub struct Dist<'a> {
     /// Expected seconds per deck (`None` entries or no list: unknown): decks with an estimate
     /// are queued first, longest first; the rest by byte cost as before.
     pub estimates: Option<&'a [Option<f64>]>,
+    /// `Some`: a `local` host runs its decks on threads of this process ([`InProcess`]) instead
+    /// of a worker process of `exe`.
+    pub in_process: Option<InProcess<'a>>,
+}
+
+/// How a library caller without the program runs the decks of its `local` host.
+#[derive(Clone, Copy)]
+pub struct InProcess<'a> {
+    /// Slots of a host without `jobs=N`.
+    pub slots: usize,
+    /// Stack of a run's thread.
+    pub stack: usize,
+    /// Runs one deck (must not panic); a set flag ends the run early. It tells the estimate of
+    /// the deck's working memory (bytes).
+    pub run: &'a RunHere<'a>,
+}
+
+/// [`InProcess::run`].
+pub type RunHere<'a> = dyn Fn(Local<'_>, &AtomicBool, &dyn Fn(u64)) -> LocalRun + Sync + 'a;
+
+/// What an [`InProcess`] host runs.
+#[derive(Debug, Clone, Copy)]
+pub enum Local<'a> {
+    Probe(&'a Path),
+    /// Deck `i` as unit `unit` (a deck may run twice: the outputs' names must differ).
+    Deck {
+        i: usize,
+        unit: u64,
+    },
+}
+
+/// A finished run of an [`InProcess`] host.
+pub struct LocalRun {
+    pub code: i32,
+    pub stderr: Vec<u8>,
+    pub files: Vec<(String, PathBuf)>,
+    /// The caller's result, handed to its [`Sink`] ([`DeckResult::own`]).
+    pub own: Box<dyn Any + Send>,
 }
 
 /// A finished deck as handed to a [`Sink`].
@@ -397,6 +453,8 @@ pub struct DeckResult {
     pub wall: f64,
     /// The returned outputs (extension, staged path); the sink owns and removes them.
     pub files: Vec<(String, PathBuf)>,
+    /// [`LocalRun::own`] of a run on an [`InProcess`] host.
+    pub own: Option<Box<dyn Any + Send>>,
 }
 
 /// The host name of a deck that ran in this process ([`Dist::local`]).
@@ -432,6 +490,7 @@ fn deliver(d: &Dist<'_>, i: usize, r: &mut Done, host: &str) {
                 note: r.note.clone(),
                 wall: r.wall,
                 files: std::mem::take(&mut r.files),
+                own: r.own.take(),
             },
         );
     }
@@ -439,13 +498,58 @@ fn deliver(d: &Dist<'_>, i: usize, r: &mut Done, host: &str) {
 
 /// A host's handshake answer.
 #[derive(Debug, Clone)]
-struct Info {
+pub(crate) struct Info {
     proto: String,
     version: String,
     spec: String,
     source: String,
     platform: String,
-    slots: usize,
+    pub(crate) slots: usize,
+}
+
+impl Info {
+    pub(crate) fn read(d: &mut Dec<'_>) -> io::Result<Info> {
+        Ok(Info {
+            proto: d.str()?,
+            version: d.str()?,
+            spec: d.str()?,
+            source: d.str()?,
+            platform: d.str()?,
+            slots: d.u32()? as usize,
+        })
+    }
+
+    /// Why this worker cannot be used: its results could be other ones.
+    pub(crate) fn other_build(&self, host: &HostSpec) -> Option<String> {
+        let mine = (
+            wire::PROTO,
+            env!("CARGO_PKG_VERSION"),
+            fs_spec::SpecVersion::LATEST.name(),
+            crate::SOURCE_HASH,
+        );
+        let theirs = (
+            self.proto.as_str(),
+            self.version.as_str(),
+            self.spec.as_str(),
+            self.source.as_str(),
+        );
+        (theirs != mine || mine.3 == "unknown").then(|| {
+            format!(
+                "--hosts {}: the worker ({}) is a different build ({} {} {} source {}, here {} \
+                 {} {} source {}): install this build there",
+                host.name(),
+                self.platform,
+                theirs.0,
+                theirs.1,
+                theirs.2,
+                theirs.3,
+                mine.0,
+                mine.1,
+                mine.2,
+                mine.3
+            )
+        })
+    }
 }
 
 /// A finished unit as reported (outputs staged next to the deck).
@@ -458,10 +562,12 @@ struct Done {
     note: String,
     wall: f64,
     files: Vec<(String, PathBuf)>,
+    own: Option<Box<dyn Any + Send>>,
 }
 
 enum Ev {
     Hello(usize, u32, Info),
+    Places(usize, u32, Places),
     Probed(usize, u32, f64),
     Missing(usize, u32, u64, Vec<[u8; 32]>),
     Done(usize, u32, u64, Done),
@@ -473,9 +579,9 @@ enum Ev {
     Reconnect(usize),
 }
 
-enum Out {
+pub(crate) enum Out {
     Frame(u8, Vec<u8>),
-    Blob([u8; 32], PathBuf, u64),
+    Blob([u8; 32], bundle::Source, u64),
 }
 
 #[derive(PartialEq)]
@@ -498,8 +604,17 @@ struct Host {
     tx: Option<mpsc::Sender<Out>>,
     /// The worker connection's stop and reap hooks (its pipes are with the threads).
     stop: Option<(Hook, Hook)>,
+    /// An [`InProcess`] host (it has no `tx`).
+    here: Option<Arc<Here>>,
     slots: usize,
+    /// 1 / probe seconds.
     speed: f64,
+    /// The runs it may have now, at most `slots`: fewer while other batches run there.
+    places: usize,
+    /// The line about other batches was printed.
+    told: bool,
+    /// Work and seconds of its last `2 x slots` finished units ([`learned_speeds`]).
+    runs: VecDeque<(f64, f64)>,
     inflight: usize,
     sent: HashSet<[u8; 32]>,
     failures: u32,
@@ -514,6 +629,58 @@ struct Host {
     since: Option<Instant>,
 }
 
+/// What the threads of an [`InProcess`] host share.
+struct Here {
+    /// Ends its runs early.
+    halt: AtomicBool,
+    share: Share,
+    /// Its runs and the bytes they need.
+    now: Mutex<(usize, u64)>,
+}
+
+impl Here {
+    /// Tells the other batches ([`crate::share`]) about a change; the runs it may have then.
+    fn change(&self, f: impl FnOnce(&mut (usize, u64))) -> Places {
+        let mut now = crate::tcp::lock(&self.now);
+        f(&mut now);
+        self.share.set(now.0, now.1);
+        self.share.places()
+    }
+}
+
+/// What a batch says once when it may have only `n` of `all` runs.
+pub(crate) fn fewer(n: usize, all: usize, others: usize) -> String {
+    format!("{n} of {all} runs for now, other batches there: {others}")
+}
+
+/// Refuses what a `local` host on threads of this process cannot do.
+pub fn check_threads(hosts: &[HostSpec]) -> Result<(), String> {
+    for s in hosts.iter().filter(|s| s.via == Via::Local) {
+        let set = [
+            ("qos", s.qos.is_some()),
+            ("mem", s.mem.is_some()),
+            ("cache", s.cache.is_some()),
+        ];
+        if let Some((k, _)) = set.iter().find(|(_, on)| *on) {
+            return Err(format!(
+                "a local host with {k}= needs exe= (the fastspice executable of this build)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl Host {
+    fn set_places(&mut self, (runs, others): Places) {
+        self.places = runs.clamp(1, self.slots);
+        // before that the decks are not known yet
+        let ready = self.state == HState::Ready;
+        if ready && self.places < self.slots && !std::mem::replace(&mut self.told, true) {
+            warn(self, &fewer(self.places, self.slots, others));
+        }
+    }
+}
+
 struct Attempt {
     deck: usize,
     host: usize,
@@ -524,7 +691,8 @@ struct Attempt {
 /// The staging names of units: unit -> deck path (outputs are staged next to it).
 type Staging = Arc<Mutex<HashMap<u64, PathBuf>>>;
 
-fn staged_name(deck: &Path, unit: u64, ext: &str) -> PathBuf {
+/// A hidden name next to `deck` for the output `ext` of its unit `unit`.
+pub fn staged_name(deck: &Path, unit: u64, ext: &str) -> PathBuf {
     let stem = deck
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -534,14 +702,40 @@ fn staged_name(deck: &Path, unit: u64, ext: &str) -> PathBuf {
 
 /// Run the batch on the hosts; the batch's exit code.
 pub fn run(d: &Dist<'_>) -> i32 {
+    let (tx, rx) = mpsc::channel::<Ev>();
+    let code = std::thread::scope(|s| coordinate(d, s, tx, &rx));
+    // units of an in-process host that ended after the batch did
+    for ev in rx.try_iter() {
+        if let Ev::Done(_, _, _, r) = ev {
+            remove_files(&r.files);
+        }
+    }
+    code
+}
+
+fn coordinate<'s>(
+    d: &'s Dist<'_>,
+    s: &'s Scope<'s, '_>,
+    tx: mpsc::Sender<Ev>,
+    rx: &mpsc::Receiver<Ev>,
+) -> i32 {
     let n = d.decks.len();
     let mut bundles: Vec<Option<Bundle>> = Vec::with_capacity(n);
     let mut cost: Vec<u64> = Vec::with_capacity(n);
     let mut local_q: Vec<usize> = Vec::new();
     let args = crate::model_cache::for_hosts(d.args).0;
     for (i, deck) in d.decks.iter().enumerate() {
-        match bundle::plan(deck, &args, d.lib_dirs, d.dialect, d.raw) {
-            Ok(b) => {
+        let fo = fs_front::FrontOptions {
+            lib_dirs: d.lib_dirs.to_vec(),
+            dialect: d.dialect,
+            swaps: fs_front::Swaps {
+                text: d.texts.get(i).cloned().flatten(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        match bundle::plan_with(deck, &args, &fo, d.raw) {
+            Ok(b) if !b.writes => {
                 let c = b
                     .files
                     .iter()
@@ -556,16 +750,25 @@ pub fn run(d: &Dist<'_>) -> i32 {
                 cost.push(c);
                 bundles.push(Some(b));
             }
-            Err(_) => {
+            _ => {
                 cost.push(0);
                 bundles.push(None);
                 local_q.push(i);
             }
         }
     }
+    let mut times = RunTimes::new(d.args);
+    let keys: Vec<Option<runtimes::Key>> = (bundles.iter())
+        .map(|b| b.as_ref().map(runtimes::Key::of))
+        .collect();
+    let remembered = match d.estimates {
+        None => times.of(&keys),
+        Some(_) => vec![],
+    };
+    let work = deck_work(&cost, d.estimates.or(Some(&remembered)));
     let mut queue: Vec<usize> = (0..n).filter(|&i| bundles[i].is_some()).collect();
     match d.estimates {
-        None => queue.sort_by(|&a, &b| cost[b].cmp(&cost[a]).then(a.cmp(&b))),
+        None => queue.sort_by(|&a, &b| work[b].total_cmp(&work[a]).then(a.cmp(&b))),
         Some(est) => {
             let e = |i: usize| est.get(i).copied().flatten().filter(|x| x.is_finite());
             queue.sort_by(|&a, &b| {
@@ -580,11 +783,14 @@ pub fn run(d: &Dist<'_>) -> i32 {
         }
     }
     let mut queue: VecDeque<usize> = queue.into();
-    let work = deck_work(&cost, d.estimates);
-    // seconds x speed / work of the finished units, sorted ([`pace`])
-    let mut paces: Vec<f64> = Vec::new();
-
-    let (tx, rx) = mpsc::channel::<Ev>();
+    let known = d
+        .estimates
+        .unwrap_or(&remembered)
+        .iter()
+        .any(Option::is_some);
+    let expected: f64 = if known { work.iter().sum() } else { 0.0 };
+    let mut first_ready: Option<Instant> = None;
+    let mut looked = Instant::now();
     let staging: Staging = Arc::new(Mutex::new(HashMap::new()));
     let mut hosts: Vec<Host> = d
         .hosts
@@ -595,8 +801,12 @@ pub fn run(d: &Dist<'_>) -> i32 {
             epoch: 0,
             tx: None,
             stop: None,
+            here: None,
             slots: 1,
             speed: 0.0,
+            places: 1,
+            told: false,
+            runs: VecDeque::new(),
             inflight: 0,
             sent: HashSet::new(),
             failures: 0,
@@ -607,7 +817,7 @@ pub fn run(d: &Dist<'_>) -> i32 {
         })
         .collect();
     for (h, host) in hosts.iter_mut().enumerate() {
-        if let Err(e) = connect(host, h, d, &tx, &staging) {
+        if let Err(e) = connect(host, h, d, s, &tx, &staging) {
             warn(host, &e);
             host.err = Some(e);
             host.state = HState::Dropped;
@@ -669,6 +879,7 @@ pub fn run(d: &Dist<'_>) -> i32 {
                 note: String::new(),
                 wall: 0.0,
                 files: vec![],
+                own: None,
             };
             deliver(d, i, &mut r, IN_PROCESS);
             results[i] = Some((r, IN_PROCESS.into()));
@@ -695,37 +906,55 @@ pub fn run(d: &Dist<'_>) -> i32 {
         let mut alive: Vec<usize> = (0..hosts.len())
             .filter(|&h| hosts[h].state == HState::Ready)
             .collect();
+        let open: Vec<(usize, f64, f64)> = attempts
+            .values()
+            .map(|a| (a.host, work[a.deck], a.start.elapsed().as_secs_f64()))
+            .collect();
+        let (speeds, known) = learned_speeds(hosts.iter().map(|h| (h.speed, &h.runs)), &open);
+        let starting = hosts
+            .iter()
+            .any(|h| matches!(h.state, HState::Hello | HState::Probe));
+        if !alive.is_empty() {
+            let since = first_ready.get_or_insert_with(Instant::now).elapsed();
+            // remembered seconds are those at probe speed 1
+            let speed = |h: usize| d.estimates.map_or(hosts[h].speed, |_| 1.0);
+            let slots = (alive.iter()).map(|&h| hosts[h].places as f64 * speed(h));
+            if starting && expected > 0.0 && since.as_secs_f64() < start_wait(expected, slots.sum())
+            {
+                alive.clear();
+            }
+        }
         // fastest first: a fast host's free slots take the decks before a slow one is asked
-        alive.sort_by(|&a, &b| hosts[b].speed.total_cmp(&hosts[a].speed).then(a.cmp(&b)));
+        alive.sort_by(|&a, &b| speeds[b].total_cmp(&speeds[a]).then(a.cmp(&b)));
         let caps: Vec<Option<Cap>> = hosts
             .iter()
-            .map(|x| {
+            .zip(&speeds)
+            .map(|(x, &speed)| {
                 (x.state == HState::Ready).then_some(Cap {
-                    speed: x.speed,
-                    slots: x.slots,
+                    speed,
+                    slots: x.places,
                 })
             })
             .collect();
         for &h in &alive {
-            while hosts[h].inflight < hosts[h].slots {
+            while hosts[h].inflight < hosts[h].places {
                 let rest = running_work(
                     attempts.values().map(|a| {
                         (
                             a.host,
                             work[a.deck],
                             a.start.elapsed().as_secs_f64(),
-                            hosts[a.host].speed,
+                            speeds[a.host],
                         )
                     }),
-                    pace(&paces),
+                    known,
                 );
-                let pick = match take_deck(&mut queue, &work, &caps, h, &rest, |i, g| {
-                    !failed_on[i].contains(&g) && results[i].is_none()
-                }) {
+                let ok = |i: usize, g: usize| !failed_on[i].contains(&g) && results[i].is_none();
+                let pick = match take_deck(&mut queue, &work, &caps, h, &rest, ok) {
                     Take::Deck(i) => Some(i),
                     Take::Left => None,
                     Take::Nothing => {
-                        pick_duplicate(&attempts, &running, &results, &failed_on, &hosts, h)
+                        pick_duplicate(&attempts, &running, &results, &failed_on, &speeds, h)
                     }
                 };
                 let Some(i) = pick else { break };
@@ -749,7 +978,12 @@ pub fn run(d: &Dist<'_>) -> i32 {
                 if let Some(s) = d.sink {
                     s.started(i, &hosts[h].spec.name());
                 }
-                send_run(&hosts[h], unit, bundles[i].as_ref().expect("planned"));
+                match (&hosts[h].here, d.in_process) {
+                    (Some(here), Some(p)) => {
+                        run_here(s, p, h, hosts[h].epoch, i, unit, here.clone(), tx.clone())
+                    }
+                    _ => send_run(&hosts[h], unit, bundles[i].as_ref().expect("planned")),
+                }
             }
         }
         // nothing can make progress any more: the remaining decks fail
@@ -769,6 +1003,7 @@ pub fn run(d: &Dist<'_>) -> i32 {
                         note: String::new(),
                         wall: 0.0,
                         files: vec![],
+                        own: None,
                     };
                     deliver(d, i, &mut r, "");
                     results[i] = Some((r, String::new()));
@@ -787,6 +1022,15 @@ pub fn run(d: &Dist<'_>) -> i32 {
                     if s.cancelled() {
                         stop = Some(130);
                     }
+                    // as the answers to `PING` do for a worker
+                    if looked.elapsed() >= wire::PING_EVERY {
+                        looked = Instant::now();
+                        for x in &mut hosts {
+                            if let Some(p) = x.here.as_ref().map(|y| y.share.places()) {
+                                x.set_places(p);
+                            }
+                        }
+                    }
                     continue;
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -794,33 +1038,8 @@ pub fn run(d: &Dist<'_>) -> i32 {
         };
         match ev {
             Ev::Hello(h, g, info) if g == hosts[h].epoch => {
-                let mine = (
-                    wire::PROTO,
-                    env!("CARGO_PKG_VERSION"),
-                    fs_spec::SpecVersion::LATEST.name(),
-                    crate::SOURCE_HASH,
-                );
-                let theirs = (
-                    info.proto.as_str(),
-                    info.version.as_str(),
-                    info.spec.as_str(),
-                    info.source.as_str(),
-                );
-                if theirs != mine || mine.3 == "unknown" {
-                    eprintln!(
-                        "fastspice: --hosts {}: the worker ({}) is a different build ({} {} {} \
-                         source {}, here {} {} {} source {}): install this build there",
-                        hosts[h].spec.name(),
-                        info.platform,
-                        theirs.0,
-                        theirs.1,
-                        theirs.2,
-                        theirs.3,
-                        mine.0,
-                        mine.1,
-                        mine.2,
-                        mine.3
-                    );
+                if let Some(m) = info.other_build(&hosts[h].spec) {
+                    eprintln!("fastspice: {m}");
                     stop = Some(2);
                     continue;
                 }
@@ -828,11 +1047,14 @@ pub fn run(d: &Dist<'_>) -> i32 {
                     .slots
                     .max(1)
                     .min(hosts[h].spec.jobs.unwrap_or(usize::MAX));
+                hosts[h].places = hosts[h].slots;
                 hosts[h].state = HState::Probe;
             }
+            Ev::Places(h, g, p) if g == hosts[h].epoch => hosts[h].set_places(p),
             Ev::Probed(h, g, secs) if g == hosts[h].epoch => {
                 if secs > 0.0 {
                     hosts[h].speed = 1.0 / secs;
+                    hosts[h].runs.clear();
                     hosts[h].state = HState::Ready;
                     // What the split works with, once per (re)connection
                     let x = &hosts[h];
@@ -887,7 +1109,7 @@ pub fn run(d: &Dist<'_>) -> i32 {
                         && let Some(f) = b.files.iter().find(|f| f.sha == s)
                         && let Some(t) = &host.tx
                     {
-                        let _ = t.send(Out::Blob(s, PathBuf::from(&f.opened), f.size));
+                        let _ = t.send(Out::Blob(s, b.source(f), f.size));
                     }
                 }
                 send_run(host, unit, b);
@@ -925,10 +1147,10 @@ pub fn run(d: &Dist<'_>) -> i32 {
                     continue;
                 }
                 let ah = a.host;
-                let p = a.start.elapsed().as_secs_f64() * hosts[ah].speed / work[i];
-                if p.is_finite() && p > 0.0 {
-                    let k = paces.partition_point(|&x| x < p);
-                    paces.insert(k, p);
+                let seen = (work[i], a.start.elapsed().as_secs_f64());
+                hosts[ah].runs.push_back(seen);
+                if hosts[ah].runs.len() > 2 * hosts[ah].slots {
+                    hosts[ah].runs.pop_front();
                 }
                 attempts.remove(&unit);
                 running[i].retain(|&u| u != unit);
@@ -941,6 +1163,9 @@ pub fn run(d: &Dist<'_>) -> i32 {
                 match &results[i] {
                     None => {
                         hosts[h].wall += r.wall;
+                        if let (0, 0, Some(k)) = (r.kind, r.code, keys[i]) {
+                            times.add(k, r.wall * hosts[h].speed);
+                        }
                         let mut r = r;
                         if d.sink.is_some() {
                             deliver(d, i, &mut r, &name);
@@ -1002,7 +1227,7 @@ pub fn run(d: &Dist<'_>) -> i32 {
             }
             Ev::Reconnect(h) => {
                 if hosts[h].state == HState::Down
-                    && let Err(e) = connect(&mut hosts[h], h, d, &tx, &staging)
+                    && let Err(e) = connect(&mut hosts[h], h, d, s, &tx, &staging)
                 {
                     warn(&hosts[h], &e);
                     hosts[h].err = Some(e);
@@ -1014,9 +1239,10 @@ pub fn run(d: &Dist<'_>) -> i32 {
             _ => {}
         }
     }
+    times.save();
     // a stopped batch (TLS refusal, interrupt) already said why it ended
     if stop.is_none() {
-        no_work_summary(&mut hosts, &rx);
+        no_work_summary(&mut hosts, rx);
     }
     // Per host, the decks whose results count and their summed wall time
     let summary = host_summary(&hosts);
@@ -1030,6 +1256,9 @@ pub fn run(d: &Dist<'_>) -> i32 {
     for h in &mut hosts {
         if let Some(t) = h.tx.take() {
             let _ = t.send(Out::Frame(wire::BYE, vec![]));
+        }
+        if let Some(x) = h.here.take() {
+            x.halt.store(true, Ordering::Relaxed);
         }
     }
     for h in &mut hosts {
@@ -1246,6 +1475,14 @@ enum Take {
     Nothing,
 }
 
+/// Seconds the ready hosts (`slots` together) leave their slots free while another host is still
+/// starting. The queue starts with the long decks, and that host may be the faster one. `secs`:
+/// the expected seconds of all decks, 0 when unknown (then a wait has nothing to gain). A host
+/// that turns out slow, or never answers, costs the batch about this share of its time.
+fn start_wait(secs: f64, slots: f64) -> f64 {
+    fs_spec::fmin(START_WAIT.0, START_WAIT.1 * secs / slots)
+}
+
 /// The deck for a free slot of host `h` (module doc "order" and "finish rule"). `work`: each
 /// deck's work; `running`: (host, work still to do) of each running unit (same unit);
 /// `ok(i, g)`: host `g` may run deck `i`.
@@ -1340,25 +1577,67 @@ fn deck_work(cost: &[u64], est: Option<&[Option<f64>]>) -> Vec<f64> {
         .collect()
 }
 
-/// Seconds x speed per unit of work: the median over finished units (`None`: none yet).
-fn pace(ratios: &[f64]) -> Option<f64> {
-    (!ratios.is_empty()).then(|| ratios[ratios.len() / 2])
+/// How many finished units a host's probe counts as in [`learned_speeds`], and how far a host's
+/// own units must be off before they replace it.
+const PROBE_RUNS: f64 = 4.0;
+const PROBE_BAND: f64 = 1.3;
+
+/// Each host's speed (work per second of one slot) and whether any unit has finished yet; before
+/// that it is the probe's (1 / seconds), good for ratios only. `hosts`: probe speed and the last
+/// finished units (work, seconds); `open`: (host, work, seconds so far) of the running units.
+///
+/// The finished units of all hosts give the seconds per work at probe speed 1. A host's speed is
+/// then its probe's times expected / real seconds of its own units, the probe standing for
+/// [`PROBE_RUNS`] units of mean work; within [`PROBE_BAND`] the probe's speed stays (work is only
+/// an estimate, so small differences are mostly the decks'). A running unit that is already later
+/// than expected counts with its time so far: a host that stalls loses its speed before its units
+/// end.
+fn learned_speeds<'a>(
+    hosts: impl Iterator<Item = (f64, &'a VecDeque<(f64, f64)>)> + Clone,
+    open: &[(usize, f64, f64)],
+) -> (Vec<f64>, bool) {
+    let (mut work, mut secs, mut n) = (0.0, 0.0, 0.0);
+    for (probe, runs) in hosts.clone() {
+        for &(w, t) in runs {
+            work += w;
+            secs += t * probe;
+            n += 1.0;
+        }
+    }
+    let per_work = secs / work;
+    if !(per_work.is_finite() && per_work > 0.0) {
+        return (hosts.map(|(probe, _)| probe).collect(), false);
+    }
+    let speeds = hosts.enumerate().map(|(h, (probe, runs))| {
+        if probe <= 0.0 {
+            return 0.0;
+        }
+        let expected = |w: f64| w * per_work / probe;
+        let prior = expected(PROBE_RUNS * work / n);
+        let late = open.iter().filter(|u| u.0 == h && u.2 > expected(u.1));
+        let (e, t) = runs
+            .iter()
+            .copied()
+            .chain(late.map(|u| (u.1, u.2)))
+            .fold((prior, prior), |(e, t), (w, s)| (e + expected(w), t + s));
+        let off = e / t;
+        let stays = off < PROBE_BAND && off * PROBE_BAND > 1.0;
+        probe / per_work * if stays { 1.0 } else { off }
+    });
+    (speeds.collect(), true)
 }
 
 /// The work the running units still have to do: a unit's work less what its host did in the
-/// time it has run (at the batch's `pace`); all of it before any unit finished. `units`:
-/// (host, work, seconds run, host speed) -> (host, work left).
+/// time it has run (`known`: at its [`learned_speeds`]); all of it before any unit finished.
+/// `units`: (host, work, seconds run, host speed) -> (host, work left).
 fn running_work(
     units: impl Iterator<Item = (usize, f64, f64, f64)>,
-    pace: Option<f64>,
+    known: bool,
 ) -> Vec<(usize, f64)> {
     units
         .map(|(h, w, secs, speed)| {
-            let left = match pace {
-                Some(p) if p > 0.0 => fs_spec::fmax(w - secs * speed / p, 0.0),
-                _ => w,
-            };
-            (h, left)
+            let done = if known { secs * speed } else { 0.0 };
+            (h, fs_spec::fmax(w - done, 0.0))
         })
         .collect()
 }
@@ -1370,7 +1649,7 @@ fn pick_duplicate(
     running: &[Vec<u64>],
     results: &[Option<(Done, String)>],
     failed_on: &[BTreeSet<usize>],
-    hosts: &[Host],
+    speeds: &[f64],
     h: usize,
 ) -> Option<usize> {
     attempts
@@ -1380,7 +1659,7 @@ fn pick_duplicate(
                 && running[a.deck].len() == 1
                 && results[a.deck].is_none()
                 && !failed_on[a.deck].contains(&h)
-                && hosts[a.host].speed <= 1.25 * hosts[h].speed
+                && speeds[a.host] <= 1.25 * speeds[h]
         })
         .min_by_key(|a| (a.start, a.deck))
         .map(|a| a.deck)
@@ -1483,16 +1762,139 @@ fn lose(
     });
 }
 
+/// The mean seconds of the probe deck, run once per slot of an [`InProcess`] host at the same
+/// time (as `remote`'s); `None` if one failed.
+fn probe_here(p: InProcess<'_>, slots: usize, halt: &AtomicBool) -> Option<f64> {
+    let dir = fs_spec::tempdir::TempDir::new("fastspice-probe");
+    let deck = dir.path().join("probe.net");
+    std::fs::write(&deck, crate::remote::PROBE_DECK).ok()?;
+    let one = || {
+        let t = Instant::now();
+        let r = (p.run)(Local::Probe(&deck), halt, &|_| {});
+        (r.code == 0).then(|| t.elapsed().as_secs_f64())
+    };
+    std::thread::scope(|s| {
+        let runs: Vec<_> = (0..slots)
+            .map(|_| {
+                std::thread::Builder::new()
+                    .stack_size(p.stack)
+                    .spawn_scoped(s, one)
+            })
+            .collect();
+        let secs: Option<Vec<f64>> = runs
+            .into_iter()
+            .map(|r| r.ok()?.join().ok().flatten())
+            .collect();
+        secs.map(|v| v.iter().sum::<f64>() / slots as f64)
+    })
+}
+
+/// Run deck `i` as unit `unit` on a thread for the [`InProcess`] host `h`; it ends as a worker's
+/// unit does, with [`Ev::Done`].
+#[allow(clippy::too_many_arguments)]
+fn run_here<'s>(
+    s: &'s Scope<'s, '_>,
+    p: InProcess<'s>,
+    h: usize,
+    epoch: u32,
+    i: usize,
+    unit: u64,
+    here: Arc<Here>,
+    tx: mpsc::Sender<Ev>,
+) {
+    let done = |kind, note| Done {
+        kind,
+        code: 0,
+        stderr: vec![],
+        stdout: vec![],
+        note,
+        wall: 0.0,
+        files: vec![],
+        own: None,
+    };
+    let back = tx.clone();
+    // as a large deck until it tells its size
+    here.change(|n| *n = (n.0 + 1, n.1 + HEAVY_BYTES));
+    let over = here.clone();
+    let spawned = std::thread::Builder::new()
+        .name(format!("fastspice-{unit}"))
+        .stack_size(p.stack)
+        .spawn_scoped(s, move || {
+            let t = Instant::now();
+            let held = std::cell::Cell::new(HEAVY_BYTES);
+            let tell = |k: usize, bytes: u64| {
+                let old = held.replace(bytes);
+                let now = here.change(|n| *n = (n.0 - k, n.1 - old + bytes));
+                let _ = tx.send(Ev::Places(h, epoch, now));
+            };
+            let r = (p.run)(Local::Deck { i, unit }, &here.halt, &|bytes| tell(0, bytes));
+            tell(1, 0);
+            let r = Done {
+                code: i64::from(r.code),
+                stderr: r.stderr,
+                wall: t.elapsed().as_secs_f64(),
+                files: r.files,
+                own: Some(r.own),
+                ..done(0, String::new())
+            };
+            let _ = tx.send(Ev::Done(h, epoch, unit, r));
+        });
+    if let Err(e) = spawned {
+        over.change(|n| *n = (n.0 - 1, n.1 - HEAVY_BYTES));
+        let e = format!("cannot start a thread: {e}");
+        let _ = back.send(Ev::Done(h, epoch, unit, done(2, e)));
+    }
+}
+
+/// How the listening worker at `addr` is to be met; `first`: with the warning about none.
+pub(crate) fn client_auth(
+    addr: &str,
+    fp: Option<&String>,
+    no_auth: bool,
+    first: bool,
+) -> Result<crate::tls::ClientAuth, String> {
+    if no_auth {
+        if first {
+            eprintln!("{}", crate::tcp::no_auth_warning(addr));
+        }
+        return Ok(crate::tls::ClientAuth::NoAuth);
+    }
+    let me = crate::tls::local().map_err(|e| format!("TLS identity: {e}"))?;
+    let fp = fp.cloned().ok_or("a pinned tcp host needs fp=")?;
+    Ok(crate::tls::ClientAuth::Pinned { fp, me })
+}
+
 /// Start host `h`'s worker and its reader and writer threads; `HELLO` and `PROBE` are sent.
-fn connect(
+fn connect<'s>(
     host: &mut Host,
     h: usize,
-    d: &Dist<'_>,
+    d: &'s Dist<'_>,
+    s: &'s Scope<'s, '_>,
     tx: &mpsc::Sender<Ev>,
     staging: &Staging,
 ) -> Result<(), String> {
     type Stop = Box<dyn FnMut() + Send>;
     host.since = Some(Instant::now());
+    if let (Via::Local, Some(p)) = (&host.spec.via, d.in_process) {
+        host.epoch += 1;
+        host.slots = host.spec.jobs.unwrap_or(p.slots).max(1);
+        host.places = host.slots;
+        host.inflight = 0;
+        host.state = HState::Probe;
+        let here = Arc::new(Here {
+            halt: AtomicBool::new(false),
+            share: Share::join(crate::remote::default_cache().as_deref(), host.slots),
+            now: Mutex::default(),
+        });
+        host.here = Some(here.clone());
+        let (epoch, slots, tx) = (host.epoch, host.slots, tx.clone());
+        s.spawn(move || {
+            let secs = probe_here(p, slots, &here.halt).unwrap_or(-1.0);
+            let _ = tx.send(Ev::Places(h, epoch, here.share.places()));
+            let _ = tx.send(Ev::Probed(h, epoch, secs));
+        });
+        return Ok(());
+    }
     let (otx, orx) = mpsc::channel::<Out>();
     let tx = tx.clone();
     let rtx = tx.clone();
@@ -1508,16 +1910,7 @@ fn connect(
         addr, fp, no_auth, ..
     } = &host.spec.via
     {
-        let auth = if *no_auth {
-            if host.epoch == 0 {
-                eprintln!("{}", crate::tcp::no_auth_warning(addr));
-            }
-            crate::tls::ClientAuth::NoAuth
-        } else {
-            let me = crate::tls::local().map_err(|e| format!("TLS identity: {e}"))?;
-            let fp = fp.clone().ok_or("a pinned tcp host needs fp=")?;
-            crate::tls::ClientAuth::Pinned { fp, me }
-        };
+        let auth = client_auth(addr, fp.as_ref(), *no_auth, host.epoch == 0)?;
         host.epoch += 1;
         let epoch = host.epoch;
         // connect off the event loop; a kill before the socket exists closes it on arrival
@@ -1603,20 +1996,23 @@ impl Read for FailRead {
     }
 }
 
-fn writer(stdin: Box<dyn Write + Send>, rx: mpsc::Receiver<Out>) {
+pub(crate) fn writer(stdin: Box<dyn Write + Send>, rx: mpsc::Receiver<Out>) {
     let mut w = io::BufWriter::with_capacity(1 << 16, stdin);
     let send = |w: &mut io::BufWriter<Box<dyn Write + Send>>, m: Out| -> io::Result<()> {
         match m {
             Out::Frame(k, p) => wire::write_frame(w, k, &p),
-            Out::Blob(sha, path, size) => {
+            Out::Blob(sha, from, size) => {
                 let mut m = Enc::default();
                 m.sha(&sha);
                 wire::write_bulk_head(w, wire::BLOB, &m.0, size)?;
                 // the frame length is fixed: a file that shrank since planning is padded (the
                 // worker's hash check refuses it)
-                let got = match std::fs::File::open(&path) {
-                    Ok(f) => io::copy(&mut f.take(size), w)?,
-                    Err(_) => 0,
+                let got = match from {
+                    bundle::Source::Text(t) => io::copy(&mut &t[..], w)?,
+                    bundle::Source::File(path) => match std::fs::File::open(&path) {
+                        Ok(f) => io::copy(&mut f.take(size), w)?,
+                        Err(_) => 0,
+                    },
                 };
                 io::copy(&mut io::repeat(0).take(size - got), w)?;
                 Ok(())
@@ -1644,6 +2040,11 @@ fn writer(stdin: Box<dyn Write + Send>, rx: mpsc::Receiver<Out>) {
     }
 }
 
+/// The end of an answer: the runs this batch may have there now.
+pub(crate) fn places(d: &mut Dec<'_>) -> io::Result<Places> {
+    Ok((d.u32()? as usize, d.u32()? as usize))
+}
+
 fn reader(
     stdout: impl Read,
     h: usize,
@@ -1662,20 +2063,13 @@ fn reader(
         let p = wire::read_payload(&mut r, len)?;
         let mut d = Dec(&p);
         let ev = match kind {
-            wire::R_PONG => continue,
-            wire::R_HELLO => Ev::Hello(
-                h,
-                epoch,
-                Info {
-                    proto: d.str()?,
-                    version: d.str()?,
-                    spec: d.str()?,
-                    source: d.str()?,
-                    platform: d.str()?,
-                    slots: d.u32()? as usize,
-                },
-            ),
-            wire::R_PROBED => Ev::Probed(h, epoch, d.f64()?),
+            wire::R_PONG => Ev::Places(h, epoch, places(&mut d)?),
+            wire::R_HELLO => Ev::Hello(h, epoch, Info::read(&mut d)?),
+            wire::R_PROBED => {
+                let secs = d.f64()?;
+                let _ = tx.send(Ev::Places(h, epoch, places(&mut d)?));
+                Ev::Probed(h, epoch, secs)
+            }
             wire::R_MISSING => {
                 let unit = d.u64()?;
                 let k = d.u32()? as usize;
@@ -1696,8 +2090,10 @@ fn reader(
                     note: d.str()?,
                     wall: d.f64()?,
                     files: vec![],
+                    own: None,
                 };
                 let nfiles = d.u32()?;
+                let _ = tx.send(Ev::Places(h, epoch, places(&mut d)?));
                 let deck = staging
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -2076,84 +2472,216 @@ mod tests {
         // deck 0: 4 s for 10 bytes -> 0.4 s per byte for deck 1's 20 bytes
         let est = [Some(4.0), None, Some(f64::NAN)];
         assert_eq!(deck_work(&[10, 20, 5], Some(&est)), vec![4.0, 8.0, 2.0]);
-        assert_eq!(
-            running_work([(0, 4.0, 1.0, 2.0)].into_iter(), None),
-            [(0, 4.0)]
-        );
-        // pace 1: 1 s at speed 2 did 2 of the 4
-        assert_eq!(
-            running_work([(0, 4.0, 1.0, 2.0)].into_iter(), Some(1.0)),
-            [(0, 2.0)]
-        );
-        assert_eq!(
-            running_work([(1, 4.0, 9.0, 2.0)].into_iter(), Some(1.0)),
-            [(1, 0.0)]
-        );
+        // before a unit finished nothing is known; then 1 s at speed 2 did 2 of the 4
+        let left = |t, known| running_work([(0, 4.0, t, 2.0)].into_iter(), known);
+        assert_eq!(left(1.0, false), [(0, 4.0)]);
+        assert_eq!(left(1.0, true), [(0, 2.0)]);
+        assert_eq!(left(9.0, true), [(0, 0.0)]);
     }
 
-    /// A batch on fake hosts `(speed, slots)` with the coordinator's fill loop (fastest host
-    /// first, [`take_deck`], running work at the observed pace); a deck of work `w` takes
-    /// `w / speed` seconds. `drain = false`: no finish rule, as before (no deck is ever left).
-    /// Returns the makespan and each deck's host.
-    fn simulate(hosts: &[(f64, usize)], work: &[f64], drain: bool) -> (f64, Vec<usize>) {
-        let caps: Vec<Option<Cap>> = hosts
-            .iter()
-            .map(|&(speed, slots)| Some(Cap { speed, slots }))
-            .collect();
-        let mut order: Vec<usize> = (0..hosts.len()).collect();
-        order.sort_by(|&a, &b| hosts[b].0.total_cmp(&hosts[a].0));
+    #[test]
+    fn speeds_are_learned_from_finished_and_late_units() {
+        let none = VecDeque::new();
+        let of = |a: &VecDeque<(f64, f64)>, open: &[(usize, f64, f64)]| {
+            learned_speeds([(2.0, a), (1.0, &none)].into_iter(), open)
+        };
+        // nothing finished: the probe
+        assert_eq!(of(&none, &[(0, 1.0, 99.0)]), (vec![2.0, 1.0], false));
+        // as the probe said (5 s per work at probe speed 1): 0.4 and 0.2 work per second
+        let as_probed: VecDeque<_> = [(1.0, 2.5), (2.0, 5.0)].into();
+        let (v, known) = of(&as_probed, &[(0, 1.0, 2.0)]);
+        assert!(known && (v[0] - 0.4).abs() < 1e-12 && (v[1] - 0.2).abs() < 1e-12);
+        // a unit of host 0 already 10 times later than expected counts now
+        let (v, _) = of(&as_probed, &[(0, 1.0, 25.0)]);
+        assert!(v[0] < 0.3 && (v[1] - 0.2).abs() < 1e-12, "{v:?}");
+    }
+
+    /// A fake host: `speed` as probed, `slots`, its real speed becomes `load.1 * speed` at
+    /// `load.0`, and it is ready at `ready`.
+    #[derive(Clone, Copy)]
+    struct Fake {
+        speed: f64,
+        slots: usize,
+        load: (f64, f64),
+        ready: f64,
+    }
+
+    fn fake(speed: f64, slots: usize) -> Fake {
+        Fake {
+            speed,
+            slots,
+            load: (f64::INFINITY, 1.0),
+            ready: 0.0,
+        }
+    }
+
+    /// The rule of a [`simulate`]d batch: `Old` knows the probe speeds only and does not wait for
+    /// a host that is still starting; `NoFinish` also has no finish rule.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Rule {
+        Now,
+        Old,
+        NoFinish,
+    }
+
+    /// A batch on fake hosts with the coordinator's fill loop ([`learned_speeds`],
+    /// [`start_wait`], [`take_deck`], duplicates at the end); a deck of work `w` takes
+    /// `w / speed` seconds. Returns the makespan and each deck's host.
+    fn simulate(hosts: &[Fake], work: &[f64], rule: Rule) -> (f64, Vec<usize>) {
+        let end = |h: usize, t: f64, w: f64| {
+            let f = hosts[h];
+            let (at, by) = f.load;
+            let first = fs_spec::fmax(at - t, 0.0) * f.speed;
+            if w <= first {
+                t + w / f.speed
+            } else {
+                fs_spec::fmax(at, t) + (w - first) / (f.speed * by)
+            }
+        };
         let mut q: Vec<usize> = (0..work.len()).collect();
         q.sort_by(|&a, &b| work[b].total_cmp(&work[a]).then(a.cmp(&b)));
         let mut q: VecDeque<usize> = q.into();
         let mut on = vec![usize::MAX; work.len()];
-        // (end, start, host, deck)
+        // (end, start, host, deck), in starting order
         let mut run: Vec<(f64, f64, usize, usize)> = Vec::new();
-        let mut paces: Vec<f64> = Vec::new();
+        let mut runs: Vec<VecDeque<(f64, f64)>> = vec![VecDeque::new(); hosts.len()];
         let mut now = 0.0f64;
-        loop {
+        while on.contains(&usize::MAX) {
+            let open: Vec<_> = run.iter().map(|r| (r.2, work[r.3], now - r.1)).collect();
+            let (mut speeds, known) =
+                learned_speeds(hosts.iter().zip(&runs).map(|(h, r)| (h.speed, r)), &open);
+            if rule != Rule::Now && known {
+                // the same unit (work per second), the probe's ratios
+                let k = speeds[0] / hosts[0].speed;
+                speeds = hosts.iter().map(|h| h.speed * k).collect();
+            }
+            let up = |h: usize| hosts[h].ready <= now;
+            let caps: Vec<Option<Cap>> = (0..hosts.len())
+                .map(|h| {
+                    up(h).then_some(Cap {
+                        speed: speeds[h],
+                        slots: hosts[h].slots,
+                    })
+                })
+                .collect();
+            let slots = caps.iter().flatten().map(|c| c.slots as f64).sum();
+            let until = start_wait(work.iter().sum(), slots);
+            let wait = rule == Rule::Now && caps.iter().any(Option::is_none) && now < until;
+            let mut order: Vec<usize> = (0..hosts.len()).filter(|&h| up(h) && !wait).collect();
+            order.sort_by(|&a, &b| speeds[b].total_cmp(&speeds[a]));
             for &h in &order {
-                while run.iter().filter(|r| r.2 == h).count() < hosts[h].1 {
+                while run.iter().filter(|r| r.2 == h).count() < hosts[h].slots {
                     let rest = running_work(
-                        run.iter()
-                            .map(|r| (r.2, work[r.3], now - r.1, hosts[r.2].0)),
-                        pace(&paces),
+                        run.iter().map(|r| (r.2, work[r.3], now - r.1, speeds[r.2])),
+                        known,
                     );
-                    // without the rule: no other host may run a deck, so none is left
-                    let ok = |_: usize, g: usize| drain || g == h;
-                    let Take::Deck(i) = take_deck(&mut q, work, &caps, h, &rest, ok) else {
-                        break;
+                    let ok = |_: usize, g: usize| rule != Rule::NoFinish || g == h;
+                    let i = match take_deck(&mut q, work, &caps, h, &rest, ok) {
+                        Take::Deck(i) => i,
+                        Take::Left => break,
+                        Take::Nothing => {
+                            let twice = |i| run.iter().filter(|r| r.3 == i).count() > 1;
+                            let slow = |g: usize| speeds[g] <= 1.25 * speeds[h];
+                            match run.iter().find(|r| r.2 != h && slow(r.2) && !twice(r.3)) {
+                                Some(r) => r.3,
+                                None => break,
+                            }
+                        }
                     };
-                    on[i] = h;
-                    run.push((now + work[i] / hosts[h].0, now, h, i));
+                    run.push((end(h, now, work[i]), now, h, i));
                 }
             }
-            let Some(k) = (0..run.len()).min_by(|&a, &b| run[a].0.total_cmp(&run[b].0)) else {
-                break;
+            let first = (0..run.len()).min_by(|&a, &b| run[a].0.total_cmp(&run[b].0));
+            let next = hosts.iter().map(|h| h.ready).filter(|&t| t > now);
+            let next = next.fold(if wait { until } else { f64::INFINITY }, fs_spec::fmin);
+            let Some(k) = first.filter(|&k| run[k].0 <= next) else {
+                now = next;
+                continue;
             };
-            let (end, start, h, i) = run.swap_remove(k);
+            let (end, start, h, i) = run.remove(k);
             now = end;
-            let p = (end - start) * hosts[h].0 / work[i];
-            let at = paces.partition_point(|&x| x < p);
-            paces.insert(at, p);
+            runs[h].push_back((work[i], end - start));
+            if runs[h].len() > 2 * hosts[h].slots {
+                runs[h].pop_front();
+            }
+            if on[i] == usize::MAX {
+                on[i] = h;
+                // its copy runs on; it only holds a slot
+            }
+            run.retain(|r| on[r.3] == usize::MAX || r.0 > now);
         }
-        assert!(q.is_empty() && on.iter().all(|&h| h != usize::MAX));
         (now, on)
+    }
+
+    /// `n` decks of work 1 to 20.
+    fn mixed(n: u64) -> Vec<f64> {
+        (0..n)
+            .map(|i| (i * 37 % n) as f64 / n as f64)
+            .map(|x| 1.0 + 19.0 * x * x)
+            .collect()
+    }
+
+    #[test]
+    fn a_fast_host_that_gets_other_load_loses_its_long_decks() {
+        let slow = fake(0.62, 8);
+        let loaded = Fake {
+            load: (20.0, 0.1),
+            ..fake(1.0, 10)
+        };
+        let work = mixed(120);
+        let (old, _) = simulate(&[loaded, slow], &work, Rule::Old);
+        let (new, _) = simulate(&[loaded, slow], &work, Rule::Now);
+        assert!(new < 0.7 * old, "{new} vs {old}");
+        // without the load both rules are equally good
+        let (old, _) = simulate(&[fake(1.0, 10), slow], &work, Rule::Old);
+        let (new, _) = simulate(&[fake(1.0, 10), slow], &work, Rule::Now);
+        assert!(new < 1.03 * old, "{new} vs {old}");
+    }
+
+    #[test]
+    fn the_first_host_that_answers_does_not_get_the_long_decks() {
+        let late = Fake {
+            ready: 0.3,
+            ..fake(1.0, 10)
+        };
+        let work = mixed(30);
+        let (old, _) = simulate(&[late, fake(0.62, 8)], &work, Rule::Old);
+        let (new, on) = simulate(&[late, fake(0.62, 8)], &work, Rule::Now);
+        assert!(new < 0.85 * old, "{new} vs {old}");
+        let mut by: Vec<usize> = (0..work.len()).collect();
+        by.sort_by(|&a, &b| work[b].total_cmp(&work[a]));
+        assert!(by[..8].iter().all(|&i| on[i] == 0), "{on:?}");
+        // a slow host with a probe that is 3 times too good, late or never there: about 2 %
+        let slow = |ready| Fake {
+            load: (0.0, 1.0 / 3.0),
+            ready,
+            ..fake(0.9, 12)
+        };
+        for ready in [0.3, 2.0, 1e9] {
+            let hosts = [fake(1.0, 10), slow(ready)];
+            let (old, _) = simulate(&hosts, &work, Rule::Old);
+            let (new, _) = simulate(&hosts, &work, Rule::Now);
+            assert!(new < 1.04 * old, "{ready}: {new} vs {old}");
+        }
+        // bounded, and no wait without estimates
+        assert_eq!(start_wait(0.0, 8.0), 0.0);
+        assert_eq!(start_wait(1e9, 8.0), 15.0);
     }
 
     #[test]
     fn throughput_follows_speed_times_slots() {
         // A fast host with 10 slots and one 2.8x slower per slot with 15
         // slots; 89 decks of mixed length
-        let hosts = [(1.0, 10), (1.0 / 2.8, 15)];
+        let hosts = [fake(1.0, 10), fake(1.0 / 2.8, 15)];
         let work: Vec<f64> = (0..89u64)
             .map(|i| 1.0 + ((i * 37 % 89) * (i * 37 % 89)) as f64 / 100.0)
             .collect();
         let total: f64 = work.iter().sum();
-        let capacity: f64 = hosts.iter().map(|&(s, n)| s * n as f64).sum();
+        let capacity: f64 = hosts.iter().map(|h| h.speed * h.slots as f64).sum();
         let longest = work.iter().copied().fold(0.0, fs_spec::fmax);
-        let bound = fs_spec::fmax(total / capacity, longest / hosts[0].0);
-        let (old, _) = simulate(&hosts, &work, false);
-        let (new, on) = simulate(&hosts, &work, true);
+        let bound = fs_spec::fmax(total / capacity, longest / hosts[0].speed);
+        let (old, _) = simulate(&hosts, &work, Rule::NoFinish);
+        let (new, on) = simulate(&hosts, &work, Rule::Now);
         // the bound (work divisible at will) is out of reach with whole decks: 183.8 vs 156.2
         // (the rule before: 238.8)
         assert!(new <= 1.2 * bound, "makespan {new} vs lower bound {bound}");
@@ -2173,10 +2701,11 @@ mod tests {
         by.sort_by(|&a, &b| work[b].total_cmp(&work[a]));
         assert!(by[..10].iter().all(|&i| on[i] == 0));
         // equal hosts: nothing is ever left (both behave as before)
-        let same = [(1.0, 4), (1.0, 4)];
-        assert_eq!(simulate(&same, &work, true), simulate(&same, &work, false));
+        let same = [fake(1.0, 4), fake(1.0, 4)];
+        let of = |r| simulate(&same, &work, r);
+        assert_eq!(of(Rule::Now), of(Rule::NoFinish));
         // one host: the finish rule never holds a deck back
-        let (one, _) = simulate(&[(0.5, 3)], &work, true);
+        let (one, _) = simulate(&[fake(0.5, 3)], &work, Rule::Now);
         assert!(one > 0.0);
     }
 

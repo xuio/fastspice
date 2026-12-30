@@ -184,6 +184,8 @@ fn breakpoint_rows_unsmoothed_like_ltspice() {
         spill_dir: None,
         remote: None,
         swaps: Default::default(),
+        smooth_all: false,
+        unsmoothed: false,
         fra_old: None,
     };
     // the CLI's path smooths while streaming; the unsmoothed rows (batch smoothing below)
@@ -194,6 +196,8 @@ fn breakpoint_rows_unsmoothed_like_ltspice() {
         .clone();
     let unsmoothed = crate::job::OutputPlan {
         smooth: false,
+        smooth_all: false,
+        unsmoothed: false,
         f32: false,
         meas_plain: false,
         fra_only: false,
@@ -298,6 +302,8 @@ fn batch(name: &str, text: &str, mode: Mode) -> (String, String, Vec<u8>) {
         spill_dir: None,
         remote: None,
         swaps: Default::default(),
+        smooth_all: false,
+        unsmoothed: false,
         fra_old: None,
     };
     if let Err(e) = crate::job::run_batch(&deck, &o) {
@@ -351,6 +357,8 @@ fn frontend_warnings_in_log_and_stats() {
         spill_dir: None,
         remote: None,
         swaps: Default::default(),
+        smooth_all: false,
+        unsmoothed: false,
         fra_old: None,
     };
     let req = crate::job::JobRequest {
@@ -392,6 +400,8 @@ fn failed_run_writes_partial_stats() {
         spill_dir: None,
         remote: None,
         swaps: Default::default(),
+        smooth_all: false,
+        unsmoothed: false,
         fra_old: None,
     };
     let Err(e) = crate::job::run_batch(&deck, &o) else {
@@ -437,6 +447,8 @@ fn skipped_transient_op_warns_on_stderr() {
         spill_dir: None,
         remote: None,
         swaps: Default::default(),
+        smooth_all: false,
+        unsmoothed: false,
         fra_old: None,
     };
     let budget = crate::par::MemBudget::new(crate::job::DEFAULT_JOBS_MEM);

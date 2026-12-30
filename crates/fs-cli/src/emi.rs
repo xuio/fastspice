@@ -5,14 +5,14 @@
 //! ```text
 //! fastspice emi run.raw V(lisn_l) V(lisn_n) [--lisn L,N] [--from T] [--to T] [--det qp,avg]
 //!               [--limits cispr32b|cispr32a|iec61000-6-3-lf|none] [--band auto|A,B,C,D]
-//!               [--scan-step HZ]
+//!               [--scan-step HZ] [--period T | --every T]
 //!               [--rows N] [--steps I,J,...] [--json | --csv] [--scan] [--fail-on-limit]
 //! ```
 
 use crate::cli::{Comp, Help, Pos, RAW_GLOB, Section, flag, opt as copt};
 use crate::pool::JobsSpec;
 use fs_emi::analyze::{Measurement, Skip, Verdict, eng_fmt as eng};
-use fs_emi::{Band, Detectors, LimitClass, Options, cm_dm, measure};
+use fs_emi::{Band, Detectors, LimitClass, Options, QpModel, cm_dm, limits, measure};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -71,6 +71,24 @@ pub static HELP: Help = Help {
                 ),
                 copt("--to", "T", Comp::Free, "End of the analysis window in s."),
                 copt(
+                    "--period",
+                    "T",
+                    Comp::Free,
+                    "The signal repeats after T s: the window is cut (at its start) to a whole \
+                         number of periods and its ends are not faded. Without it the first and \
+                         last 50 us (at most 5 %) are faded, and what lies there can only make \
+                         the verdict INCOMPLETE.",
+                ),
+                copt(
+                    "--every",
+                    "T",
+                    Comp::Free,
+                    "What the window holds (one burst, one load step and its way back) comes only \
+                         every T s, longer than the window. Until the next one the signal goes on \
+                         as in the last quarter of the window; when the window shows no rest, there \
+                         is no PASS. Not with --period.",
+                ),
+                copt(
                     "--det",
                     "LIST",
                     Comp::Values(&["qp,avg", "pk", "qp", "avg", "pk,qp,avg"]),
@@ -78,12 +96,23 @@ pub static HELP: Help = Help {
                          uses QP and AVG).",
                 ),
                 copt(
+                    "--qp-model",
+                    "MODEL",
+                    Comp::Values(&["diode", "exponential"]),
+                    "How the quasi-peak detector charges: diode (default) meets the pulse \
+                         response of CISPR 16-1-1 in all bands; exponential is the detector up \
+                         to version 1.1.0, which reads pulse trains up to 0.6 dB higher (100 Hz \
+                         to 1 kHz) or 0.2 dB lower (1 Hz).",
+                ),
+                copt(
                     "--limits",
                     "CLASS",
                     Comp::Values(&["cispr32b", "cispr32a", "iec61000-6-3-lf", "none"]),
                     "cispr32b (default) or cispr32a: CISPR 32 / EN 55032, 150 kHz - 30 \
                          MHz, QP and AVG; iec61000-6-3-lf: IEC 61000-6-3:2026 Table 4, 9-150 \
-                         kHz, QP only (no AVG limit: the AVG verdict is N/A), band A; or none.",
+                         kHz, QP only (no AVG limit: the AVG verdict is N/A), band A; or none. \
+                         More (CISPR 11, 14-1, 15, 32, IEC 61000-6-3; other ports, currents) are \
+                         listed by --limits help.",
                 ),
                 copt(
                     "--band",
@@ -170,6 +199,7 @@ struct Args {
     lisn: Option<(String, String)>,
     from: Option<f64>,
     to: Option<f64>,
+    period: Option<f64>,
     opts: Options,
     steps: Option<Vec<usize>>,
     format: Format,
@@ -211,6 +241,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
         lisn: None,
         from: None,
         to: None,
+        period: None,
         opts: Options::default(),
         steps: None,
         format: Format::Text,
@@ -236,21 +267,38 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
             }
             "--from" => a.from = Some(num(&val("--from")?, "--from")?),
             "--to" => a.to = Some(num(&val("--to")?, "--to")?),
+            "--period" => {
+                let v = num(&val("--period")?, "--period")?;
+                if v <= 0.0 {
+                    return Err(usage("--period must be > 0"));
+                }
+                a.period = Some(v);
+            }
+            "--every" => {
+                let v = num(&val("--every")?, "--every")?;
+                if v <= 0.0 {
+                    return Err(usage("--every must be > 0"));
+                }
+                a.opts.every = Some(v);
+            }
             "--det" => {
                 let v = val("--det")?;
                 a.opts.det = Detectors::parse(&v)
                     .ok_or_else(|| usage(format!("--det: a comma list of pk, qp, avg: {v}")))?;
+            }
+            "--qp-model" => {
+                a.opts.qp_model = match val("--qp-model")?.as_str() {
+                    "diode" => QpModel::Diode,
+                    "exponential" => QpModel::Exponential,
+                    v => return Err(usage(format!("--qp-model: diode or exponential: {v}"))),
+                };
             }
             "--limits" => {
                 let v = val("--limits")?;
                 a.opts.limits = if v.eq_ignore_ascii_case("none") {
                     None
                 } else {
-                    Some(LimitClass::parse(&v).ok_or_else(|| {
-                        usage(format!(
-                            "--limits: cispr32b, cispr32a, iec61000-6-3-lf or none: {v}"
-                        ))
-                    })?)
+                    Some(LimitClass::parse(&v).ok_or_else(|| usage(no_limits(&v)))?)
                 };
             }
             "--band" => {
@@ -333,6 +381,17 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
             }
         }
     }
+    if a.opts.every.is_some() {
+        if a.period.is_some() {
+            return Err(usage(
+                "--every and --period do not go together: --period is for a window that is as long \
+                 as the time after which everything repeats, --every for a shorter one",
+            ));
+        }
+        if a.opts.qp_model != QpModel::Diode {
+            return Err(usage("--every needs --qp-model diode"));
+        }
+    }
     if traces.is_empty() {
         return Err(usage(
             "emi: no trace given (e.g. V(lisn_l)); --lisn L,N also works",
@@ -345,6 +404,28 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
     }
     a.traces = traces;
     Ok(Some(a))
+}
+
+/// Why there is no `--limits V` here.
+fn no_limits(v: &str) -> String {
+    if let Some(m) = limits::missing(v) {
+        return format!("--limits {v}: {m}");
+    }
+    if let Some(t) = limits::find(v) {
+        return format!(
+            "--limits {v}: a {} in {} is not read from one trace; 'fastspice emc' has tests for it",
+            t.quantity.name(),
+            t.quantity.unit()
+        );
+    }
+    let more: Vec<&str> = (limits::all())
+        .filter(|t| LimitClass::parse(t.id).is_some())
+        .map(|t| t.id)
+        .collect();
+    format!(
+        "--limits: cispr32b, cispr32a, iec61000-6-3-lf or none: {v}\nmore limits: {}",
+        more.join(", ")
+    )
 }
 
 struct Line {
@@ -383,7 +464,7 @@ pub fn main(args: &[String]) -> i32 {
 
 /// [`main`] with the outputs as strings (tests, embedding).
 pub fn run(args: &[String], out: &mut String, err: &mut String) -> i32 {
-    let a = match parse(args) {
+    let mut a = match parse(args) {
         Ok(Some(a)) => a,
         Ok(None) => {
             out.push_str(&HELP.render(crate::cli::help_width()));
@@ -441,6 +522,21 @@ pub fn run(args: &[String], out: &mut String, err: &mut String) -> i32 {
         let ty = rf.header.vars.get(i).map_or("", |v| v.1.as_str());
         cols.push((plots[0].names[i].clone(), i, unit_of(ty)));
     }
+    // the limits of a table are for voltages or for currents
+    if let Some(c @ LimitClass::Table(_)) = a.opts.limits {
+        for x in &mut cols {
+            x.2.1 = x.2.0 == c.unit();
+        }
+        if !cols.iter().any(|x| x.2.1) {
+            let _ = writeln!(
+                err,
+                "fastspice emi: --limits {}: they are in {}, and no trace is",
+                c.id(),
+                c.unit()
+            );
+            return 2;
+        }
+    }
     // window: the given range clamped to every run (as the web view)
     let mut lo = a.from.unwrap_or(f64::NEG_INFINITY);
     let mut hi = a.to.unwrap_or(f64::INFINITY);
@@ -459,6 +555,34 @@ pub fn run(args: &[String], out: &mut String, err: &mut String) -> i32 {
             "fastspice emi: empty window (check --from / --to against the run)"
         );
         return 2;
+    }
+    if let Some(t) = a.opts.every.filter(|t| *t <= hi - lo) {
+        let _ = writeln!(
+            err,
+            "fastspice emi: --every {} is not longer than the window of {}: use --period",
+            eng(t, "s"),
+            eng(hi - lo, "s")
+        );
+        return 2;
+    }
+    if let Some(t) = a.period {
+        // whole periods up to the end, where the run is settled best
+        let n = ((hi - lo) / t * (1.0 + 1e-6)).floor();
+        if n < 1.0 {
+            let _ = writeln!(
+                err,
+                "fastspice emi: the window {} is shorter than one --period of {}",
+                eng(hi - lo, "s"),
+                eng(t, "s")
+            );
+            return 2;
+        }
+        a.opts.periods = Some(n as usize);
+        let from = hi - n * t;
+        // the same window, but for rounding
+        if from > lo + 1e-6 * t {
+            lo = from;
+        }
     }
     let selected = match crate::rawsel::select_steps(a.steps.as_deref(), plots.len()) {
         Ok(s) => s,
@@ -676,10 +800,21 @@ fn text(a: &Args, runs: &[Run], win: (f64, f64), verdict: Option<Verdict>, out: 
         .unwrap_or_default();
     let _ = writeln!(
         out,
-        "EMI receiver (CISPR 16-1-1 emulation): {}, window {} to {} (treated as repeating), {}, detectors {}, bands {}",
+        "EMI receiver (CISPR 16-1-1 emulation): {}, window {} to {} ({}{}), {}, detectors {}, bands {}",
         a.raw.display(),
         eng(win.0, "s"),
         eng(win.1, "s"),
+        match a.opts.every {
+            Some(t) => format!("comes every {}", eng(t, "s")),
+            None => "treated as repeating".into(),
+        },
+        match a.period {
+            Some(t) => format!(", {:.0} periods of {}", (win.1 - win.0) / t, eng(t, "s")),
+            None => format!(
+                ", {} at each end faded",
+                eng(fs_emi::record::Record::fade(win.1 - win.0), "s")
+            ),
+        },
         a.opts.limits.map_or("no limits", |c| c.label()),
         det_names(&a.opts.det).join(","),
         if bands.is_empty() {
@@ -688,6 +823,9 @@ fn text(a: &Args, runs: &[Run], win: (f64, f64), verdict: Option<Verdict>, out: 
             bands.join(",")
         }
     );
+    if let Some(t) = a.opts.every {
+        let _ = writeln!(out, "{}", fs_emi::rare::note(t));
+    }
     for r in runs {
         for l in &r.lines {
             let m = &l.m;
@@ -827,10 +965,17 @@ fn json(a: &Args, runs: &[Run], win: (f64, f64), verdict: Option<Verdict>, out: 
     let dets: Vec<String> = det_names(&a.opts.det).iter().map(|d| js(d)).collect();
     let _ = write!(
         out,
-        "{{\"format\":\"fastspice-emi-1\",\"raw\":{},\"window\":[{},{}],\"limits\":{},\"detectors\":[{}],\"verdict\":{},\"runs\":[",
+        "{{\"format\":\"fastspice-emi-1\",\"raw\":{},\"window\":[{},{}],\"period\":{}{},\"faded\":{},\"limits\":{},\"detectors\":[{}],\"verdict\":{},\"runs\":[",
         js(&a.raw.display().to_string()),
         jn(win.0),
         jn(win.1),
+        jo(a.period),
+        (a.opts.every).map_or(String::new(), |t| format!(",\"every\":{}", jn(t))),
+        jn(if a.period.is_some() {
+            0.0
+        } else {
+            fs_emi::record::Record::fade(win.1 - win.0)
+        }),
         a.opts.limits.map_or("null".into(), |c| js(c.id())),
         dets.join(","),
         verdict.map_or("null".into(), |v| js(v.as_str()))

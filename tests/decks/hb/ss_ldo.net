@@ -1,0 +1,32 @@
+* linear regulator with RF at its feedback pin: supply rejection and output shift WHILE the disturbance is on
+VIN vin 0 6 AC 1
+* reference and error amplifier: long-tailed pair with mirror
+VREF ref 0 1.2
+Q1 c1 fb e NX
+Q2 g ref e NX
+RE e 0 2k
+Q3 c1 c1 vin PX
+Q4 g c1 vin PX
+* pass device with emitter follower
+Q5 out g2 vin PP
+Q6 0 g3 g2 PX
+RG g g3 1k
+RB g2 vin 3k
+CC g out 470p
+R1 out fb 30k
+R2 fb 0 12k
+CO out x 100n
+RX x 0 0.2
+RL out 0 100
+* disturbance: RF through 15 pF into the trace of the feedback pin
+VRF s 0 SINE(0 {A} 80Meg)
+RS s t 50
+CI t fb 15p
+.param A=1
+.model NX NPN(IS=1e-15 BF=150 VAF=80 CJE=1p CJC=0.6p TF=0.3n RB=100)
+.model PX PNP(IS=1e-15 BF=80 VAF=50 CJE=1p CJC=0.8p TF=1n RB=100)
+.model PP PNP(IS=1e-13 BF=80 VAF=50 CJE=20p CJC=15p TF=2n RB=5)
+.hb 80Meg order=63
+.ac dec 5 100 10Meg hb
+.meas ac psrr1k FIND V(out) AT=1k
+.end

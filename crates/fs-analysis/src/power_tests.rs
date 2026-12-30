@@ -309,7 +309,7 @@ fn class_c_rows_match_the_standard_and_low_pf_keeps_27_percent_with_a_notice() {
     assert_eq!(h3.order, 3);
     assert!(close(h3.limit.unwrap(), 0.27 * r.i1_ref, 1e-12));
     assert!(
-        r.notices.iter().any(|n| n.contains("assumes PF >= 0.90")),
+        r.notices.iter().any(|n| n.contains("27 % is used")),
         "{:?}",
         r.notices
     );
@@ -317,7 +317,7 @@ fn class_c_rows_match_the_standard_and_low_pf_keeps_27_percent_with_a_notice() {
     i.pf = Some(0.95);
     let r = iec::evaluate(&i);
     assert!(
-        !r.notices.iter().any(|n| n.contains("assumes PF")),
+        !r.notices.iter().any(|n| n.contains("27 % is used")),
         "{:?}",
         r.notices
     );
@@ -354,6 +354,36 @@ fn pohc_exemption_for_high_odd_orders() {
     let v = iec::evaluate(&input(IecClass::A, hs, 500.0));
     assert_eq!(v.table()[19].status, Status::Fail);
     assert!(!v.pass);
+}
+
+/// A current 10 degrees behind the voltage: from 0 up to its peak at 60 degrees, in a straight line
+/// down to 0 at 190. At the zero crossing of the voltage the end of the half cycle before still
+/// carries 10 / 130 of the peak, with the other sign: that is no pulse of this half cycle.
+#[test]
+fn waveform_rule_of_a_lagging_current() {
+    let (per, n) = (3600, 2);
+    let half = |d: f64| {
+        if d < 50.0 {
+            d / 50.0
+        } else {
+            (180.0 - d) / 130.0
+        }
+    };
+    let y: Vec<f64> = (0..per * n)
+        .map(|k| {
+            let d = (k as f64 * 360.0 / per as f64 - 10.0).rem_euclid(360.0);
+            if d < 180.0 { half(d) } else { -half(d - 180.0) }
+        })
+        .collect();
+    // the same with the probe the other way round
+    for y in [y.iter().map(|y| -y).collect(), y] {
+        let w = iec::waveform_rule(&y, n, -PI / 2.0).unwrap();
+        assert!(w.pass, "{w:?}");
+        // 5 % is reached 2.5 degrees after the zero crossing of the current
+        assert!((w.threshold_angle - 12.5).abs() < 0.2, "{w:?}");
+        assert!((w.peak_angle - 60.0).abs() < 0.2, "{w:?}");
+        assert_eq!(w.fall_angle, 180.0);
+    }
 }
 
 #[test]

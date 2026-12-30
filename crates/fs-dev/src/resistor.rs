@@ -276,6 +276,9 @@ impl DeviceKind for Resistor {
 }
 
 impl Group for ResistorGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::Nothing
+    }
     /// Small signal: the DC load at the OP is the small-signal model.
     fn ac_support(&self) -> crate::api::AcSupport {
         crate::api::AcSupport::Static

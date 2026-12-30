@@ -32,7 +32,8 @@
 //!   and is reported in the returned mask; the caller discards it and every later lane.
 //!   The lane values are stored as [`CLanes`]: real parts of all lanes, then
 //!   imaginary parts, so two lanes share one NEON register on aarch64; each lane still runs
-//!   the same fused operations as [`C64`] (`vfmaq_f64` is the single-rounding fma).
+//!   the same fused operations as [`C64`] (`vfmaq_f64` is the single-rounding fma). WebAssembly
+//!   modules with `relaxed-simd` do the same on [`fs_libm::lanes::W2`] pairs.
 //!
 //! Memory safety: every index stored in a stream is validated against the array length it is
 //! used with when the tape is built ([`CTape::build`]), and the executors assert those lengths
@@ -44,6 +45,8 @@ use crate::pattern::NONE;
 use crate::program::Program;
 use crate::scalar::{C64, Scalar};
 use crate::{pivot_ok, screen_fold};
+#[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+use fs_libm::lanes::{Lanes, W2};
 
 /// Header words of a column record: `[nU, nL, d_piv, np_piv]`.
 const CH: usize = 4;
@@ -1017,6 +1020,20 @@ pub(crate) struct CLanes<const L: usize> {
     pub(crate) im: [f64; L],
 }
 
+/// Lanes `l`, `l + 1` of one part of a [`CLanes`] as a `v128` pair and back (WebAssembly with
+/// `relaxed-simd`; the operations on the pair are the lane-wise ones of [`W2`], one rounding per
+/// `W2::fma`).
+#[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+#[inline(always)]
+fn ld<const L: usize>(p: &[f64; L], l: usize) -> <W2 as Lanes>::F {
+    W2::load(&p[l..l + 2])
+}
+#[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+#[inline(always)]
+fn st<const L: usize>(p: &mut [f64; L], l: usize, v: <W2 as Lanes>::F) {
+    W2::store(v, &mut p[l..l + 2]);
+}
+
 impl<const L: usize> CLanes<L> {
     pub(crate) const ZERO: CLanes<L> = CLanes {
         re: [0.0; L],
@@ -1067,6 +1084,17 @@ impl<const L: usize> CLanes<L> {
             }
             return;
         }
+        #[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+        if L % 2 == 0 {
+            for l in (0..L).step_by(2) {
+                let (ar, ai) = (ld(&a.re, l), ld(&a.im, l));
+                let (br, bi) = (ld(&b.re, l), ld(&b.im, l));
+                let (cr, ci) = (ld(&self.re, l), ld(&self.im, l));
+                st(&mut self.re, l, W2::fma(ar, br, W2::fma(-ai, bi, cr)));
+                st(&mut self.im, l, W2::fma(ar, bi, W2::fma(ai, br, ci)));
+            }
+            return;
+        }
         for l in 0..L {
             let v = a.get(l).fma(b.get(l), self.get(l));
             self.set(l, v);
@@ -1077,6 +1105,14 @@ impl<const L: usize> CLanes<L> {
     #[inline(always)]
     fn sub(&self, b: &CLanes<L>) -> CLanes<L> {
         let mut o = CLanes::ZERO;
+        #[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+        if L % 2 == 0 {
+            for l in (0..L).step_by(2) {
+                st(&mut o.re, l, ld(&self.re, l) - ld(&b.re, l));
+                st(&mut o.im, l, ld(&self.im, l) - ld(&b.im, l));
+            }
+            return o;
+        }
         for l in 0..L {
             o.re[l] = self.re[l] - b.re[l];
             o.im[l] = self.im[l] - b.im[l];
@@ -1114,6 +1150,16 @@ impl<const L: usize> CLanes<L> {
             return o;
         }
         let mut o = CLanes::ZERO;
+        #[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+        if L % 2 == 0 {
+            for l in (0..L).step_by(2) {
+                let (ar, ai) = (ld(&self.re, l), ld(&self.im, l));
+                let (br, bi) = (ld(&b.re, l), ld(&b.im, l));
+                st(&mut o.re, l, W2::fma(ar, br, -(ai * bi)));
+                st(&mut o.im, l, W2::fma(ar, bi, ai * br));
+            }
+            return o;
+        }
         for l in 0..L {
             o.set(l, self.get(l).mul(b.get(l)));
         }
@@ -1153,6 +1199,23 @@ impl<const L: usize> CLanes<L> {
                     vst1q_f64(o.im.as_mut_ptr().add(l), vdivq_f64(q, d));
                     l += 2;
                 }
+            }
+            return o;
+        }
+        #[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+        if L % 2 == 0 {
+            for l in (0..L).step_by(2) {
+                let (re, im) = (ld(&self.re, l), ld(&self.im, l));
+                let c1 = W2::ge(W2::abs(re), W2::abs(im));
+                let (a, b) = (W2::sel(c1, re, im), W2::sel(c1, im, re));
+                let r = b / a;
+                let d = a + b * r;
+                let (p, q) = (
+                    W2::sel(c1, W2::splat(1.0), r),
+                    W2::sel(c1, -r, W2::splat(-1.0)),
+                );
+                st(&mut o.re, l, p / d);
+                st(&mut o.im, l, q / d);
             }
             return o;
         }

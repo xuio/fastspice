@@ -3,7 +3,7 @@
 //! of that port).
 
 use crate::C64;
-use crate::dense::{ONE, abs, abs2, add, conj, fma, mul, neg, scale, sub};
+use crate::dense::{ONE, abs, abs2, add, conj, fma, mul, one_less_abs2, scale};
 
 /// The circle where the reflection at the other port has the magnitude 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,8 +36,10 @@ pub fn source_circle(s: &[C64]) -> StabilityCircle {
 
 /// `near`: reflection of the port that is judged, `far`: of the port with the termination.
 fn circle(near: C64, far: C64, loop_: C64) -> StabilityCircle {
-    let d = fma(near, far, neg(loop_));
-    let a = abs2(far) - abs2(d);
+    // |far|^2 - |D|^2 and far - D near*, without the differences of nearly equal numbers next to
+    // |near| = 1
+    let p = one_less_abs2(near);
+    let a = abs2(far) * p + 2.0 * mul(mul(near, far), conj(loop_)).re - abs2(loop_);
     if a == 0.0 || a.is_nan() {
         return StabilityCircle {
             center: crate::dense::NAN,
@@ -45,7 +47,7 @@ fn circle(near: C64, far: C64, loop_: C64) -> StabilityCircle {
             stable_outside: true,
         };
     }
-    let b = sub(far, mul(d, conj(near)));
+    let b = fma(conj(near), loop_, scale(far, p));
     StabilityCircle {
         center: scale(conj(b), 1.0 / a),
         radius: abs(loop_) / a.abs(),
@@ -64,7 +66,7 @@ pub fn noise_circle(fmin: f64, gopt: C64, rn: f64, r1: f64, f: f64) -> Option<(C
     if !(n >= 0.0 && n.is_finite()) {
         return None;
     }
-    let q = n * (1.0 + n - abs2(gopt));
+    let q = n * (n + one_less_abs2(gopt));
     if !(q >= 0.0 && q.is_finite()) {
         return None;
     }

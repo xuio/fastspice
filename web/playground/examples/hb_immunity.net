@@ -1,0 +1,21 @@
+* RF immunity of a clamped sensor input: how far does 80 MHz shift the reading?
+* What it is: a 1 V sensor signal behind 10 kohm and a pin with clamp diodes to 3.3 V and ground.
+*   80 MHz from a 150 ohm generator couples in through 100 pF, 0.3 to 10 V (.step).
+* What to look at: the line at 0 Hz (DC) of V(pin). It is 1 V without RF. As soon as the RF reaches
+*   a clamp, the diodes rectify it and the mean value moves: "dc" and "shift" in the Meas tab.
+VDD vdd 0 3.3
+VS sens 0 1
+RS sens pin 10k
+VRF rf 0 SINE(0 {vrf} 80Meg) Rser=150
+CC rf pin 100p
+D1 pin vdd DESD
+D2 0 pin DESD
+CP pin 0 10p
+RF pin adc 10k
+CF adc 0 1n
+.model DESD D(IS=1e-14 N=1.05 CJO=2p TT=1n)
+.step param vrf list 0.3 1 2 3 5 10
+.hb 80Meg order=63
+.meas hb dc FIND V(adc) AT=0
+.meas hb shift PARAM dc-1
+.end

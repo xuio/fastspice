@@ -193,6 +193,7 @@ fn deck_circuit(text: &str) -> Circuit {
                     ncycles: None,
                     pwl: p,
                     pwl_repeat: None,
+                    samples: None,
                 }),
             ),
             minicore::Wave::Pulse(a, nc) => (
@@ -203,6 +204,7 @@ fn deck_circuit(text: &str) -> Circuit {
                     ncycles: nc,
                     pwl: vec![],
                     pwl_repeat: None,
+                    samples: None,
                 }),
             ),
         };

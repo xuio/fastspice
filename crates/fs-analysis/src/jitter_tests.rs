@@ -660,3 +660,83 @@ fn histogram_of_a_constant_series_is_one_bin() {
     let h = Histogram::of(&[0.0, 1.0, 0.5, 0.25], 4);
     assert_eq!(h.counts, vec![1, 1, 1, 1]);
 }
+
+/// The edges of a window are those of the whole record that lie in it, wherever its points
+/// are: random waves and windows against the same wave with points added on its lines.
+#[test]
+fn edges_do_not_depend_on_the_points_beside_the_window() {
+    let mut seed = 0x0dd_ba11_cafe_f00du64;
+    let mut rnd = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let mut seen = 0;
+    for case in 0..300 {
+        let (mut x, mut y) = (vec![0.0], vec![rnd()]);
+        for _ in 0..30 {
+            x.push(x[x.len() - 1] + 0.1 + rnd());
+            y.push(rnd());
+        }
+        let end = x[30];
+        let (lo, hi) = (0.4 * rnd() * end, (0.6 + 0.4 * rnd()) * end);
+        let got = edges(&x, &y, lo, hi, 0.5, 0.1);
+        let all = edges(&x, &y, 0.0, end, 0.5, 0.1);
+        let want: Vec<Edge> = (all.into_iter())
+            .filter(|e| e.t >= lo && e.t <= hi)
+            .collect();
+        assert_eq!(got, want, "case {case}");
+        // points just inside and outside both ends
+        let (mut xs, mut ys) = (x.clone(), y.clone());
+        for t in [lo - 1e-3, lo + 1e-3, hi - 1e-3, hi + 1e-3] {
+            if t > 0.0 && t < end {
+                let v = value_at(&xs, &ys, t);
+                let i = xs.partition_point(|v| *v < t);
+                xs.insert(i, t);
+                ys.insert(i, v);
+            }
+        }
+        let dense = edges(&xs, &ys, lo, hi, 0.5, 0.1);
+        assert_eq!(got.len(), dense.len(), "case {case}");
+        for (a, b) in got.iter().zip(&dense) {
+            assert!(
+                a.rising == b.rising && (a.t - b.t).abs() < 1e-9,
+                "case {case}"
+            );
+        }
+        seen += got.len();
+    }
+    assert!(seen > 500);
+}
+
+#[test]
+fn an_edge_cut_by_the_end_of_the_window_counts() {
+    // rises at 1, 11, 21, 31, 42 ns; the ramp of the last one goes from 41.6 to 42.4 ns, the window
+    // ends at 42.25 ns. Periods 10, 10, 10, 11: population sigma sqrt(3)/4 ns
+    let mut e = vec![];
+    for t in [1.0, 11.0, 21.0, 31.0, 42.0] {
+        e.push((t * 1e-9, true));
+        e.push(((t + 5.0) * 1e-9, false));
+    }
+    let (x, y) = logic(&e, 0.4e-9, 50e-9);
+    let o = JitterOptions {
+        signals: vec!["V(clk)".into()],
+        level: Some(0.5),
+        hyst: Some(0.05),
+        to: Some(42.02e-9),
+        ..JitterOptions::default()
+    };
+    let name = set(x.clone(), y.clone()).runs[0].signals[0].name.clone();
+    let r = analyze(
+        &set(x, y),
+        &JitterOptions {
+            signals: vec![name],
+            ..o
+        },
+    );
+    let s = &r.runs[0].signals[0];
+    assert_eq!(s.edges, 5);
+    let sigma = 3f64.sqrt() / 4.0 * 1e-9;
+    assert!((s.period.unwrap().std / sigma - 1.0).abs() < 1e-9);
+}

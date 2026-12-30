@@ -31,12 +31,13 @@ mod between;
 use std::sync::Arc;
 
 use crate::below::{self, Below};
-use crate::dense::{abs, abs2, conj, largest_singular_value, mul, sub, svd};
-use crate::low_end::{Likely, likely, low_end};
+use crate::dense::{abs, conj, largest_singular_value, mul, sub, svd};
+use crate::low_end::{Likely, likely, low_end, turned};
 use crate::model::{Dc, dc_values, hz};
-use crate::noise::{BOLTZ, T0, waves_from_input};
+use crate::noise::{BOLTZ, Physical, T0, nearest, physical, waves_from_input};
 use crate::passive::sigma_from;
 use crate::rational::noise_level;
+use crate::small::{CERTAIN, Turning, turning};
 use crate::{C64, Error, NPort};
 use between::{Between, Low};
 
@@ -65,9 +66,6 @@ pub const COARSE: f64 = 1e-2;
 pub const DOUBT: f64 = 2e-2;
 /// A neighbour closer than the current interval divided by this is not used.
 const RATIO: f64 = 4.0;
-/// Smallest eigenvalue of an input noise matrix, relative to its trace, that is still rounding of
-/// a file with three digits.
-const NOISE_TOL: f64 = 0.05;
 
 /// What is known about the data as a whole.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -341,6 +339,20 @@ pub struct DcValue {
     pub step: f64,
     /// Measured error of a value from the low end, else 0.
     pub error: f64,
+    /// The data may show a capacitor that the value has not.
+    pub hint: Option<Hint>,
+}
+
+/// A small impedance that rises a little towards 0 Hz, as with a capacitor in series, but not more than an
+/// error of the measurement could ([`crate::small::CERTAIN`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hint {
+    /// The ports that take part, from 0.
+    pub ports: Vec<usize>,
+    /// The part lies between them, else to ground.
+    pub between: bool,
+    /// Farad.
+    pub c: f64,
 }
 
 /// `S(0)`. The row at 0 Hz counts with its real part. Without a row and without a value of the user,
@@ -377,6 +389,7 @@ pub fn dc_value(net: &NPort, dc: &Dc, q: &Quality, active: bool) -> Result<DcVal
             from,
             step,
             error,
+            hint: None,
         })
     };
     if let Some(s0) = dc_values(dc, s1, net.z0())? {
@@ -410,12 +423,39 @@ pub fn dc_value(net: &NPort, dc: &Dc, q: &Quality, active: bool) -> Result<DcVal
         [_, b] => octave(net, b, q, passive),
         _ => None,
     };
-    if let Some((s0, error)) = found {
-        return done(s0, DcFrom::LowEnd, error);
+    // what looks like a short or an open circuit at the first point, and is not at 0 Hz
+    let (turns, weak): (Vec<Turning>, Vec<Turning>) =
+        (turning(n, f, net.s(), q.noise).into_iter()).partition(|t| t.sure >= CERTAIN);
+    let hint = |mut v: DcValue| {
+        let t = (weak.iter())
+            .filter(|t| t.d.impedance && turned(&v.s0, std::slice::from_ref(t)).is_some())
+            .max_by(|a, b| a.sure.total_cmp(&b.sure));
+        v.hint = t.map(|t| {
+            let (ports, between) = (t.d.ports(), t.d.between());
+            let r = ports.iter().map(|i| net.z0()[*i]);
+            // what the references of these ports are for the part
+            let own = if between {
+                r.sum::<f64>()
+            } else {
+                1.0 / r.map(|r| 1.0 / r).sum::<f64>()
+            };
+            let c = 1.0 / (std::f64::consts::TAU * f[0] * t.e * own);
+            Hint { ports, between, c }
+        });
+        v
+    };
+    if let Some((s0, error)) = found.filter(|(s0, _)| turned(s0, &turns).is_none()) {
+        return done(s0, DcFrom::LowEnd, error).map(hint);
     }
     let (fs, s): (Vec<f64>, Vec<&[C64]>) = at.iter().map(|k| (f[*k], net.at(*k))).unzip();
-    let (x, how) = likely(n, &fs, &s, 6.0 * q.noise, passive);
-    done(x.s0, DcFrom::Likely(how), x.error)
+    let (x, how) = likely(&fs, &s, net.z0(), 6.0 * q.noise, passive);
+    match turned(&x.s0, &turns) {
+        Some(s0) => {
+            let error = distance(&s0);
+            done(s0, DcFrom::Likely(Likely::Turned), error)
+        }
+        None => done(x.s0, DcFrom::Likely(how), x.error).map(hint),
+    }
 }
 
 /// `S(0)` of a band between one and two octaves ([`dc_value`]) and its error; `k2`: the first point
@@ -505,6 +545,7 @@ pub struct Block {
     forms: Option<Low>,
     between: Between,
     noise: Vec<InputNoise>,
+    doubtful: Option<f64>,
 }
 
 impl Block {
@@ -531,23 +572,19 @@ impl Block {
             .flatten();
         let k0 = BOLTZ * T0;
         let mut noise = Vec::with_capacity(net.noise().len());
+        let mut doubtful = None;
         for p in net.noise() {
-            let excess = fs_libm::pow(10.0, p.nfmin_db / 10.0) - 1.0;
-            let one = C64::new(1.0 + p.gopt.re, p.gopt.im);
-            let nn = 4.0 * (p.rn / net.z0()[0]) / abs2(one);
-            let a = excess + nn * abs2(p.gopt);
-            let b = nn - excess;
-            let x = C64::new(-nn * p.gopt.re, -nn * p.gopt.im);
-            let d = ((a - b) * (a - b) + 4.0 * abs2(x)).sqrt();
-            let low = 0.5 * (a + b - d);
-            let ok = low >= -NOISE_TOL * (a.abs() + b.abs());
-            if !ok || !d.is_finite() {
-                return Err(Error::new(format!(
-                    "the noise parameters at {} belong to no real two-port (Rn is too small for \
-                     NFmin and Gopt)",
-                    hz(p.f)
-                )));
+            match physical(p, net.z0()[0]) {
+                Physical::Yes => {}
+                Physical::Nearly => doubtful = doubtful.or(Some(p.f)),
+                Physical::No(why) => {
+                    return Err(Error::new(format!(
+                        "the noise parameters at {} belong to no real two-port ({why})",
+                        hz(p.f)
+                    )));
+                }
             }
+            let (a, b, x) = nearest(p, net.z0()[0]);
             noise.push(InputNoise {
                 f: p.f,
                 a: k0 * a,
@@ -564,6 +601,7 @@ impl Block {
             between: Between::new(&net),
             net,
             noise,
+            doubtful,
         })
     }
 
@@ -666,6 +704,12 @@ impl Block {
             Some(x) if x.below() && x.error < d => (x.error, at),
             _ => (d, at),
         }
+    }
+
+    /// The first frequency (Hz) with noise parameters that are not quite possible
+    /// ([`Physical::Nearly`]).
+    pub fn doubtful_noise(&self) -> Option<f64> {
+        self.doubtful
     }
 
     /// The frequencies of the noise block; `None` without one.

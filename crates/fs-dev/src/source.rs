@@ -30,6 +30,14 @@ use crate::api::{
 };
 use crate::params;
 
+/// Scale of the defaults of EXP in the run of `c` ([`exp_scale`]).
+pub(crate) fn run_exp_scale(c: &fs_ir::Circuit) -> f64 {
+    exp_scale(match c.tran_scale() {
+        Some((tstop, max)) => lt_maxstep(Some(tstop), max, None),
+        None => lt_maxstep(None, None, c.options.maxstep),
+    })
+}
+
 pub struct Source(pub InstKind);
 
 struct Inst {
@@ -130,6 +138,10 @@ impl SourceGroup {
 }
 
 impl Group for SourceGroup {
+    /// Its value is a function of time; the break-point cursors find their place again.
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::Nothing
+    }
     /// FSSPEC-2 S1: plain sources are linear (always consistent); an I `load` instance checks
     /// the residual rule of [`Group::consistency`] for its law against its last load (
     /// `Some(true)` for loads accepted iteration-1 points whose voltage still moved through the
@@ -354,18 +366,7 @@ impl DeviceKind for Source {
             .any(|a| matches!(a, fs_ir::Analysis::Tran { startup: true, .. }));
         let ramp = fs_spec::defaults::STARTUP_RAMP.value;
         // EXP defaults scale with LTspice's transient maxstep (fs_spec::wave::exp_scale)
-        let exp_h = {
-            let c = cx.circuit();
-            let (tstop, tmax) = c
-                .analyses
-                .iter()
-                .find_map(|a| match a {
-                    fs_ir::Analysis::Tran { tstop, tmax, .. } => Some((Some(*tstop), *tmax)),
-                    _ => None,
-                })
-                .unwrap_or((None, None));
-            exp_scale(lt_maxstep(tstop, tmax, c.options.maxstep))
-        };
+        let exp_h = run_exp_scale(cx.circuit());
         let mut out = Vec::with_capacity(insts.len());
         for &i in insts {
             let inst = cx.circuit().instances[i as usize].clone();
@@ -391,7 +392,11 @@ impl DeviceKind for Source {
                         WaveKind::Sin => Waveform::sin(&w.args, w.ncycles),
                         WaveKind::Exp => Waveform::exp(&w.args, exp_h),
                         WaveKind::Pwl => {
-                            if w.pwl_repeat.is_some() {
+                            // `.hb` reads one period of it (fs-core hb/source.rs), also under
+                            // `.ac ... hb`
+                            let hb = (cx.circuit().analyses.iter())
+                                .all(|a| matches!(a, fs_ir::Analysis::Hb { .. }) || a.on_hb());
+                            if w.pwl_repeat.is_some() && !hb {
                                 return Err(Decline::new(
                                     "lt:wave:pwl:repeat",
                                     Some(i),
@@ -402,6 +407,8 @@ impl DeviceKind for Source {
                         }
                         WaveKind::Sffm => Waveform::sffm(&w.args),
                         WaveKind::Fra => Waveform::fra(&w.args),
+                        WaveKind::Tones => Waveform::tones(&w.args),
+                        WaveKind::File => Waveform::file(w),
                     }
                     .map_err(|e| wave_decline(i, e))?,
                 ),
@@ -493,7 +500,7 @@ fn load_unprobed(c: &fs_ir::Circuit, inst: &fs_ir::Instance, i: InstId) -> Resul
     if let Some(w) = src.and_then(|s| s.wave.as_ref()) {
         match w.kind {
             WaveKind::Pwl | WaveKind::Sin | WaveKind::Exp | WaveKind::Pulse => {}
-            WaveKind::Sffm | WaveKind::Fra => {
+            WaveKind::Sffm | WaveKind::Fra | WaveKind::Tones | WaveKind::File => {
                 return d("wave", "with a waveform other than PWL, PULSE, SIN or EXP");
             }
         }

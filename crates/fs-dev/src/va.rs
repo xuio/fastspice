@@ -25,6 +25,8 @@ use fs_ir::{Circuit, InstId, InstKind, UnknownId, UnknownKind, Value};
 use fs_va::interp::{self, Ctx, Instance};
 use fs_va::ir::{Module, Out};
 
+use crate::memory::{Pack, Unpack};
+
 use crate::api::{
     CellId, Class, Decisions, Decline, DeviceKind, EvalError, Group, IterCx, IterStatus, Phase,
     PhaseCx, PlanCx, StateId, States, StepCx, Tier, integrate,
@@ -521,6 +523,37 @@ impl VaGroup {
 }
 
 impl Group for VaGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::Own
+    }
+    /// The bound of the next step and the limiter's history; the kept variables have slots.
+    fn memory_save(&self, sink: &mut dyn FnMut(InstId, Pack)) {
+        for l in &self.lanes {
+            let mut p = Pack::default();
+            p.f(l.bound).u(l.va.lim_state.len() as u64);
+            for v in &l.va.lim_state {
+                p.of(*v);
+            }
+            sink(l.inst, p);
+        }
+    }
+    fn memory_load(
+        &mut self,
+        inst: InstId,
+        _t: f64,
+        w: &mut Unpack,
+        _s0: &mut [f64],
+    ) -> Result<(), String> {
+        let l = (self.lanes.iter_mut().find(|l| l.inst == inst)).ok_or("no such module")?;
+        l.bound = w.f()?;
+        if w.count()? != l.va.lim_state.len() {
+            return Err("the saved limiter history belongs to another module".into());
+        }
+        for v in &mut l.va.lim_state {
+            *v = w.of()?;
+        }
+        w.end()
+    }
     fn hold_sources(&mut self, phase: Option<Phase>) {
         self.held = phase;
     }

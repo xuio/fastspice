@@ -94,9 +94,12 @@ impl Enc<'_> {
     fn b(&mut self, v: bool) {
         self.u(u64::from(v));
     }
-    fn s(&mut self, v: &str) {
+    fn bytes(&mut self, v: &[u8]) {
         self.u(v.len() as u64);
-        let _ = self.0.write_all(v.as_bytes());
+        let _ = self.0.write_all(v);
+    }
+    fn s(&mut self, v: &str) {
+        self.bytes(v.as_bytes());
     }
     fn strs(&mut self, v: &[String]) {
         self.u(v.len() as u64);
@@ -149,13 +152,16 @@ impl Dec<'_> {
             _ => Err("point result: bad flag".into()),
         }
     }
-    fn s(&mut self) -> DResult<String> {
+    fn bytes(&mut self) -> DResult<Vec<u8>> {
         let n = self.len()?;
         let mut h = Vec::new();
         match (&mut self.0).take(n as u64).read_to_end(&mut h) {
-            Ok(k) if k == n => String::from_utf8(h).map_err(|e| e.to_string()),
+            Ok(k) if k == n => Ok(h),
             _ => Err("point result truncated".into()),
         }
+    }
+    fn s(&mut self) -> DResult<String> {
+        String::from_utf8(self.bytes()?).map_err(|e| e.to_string())
     }
     fn strs(&mut self) -> DResult<Vec<String>> {
         (0..self.len()?).map(|_| self.s()).collect()
@@ -172,13 +178,14 @@ impl Dec<'_> {
     }
 }
 
-const KINDS: [AnalysisKind; 6] = [
+const KINDS: [AnalysisKind; 7] = [
     AnalysisKind::Tran,
     AnalysisKind::Ac,
     AnalysisKind::Dc,
     AnalysisKind::Op,
     AnalysisKind::Noise,
     AnalysisKind::Tf,
+    AnalysisKind::Hb,
 ];
 const SEVERITIES: [Severity; 5] = [
     Severity::Note,
@@ -281,6 +288,13 @@ fn encode_to(r: &mut Result<Point, JobError>, w: &mut dyn Write) -> Result<(), S
             }
             e.f(p.out.sw_hj);
             e.u(p.out.sw_capflips);
+            e.b(p.out.hb_doubt);
+            e.s(&p.out.saved);
+            e.u(p.out.files.len() as u64);
+            for (name, bytes) in &p.out.files {
+                e.s(name);
+                e.bytes(bytes);
+            }
             e.b(p.out.fra.is_some());
             if let Some(r) = &p.out.fra {
                 let v = r.encode();
@@ -444,6 +458,11 @@ fn decode_from(
                 .collect::<DResult<Vec<_>>>()?;
             out.sw_hj = d.f()?;
             out.sw_capflips = d.u()?;
+            out.hb_doubt = d.b()?;
+            out.saved = d.s()?;
+            out.files = (0..d.len()?)
+                .map(|_| Ok((d.s()?, d.bytes()?)))
+                .collect::<DResult<Vec<_>>>()?;
             if d.b()? {
                 let v = (0..d.len()?).map(|_| d.f()).collect::<DResult<Vec<_>>>()?;
                 let r = fs_out::fra::FraRun::decode(&v, d.strs()?);
@@ -489,8 +508,13 @@ fn decode_from(
                 notes,
                 lu_peak,
                 device,
-                // pool workers never run `.dc temp` points (their decks run serially)
-                op_x: Vec::new(),
+                // pool workers never run points that start from each other (`Chain`)
+                end: None,
+                unsolved: false,
+                // library callers have no step processes
+                ahead: Vec::new(),
+                state: None,
+                period: None,
             })
         }
         1 => Err(match d.u()? {
@@ -762,7 +786,7 @@ fn request(i: usize, threads: usize, values: &[(String, f64)]) -> String {
 }
 
 /// A fitted model as a line for a worker.
-fn model_line(h: &Handed) -> String {
+pub(crate) fn model_line(h: &Handed) -> String {
     let mut s = String::with_capacity(2 * (h.key.len() + h.bytes.len()) + 16);
     let hex = |s: &mut String, b: &[u8]| {
         for x in b {
@@ -780,7 +804,7 @@ fn model_line(h: &Handed) -> String {
 }
 
 /// The model of a line without its first word.
-fn model_from(line: &str) -> Option<Handed> {
+pub(crate) fn model_from(line: &str) -> Option<Handed> {
     let hex = |t: &str| -> Option<Vec<u8>> {
         let digit = |c: u8| char::from(c).to_digit(16);
         let one = |p: &[u8]| Some((digit(p[0])? * 16 + digit(*p.get(1)?)?) as u8);
@@ -815,6 +839,11 @@ pub fn worker_main(deck: &Path, o: &Opts) -> i32 {
     let _jitstats = engine::JitStatsOnDrop(&caches);
     let c0 = std::sync::Arc::clone(d.first());
     let plan = job::OutputPlan::new(&c0, &o).fra(&c0, o.write_raw);
+    let noise = crate::noisecols::of_steps(&c0, n, |i| d.circuit(i), &o);
+    let ctl = Control {
+        noise: noise.as_deref(),
+        ..Control::default()
+    };
     // made for the first point: it takes the names of the last one
     let mut post = None;
     let mut out = std::io::stdout().lock();
@@ -869,8 +898,7 @@ pub fn worker_main(deck: &Path, o: &Opts) -> i32 {
                         }
                         post = Some(plan);
                     }
-                    let p =
-                        job::simulate_point_as(&c, &o, Control::default(), plan, &caches, None)?;
+                    let p = job::simulate_point_as(&c, &o, ctl, plan, &caches, None)?;
                     job::measure_point(post.as_ref().and_then(Option::as_ref), i, p)
                 })
             }
@@ -975,7 +1003,11 @@ impl ParentWatch {
 pub fn deck_has_step(deck: &Path) -> bool {
     std::fs::read(deck).is_ok_and(|b| {
         b.split(|&c| c == b'\n').any(|l| {
-            let l = l.trim_ascii_start();
+            let mut l = l.trim_ascii_start();
+            // a directive on a schematic: `TEXT X Y Left 2 !.step ...`
+            if l.starts_with(b"TEXT ") {
+                l = l.split(|&c| c == b'!').nth(1).unwrap_or(l);
+            }
             l.len() >= 5 && l[..5].eq_ignore_ascii_case(b".step")
         })
     })
@@ -1518,6 +1550,9 @@ mod tests {
                 sw_flips: vec![[2e-9, 3e-9, 1e-9]],
                 sw_hj: 1e-8,
                 sw_capflips: 3,
+                hb_doubt: true,
+                saved: ".solution\n".into(),
+                files: vec![("a.nds".into(), vec![0, 255])],
                 fra: Some(fra_run()),
                 ..StepOutput::default()
             },
@@ -1590,6 +1625,7 @@ mod tests {
                 from: None,
                 to: Some(-0.0),
                 decided: vec![1e-3],
+                parts: vec![2.0],
             }],
             notices: vec!["notice".into()],
             fourier: vec!["f".into(), String::new()],

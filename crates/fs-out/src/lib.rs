@@ -15,9 +15,11 @@ pub mod fmt;
 pub mod four;
 pub mod fra;
 pub mod fsrs;
+pub mod hb;
 pub mod log;
 pub mod meas;
 pub mod modtrap;
+pub mod parts;
 pub mod plot;
 pub mod post;
 pub mod raw;
@@ -27,13 +29,8 @@ pub mod rows;
 pub mod si;
 mod tmpfile;
 
+pub use fs_ir::PRODUCT_VERSION;
 pub use plot::{AnalysisKind, C64, Column, Plot};
-
-/// The product (release) version written into `.raw` headers and the default `.log` program line
-/// It is NOT this crate's `CARGO_PKG_VERSION`: a release may bump only the user-facing
-/// crates (fs-cli, fs-py). Bump it with fs-cli/fs-py; the fs-cli and fs-py tests
-/// `product_version_matches_crate` fail when they disagree.
-pub const PRODUCT_VERSION: &str = "1.1.0";
 
 /// `a == b` for `&str` in const context: fs-cli and fs-py assert at compile time that their
 /// `CARGO_PKG_VERSION` equals [`PRODUCT_VERSION`] (a release bump that misses one does not build).

@@ -1,0 +1,14 @@
+R[0] A[0] 0 1k
+R[1] A[1] 0 1k
+R[2] A[2] 0 1k
+R[3] A[3] 0 1k
+R5 A[2] 0 1k
+R6 A2 0 1k
+R7[3] B 0 1k
+R7[2] B 0 1k
+R7[1] B 0 1k
+R§Z[1] NC_01 0 1k
+R§Z[2] NC_02 0 1k
+.op
+.backanno
+.end

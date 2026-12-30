@@ -377,6 +377,42 @@ pub fn step_notices(steps: &[(&[FraDev], &FraRun)]) -> Vec<Vec<String>> {
     v
 }
 
+/// Per `.step` point, what LTspice's margin line and tables do not say: the gain margin of a loop
+/// whose gain does not fall through 0 dB, and a sweep whose phase steps are too large for
+/// any margin.
+pub fn margin_notices(steps: &[(&[FraDev], &FraRun)]) -> Vec<Vec<String>> {
+    let one = |d: &FraDev, o: &FraOut| {
+        let mut v = Vec::new();
+        let Some(m) = o.margins else { return v };
+        let pts: Vec<(f64, (f64, f64))> = o.points.iter().map(|p| (p.0, p.1)).collect();
+        if let (Margins::NoCrossover, Some((db, f))) = (m, fs_spec::fra::gain_margin(&pts)) {
+            v.push(format!(
+                "NOTICE: FRA Instance {}: the gain does not fall through 0 dB, so LTspice gives no \
+                 margins; the phase does cross -180 degrees: Gain Margin = {db:.1} dB at {}",
+                d.name,
+                freq_text(f)
+            ));
+        }
+        if let Some((s, a, b)) = fs_spec::fra::phase_step(&pts).filter(|s| s.0 > 90.0) {
+            v.push(format!(
+                "WARNING: FRA Instance {}: the phase steps {s:.0} degrees between {} and {}: too few \
+                 frequencies for reliable margins; use a larger oct",
+                d.name,
+                freq_text(a),
+                freq_text(b)
+            ));
+        }
+        v
+    };
+    (steps.iter())
+        .map(|(devs, run)| {
+            (devs.iter().zip(&run.outs))
+                .flat_map(|(d, o)| one(d, o))
+                .collect()
+        })
+        .collect()
+}
+
 /// LTspice's end-of-run line of one gain-mode device.
 fn margin_line(name: &str, m: Margins) -> String {
     match m {

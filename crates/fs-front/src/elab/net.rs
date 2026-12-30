@@ -70,6 +70,8 @@ struct NetCard {
     z0: Option<f64>,
     noise: bool,
     stab: bool,
+    /// `.net V1 V2 hb`: large-signal S-parameters.
+    hb: bool,
     loc: SrcLoc,
 }
 
@@ -264,6 +266,7 @@ impl Elab<'_> {
             z0: None,
             noise: false,
             stab: false,
+            hb: false,
             loc,
         };
         for (i, t) in toks.iter().enumerate() {
@@ -302,7 +305,28 @@ impl Elab<'_> {
                 Some(_) => {
                     return Err(bad(format!("unexpected {t}: the .net output comes first")));
                 }
+                // no source can have this name
+                None if t.eq_ignore_ascii_case("hb") => card.hb = true,
                 None => card.sources.push(t.to_lowercase()),
+            }
+        }
+        if card.hb {
+            let word = [
+                (card.output.is_some(), "an output V(..) or I(R..)"),
+                (card.rin.is_some(), "Rin="),
+                (card.rout.is_some(), "Rout="),
+                (card.z0.is_some(), "z0="),
+                (card.noise, "noise=1"),
+                (card.stab, "stab=1"),
+            ];
+            if let Some((_, w)) = word.iter().find(|w| w.0) {
+                return Err(err(
+                    "net:hb:form",
+                    format!(
+                        ".net ... hb does not take {w}: list the ports as voltage sources with \
+                         Rser= (the reference impedance) and TONE(freq dbm=), .net V1 V2 hb"
+                    ),
+                ));
             }
         }
         match (&card.output, card.sources.len()) {
@@ -443,6 +467,7 @@ impl Elab<'_> {
             fstart: self.sweep_num(&toks[2])?,
             fstop: self.sweep_num(&toks[3])?,
             list: Vec::new(),
+            hb: false,
         };
         self.net.sp.push((loc, noise));
         Ok(a)
@@ -466,13 +491,41 @@ impl Elab<'_> {
         let Some((word, loc)) = request else {
             return Vec::new();
         };
+        if let Some(card) = st.cards.iter().find(|c| c.hb) {
+            return match self.net_large(card, &st.cards, analyses) {
+                Ok(s) => s.into_iter().collect(),
+                Err(e) => {
+                    self.report(e, Some(card.loc));
+                    Vec::new()
+                }
+            };
+        }
+        if matches!(analyses.first(), Some(Analysis::Ac { hb: true, .. })) {
+            self.diags.push(
+                Severity::Unsupported,
+                "fs:hb:net",
+                Some(loc),
+                format!(
+                    "{word} with .ac ... hb: network parameters on a .hb solution are not available"
+                ),
+            );
+            return Vec::new();
+        }
         if !matches!(analyses.first(), Some(Analysis::Ac { .. })) {
             // LTspice runs such a deck without a message and without the vectors
+            let large = match analyses.first() {
+                Some(Analysis::Hb { .. }) => {
+                    "; large-signal S-parameters on the .hb solution: .net V1 V2 hb"
+                }
+                _ => "",
+            };
             self.diags.push(
                 Severity::Notice,
                 "net:no-ac",
                 Some(loc),
-                format!("{word} without .ac: no network parameters (they need its frequencies)"),
+                format!(
+                    "{word} without .ac: no network parameters (they need its frequencies){large}"
+                ),
             );
             return Vec::new();
         }
@@ -757,6 +810,84 @@ impl Elab<'_> {
             ports,
             noise: card.noise,
             stab: card.stab,
+            hb: false,
+            loc: Some(card.loc),
+        }))
+    }
+
+    /// `.net V1 V2 ... hb`: every port a voltage source with `Rser=` and one `TONE`, which
+    /// is its level and its frequency.
+    fn net_large(
+        &mut self,
+        card: &NetCard,
+        cards: &[NetCard],
+        analyses: &[Analysis],
+    ) -> Result<Option<NetSpec>, LErr> {
+        if cards.len() > 1 {
+            return Err(err(
+                "net:hb:cards",
+                "a deck with .net ... hb takes no other .net card",
+            ));
+        }
+        match analyses.first() {
+            Some(Analysis::Hb { wave: None, .. }) => {}
+            Some(Analysis::Hb { .. }) => {
+                return Err(err(
+                    "net:hb:wave",
+                    ".net ... hb: the word wave of the .hb card needs a run without the .net card \
+                     (the result is the S-parameters, one .hb solution per port)",
+                ));
+            }
+            _ => {
+                return Err(err(
+                    "net:hb:no-card",
+                    ".net ... hb needs a .hb card with the frequencies of the ports as its only \
+                     analysis, e.g. .hb 100Meg",
+                ));
+            }
+        }
+        if card.sources.iter().any(|s| self.failed_elems.contains(s)) {
+            return Ok(None);
+        }
+        let mut ports = Vec::with_capacity(card.sources.len());
+        for s in &card.sources {
+            let (p, given) = self.net_source_port(s, None)?;
+            let need = |what: &str| {
+                err(
+                    "net:hb:port",
+                    format!(
+                        ".net ... hb: port {s} {what}; a port is a voltage source with its reference \
+                         impedance, its level and its frequency: {s} n+ n- TONE(100Meg dbm=-10) \
+                         Rser=50"
+                    ),
+                )
+            };
+            if p.kind != NetPortKind::Vsource {
+                return Err(need("is a current source"));
+            }
+            if !given {
+                return Err(need("has no Rser="));
+            }
+            let wave = p.elem.and_then(|e| {
+                let src = self.insts[e as usize].source.as_ref()?;
+                src.wave.as_ref()
+            });
+            match wave {
+                Some(w) if w.kind == WaveKind::Tones => match w.args[..] {
+                    [_, 0.0, ..] => return Err(need("has the level 0")),
+                    [_, _, _, _] => {}
+                    _ => return Err(need("has more than one TONE or a modulated one (am=)")),
+                },
+                _ => return Err(need("has no TONE(...)")),
+            }
+            ports.push(p);
+        }
+        Ok(Some(NetSpec {
+            source: card.sources[0].clone(),
+            ports,
+            noise: false,
+            stab: false,
+            hb: true,
             loc: Some(card.loc),
         }))
     }
@@ -847,6 +978,7 @@ impl Elab<'_> {
             ports,
             noise,
             stab: false,
+            hb: false,
             loc: Some(loc),
         })
     }

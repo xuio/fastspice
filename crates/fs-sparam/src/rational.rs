@@ -345,6 +345,17 @@ pub fn relocate(s: &Samples, poles: Vec<C64>, rounds: usize) -> Vec<C64> {
         let mut all = Mat::zeros(many * (n + 1) + 1, n + 1);
         let flops = m as f64 * (4 * kk) as f64 * ((2 * n + 2) * (2 * n + 2)) as f64;
         let parts = each(many, flops, |e| {
+            // a function that is 0 says nothing about the poles
+            if e < m
+                && s.f
+                    .iter()
+                    .skip(e)
+                    .step_by(m)
+                    .all(|f| f.re == 0.0 && f.im == 0.0)
+                && s.at_zero.is_none()
+            {
+                return vec![0.0; (n + 1) * (n + 2) / 2];
+            }
             let (c, at) = if e < m {
                 let mut c = Column::new(s, e);
                 if let Some(z) = s.at_zero {

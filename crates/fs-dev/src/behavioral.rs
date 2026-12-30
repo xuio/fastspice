@@ -63,10 +63,11 @@ use fs_spec::wave::{BreakCursor, times_lazy};
 
 use crate::api::{
     CellId, Class, DecisionId, Decisions, Decline, DeviceKind, Diagnostic, EvalError, Group, Init,
-    IterCx, IterStatus, Phase, PhaseCx, PlanCx, StateId, States, StepCx, Tier,
+    IterCx, IterStatus, JumpedEdge, Phase, PhaseCx, PlanCx, StateId, States, StepCx, Tier,
 };
 use crate::bsmall::{SsLane, SsOut};
 use crate::bstate::{StateX, states_per_lane};
+use crate::memory::{Pack, Unpack};
 use crate::params;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,7 +177,7 @@ struct BGroup {
     nojac_any: bool,
     tier: Tier,
     temp: f64,
-    /// Corners of the lanes' `table(time, ...)` calls (`timetable`): ascending times, and
+    /// Corners of the lanes' expressions at known times (`timetable`), ascending, and
     /// the posting cursor of the current analysis phase.
     corners: Vec<f64>,
     corner_cur: BreakCursor,
@@ -333,7 +334,34 @@ struct Lanes {
     /// been evaluated since that commit and its `f0` is that value (`Lanes::committed`).
     facc: Vec<f64>,
     trip_ep: Vec<u64>,
+    /// Kept only for a steep shape (`Canon::steep`) once `Group::edge_arm` was called.
+    edge: Option<EdgeAt>,
 }
+
+/// The inputs and parameters of a shape's lanes at the last committed point (empty: none
+/// yet), the values, and how fast these moved in the step to it (1/s).
+#[derive(Default)]
+struct EdgeAt {
+    x: Vec<f64>,
+    p: Vec<u64>,
+    f: Vec<f64>,
+    rate: Vec<f64>,
+}
+
+/// An edge is a move of a source of which 80 % lie within this part of the step. 0.25
+/// leaves the bends of an edge as wide as the step to the grid, which shifts the instants of a
+/// closed loop by up to an eighth of a step; 0.8 is a straight line.
+const EDGE_WIDTH: f64 = 0.5;
+/// A move below this part of the value is no edge.
+const EDGE_MOVE: f64 = 1e-2;
+/// Nor is one that goes on at between 1/3 and this many times the rate of the step before (a
+/// smooth signal; no evaluation needed).
+const EDGE_RATE: f64 = 1.3;
+/// An edge starts and ends where the source is this part of its move from its levels.
+const EDGE_FLAT: f64 = 1e-3;
+/// .. but at most this many times the width of its steep part (10..90 %) before and after that:
+/// `tanh` needs 1.07, the long tails of `atan` are left to the ordinary steps.
+const EDGE_TAIL: f64 = 1.2;
 
 /// Trip cut lazy snapshot: before the loads of `lanes` overwrite their
 /// `f0`, keep each lane's committed value once per epoch `ep`: its current `f0` (the value at
@@ -366,6 +394,119 @@ fn par_value(p: Par, t: f64, temp: f64) -> f64 {
 }
 
 impl Lanes {
+    /// Keeps the committed point of a steep shape (`Lanes::edge`), reached with step `h`.
+    fn edge_commit(&mut self, h: f64) {
+        if let (Some(e), true) = (&mut self.edge, self.valid) {
+            if e.f.is_empty() {
+                (e.x, e.p) = (self.last_x.clone(), self.last_par.clone());
+                (e.f, e.rate) = (self.f0.clone(), vec![0.0; self.n]);
+                return;
+            }
+            // (a few numbers each: loops, no calls)
+            for (r, (a, &b)) in e.rate.iter_mut().zip(e.f.iter_mut().zip(&self.f0)) {
+                *r = (b - *a) / h;
+                *a = b;
+            }
+            for (a, &b) in e.x.iter_mut().zip(&self.last_x) {
+                *a = b;
+            }
+            for (a, &b) in e.p.iter_mut().zip(&self.last_par) {
+                *a = b;
+            }
+        }
+    }
+
+    /// The edges between the committed point and the last load, a step `h` later, each
+    /// lane's inputs on the straight line between the two (T0, the same bits in every tier).
+    fn edges(&self, kind: Out, h: f64, sink: &mut dyn FnMut(JumpedEdge)) {
+        let Some(e) = self.edge.as_ref().filter(|e| !e.f.is_empty()) else {
+            return;
+        };
+        let small = match kind {
+            Out::V => 1e-4,
+            Out::I => 1e-9,
+            Out::R => 1e-6,
+        };
+        let nv = self.nv;
+        for l in 0..self.n {
+            let (a, d) = (e.f[l], self.f0[l] - e.f[l]);
+            let least = EDGE_MOVE * fs_spec::fmax(a.abs(), self.f0[l].abs());
+            // (false for a NaN)
+            if !(d.abs() > small && d.abs() > least) {
+                continue;
+            }
+            let faster = d / (e.rate[l] * h);
+            if faster > 1.0 / 3.0 && faster < EDGE_RATE {
+                continue;
+            }
+            // the rest of a move the step before has all but ended
+            if faster.abs() < EDGE_MOVE {
+                continue;
+            }
+            let part = |s: f64| {
+                let mut cur = self.cur.borrow_mut();
+                let (inbuf, eo) = &mut *cur;
+                inbuf.clear();
+                let on = |a: f64, b: f64| a + s * (b - a);
+                let xs = e.x[l * nv..].iter().zip(&self.last_x[l * nv..]).take(nv);
+                inbuf.extend(xs.map(|(&a, &b)| on(a, b)));
+                let ps = e.p.iter().zip(&self.last_par);
+                inbuf.extend(ps.map(|(&a, &b)| on(f64::from_bits(a), f64::from_bits(b))));
+                let (vars, pars) = inbuf.split_at(nv);
+                let mut t0 = self.t0s[l].borrow_mut();
+                t0.eval(&self.canons[l], vars, pars, eo);
+                (eo.values[0] * self.k - a) / d
+            };
+            // the places of 10 % and 90 % between two bounds each, only as close as the answer
+            // needs: a smooth move is decided by two to a few evaluations
+            let (mut lo, mut hi) = ((0.0, 1.0), (0.0, 1.0));
+            let mut s = 0.5 * (1.0 - EDGE_WIDTH);
+            let mut width = None;
+            for i in 0..60 {
+                let v = part(s);
+                for (level, at) in [(0.1, &mut lo), (0.9, &mut hi)] {
+                    if v < level {
+                        at.0 = fs_spec::fmax(at.0, s);
+                    } else {
+                        at.1 = fs_spec::fmin(at.1, s);
+                    }
+                }
+                let (least, most) = (hi.0 - lo.1, hi.1 - lo.0);
+                // too wide, or no width at all: a jump, which its comparison locates
+                if least >= EDGE_WIDTH || most <= 1e-8 {
+                    break;
+                }
+                let (a, b): (f64, f64) = if lo.1 - lo.0 > hi.1 - hi.0 { lo } else { hi };
+                if most <= EDGE_WIDTH && b - a <= 0.02 * least {
+                    width = Some(most);
+                    break;
+                }
+                s = if i == 0 { 1.0 - s } else { 0.5 * (a + b) };
+            }
+            let Some(width) = width else { continue };
+            // where the move starts and ends, at most a tail away from the steep part
+            let place = |level: f64, mut a: f64, mut b: f64| {
+                for _ in 0..8 {
+                    let m = 0.5 * (a + b);
+                    if part(m) < level {
+                        a = m;
+                    } else {
+                        b = m;
+                    }
+                }
+                0.5 * (a + b)
+            };
+            let tail = EDGE_TAIL * width;
+            let from = place(EDGE_FLAT, fs_spec::fmax(lo.0 - tail, 0.0), lo.1);
+            let to = place(1.0 - EDGE_FLAT, hi.0, fs_spec::fmin(hi.1 + tail, 1.0));
+            sink(JumpedEdge {
+                inst: self.insts[l],
+                from,
+                to,
+            });
+        }
+    }
+
     /// Lane `l`'s output value (before the output scale `k`) from its expression value
     /// `f_raw`: the lane's `IC=` in an operating-point phase, else `f_raw`.
     #[inline]
@@ -1441,6 +1582,41 @@ impl BGroup {
 static NO_X: [f64; 1] = [0.0];
 
 impl Group for BGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::Own
+    }
+    /// The histories of `delay()`; `ddt`, `idt` and the held conditions have slots.
+    fn memory_save(&self, sink: &mut dyn FnMut(InstId, Pack)) {
+        for sh in &self.shapes {
+            for (l, &inst) in sh.ln.insts.iter().enumerate() {
+                let mut p = Pack::default();
+                if let Some(sx) = &sh.ln.sx {
+                    sx.memory_save(l, &mut p);
+                }
+                sink(inst, p);
+            }
+        }
+    }
+    fn memory_load(
+        &mut self,
+        inst: InstId,
+        _t: f64,
+        w: &mut Unpack,
+        _s0: &mut [f64],
+    ) -> Result<(), String> {
+        // the first step after a saved point is not the first one after an operating point, in
+        // which `idt` adds nothing (`eval_step`)
+        self.commits = self.commits.max(2);
+        for sh in &mut self.shapes {
+            if let Some(l) = sh.ln.insts.iter().position(|&i| i == inst) {
+                if let Some(sx) = &mut sh.ln.sx {
+                    sx.memory_load(l, w)?;
+                }
+                return w.end();
+            }
+        }
+        Err("no such source".into())
+    }
     fn hold_sources(&mut self, phase: Option<Phase>) {
         self.time_held = phase.is_some();
     }
@@ -1761,6 +1937,32 @@ impl Group for BGroup {
         !self.has_nojac()
     }
 
+    /// By the shared T0 code in every tier; the state parameters are those of the
+    /// operating point ([`Group::accept`]).
+    fn start_decisions(&self, t: f64, x: &[f64], dec: &mut Decisions) {
+        let t = crate::api::held_time(self.time_held, t);
+        for ln in self.shapes.iter().map(|sh| &sh.ln).filter(|ln| ln.nd > 0) {
+            let mut cur = ln.cur.borrow_mut();
+            let (inbuf, eo) = &mut *cur;
+            for l in 0..ln.n {
+                inbuf.clear();
+                let vars = &ln.var_unk[l * ln.nv..(l + 1) * ln.nv];
+                inbuf.extend(vars.iter().map(|&u| x[u as usize]));
+                inbuf.extend(ln.pars.iter().map(|&p| par_value(p, t, self.temp)));
+                if let Some(sx) = &ln.sx {
+                    inbuf.extend_from_slice(&sx.sp[l * sx.ns..(l + 1) * sx.ns]);
+                }
+                let (vars, pars) = inbuf.split_at(ln.nv);
+                ln.t0s[l].borrow_mut().eval(&ln.canons[l], vars, pars, eo);
+                let ids = &ln.dec[l * ln.nd..(l + 1) * ln.nd];
+                for ((&id, &b), &c) in ids.iter().zip(&eo.bits).zip(&eo.cross) {
+                    dec.bits[id as usize] = b;
+                    dec.cross[id as usize] = c;
+                }
+            }
+        }
+    }
+
     /// Stateful functions: the states of the accepted point from each lane's last evaluation
     /// (bstate). A shape not evaluated in this phase (the transient's `uic` start) is first
     /// evaluated at `x` with the OP forms, by the shared T0 code.
@@ -1798,7 +2000,7 @@ impl Group for BGroup {
         }
     }
 
-    fn commit(&mut self, _cx: &StepCx) {
+    fn commit(&mut self, cx: &StepCx) {
         self.commits += 1;
         // trip cut: a new epoch; each lane keeps the committed point's
         // value lazily before its next load overwrites it (`trip_keep`; `accept` also runs on
@@ -1808,6 +2010,22 @@ impl Group for BGroup {
             if let Some(sx) = &mut sh.ln.sx {
                 sx.commit();
             }
+            sh.ln.edge_commit(cx.h);
+        }
+    }
+
+    fn edge_arm(&mut self) -> bool {
+        for ln in self.shapes.iter_mut().map(|sh| &mut sh.ln) {
+            if ln.canons[0].steep() {
+                ln.edge = Some(Default::default());
+            }
+        }
+        self.shapes.iter().any(|sh| sh.ln.edge.is_some())
+    }
+
+    fn edges(&self, h: f64, sink: &mut dyn FnMut(JumpedEdge)) {
+        for sh in &self.shapes {
+            sh.ln.edges(self.out, h, sink);
         }
     }
 
@@ -1841,7 +2059,7 @@ impl Group for BGroup {
         })
     }
 
-    /// The points of `table(time, ...)`, each once (as the sources' corners).
+    /// The corners at known times, each once (as the sources' corners).
     fn breakpoints(&mut self, cx: &StepCx, sink: &mut dyn FnMut(f64)) {
         if self.phase == Phase::DcOp || self.corners.is_empty() {
             return;
@@ -1864,6 +2082,11 @@ impl Group for BGroup {
             }
         }
         m
+    }
+
+    fn longest_delay(&self, st: &States) -> f64 {
+        let s = self.shapes.iter().filter_map(|s| s.ln.sx.as_ref());
+        s.fold(0.0, |a, sx| fs_spec::fmax(a, sx.longest_delay(st.s0)))
     }
 
     fn diagnostics(&self, sink: &mut dyn FnMut(&Diagnostic)) {
@@ -2136,7 +2359,7 @@ impl DeviceKind for Behavioral {
                 let sh = Shape::new(lanes);
                 #[cfg(feature = "jit")]
                 let sh = Shape {
-                    jit: jit::Slot::new(&sh.prog, policy, &cache),
+                    jit: jit::Slot::new(&sh.prog, sh.vm.capacity(), policy, &cache),
                     ..sh
                 };
                 sh
@@ -2435,6 +2658,7 @@ impl Shape {
             trip_any: false,
             trip_mindt: f64::INFINITY,
             facc: vec![f64::NAN; n],
+            edge: None,
             trip_ep: vec![0; n],
         };
         let mut max_nc = 0;
@@ -2655,12 +2879,13 @@ mod jit {
             }
         }
 
-        pub(super) fn new(p: &Program, policy: Policy, cache: &Arc<Cache>) -> Slot {
+        /// `cap`: capacity of the VM the slot will run with.
+        pub(super) fn new(p: &Program, cap: usize, policy: Policy, cache: &Arc<Cache>) -> Slot {
             let state = match policy {
                 Policy::Off => State::Off,
                 // code compiled earlier in this job (.step points, other analyses): attach now
                 Policy::Quick | Policy::QuickBg => {
-                    match cache.get(p, &fs_exprjit::batch::quick_options()) {
+                    match cache.get(p, &fs_exprjit::batch::quick_options().for_cap(cap)) {
                         Some(j) if j.matches(p) => State::Ready(j),
                         _ => State::Vm {
                             evals: 0,
@@ -2672,7 +2897,7 @@ mod jit {
                     evals: 0,
                     lane_evals: 0,
                 },
-                Policy::Sync(o) => match cache.get_or_compile(p, &o) {
+                Policy::Sync(o) => match cache.get_or_compile(p, &o.for_cap(cap)) {
                     Ok(j) if j.matches(p) => State::Ready(j),
                     _ => State::Off,
                 },
@@ -2753,19 +2978,21 @@ mod jit {
                     vm.run_lanes(p, c, lanes);
                     *evals += 1;
                     *lane_evals += lanes.len() as u64;
+                    let cap = vm.capacity();
                     // re-decide every 64 evaluations (cheap)
                     if self.quick {
                         if self.bg && quick_decide(*evals, *lane_evals, p.len(), true) {
                             self.state = match &self.cache {
-                                Some(c) => State::Pending(
-                                    c.compile_background(p, fs_exprjit::batch::quick_options()),
-                                ),
+                                Some(c) => State::Pending(c.compile_background(
+                                    p,
+                                    fs_exprjit::batch::quick_options().for_cap(cap),
+                                )),
                                 None => State::Off,
                             };
                         } else if !self.bg && quick_decide(*evals, *lane_evals, p.len(), false) {
                             // on this thread (single-core metric); the result is the same
                             // bits as the VM, so the switch point never changes a result
-                            self.state = match fs_exprjit::batch::compile_quick(p) {
+                            self.state = match fs_exprjit::batch::compile_quick(p, cap) {
                                 Ok(j) if j.matches(p) => {
                                     if let Some(c) = &self.cache {
                                         c.insert(j.clone());
@@ -2781,7 +3008,9 @@ mod jit {
                         && Model::current().worth_compiling(*evals, *lane_evals, p.len(), 1.0)
                     {
                         self.state = match &self.cache {
-                            Some(c) => State::Pending(c.compile_background(p, Options::default())),
+                            Some(c) => State::Pending(
+                                c.compile_background(p, Options::default().for_cap(cap)),
+                            ),
                             None => State::Off,
                         };
                     }

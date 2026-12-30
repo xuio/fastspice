@@ -6,7 +6,7 @@
 //! * EFT (IEC 61000-4-4 6.2.2 / Table 2): 50 ohm: V_p = V/2 +-10 %, t_r 5 +-1.5 ns, t_w 50 +-15
 //!   ns; 1000 ohm: V_p = V x 1000/1050 +-20 %, t_w 35..150 ns; bursts: 75 pulses, one every 1/f;
 //! * surge (IEC 61000-4-5 Tables 2-6, 8): open circuit 1.2 us +-30 % / 50 us +-20 % (CDN: the
-//!   Table 4 duration bands), short circuit 8 us / 20 us +-20 % and V/2 +-10 % (CDN L-G: 2.5 us /
+//!   Table 4 duration bands), short circuit 8 us / 20 us +-20 %, back swing at most 30 %, and V/2 +-10 % (CDN L-G: 2.5 us /
 //!   25 us +-30 %, V/12 +-10 %; signal lines: 87 A at 4 kV +-20 %);
 //! * surge 10/700 us (Annex A Tables A.1, A.2; fitted elements): open circuit 10 us +-30 % /
 //!   700 us +-20 %, V +-10 %; short circuit 5 us / 320 us +-20 %, V/40 ohm +-10 %.
@@ -188,6 +188,7 @@ fn surge(dir: &Path, p: &Pulse, l: u8, kv: f64, lib: &str, fails: &mut Vec<Strin
         wi.front_current() * 1e6,
         i_tw * 1e6
     );
+    let back = isc.iter().copied().fold(0.0, fs_spec::fmin) / wi.peak;
     let v = kv * 1e3;
     band(fails, &format!("{sub} Voc"), wv.peak, v, 0.10);
     band(
@@ -209,6 +210,7 @@ fn surge(dir: &Path, p: &Pulse, l: u8, kv: f64, lib: &str, fails: &mut Vec<Strin
                 0.20,
             );
             band(fails, &format!("{sub} Isc Td"), 1.18 * i_tw, 20e-6, 0.20);
+            check(fails, &format!("{sub} Isc back swing"), back, -0.30, 0.0);
         }
         "surge-cdn-ll" => {
             check(fails, &format!("{sub} Voc Tw"), v_tw, 40e-6, 60e-6);
@@ -221,6 +223,7 @@ fn surge(dir: &Path, p: &Pulse, l: u8, kv: f64, lib: &str, fails: &mut Vec<Strin
                 0.20,
             );
             band(fails, &format!("{sub} Isc Td"), 1.18 * i_tw, 20e-6, 0.20);
+            check(fails, &format!("{sub} Isc back swing"), back, -0.30, 0.0);
         }
         "surge-cdn-lg" => {
             check(fails, &format!("{sub} Voc Tw"), v_tw, 25e-6, 60e-6);

@@ -276,9 +276,15 @@ fn powi_identity() {
             same(out[0], s0) && same(out[1], s1) && same(out[2], s0),
             "array powi({a:e}, {n})"
         );
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(any(
+            target_arch = "aarch64",
+            all(target_family = "wasm", target_feature = "relaxed-simd")
+        ))]
         {
+            #[cfg(target_arch = "aarch64")]
             use fs_libm::neon;
+            #[cfg(target_family = "wasm")]
+            use fs_libm::wasm as neon;
             let v = neon::to_lanes(neon::powi(neon::from_lanes(a, b), n));
             assert!(
                 same(v[0], s0) && same(v[1], s1),

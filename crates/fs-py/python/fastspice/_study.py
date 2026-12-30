@@ -5,7 +5,8 @@ import os
 from dataclasses import dataclass, field
 from typing import Iterable, Mapping, Optional, Sequence, Union
 
-from . import _native
+from . import _circuit, _native
+from ._api import _study_hosts
 from ._errors import classify
 
 PathLike = Union[str, "os.PathLike[str]"]
@@ -76,19 +77,26 @@ class Study:
                "stopped"): the same place on every machine, unlike a time limit
     goals      {.meas name: (min, max)}, None for an open side; (min, max, part) with part "mag",
                "phase", "re" or "im" reads a complex .ac value other than in dB
+    hosts      do the runs on several machines, as in `run_many` (`ssh_cmd`, `exe`: there too);
+               the results are the same. Not with `jobs`: "local?jobs=4". The connections last
+               as long as the `Study`
     """
 
-    def __init__(self, deck: PathLike, *, jobs: Optional[int] = None, mode: str = "run",
+    def __init__(self, deck: _circuit.Deck, *, jobs: Optional[int] = None, mode: str = "run",
                  spec: Optional[str] = None, lib_dirs: Iterable[PathLike] = (),
-                 max_steps: Optional[int] = None, goals: Optional[Mapping] = None):
+                 max_steps: Optional[int] = None, goals: Optional[Mapping] = None,
+                 hosts=None, ssh_cmd=None, exe=None):
         gs = []
         for name, g in dict(goals or {}).items():
             lo, hi, *part = g
             gs.append((str(name), part[0] if part else "db",
                        None if lo is None else float(lo), None if hi is None else float(hi)))
-        self._study = _native.Study(
-            os.fspath(deck), jobs=jobs, mode=mode, spec=spec,
-            lib_dirs=[os.fspath(p) for p in lib_dirs], max_steps=max_steps, goals=gs)
+        path, text, _ = _circuit.deck(deck)
+        with _circuit.lines(deck):
+            self._study = _native.Study(
+                path, jobs=jobs, mode=mode, spec=spec, text=text,
+                lib_dirs=[os.fspath(p) for p in lib_dirs], max_steps=max_steps, goals=gs,
+                hosts=_study_hosts(hosts, ssh_cmd, exe))
 
     def run_batch(self, runs: Sequence[Mapping], *, point: Optional[int] = None) -> list:
         """One `RunResult` per item of `runs`, in that order; a failed run does not stop the

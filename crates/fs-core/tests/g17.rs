@@ -75,6 +75,9 @@ impl DeviceKind for Growth {
     }
 }
 impl Group for GrowthGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn eval_iter(
         &mut self,
         _tier: Tier,
@@ -350,6 +353,9 @@ impl DeviceKind for Shift {
     }
 }
 impl Group for ShiftGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn eval_step(&mut self, cx: &StepCx, _st: &mut States, out: &mut [f64]) {
         let after = cx.t > TSW || self.d < 0.0;
         let (n, d) = (self.n, self.d.abs());
@@ -455,6 +461,9 @@ impl DeviceKind for Scaled {
     }
 }
 impl Group for ScaledGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn eval_step(&mut self, cx: &StepCx, _st: &mut States, out: &mut [f64]) {
         let after = cx.t > TSW;
         for &(c, i, j) in &self.mat {
@@ -561,6 +570,9 @@ impl DeviceKind for Stall {
     }
 }
 impl Group for StallGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn eval_iter(
         &mut self,
         _tier: Tier,
@@ -695,6 +707,9 @@ impl DeviceKind for CwStall {
     }
 }
 impl Group for CwStallGroup {
+    fn memory(&self) -> fs_dev::memory::Memory {
+        fs_dev::memory::Memory::Refused("a part of the tests")
+    }
     fn eval_iter(
         &mut self,
         _tier: Tier,

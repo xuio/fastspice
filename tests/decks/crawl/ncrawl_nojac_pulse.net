@@ -1,0 +1,11 @@
+* G6 Newton-limited crawl whose accepted points land on the step floor:
+* ncrawl_nojac_floor.net started by a pulse edge instead of the time. The points on the floor reset
+* the count of the failures: no raise, 157120 points. The right result either way.
+Vs s 0 0.5
+Vp p 0 PULSE(0 1 1u 1p 1p 0.25n)
+B1 0 a I=1*(V(s)-V(a))*if(V(p)>0.5,1,0) NoJacob
+C1 a 0 1f
+R1 a 0 1G
+.ic V(a)=0.2
+.tran 0 1.2u 0 500p uic
+.end

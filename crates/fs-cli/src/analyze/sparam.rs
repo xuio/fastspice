@@ -363,6 +363,16 @@ pub fn noise_table(p: &NPort, gs: C64, levels: &[f64]) -> Option<(Vec<f64>, Vec<
         })
         .collect();
     let col = |g: &dyn Fn(&Noise) -> f64| q.iter().map(g).collect::<Vec<f64>>();
+    // the direct value where there is one; nothing where the parameters do not contain the noise, or where
+    // no two-port can have them
+    let mut lost = p.lost_noise();
+    lost.extend(p.impossible_noise().iter().map(|x| x.0));
+    let own = p.matched_nf();
+    let nf = |(k, q): (usize, &Noise)| match own.get(k) {
+        Some(nf) if gs == C64::default() && nf.is_finite() => *nf,
+        _ if lost.contains(&k) => f64::NAN,
+        _ => db10(noise_factor(q, r1, gs)),
+    };
     let mut t: Vec<Column> = vec![
         (
             "NFmin_db".into(),
@@ -374,14 +384,20 @@ pub fn noise_table(p: &NPort, gs: C64, levels: &[f64]) -> Option<(Vec<f64>, Vec<
         ),
         ("Gopt_deg".into(), col(&|q| deg(q.gopt))),
         ("Rn_ohm".into(), col(&|q| q.rn)),
-        ("NF_db".into(), col(&|q| db10(noise_factor(q, r1, gs)))),
+        ("NF_db".into(), q.iter().enumerate().map(nf).collect()),
     ];
     for &db in levels {
-        let c = |q: &Noise| noise_circle(q.fmin, q.gopt, q.rn, r1, ratio(db));
         let nan = (C64::new(f64::NAN, f64::NAN), f64::NAN);
-        t.push((format!("CN{db}dB_re"), col(&|q| c(q).unwrap_or(nan).0.re)));
-        t.push((format!("CN{db}dB_im"), col(&|q| c(q).unwrap_or(nan).0.im)));
-        t.push((format!("CN{db}dB_r"), col(&|q| c(q).unwrap_or(nan).1)));
+        let c: Vec<(C64, f64)> = (q.iter().enumerate())
+            .map(|(k, q)| {
+                let c = noise_circle(q.fmin, q.gopt, q.rn, r1, ratio(db));
+                c.filter(|_| !lost.contains(&k)).unwrap_or(nan)
+            })
+            .collect();
+        let col = |g: &dyn Fn(&(C64, f64)) -> f64| c.iter().map(g).collect::<Vec<f64>>();
+        t.push((format!("CN{db}dB_re"), col(&|c| c.0.re)));
+        t.push((format!("CN{db}dB_im"), col(&|c| c.0.im)));
+        t.push((format!("CN{db}dB_r"), col(&|c| c.1)));
     }
     Some((p.noise().iter().map(|q| q.f).collect(), t))
 }
@@ -418,6 +434,15 @@ fn quantity_notices(p: &NPort, levels: &[f64]) -> Vec<String> {
             ));
         }
     }
+    let lost = p.lost_noise().len();
+    if lost > 0 {
+        out.push(format!(
+            "NFmin, Gopt and Rn at {lost} noise frequencies do not contain the noise of this network \
+             (nearly a short or a shunt at port 1: they are differences of nearly equal numbers). NF_db \
+             there is the direct value for the source --gs 0, and not defined for others"
+        ));
+    }
+    out.extend(crate::snp::impossible_noise(p));
     if p.noise().is_empty() {
         if !levels.is_empty() {
             out.push("no noise circles: the data has no noise parameters".into());
@@ -629,6 +654,12 @@ pub fn check(p: &NPort, o: &CheckOptions) -> Result<Vec<CheckResult>, String> {
         verdict: c.verdict,
         required: o.require.iter().any(|r| r == "causality"),
         text: match (c.verdict, c.worst) {
+            (Verdict::Undecided, Some(_)) => format!(
+                "not decided: the frequency steps do not resolve the rotation of {} of {} S-parameters; \
+                 the value is the lowest of the others",
+                c.undecided,
+                p.n() * p.n()
+            ),
             (Verdict::Undecided, _) => {
                 "not decided: too few points, or the frequency steps do not resolve the rotation"
                     .into()
@@ -1119,6 +1150,19 @@ pub(super) fn load(
             ),
         ));
     }
+    if (rf.plots.first()).is_some_and(|p| p.kind == fs_out::plot::AnalysisKind::Hb) {
+        let _ = writeln!(
+            err,
+            "fastspice analyze: WARNING: {}: {}",
+            raw.display(),
+            fs_sparam::touchstone::LARGE_SIGNAL_WARNING
+        );
+        // (without the .log the levels are not known)
+        for n in nets.iter_mut().filter(|n| n.net.large_signal().is_empty()) {
+            let line = format!("{}, levels not known", fs_sparam::touchstone::LARGE_SIGNAL);
+            n.net = n.net.clone().with_large_signal(vec![line]);
+        }
+    }
     if let Some(name) = name {
         let mut all: Vec<String> = nets.iter().map(|n| n.source.clone()).collect();
         nets.retain(|n| n.source.eq_ignore_ascii_case(name));
@@ -1143,11 +1187,20 @@ pub(super) fn load(
             } else {
                 Ok(n.net)
             };
+            let net = net.map_err(|e| (4, e.to_string()))?;
+            // large-signal S-parameters: many `.step` points make one network
+            let label = match net.large_signal() {
+                [] => labels.as_ref().and_then(|l| l.get(n.step).cloned()),
+                l => l
+                    .iter()
+                    .find_map(|l| l.strip_prefix("step: "))
+                    .map(String::from),
+            };
             Ok(Input {
-                net: net.map_err(|e| (4, e.to_string()))?,
+                net,
                 network: Some(n.source),
                 step: n.step + 1,
-                label: labels.as_ref().and_then(|l| l.get(n.step).cloned()),
+                label,
             })
         })
         .collect::<Result<Vec<_>, Fail>>()?;
@@ -1213,6 +1266,7 @@ fn analyze(input: Input, a: &Args, parts: &Parts) -> Result<RunReport, String> {
     let mut notices = Vec::new();
     let mut fixture = None;
     let had_noise = !p.noise().is_empty();
+    let mut renorm_lost = 0;
     let e = |x: fs_sparam::Error| x.to_string();
     if !a.deembed.is_empty() {
         let d = fs_sparam::deembed::deembed(&p, &fixtures(&a.deembed, &parts.deembed))
@@ -1248,9 +1302,14 @@ fn analyze(input: Input, a: &Args, parts: &Parts) -> Result<RunReport, String> {
         if !p.modes().is_empty() {
             p.line_z0().map_err(e)?;
         }
-        p = p
+        let q = p
             .renormalize(&spread(r, p.n()))
             .map_err(|x| format!("--renorm: {x}"))?;
+        renorm_lost = p.noise().len() - q.noise().len();
+        if renorm_lost > 0 {
+            notices.push(format!("--renorm: {}", crate::snp::lost_noise(renorm_lost)));
+        }
+        p = q;
     }
     if let Some(m) = &a.mixed {
         p = p.mixed(m).map_err(|x| format!("--mixed: {x}"))?;
@@ -1259,7 +1318,7 @@ fn analyze(input: Input, a: &Args, parts: &Parts) -> Result<RunReport, String> {
         let l = parse_ports(l, &p).map_err(|x| format!("--ports: {x}"))?;
         p = p.select(&l).map_err(|x| format!("--ports: {x}"))?;
     }
-    if had_noise && p.noise().is_empty() {
+    if had_noise && renorm_lost == 0 && p.noise().is_empty() {
         notices.push(
             "the noise parameters belong to the original two-port and are not carried over".into(),
         );
@@ -1316,11 +1375,12 @@ fn nearest(f: &[f64], x: f64) -> usize {
     best
 }
 
-/// Smallest and largest finite value of a column with their frequencies.
+/// Smallest and largest value of a column with their frequencies; an infinite one counts (a notch, a
+/// full reflection), NaN does not.
 fn extremes(f: &[f64], v: &[f64]) -> Option<[f64; 4]> {
     let mut r: Option<[f64; 4]> = None;
     for (f, x) in f.iter().zip(v) {
-        if !x.is_finite() {
+        if x.is_nan() {
             continue;
         }
         let r = r.get_or_insert([*x, *f, *x, *f]);
@@ -1656,7 +1716,13 @@ fn export(p: &Path, a: &Args, runs: &[RunReport], err: &mut String) -> Result<()
             env!("CARGO_PKG_VERSION")
         )],
     };
-    let w = fs_sparam::touchstone::write(&r.net, &o)
+    let (net, lost) =
+        (r.net.without_lost_noise()).map_err(|e| (2, format!("--export {}: {e}", p.display())))?;
+    if lost > 0 {
+        let text = crate::snp::lost_noise(lost);
+        let _ = writeln!(err, "WARNING: --export {}: {text}", p.display());
+    }
+    let w = fs_sparam::touchstone::write(&net, &o)
         .map_err(|e| (2, format!("--export {}: {e}", p.display())))?;
     if w.version == Version::V2 {
         let _ = writeln!(
@@ -1713,8 +1779,23 @@ fn go(a: &mut Args, out: &mut String, err: &mut String) -> Result<i32, Fail> {
         let keep = crate::rawsel::select_steps(Some(s), runs).map_err(usage)?;
         nets.retain(|n| keep.contains(&(n.step - 1)));
     }
+    // one part of large-signal data makes the result such data
+    let part = (parts
+        .deembed
+        .iter()
+        .chain(&parts.embed)
+        .chain(&parts.cascade))
+    .find(|p| !p.large_signal().is_empty())
+    .map(|p| p.large_signal().to_vec());
     let runs = (nets.into_iter())
-        .map(|n| analyze(n, a, &parts).map_err(usage))
+        .map(|n| {
+            let own = Some(n.net.large_signal().to_vec()).filter(|l| !l.is_empty());
+            let mut r = analyze(n, a, &parts).map_err(usage)?;
+            if let Some(l) = own.or_else(|| part.clone()) {
+                r.net = r.net.with_large_signal(l);
+            }
+            Ok(r)
+        })
         .collect::<Result<Vec<_>, Fail>>()?;
     if let Some(p) = &a.export {
         export(p, a, &runs, err)?;

@@ -152,6 +152,34 @@ pub enum Waveform {
     Sffm(Sffm),
     /// `@` FRA device stimulus (fs-spec `fra`).
     Fra(FraWave),
+    Tones(Tones),
+    /// `wavefile=`: straight lines between the samples of a sound file.
+    File(fs_ir::pcm::Samples),
+}
+
+/// A sum of sines from t = 0: `vo + sum va sin(2 pi f t + phi)`, the `TONE(...)` words of a
+/// source (fastspice's own; no delay, no damping, no breakpoints).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tones {
+    pub vo: f64,
+    pub tones: Vec<Tone>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tone {
+    pub va: f64,
+    pub freq: f64,
+    /// Phase in degrees.
+    pub phi: f64,
+}
+
+impl Tones {
+    pub fn value(&self, t: f64) -> f64 {
+        let t = if t > 0.0 { t } else { 0.0 };
+        self.tones.iter().fold(self.vo, |v, s| {
+            v + s.va * fs_libm::sin(2.0 * PI * s.freq * t + s.phi * (PI / 180.0))
+        })
+    }
 }
 
 /// An FRA stimulus with its segment bounds (the breakpoints).
@@ -323,6 +351,13 @@ impl Waveform {
         Ok(Waveform::Pwl(Pwl { pts: pts.to_vec() }))
     }
 
+    /// The samples of a sound file.
+    pub fn file(w: &fs_ir::Wave) -> Result<Waveform, WaveError> {
+        let s = w.samples.clone();
+        s.map(Waveform::File)
+            .ok_or_else(|| err("lt:src:wavefile", "the samples of the file are missing"))
+    }
+
     /// The `@` FRA stimulus from its encoded schedule (`fs_ir::WaveKind::Fra` args).
     pub fn fra(args: &[f64]) -> Result<Waveform, WaveError> {
         let sched = crate::fra::Schedule::decode(args).map_err(|m| err("lt:fra:schedule", m))?;
@@ -330,15 +365,36 @@ impl Waveform {
         Ok(Waveform::Fra(FraWave { sched, bounds }))
     }
 
+    /// Mean value, then peak value, frequency and phase of each tone (`fs_ir::WaveKind::Tones`).
+    pub fn tones(a: &[f64]) -> Result<Waveform, WaveError> {
+        let good = a.len() % 3 == 1 && a.iter().all(|x| x.is_finite());
+        let tones: Vec<Tone> = (a.get(1..).unwrap_or(&[]).chunks_exact(3))
+            .map(|c| Tone {
+                va: c[0],
+                freq: c[1],
+                phi: c[2],
+            })
+            .collect();
+        if !good || tones.iter().any(|t| t.freq <= 0.0) {
+            return Err(err(
+                "wave:tone:args",
+                "TONE needs finite values and frequencies above 0",
+            ));
+        }
+        Ok(Waveform::Tones(Tones { vo: a[0], tones }))
+    }
+
     /// Value at time t.
     pub fn value(&self, t: f64) -> f64 {
         match self {
+            Waveform::Tones(s) => s.value(t),
             Waveform::Fra(f) => f.sched.value(t),
             Waveform::Pulse(p) => p.value(t),
             Waveform::Sin(s) => s.value(t),
             Waveform::Sffm(s) => s.value(t),
             Waveform::Exp(e) => e.value(t),
             Waveform::Pwl(w) => w.value(t),
+            Waveform::File(s) => s.value(t),
         }
     }
 
@@ -373,7 +429,11 @@ impl Waveform {
             Waveform::Fra(f) => post_times(&f.bounds, t, horizon, sink),
             // no breakpoints (LTspice: a constant SFFM steps like a DC source, probe
             // rs1_sffm_fc0); the step cap is fs-core steprules'
-            Waveform::Sffm(_) => {}
+            Waveform::Sffm(_) | Waveform::Tones(_) => {}
+            Waveform::File(s) => {
+                let cur = &mut BreakCursor::default();
+                post_times_lazy(s.pcm.frames(), |k| s.time(k), cur, t, horizon, sink);
+            }
             Waveform::Pwl(w) => {
                 let mut past = false;
                 for &(pt, _) in &w.pts {
@@ -422,6 +482,10 @@ impl Waveform {
                 }
             }
             Waveform::Pwl(w) => post_times_lazy(w.pts.len(), |i| w.pts[i].0, cur, t, near, sink),
+            // (a time point on every sample, as LTspice)
+            Waveform::File(s) => {
+                post_times_lazy(s.pcm.frames(), |k| s.time(k), cur, t, near, sink);
+            }
             _ => {
                 if !cur.done {
                     self.breakpoints(t, 0.0, sink);

@@ -10,7 +10,7 @@
 //! has as few ports as possible: then they are parts, not sums of parts.
 
 use crate::C64;
-use crate::dense::{abs, add, div, mul, sub, svd};
+use crate::dense::{ZERO, abs, add, div, mul, scale, sub, svd};
 use crate::linalg::{Mat, axpy, dot, inverse_upper, qr};
 
 /// `1 + s` or `1 - s` below this is small (real part).
@@ -41,6 +41,26 @@ impl Direction {
             }
         }
         C64::new(re, im)
+    }
+
+    /// Largest entry of what `S v` and `S^T v` have besides `v`.
+    fn leaves(&self, s: &[C64]) -> f64 {
+        let (p, own) = (self.v.len(), self.of(s));
+        let mut most = 0.0;
+        for i in 0..p {
+            let (mut a, mut b) = (ZERO, ZERO);
+            for (j, v) in self.v.iter().enumerate() {
+                a = add(a, scale(s[i * p + j], *v));
+                b = add(b, scale(s[j * p + i], *v));
+            }
+            for x in [a, b] {
+                let x = abs(sub(x, scale(own, self.v[i])));
+                if !(x <= most) {
+                    most = x;
+                }
+            }
+        }
+        most
     }
 
     /// The small quantity for `s` = [`Direction::of`], reference 1.
@@ -475,11 +495,88 @@ fn low_end(d: &Direction, w: &[f64], s: &[C64], noise: f64) -> Option<(usize, La
     None
 }
 
+/// [`Turning::sure`] from which on the data shows it. Below that it may be an error of the measurement: many
+/// network analysers have one at their lowest frequencies that rises like `1/f` as well. In 25,575 measured
+/// files with a row at 0 Hz no such error reached 370, and what the row confirms goes up to 26,000.
+pub const CERTAIN: f64 = 500.0;
+
+/// A direction whose small quantity does not stay small at 0 Hz ([`turning`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Turning {
+    pub d: Direction,
+    /// The term that grows towards 0 Hz, at the first point ([`Law`]).
+    pub e: f64,
+    /// The term that grows towards 0 Hz over the size of the quantity, at the first point.
+    pub part: f64,
+    /// That term over its deviation: from the noise, or from what the law leaves if that is more.
+    pub sure: f64,
+}
+
+/// Small impedances with a capacitor in series, and small admittances with an inductor in parallel: at the
+/// first point they look like a short or an open circuit, and at 0 Hz they are the opposite. The data shows
+/// it by the term `e` of [`law`], although S itself hardly moves: 10 uF with 5 mohm to ground at 10 MHz
+/// between 50 ohm ports changes S by 6e-5, but its impedance by a third.
+///
+/// `w`, `s`: points above 0 Hz; `noise`: deviation of a real or an imaginary part of `S`. The law has to
+/// hold to 3 % over the longest part of the first decade, with at least 3 points, and `e` to be more than
+/// nine deviations; only from [`CERTAIN`] on it proves something. Skin effect and dielectric loss do not look like this: with `sqrt(w)` or a falling
+/// permittivity `e` is negative. A direction counts only if S keeps it, in both ways: what an amplifier
+/// sends from one port to the other belongs to no such part.
+pub fn turning(p: usize, w: &[f64], s: &[C64], noise: f64) -> Vec<Turning> {
+    let (pp, noise) = (p * p, 0.5 * noise);
+    if w.len() < 3 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for d in directions(p, &s[..pp]) {
+        if !(d.leaves(&s[..pp]) <= SMALL) {
+            continue;
+        }
+        let end = w.partition_point(|x| *x <= 10.0 * w[0]);
+        let end = if end < 3 { 3 } else { end };
+        let q: Vec<C64> = (s.chunks(pp).take(end))
+            .map(|s| d.quantity(d.of(s)))
+            .collect();
+        let mut last = 0;
+        for ratio in [10.0, 5.0, 3.0, 2.0] {
+            let n = w[..end].partition_point(|x| *x <= ratio * w[0]);
+            let n = if n < 4 { end.min(4) } else { n };
+            if n == last {
+                continue;
+            }
+            last = n;
+            let Some(l) = law(&w[..n], &q[..n]) else {
+                continue;
+            };
+            let size = (q[..n].iter().map(|q| q.re * q.re + q.im * q.im)).sum::<f64>() / n as f64;
+            if !(l.rest <= 0.03 * size.sqrt() + 3.0 * noise) {
+                continue;
+            }
+            let unsure = if l.rest > noise { l.rest } else { noise } * l.spread[2];
+            let e = l.c[2];
+            if e > NOTHING && e > 9.0 * unsure {
+                out.push(Turning {
+                    e,
+                    part: e / abs(q[0]),
+                    sure: if unsure > 0.0 {
+                        e / unsure
+                    } else {
+                        f64::INFINITY
+                    },
+                    d: d.clone(),
+                });
+            }
+            break;
+        }
+    }
+    out
+}
+
 /// `v^T S(0) v` with the constant of the low end in it: the mean of all its samples and of the row at
 /// 0 Hz, `s0`. `None` if the data has no noise, if the constant is not seen, or if the row is further
 /// off than three deviations: then it is no noise, and the row stays. Only for impedances: the loss
-/// of a capacitor says nothing about its leakage at 0 Hz.
-pub fn at_zero(d: &Direction, w: &[f64], s: &[C64], s0: f64, noise: f64) -> Option<f64> {
+/// of a capacitor says nothing about its leakage at 0 Hz. With the number of samples in the mean.
+pub fn at_zero(d: &Direction, w: &[f64], s: &[C64], s0: f64, noise: f64) -> Option<(f64, usize)> {
     if !d.impedance {
         return None;
     }
@@ -492,7 +589,7 @@ pub fn at_zero(d: &Direction, w: &[f64], s: &[C64], s0: f64, noise: f64) -> Opti
         return None;
     }
     let mean = (l.c[0] * n as f64 + row) / (n + 1) as f64;
-    Some((mean - 1.0) / (mean + 1.0))
+    Some(((mean - 1.0) / (mean + 1.0), n + 1))
 }
 
 /// The values of a direction that count at the low end. `w`, `s`: points above 0 Hz and `S` there;

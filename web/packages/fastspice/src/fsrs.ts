@@ -3,7 +3,7 @@
 // write order with `push`; it decodes complete frames, keeps every row as columns (the values a
 // parser of the final `.raw` returns) and rebuilds the `.raw` file bytes at `END`.
 
-import { parseRaw, RawParseError, type RawPlot, type RawStep, type RawVariable } from "./raw.js";
+import { parseRaw, RawParseError, readColumn, type RawPlot, type RawStep, type RawVariable } from "./raw.js";
 
 const MAGIC = [0x46, 0x53, 0x52, 0x53, 0x54, 0x52, 0x4d, 0x00]; // "FSRSTRM\0"
 const PREAMBLE = 16;
@@ -277,28 +277,17 @@ export class FsrsReader {
     if (this.imag) for (const c of this.imag) c.reserve(n);
     const base = this.nrows;
     const time = (this.template!.variables[0]?.type ?? "") === "time";
-    let off = 0;
-    for (let r = 0; r < n; r++) {
-      const at = base + r;
+    const rec = this.recordBytes;
+    for (let v = 0; v < nv; v++) {
+      const a = this.cols[v].a;
       if (this.form === 2) {
-        for (let v = 0; v < nv; v++, off += 16) {
-          this.cols[v].a[at] = dv.getFloat64(off, true);
-          this.imag![v].a[at] = dv.getFloat64(off + 8, true);
-        }
+        readColumn(dv, 16 * v, rec, 8, a, base, n);
+        readColumn(dv, 16 * v + 8, rec, 8, this.imag![v].a, base, n);
         continue;
       }
-      const x = dv.getFloat64(off, true);
-      this.cols[0].a[at] = time ? Math.abs(x) + this.tOffset : x;
-      off += 8;
-      for (let v = 1; v < nv; v++) {
-        if (this.form === 1) {
-          this.cols[v].a[at] = dv.getFloat64(off, true);
-          off += 8;
-        } else {
-          this.cols[v].a[at] = dv.getFloat32(off, true);
-          off += 4;
-        }
-      }
+      const size = this.form === 1 ? 8 : 4;
+      readColumn(dv, v === 0 ? 0 : 8 + (v - 1) * size, rec, v === 0 ? 8 : size, a, base, n);
+      if (v === 0 && time) for (let p = base; p < base + n; p++) a[p] = Math.abs(a[p]) + this.tOffset;
     }
     for (const c of this.cols) c.n = base + n;
     if (this.imag) for (const c of this.imag) c.n = base + n;

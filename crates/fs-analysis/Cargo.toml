@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 fs-dsp.workspace = true
+fs-emi.workspace = true
 fs-libm.workspace = true
 fs-spec.workspace = true
 

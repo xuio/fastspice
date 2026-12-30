@@ -618,7 +618,7 @@ pub enum Margins {
 /// gain margin at the first fall of the phase through 0 degrees (log f interpolation; LTspice's
 /// gain-margin frequency differs by 0.07 % on a_gm, an open black-box gap).
 pub fn margins(pts: &[(f64, (f64, f64))]) -> Margins {
-    let g: Vec<(f64, f64, f64)> = pts.iter().map(|&(f, z)| (f, db(z), deg(z))).collect();
+    let g = bode(pts);
     let lf = |f: f64| fs_libm::log(f);
     let cross = g.windows(2).find(|w| w[0].1 > 0.0 && !(w[1].1 > 0.0));
     let Some(w) = cross else {
@@ -627,8 +627,34 @@ pub fn margins(pts: &[(f64, (f64, f64))]) -> Margins {
     let a = w[0].1 / (w[0].1 - w[1].1);
     let f0db = fs_libm::exp(lf(w[0].0) + a * (lf(w[1].0) - lf(w[0].0)));
     let pm = w[0].2 + a * wrap_deg(w[1].2 - w[0].2);
-    let gm = g
-        .windows(2)
+    Margins::Found {
+        f0db,
+        pm,
+        gm: phase_fall(&g),
+    }
+}
+
+/// The gain margin (dB) and its frequency whether or not the gain falls through 0 dB: a loop that
+/// stays below 0 dB has one too, although LTspice's table then says `inf` (probe of
+/// 12-29: T = 0.5 / (1 + jf/1k)^3, LTspice 17.2.4 writes `inf inf`, the margin is 24.1 dB).
+pub fn gain_margin(pts: &[(f64, (f64, f64))]) -> Option<(f64, f64)> {
+    phase_fall(&bode(pts))
+}
+
+/// The largest phase step between neighbouring points: degrees, and both frequencies.
+pub fn phase_step(pts: &[(f64, (f64, f64))]) -> Option<(f64, f64, f64)> {
+    let step = |w: &[(f64, f64, f64)]| (wrap_deg(w[1].2 - w[0].2).abs(), w[0].0, w[1].0);
+    (bode(pts).windows(2).map(step)).reduce(|a, b| if b.0 > a.0 { b } else { a })
+}
+
+/// Frequency, dB and degrees.
+fn bode(pts: &[(f64, (f64, f64))]) -> Vec<(f64, f64, f64)> {
+    pts.iter().map(|&(f, z)| (f, db(z), deg(z))).collect()
+}
+
+fn phase_fall(g: &[(f64, f64, f64)]) -> Option<(f64, f64)> {
+    let lf = |f: f64| fs_libm::log(f);
+    g.windows(2)
         .find(|w| {
             let d = wrap_deg(w[1].2 - w[0].2);
             w[0].2 > 0.0 && !(w[0].2 + d > 0.0) && w[0].2 + d > -180.0
@@ -638,8 +664,7 @@ pub fn margins(pts: &[(f64, (f64, f64))]) -> Margins {
             let a = w[0].2 / (-d);
             let f = fs_libm::exp(lf(w[0].0) + a * (lf(w[1].0) - lf(w[0].0)));
             (-(w[0].1 + a * (w[1].1 - w[0].1)), f)
-        });
-    Margins::Found { f0db, pm, gm }
+        })
 }
 
 #[cfg(test)]
@@ -652,6 +677,34 @@ mod tests {
             tsettle: Some(tsettle),
             pp0: 10e-3,
             ..FraParams::new(fstart, fend)
+        }
+    }
+
+    /// Gain = -T, T = A / (1 + jf)^3: the phase of T passes -180 deg at sqrt(3) with A / 8.
+    #[test]
+    fn a_gain_margin_needs_no_crossover() {
+        for k in 0..40 {
+            let a = 0.05 * f64::from(k + 1);
+            let pts: Vec<(f64, (f64, f64))> = (0..=60)
+                .map(|i| {
+                    let f = 0.3 * fs_libm::exp(f64::from(i) * 0.05);
+                    // (1 + jf)^3
+                    let (re, im) = (1.0 - 3.0 * f * f, 3.0 * f - f * f * f);
+                    let d = re * re + im * im;
+                    (f, (-a * re / d, a * im / d))
+                })
+                .collect();
+            let (db, f) = gain_margin(&pts).unwrap();
+            assert!(
+                (db - 20.0 * fs_libm::log10(8.0 / a)).abs() < 0.02,
+                "{a}: {db}"
+            );
+            assert!((f - 3f64.sqrt()).abs() < 5e-3, "{a}: {f}");
+            match margins(&pts) {
+                Margins::NoCrossover => assert!(a < 1.4),
+                Margins::Found { gm, .. } => assert!(a > 1.0 && gm == Some((db, f))),
+            }
+            assert!(phase_step(&pts).unwrap().0 < 10.0);
         }
     }
 

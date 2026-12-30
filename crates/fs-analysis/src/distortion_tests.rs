@@ -501,3 +501,47 @@ fn validate_rejects_bad_options() {
     }
     assert!(opts().validate().is_ok());
 }
+
+/// Sin + 0.1 sin(2 w t + phi): H2 is 0.1 for every phase, or it is not given. With 64
+/// points over 16 periods it sits at half the sample rate, where one number per point cannot tell
+/// size and phase apart.
+#[test]
+fn a_harmonic_at_half_the_sample_rate_is_not_a_number() {
+    for k in 0..24 {
+        let phi = 2.0 * PI * crate::draw::uniform("nyquist", &[&k]);
+        let phi = if k == 0 { PI / 2.0 } else { phi };
+        let r = sampled(16000, 16e-3, |t| {
+            let w = 2.0 * PI * 1e3 * t;
+            fs_libm::sin(w) + 0.1 * fs_libm::sin(2.0 * w + phi)
+        });
+        for (points, window) in [(64, Win::Rect), (128, Win::Rect), (128, Win::Hann)] {
+            let o = DistortionOptions {
+                freq: Some(1e3),
+                harmonics: 2,
+                points: Some(points),
+                window: Some(window),
+                ..opts()
+            };
+            let rep = analyze(&r, &o);
+            let s = one(&rep);
+            if points == 64 {
+                assert!(
+                    s.harmonics.is_empty() && s.thd.is_none(),
+                    "{k}: {:?}",
+                    s.harmonics
+                );
+                let n = rep.notices().join(" ");
+                assert!(
+                    n.contains("at or above the Nyquist") && n.contains("no THD"),
+                    "{n}"
+                );
+            } else {
+                assert!(
+                    (s.harmonics[0].amplitude - 0.1).abs() < 2e-4,
+                    "{k} {window:?}"
+                );
+                assert!((s.thd.unwrap() - 0.1).abs() < 2e-4, "{k} {window:?}");
+            }
+        }
+    }
+}

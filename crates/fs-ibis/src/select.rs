@@ -58,6 +58,8 @@ pub struct Coupled {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chosen {
+    /// The component of the pin; `None` for a model by name.
+    pub component: Option<String>,
     pub model: String,
     pub package: Package,
     /// Facts about the pin that the netlist has to take care of.
@@ -80,6 +82,7 @@ impl Ibis {
     /// one, for a `[Package Model]` that this file does not define.
     pub fn choose(&self, q: &Request, corner: Corner, pkg: &[&Ibis]) -> Result<Chosen, Error> {
         let mut map = None;
+        let mut component = None;
         let mut notes = vec![];
         let (name, line, package) = match (&q.pin, &q.model) {
             (Some(_), Some(_)) => return Err(Error::new("give a pin or a model, not both")),
@@ -97,6 +100,7 @@ impl Ibis {
             }
             (Some(pin), None) => {
                 let c = self.one_component(q.component.as_deref())?;
+                component = Some(c.name.clone());
                 let p = c
                     .pin(pin)
                     .ok_or_else(|| unknown("pin", pin, c.pins.iter().map(|p| p.name.as_str())))?;
@@ -128,6 +132,7 @@ impl Ibis {
             notes.extend(rails(m, &self.model(&model)?));
         }
         Ok(Chosen {
+            component,
             model,
             package,
             notes,

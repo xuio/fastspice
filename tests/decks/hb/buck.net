@@ -1,0 +1,18 @@
+* .hb: buck converter with a hard switch and an ideal diode, clock of 500 kHz, RF on its input
+VI vi 0 24
+V1 rf 0 SINE(0 1 5Meg)
+C1 rf vin 100n
+L0 vi vin 2u Rser=20m
+C0 vin 0 1u Rser=10m
+VC clk 0 PULSE(0 1 0 20n 20n 780n 2u)
+S1 vin sw clk 0 SX
+DF 0 sw DX
+RS sw s1 10
+CS s1 0 470p
+L1 sw out 10u Rser=50m
+C2 out 0 2u Rser=10m
+RL out 0 5
+.model SX SW(Ron=50m Roff=100k Vt=0.5 Vh=-0.2)
+.model DX D(Ron=30m Roff=100k Vfwd=0.4 Epsilon=0.1)
+.hb 500k order=511
+.end

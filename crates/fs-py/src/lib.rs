@@ -19,18 +19,21 @@
 // this crate's version (checked at compile time below).
 const _: () = assert!(
     fs_out::same_str(fs_out::PRODUCT_VERSION, env!("CARGO_PKG_VERSION")),
-    "fs_out::PRODUCT_VERSION must equal this crate's version (bump crates/fs-out/src/lib.rs)"
+    "fs_out::PRODUCT_VERSION must equal this crate's version (bump crates/fs-ir/src/lib.rs)"
 );
 
+mod emc;
 mod optimize;
 mod plain;
+mod spectrum;
+mod state;
 mod study;
 mod tolerance;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use fs_cli::engine::Mode;
@@ -41,6 +44,7 @@ use fs_cli::job::{
 };
 use fs_cli::notices::Notice;
 use fs_cli::pyres::{self, PyJob};
+use fs_cli::study::hosts as study_hosts;
 use fs_cli::{bundle, dist};
 use fs_front::Severity;
 use fs_out::meas::{Num, Stop};
@@ -487,6 +491,7 @@ fn output_dict<'py>(py: Python<'py>, o: &JobOutput) -> PyResult<Bound<'py, PyDic
         steps.append(x)?;
     }
     d.set_item("steps", steps)?;
+    d.set_item("powers", o.powers.clone())?;
     Ok(d)
 }
 
@@ -500,7 +505,7 @@ fn output_dict<'py>(py: Python<'py>, o: &JobOutput) -> PyResult<Bound<'py, PyDic
 #[pyo3(signature = (paths, *, jobs=None, mode="run", spec=None, vectors=None, all_vectors=false,
     timeout=None, lib_dirs=Vec::new(), meas_precision=None, raw_double=false, log=false,
     hosts=None, ssh_cmd=None, exe=None, estimates=None, progress=None, cancel=None,
-    notices="all", raw_dir=None))]
+    notices="all", raw_dir=None, texts=None))]
 #[allow(clippy::too_many_arguments)]
 fn run_many<'py>(
     py: Python<'py>,
@@ -523,6 +528,7 @@ fn run_many<'py>(
     cancel: Option<Bound<'py, PyAny>>,
     notices: &str,
     raw_dir: Option<PathBuf>,
+    texts: Option<Vec<Text>>,
 ) -> PyResult<Bound<'py, PyList>> {
     install_panic_hook();
     // The CLI's `--notices`; the mode is process-wide, so it is set for this call and
@@ -553,10 +559,50 @@ fn run_many<'py>(
         progress,
         cancel,
         raw_dir,
+        texts.unwrap_or_default(),
     );
     fs_cli::notices::flush(&mut std::io::stderr());
     fs_cli::notices::set_summary(prev);
     r
+}
+
+fn host_specs(hosts: &[String], jobs: Option<usize>) -> PyResult<Vec<dist::HostSpec>> {
+    if jobs.is_some() {
+        return Err(PyValueError::new_err(
+            "hosts runs each deck on a worker host: jobs is per host (jobs=N in the host entry)",
+        ));
+    }
+    let mut specs = Vec::new();
+    for h in hosts {
+        specs.extend(dist::parse_hosts(h).map_err(PyValueError::new_err)?);
+    }
+    if specs.is_empty() {
+        return Err(PyValueError::new_err("hosts: no host given"));
+    }
+    Ok(specs)
+}
+
+/// `hosts=`, `ssh_cmd=` and `exe=` of a study.
+type StudyHosts = (Vec<String>, Option<Vec<String>>, Option<PathBuf>);
+
+/// The runs at the same time of a study here, or the machines that do them.
+fn places(
+    jobs: Option<usize>,
+    hosts: Option<StudyHosts>,
+    opts: &Opts,
+) -> PyResult<(usize, Option<Arc<study_hosts::Hosts>>)> {
+    let Some((hosts, ssh, exe)) = hosts else {
+        let n = match jobs {
+            Some(0) => return Err(PyValueError::new_err("jobs must be at least 1")),
+            Some(j) => j,
+            None => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        };
+        return Ok((n, None));
+    };
+    let specs = host_specs(&hosts, jobs)?;
+    let ssh = ssh.unwrap_or_else(|| study_hosts::ssh_command(None));
+    let h = study_hosts::Hosts::open(specs, ssh, exe, study_hosts::engine_args(opts));
+    Ok((1, Some(h.map_err(PyValueError::new_err)?)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -580,6 +626,7 @@ fn run_many_inner<'py>(
     progress: Option<Bound<'py, PyAny>>,
     cancel: Option<Bound<'py, PyAny>>,
     raw_dir: Option<PathBuf>,
+    texts: Vec<Text>,
 ) -> PyResult<Bound<'py, PyList>> {
     let raws = match &raw_dir {
         Some(d) => Some(raw_targets(&paths, d)?),
@@ -599,6 +646,8 @@ fn run_many_inner<'py>(
         spill_dir: None,
         remote: None,
         swaps: Default::default(),
+        smooth_all: false,
+        unsmoothed: false,
         fra_old: None,
         raw_stream: None,
         snp: None,
@@ -613,6 +662,7 @@ fn run_many_inner<'py>(
         raw: None,
         // one listing of `raw_dir` for the whole call
         fra_old: (raws.as_ref()).map(|r| std::sync::Arc::new(FraListing::new(r))),
+        from_state: false,
     };
     let timeout = match timeout {
         None => None,
@@ -625,18 +675,7 @@ fn run_many_inner<'py>(
         }
     };
     if let Some(hosts) = hosts {
-        if jobs.is_some() {
-            return Err(PyValueError::new_err(
-                "hosts runs each deck on a worker host: jobs is per host (jobs=N in the host entry)",
-            ));
-        }
-        let mut specs = Vec::new();
-        for h in &hosts {
-            specs.extend(dist::parse_hosts(h).map_err(PyValueError::new_err)?);
-        }
-        if specs.is_empty() {
-            return Err(PyValueError::new_err("hosts: no host given"));
-        }
+        let specs = host_specs(&hosts, jobs)?;
         let pj = PyJob {
             vectors: req.vectors.clone(),
             log,
@@ -651,6 +690,7 @@ fn run_many_inner<'py>(
             pj,
             timeout,
             raws: raws.as_deref(),
+            texts: &texts,
         };
         return run_hosts(py, &paths, &opts, &req, h, progress, cancel);
     }
@@ -665,8 +705,13 @@ fn run_many_inner<'py>(
             deadline: timeout.and_then(|t| start.checked_add(t)),
             cancel: Some(cancel),
             limit: None,
+            noise: None,
         };
-        job::run_job(&paths[i], &opts, &deck_req(&req, raws.as_deref(), i), ctl)
+        let req = deck_req(&req, raws.as_deref(), i);
+        match texts.get(i) {
+            Some(t @ Some(_)) => job::run_job(&paths[i], &with_text(opts.clone(), t), &req, ctl),
+            _ => job::run_job(&paths[i], &opts, &req, ctl),
+        }
     })?;
     let out = PyList::empty(py);
     for (i, (p, r)) in paths.iter().zip(results).enumerate() {
@@ -721,6 +766,45 @@ fn raw_at(raws: Option<&[PathBuf]>, i: usize) -> Option<&Path> {
     raws.map(|r| r[i].as_path())
 }
 
+/// The text of a deck that is in no file (`fastspice.Circuit`); its path only names it and says
+/// where its files are looked for.
+pub(crate) type Text = Option<pyo3::pybacked::PyBackedBytes>;
+
+pub(crate) fn with_text(mut o: Opts, text: &Text) -> Opts {
+    if let Some(t) = text {
+        o.swaps.text = Some((**t).into());
+    }
+    o
+}
+
+/// How the reader takes the text of a deck: it tells by the first line and by a `.control` block.
+#[pyfunction]
+fn _dialect(text: &[u8]) -> String {
+    let (t, _) = fs_front::source::decode(text);
+    format!("{:?}", fs_front::library::detect_deck_dialect(&t))
+}
+
+/// A deck taken to pieces (`Circuit.load`): `(text, [(kind, word)], beside, below)` each.
+#[pyfunction]
+fn _pieces<'py>(py: Python<'py>, path: PathBuf) -> PyResult<Bound<'py, PyDict>> {
+    install_panic_hook();
+    let p = py.detach(|| fs_front::typed::pieces::pieces(&path, &Default::default()))?;
+    let d = PyDict::new(py);
+    d.set_item("encoding", p.encoding)?;
+    let pieces = (p.pieces.into_iter()).map(|p| (p.text, p.words, p.beside, p.below));
+    d.set_item("pieces", pieces.collect::<Vec<_>>())?;
+    d.set_item("fixed", p.fixed)?;
+    d.set_item("nodes", p.nodes)?;
+    d.set_item("elsewhere", p.elsewhere)?;
+    Ok(d)
+}
+
+/// The bytes of a deck in the encoding it had, UTF-8 if it has a sign that is not in that one.
+#[pyfunction]
+fn _encode<'py>(py: Python<'py>, text: &str, encoding: &str) -> Bound<'py, PyBytes> {
+    PyBytes::new(py, &fs_front::typed::encode(text, encoding))
+}
+
 /// The request of deck `i`: `req` plus its `.raw` target.
 fn deck_req(req: &JobRequest, raws: Option<&[PathBuf]>, i: usize) -> JobRequest {
     JobRequest {
@@ -745,8 +829,11 @@ fn result_dict<'py>(
     // the written `.raw`: only a finished run has one
     d.set_item("raw_path", raw.filter(|q| r.is_ok() && q.is_file()))?;
     match r {
-        Ok(_) => {
-            d.set_item("exit_code", 0)?;
+        Ok(o) => {
+            // as the CLI: a stepped `.hb` run with steps without a solution is complete, exit 1
+            let lost = |m: &String| m.starts_with("WARNING: .hb: no solution at ");
+            let unsolved = o.steps.iter().any(|s| s.messages.iter().any(lost));
+            d.set_item("exit_code", i32::from(unsolved))?;
             d.set_item("error", py.None())?;
         }
         Err(e) => {
@@ -774,6 +861,8 @@ struct Hosts<'a> {
     timeout: Option<Duration>,
     /// The decks' `.raw` targets (`raw_dir=`).
     raws: Option<&'a [PathBuf]>,
+    /// As `texts` of [`run_many`].
+    texts: &'a [Text],
 }
 
 /// What the coordinator thread tells the calling thread.
@@ -840,29 +929,36 @@ impl dist::Sink for PySink<'_> {
     fn started(&self, deck: usize, host: &str) {
         let _ = self.tx.send(HostEv::Start(deck, host.to_string()));
     }
-    fn done(&self, deck: usize, r: dist::DeckResult) {
+    fn done(&self, deck: usize, mut r: dist::DeckResult) {
         let res = if r.host == dist::IN_PROCESS {
             self.here.lock().unwrap_or_else(|e| e.into_inner())[deck]
                 .take()
                 .unwrap_or_else(|| Err(JobError::Internal("no in-process result".into())))
         } else {
-            // the deck processes' warnings, as a local job prints them; with notices="summary"
+            // the deck's warnings, as a local job prints them; with notices="summary"
             // their NOTICE lines are counted into this call's summary instead
             let err = fs_cli::notices::filter_stderr(&r.stderr);
             if !err.is_empty() {
                 use std::io::Write;
                 let _ = std::io::stderr().lock().write_all(&err);
             }
-            match r.files.iter().find(|(e, _)| e == bundle::PY_RESULT_EXT) {
-                Some((_, p)) => match std::fs::read(p).map(|b| pyres::decode_result(&b)) {
+            let own = r
+                .own
+                .take()
+                .map(|o| o.downcast::<Result<JobOutput, JobError>>());
+            let file = || r.files.iter().find(|(e, _)| e == bundle::PY_RESULT_EXT);
+            match (own, file()) {
+                (Some(Ok(x)), _) => *x,
+                (_, Some((_, p))) => match std::fs::read(p).map(|b| pyres::decode_result(&b)) {
                     Ok(Ok(x)) => x,
                     Ok(Err(e)) | Err(e) => Err(bare_error(&r, Some(format!("bad result: {e}")))),
                 },
-                None => Err(bare_error(&r, None)),
+                _ => Err(bare_error(&r, None)),
             }
         };
         // `raw_dir=`: a remote run's `.raw` and FRA raws replace the target's (an earlier run's
-        // go first, as in a local job; a failed run leaves none). An in-process run wrote them.
+        // go first, as in a local job; a failed run leaves none). A deck the coordinator ran
+        // itself wrote them.
         let mut res = res;
         if let (Some(raws), false) = (self.raws, r.host == dist::IN_PROCESS) {
             let target = &raws[deck];
@@ -934,6 +1030,17 @@ fn run_hosts<'py>(
 ) -> PyResult<Bound<'py, PyList>> {
     let n = paths.len();
     let raws = h.raws;
+    let texts: Vec<_> = (h.texts.iter())
+        .map(|t| t.as_ref().map(|t| Arc::<[u8]>::from(&t[..])))
+        .collect();
+    let of = |i: usize| match texts.get(i) {
+        Some(Some(t)) => {
+            let mut o = opts.clone();
+            o.swaps.text = Some(t.clone());
+            std::borrow::Cow::Owned(o)
+        }
+        _ => std::borrow::Cow::Borrowed(opts),
+    };
     if let Some(e) = &h.estimates
         && e.len() != n
     {
@@ -942,15 +1049,14 @@ fn run_hosts<'py>(
         ));
     }
     let allow_local = h.specs.iter().any(|s| s.via == dist::Via::Local);
-    let exe = match (&h.exe, allow_local) {
-        (Some(e), _) => e.clone(),
-        (None, false) => PathBuf::from("fastspice"),
-        (None, true) => {
-            return Err(PyValueError::new_err(
-                "a local host needs exe= (the fastspice executable of this build)",
-            ));
-        }
-    };
+    // only the wheel is installed: a `local` host runs on threads of this process, as
+    // `run_many(jobs=...)` does; what a worker process would do for it is refused by name
+    let threads = allow_local && h.exe.is_none();
+    if threads {
+        dist::check_threads(&h.specs).map_err(PyValueError::new_err)?;
+        fs_sparam::linalg::limit_threads(1);
+    }
+    let exe = h.exe.clone().unwrap_or_else(|| "fastspice".into());
     // the deck processes' options: those of `opts` (no raw unless `raw_dir=`, no LTspice
     // install search: the lib dirs are exactly the given ones, as in a local job)
     let mut args: Vec<String> = vec![
@@ -983,7 +1089,13 @@ fn run_hosts<'py>(
         std::sync::Mutex::new((0..n).map(|_| None).collect());
     let local = |i: usize| -> (Vec<u8>, i32) {
         let deck = &paths[i];
-        let r = match bundle::plan(deck, &args, &opts.lib_dirs, None, bundle::RawMode::Drop) {
+        let own = of(i);
+        let fo = fs_front::FrontOptions {
+            lib_dirs: own.lib_dirs.clone(),
+            swaps: own.swaps.clone(),
+            ..Default::default()
+        };
+        let r = match bundle::plan_with(deck, &args, &fo, bundle::RawMode::Drop) {
             Ok(_) if !allow_local => Err(JobError::Unavailable(format!(
                 "{}: no worker host could run the deck (host warnings on stderr)",
                 deck.display()
@@ -995,9 +1107,10 @@ fn run_hosts<'py>(
                     deadline: h.timeout.and_then(|t| start.checked_add(t)),
                     cancel: Some(&cancel),
                     limit: None,
+                    noise: None,
                 };
                 let req = deck_req(req, raws, i);
-                catch_unwind(AssertUnwindSafe(|| job::run_job(deck, opts, &req, ctl)))
+                catch_unwind(AssertUnwindSafe(|| job::run_job(deck, &own, &req, ctl)))
                     .unwrap_or_else(|p| {
                         Err(JobError::Internal(format!(
                             "fs-py coordinator panicked: {}{}",
@@ -1011,6 +1124,60 @@ fn run_hosts<'py>(
         here.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(r);
         (Vec::new(), code)
     };
+    let on_thread = |job: dist::Local<'_>, halt: &AtomicBool, size: &dyn Fn(u64)| {
+        // `timeout` is for the caller's decks, not for the probe
+        let timeout = h.timeout.filter(|_| !matches!(job, dist::Local::Probe(_)));
+        let start = Instant::now();
+        let ctl = Control {
+            deadline: timeout.and_then(|t| start.checked_add(t)),
+            cancel: Some(halt),
+            limit: None,
+            noise: None,
+        };
+        // the `.raw` first gets a name of its own: the deck may also run on another host
+        let (deck, i, raw) = match job {
+            dist::Local::Probe(p) => (p, None, None),
+            dist::Local::Deck { i, unit } => (
+                paths[i].as_path(),
+                Some(i),
+                raw_at(raws, i).map(|t| dist::staged_name(t, unit, "raw")),
+            ),
+        };
+        let req = match i {
+            Some(_) => JobRequest {
+                raw: raw.clone(),
+                fra_old: None,
+                ..req.clone()
+            },
+            None => JobRequest::default(),
+        };
+        let own = i.map_or(std::borrow::Cow::Borrowed(opts), of);
+        let run = || job::run_job_sized(deck, &own, &req, ctl, Some(size));
+        let (r, stderr) = fs_cli::notices::held(|| {
+            catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|p| {
+                Err(JobError::Internal(format!(
+                    "fs-py worker panicked: {}{}",
+                    panic_message(p.as_ref()),
+                    fs_cli::panic_location()
+                )))
+            })
+        });
+        let files = raw.as_deref().and_then(|p| {
+            let stem = p.file_stem()?.to_string_lossy().into_owned();
+            Some(bundle::outputs_in(p.parent()?, &stem))
+        });
+        dist::LocalRun {
+            code: r.as_ref().map_or_else(JobError::exit_code, |_| 0),
+            stderr,
+            files: files.unwrap_or_default(),
+            own: Box::new(r),
+        }
+    };
+    let in_process = threads.then(|| dist::InProcess {
+        slots: fs_cli::pool::profile(fs_cli::pool::JobsSpec::Auto).workers,
+        stack: STACK,
+        run: &on_thread,
+    });
     let (tx, rx) = mpsc::channel::<HostEv>();
     let mut results: Vec<Option<(String, Result<JobOutput, JobError>)>> =
         (0..n).map(|_| None).collect();
@@ -1038,6 +1205,7 @@ fn run_hosts<'py>(
         std::thread::scope(|s| {
             let d = dist::Dist {
                 decks: paths,
+                texts: &texts,
                 args: &args,
                 lib_dirs: &opts.lib_dirs,
                 dialect: None,
@@ -1053,6 +1221,7 @@ fn run_hosts<'py>(
                 local: &local,
                 sink: None,
                 estimates: h.estimates.as_deref(),
+                in_process,
             };
             let (cancel, here) = (&cancel, &here);
             let coordinator = std::thread::Builder::new()
@@ -1225,15 +1394,16 @@ fn plan_dict<'py>(py: Python<'py>, r: &PlanReport) -> PyResult<Bound<'py, PyDict
 
 /// Load and plan a deck without simulating (the Python side's `plan`).
 #[pyfunction]
-#[pyo3(signature = (path, *, spec=None, lib_dirs=Vec::new()))]
+#[pyo3(signature = (path, *, spec=None, lib_dirs=Vec::new(), text=None))]
 fn plan<'py>(
     py: Python<'py>,
     path: PathBuf,
     spec: Option<&str>,
     lib_dirs: Vec<PathBuf>,
+    text: Text,
 ) -> PyResult<Bound<'py, PyDict>> {
     install_panic_hook();
-    let opts = Opts {
+    let mut opts = Opts {
         mode: Mode::Run,
         spec: parse_spec(spec)?,
         raw_double: false,
@@ -1247,10 +1417,13 @@ fn plan<'py>(
         spill_dir: None,
         remote: None,
         swaps: Default::default(),
+        smooth_all: false,
+        unsmoothed: false,
         fra_old: None,
         raw_stream: None,
         snp: None,
     };
+    opts = with_text(opts, &text);
     let mut r = execute(py, 1, 1, |_, cancel| {
         let ctl = Control {
             cancel: Some(cancel),
@@ -1276,8 +1449,12 @@ fn plan<'py>(
     // e: the include closure as a `--hosts` bundle records it (the loader's own file
     // table: every opened path, sha256, size; a missing include is absent) and its content
     // hash; None when a file of it cannot be read (a missing deck, a read error, non-UTF-8)
-    let lib_dirs = opts.lib_dirs.clone();
-    let closure = py.detach(|| bundle::plan(&path, &[], &lib_dirs, None, bundle::RawMode::Drop));
+    let fo = fs_front::FrontOptions {
+        lib_dirs: opts.lib_dirs.clone(),
+        swaps: opts.swaps.clone(),
+        ..Default::default()
+    };
+    let closure = py.detach(|| bundle::plan_with(&path, &[], &fo, bundle::RawMode::Drop));
     match closure {
         Ok(b) => {
             let files = PyList::empty(py);
@@ -1362,7 +1539,7 @@ fn _ibis(py: Python<'_>, argv: Vec<String>) -> (i32, String, String) {
 }
 
 /// Complex values from the native-endian (re, im) doubles of a `complex128` array.
-fn complex_values(b: &[u8]) -> PyResult<Vec<fs_sparam::C64>> {
+pub(crate) fn complex_values(b: &[u8]) -> PyResult<Vec<fs_sparam::C64>> {
     if b.len() % 16 != 0 {
         return Err(PyValueError::new_err("s must hold complex128 values"));
     }
@@ -1444,28 +1621,44 @@ fn termination(g: (f64, f64)) -> PyResult<fs_sparam::C64> {
 #[pymethods]
 impl SparamNetwork {
     /// `s`: `complex128` bytes, `s[k][i][j]` = S(i+1)(j+1) at frequency k. `ports`: names or empty.
-    /// `noise`: rows of frequency, NFmin (dB), Rn (ohm), Gopt (re, im).
+    /// `noise`: rows of frequency, NFmin (dB), Rn (ohm), Gopt (re, im), and the noise figure (dB) at the
+    /// reference of port 1 as the run computed it (NaN: not known). `large`: the comment lines of
+    /// large-signal data below the marker; empty: a linear network.
     #[new]
     fn new(
         f: Vec<f64>,
         z0: Vec<f64>,
         ports: Vec<String>,
         s: &[u8],
-        noise: Vec<(f64, f64, f64, f64, f64)>,
+        noise: Vec<(f64, f64, f64, f64, f64, f64)>,
+        large: Vec<String>,
     ) -> PyResult<Self> {
         let mut p = fs_sparam::NPort::new(f, z0, complex_values(s)?).map_err(value_error)?;
         if !ports.is_empty() {
             p = p.with_names(ports).map_err(value_error)?;
         }
+        let nf = noise.iter().map(|x| x.5).collect();
         let noise = (noise.into_iter())
-            .map(|(f, nfmin_db, rn, re, im)| fs_sparam::NoisePoint {
+            .map(|(f, nfmin_db, rn, re, im, _)| fs_sparam::NoisePoint {
                 f,
                 nfmin_db,
                 gopt: fs_sparam::C64 { re, im },
                 rn,
             })
             .collect();
-        p.with_noise(noise).map(SparamNetwork).map_err(value_error)
+        p.with_noise(noise)
+            .and_then(|p| p.with_matched_nf(nf))
+            .map(|p| match large.is_empty() {
+                true => p,
+                false => p.with_large_signal(large),
+            })
+            .map(SparamNetwork)
+            .map_err(value_error)
+    }
+
+    /// The comment lines of large-signal data; empty: a linear network.
+    fn large(&self) -> Vec<String> {
+        self.0.large_signal().to_vec()
     }
 
     /// Reads a Touchstone file; also returns what the reader had to assume.
@@ -1481,11 +1674,18 @@ impl SparamNetwork {
             0 => n.msg.clone(),
             l => format!("line {l}: {}", n.msg),
         });
-        Ok((SparamNetwork(t.net), notes.collect()))
+        let notes = notes.chain(fs_cli::snp::impossible_noise(&t.net));
+        let notes = notes.collect();
+        Ok((SparamNetwork(t.net), notes))
     }
 
-    /// The text of a Touchstone file and its version, 1 or 2.
-    fn write<'py>(&self, py: Python<'py>, format: &str) -> PyResult<(Bound<'py, PyBytes>, u8)> {
+    /// The text of a Touchstone file, its version, 1 or 2, and what is said about noise parameters that
+    /// are left out.
+    fn write<'py>(
+        &self,
+        py: Python<'py>,
+        format: &str,
+    ) -> PyResult<(Bound<'py, PyBytes>, u8, Option<String>)> {
         use fs_sparam::touchstone::{Version, WriteOptions, write};
         let format = fs_cli::snp::format(format)
             .ok_or_else(|| PyValueError::new_err("format must be \"ri\", \"ma\" or \"db\""))?;
@@ -1494,14 +1694,15 @@ impl SparamNetwork {
             version: None,
             comments: vec![format!("fastspice {}", env!("CARGO_PKG_VERSION"))],
         };
-        let mut net = self.0.clone();
+        let (mut net, lost) = self.0.without_lost_noise().map_err(value_error)?;
         if net.names().is_empty() {
             let names = (1..=net.n()).map(|i| format!("port{i}")).collect();
             net = net.with_names(names).map_err(value_error)?;
         }
         let w = write(&net, &o).map_err(value_error)?;
         let v = if w.version == Version::V2 { 2 } else { 1 };
-        Ok((PyBytes::new(py, &w.bytes), v))
+        let lost = (lost > 0).then(|| fs_cli::snp::lost_noise(lost));
+        Ok((PyBytes::new(py, &w.bytes), v, lost))
     }
 
     fn f(&self) -> Vec<f64> {
@@ -1634,8 +1835,16 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     m.add_function(wrap_pyfunction!(run_many, m)?)?;
     m.add_function(wrap_pyfunction!(plan, m)?)?;
+    m.add_function(wrap_pyfunction!(_dialect, m)?)?;
+    m.add_function(wrap_pyfunction!(_pieces, m)?)?;
+    m.add_function(wrap_pyfunction!(_encode, m)?)?;
     m.add_class::<study::Study>()?;
+    m.add_class::<state::TranState>()?;
+    m.add_function(wrap_pyfunction!(state::_settle, m)?)?;
+    m.add_function(wrap_pyfunction!(state::_load_state, m)?)?;
     m.add_function(wrap_pyfunction!(optimize::_optimize, m)?)?;
+    m.add_function(wrap_pyfunction!(emc::_emc, m)?)?;
+    m.add_function(wrap_pyfunction!(emc::_emc_run, m)?)?;
     m.add_function(wrap_pyfunction!(tolerance::_tolerance, m)?)?;
     m.add_function(wrap_pyfunction!(tolerance::_tolerance_run, m)?)?;
     m.add_function(wrap_pyfunction!(_read_raw, m)?)?;
@@ -1643,6 +1852,8 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_pulses, m)?)?;
     m.add_function(wrap_pyfunction!(_ibis, m)?)?;
     m.add_class::<SparamNetwork>()?;
+    m.add_class::<spectrum::Lines>()?;
+    m.add_function(wrap_pyfunction!(spectrum::_hb_wave, m)?)?;
     m.add_function(wrap_pyfunction!(_selftest, m)?)?;
     Ok(())
 }

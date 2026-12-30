@@ -1,0 +1,21 @@
+* im_cable_1g: 1 GHz over 1 m of lossy cable into a detector diode with ESD clamp
+*# purpose: 1 GHz over 1 m of lossy cable into a detector diode with ESD clamp
+*# kind: solved
+*# out: V(in) V(pin) V(det)
+*# period: 1e-09
+*# settle: 600
+*# steps: 500
+*# grid: 61
+V1 src 0 SINE(0 5 1000Meg)
+R1 src in 50
+O1 in 0 pin 0 CAB
+.model CAB LTRA(R=2 L=250n C=100p LEN=1)
+RT pin 0 100
+D1 pin det DDET
+CD det 0 5p
+RD det 0 10k
+D2 0 pin DESD
+.model DDET D(IS=1e-9 N=1.05 CJO=0.3p VJ=0.5 M=0.4)
+.model DESD D(IS=1e-14 N=1.05 CJO=2p VJ=0.7 M=0.4 TT=1n)
+.hb 1000Meg order=63
+.end

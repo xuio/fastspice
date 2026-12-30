@@ -8,6 +8,11 @@
 //! 2. `2^n <= FULL`: all corners, then neighbour passes from the best [`STARTS`] of them;
 //! 3. else neighbour passes from the sign corner and from corners drawn with the seed.
 //!
+//! With several operating conditions the caller first asks [`grid`] for the points that every
+//! condition runs: a condition that looks harmless at the corner of the budget may have the worst
+//! value at another one. Only where these are too many ([`FULL_ALL`]) a quantity without
+//! an effect alone stays at nominal ([`Axis::idle`]), and then the caller says so.
+//!
 //! A neighbour pass tries each quantity alone on its other levels, then all improving moves
 //! together; the better of that and the best single move is the next point, until nothing gains
 //! more than the numerical noise. An extreme between the levels is not seen: the result is the
@@ -22,6 +27,9 @@ use crate::draw;
 
 /// Up to this many combinations are run completely.
 pub const FULL: u64 = 256;
+
+/// Up to this many combinations and corners times operating conditions are run completely.
+pub const FULL_ALL: u64 = 2048;
 
 /// Points the neighbour passes start from.
 pub const STARTS: usize = 8;
@@ -161,6 +169,38 @@ fn fits(levels: &[Vec<i8>]) -> bool {
         .is_some()
 }
 
+/// The points every one of `conditions` operating conditions runs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Grid {
+    /// Every combination of the levels: nothing is left to search.
+    Levels(Vec<Point>),
+    /// Every corner; the search goes on from the worst.
+    Corners(Vec<Point>),
+    /// Too many: the search picks its points.
+    TooMany,
+}
+
+/// The points to run at every condition. All quantities take part, idle or not: a part that
+/// changes nothing at nominal may do so at a corner.
+pub fn grid(axes: &[Axis], conditions: usize) -> Grid {
+    let axes: Vec<Axis> = (axes.iter().cloned())
+        .map(|a| Axis { idle: false, ..a })
+        .collect();
+    let few = |l: &[Vec<i8>]| {
+        let n = l.iter().fold(1u64, |n, l| n.saturating_mul(l.len() as u64));
+        n <= FULL && n.saturating_mul(conditions as u64) <= FULL_ALL
+    };
+    let levels: Vec<Vec<i8>> = axes.iter().map(Axis::levels).collect();
+    if few(&levels) {
+        return Grid::Levels(combinations(&levels));
+    }
+    let ends: Vec<Vec<i8>> = axes.iter().map(Axis::ends).collect();
+    if few(&ends) {
+        return Grid::Corners(combinations(&ends));
+    }
+    Grid::TooMany
+}
+
 impl Search {
     /// `starts`: points the passes start from ([`STARTS`]). 1: only the sign corner, and no
     /// combinations are run completely.
@@ -206,6 +246,21 @@ impl Search {
             // filled from the best corners once they are known
             s.descents.reserve(starts);
         }
+        s
+    }
+
+    /// Neighbour passes from the one point `at`, with every quantity whether idle or not.
+    pub fn near(axes: &[Axis], at: Point, maximize: bool, noise: f64) -> Search {
+        let all = axes.iter().cloned().map(|a| Axis { idle: false, ..a });
+        let mut s = Search {
+            sign: if maximize { 1.0 } else { -1.0 },
+            noise,
+            levels: all.map(|a| a.levels()).collect(),
+            all: Vec::new(),
+            complete: false,
+            descents: Vec::new(),
+        };
+        s.start(at);
         s
     }
 

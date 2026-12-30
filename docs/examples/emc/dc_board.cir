@@ -1,0 +1,37 @@
+* A 24 V board: input filter, step-down converter, 3.3 V supply with reset, sensor input
+* The converter is what its input sees: 1 A pulses at 500 kHz, and the switch node.
+* Fault: there is no surge protection at the input (its place is D9, see the plan).
+* D8 keeps a supply of the wrong polarity out.
+V1 vin 0 24
+C1 vin 0 1u Rser=10m
+D8 vin a rev
+L1 a in 10u Rser=30m Rpar=1k
+C2 in 0 10u Rser=5m
+* damps the filter
+C3 in 0 47u Rser=700m
+I1 in 0 PULSE(0 1 0.5u 20n 20n 0.78u 2u)
+* the run starts with the mean current of 0.4 A in L1
+I2 in 0 PWL(0 0.4 1n 0)
+Vsw sw 0 PULSE(0 24 0.5u 20n 20n 0.78u 2u)
+Rsw sw 0 1k
+* 3.3 V regulator; it stands 60 V at its input, as the converter does
+B1 reg 0 V=max(min(V(in)-1.5, 3.3), 0)
+R1 reg v33 0.5
+C4 v33 0 1u Rser=10m
+R2 v33 0 100
+R3 v33 nrst 10k
+C5 nrst 0 1n
+* sensor on a cable: 1.2 V behind 1 kohm
+Vs s 0 1.2
+Rs s sig 1k
+C6 sig 0 1n
+D1 0 sig clamp
+D2 sig v33 clamp
+R4 sig adc 10k
+C7 adc 0 1n
+.model clamp D(IS=1e-12 RS=1 CJO=5p)
+.model rev D(IS=1e-9 RS=30m N=1.1 CJO=300p)
+* 5 kW at 10/1000 us, 24 V
+.model tvs24 D(IS=1e-12 RS=50m BV=28 IBV=10m CJO=2n)
+.tran 0 200u
+.end

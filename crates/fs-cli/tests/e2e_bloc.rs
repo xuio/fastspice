@@ -2,6 +2,7 @@
 //! flips inside a step is located. Without it the source switches at the end of whatever step
 //! the flip lies in (no charge estimate sees an algebraic source), and a latch or switch behind
 //! it is late by up to that step.
+#![allow(clippy::disallowed_methods)] // closed forms from std, not from the code under test
 
 mod common;
 use fs_spec::OutputTimeout as _;
@@ -139,4 +140,46 @@ fn a_kink_is_not_located() {
     };
     assert!(same("kink", "0"), "a kink was located");
     assert!(!same("jump", "0.1m"), "a jump was not located");
+}
+
+/// The first step of a run is no exception. A ramp of 1 V/ms reaches `th` at th * 1 ms; the
+/// first step ends at 9.77 ns. 24 thresholds from 0.2 ns to 30 ns.
+#[test]
+fn a_jump_in_the_first_step_is_located() {
+    let d = TempDir::new("bloc_first");
+    let th: Vec<f64> = (0..24)
+        .map(|k| {
+            let u = fs_analysis::draw::uniform("first", &[&k]);
+            if k == 0 {
+                1e-6
+            } else {
+                0.2e-6 * 150f64.powf(u)
+            }
+        })
+        .collect();
+    for (k, th) in th.iter().enumerate() {
+        // every source 0 at t = 0 (the operating point is found by inspection), or the
+        // other way round and a bias (it is solved)
+        let b = [
+            format!("if(V(ramp)>{th:e},1,0)"),
+            format!("if(V(ramp)<{th:e},0,1)"),
+            format!("if(time>{:e},1,0)", th * 1e-3),
+            format!("if(V(ramp)>{th:e},1,0)\nV2 bias 0 1\nR2 bias 0 1k"),
+        ];
+        let b = &b[k % 4];
+        let deck = format!(
+            "* first\nVr ramp 0 PWL(0 0 1m 1)\nB1 out 0 V={b}\nR1 out 0 1k\n\
+             .options plotwinsize=0 fs_meassmooth=0 numdgt=15 measdgt=12\n.tran 0 1m\n\
+             .meas tran edge WHEN V(out)=0.5 rise=1\n.end\n"
+        );
+        let log = run(d.path(), "first", &deck, "", &[]);
+        let line = log.lines().find(|l| l.starts_with("edge:")).unwrap();
+        let t: f64 = line.rsplit_once("AT ").unwrap().1.trim().parse().unwrap();
+        let want = th * 1e-3;
+        // half a bracket: 1 % of the step the jump was found in
+        assert!(
+            (t - want).abs() < 0.02 * want + 1e-10,
+            "{k}: {t:e}, not {want:e}"
+        );
+    }
 }

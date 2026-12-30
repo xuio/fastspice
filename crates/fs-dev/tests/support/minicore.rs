@@ -412,6 +412,7 @@ impl PlanCx for Mock<'_> {
     fn charge(&mut self, _i: InstId, _q: StateId, _c: StateId) {
         self.charges += 1;
     }
+    fn own_charge(&mut self, _i: InstId, _q: StateId) {}
     fn capacitance(&mut self, _i: InstId, a: UnknownId, b: UnknownId, c: f64, lte: bool) {
         self.caps.push((a, b, c, lte));
     }

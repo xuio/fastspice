@@ -1567,6 +1567,10 @@ impl Bsim3Group {
 }
 
 impl Group for Bsim3Group {
+    /// The evaluation records are no memory: they only spare work.
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::States
+    }
     /// LAT-1 stage 2: every latent lane's charges and terminal currents move to
     /// first order at the accepted point's raw inputs (`q + C(v - v_rec)`, `cq + ag0 C(v -
     /// v_rec)`, `i + A(v - v_rec)`: [`Lane::byp_charges`], as a bypass does at its load). The

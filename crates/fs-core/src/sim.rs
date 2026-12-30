@@ -509,6 +509,40 @@ pub struct GuardStats {
     /// up their locations.
     pub blocs: u64,
     pub bloc_held: u64,
+    /// Narrow edges of behavioral sources inside accepted steps, per source.
+    pub edges: Vec<EdgeHits>,
+}
+
+impl GuardStats {
+    /// Counts the edge `g` that the accepted step `h` to `t` jumped.
+    pub(crate) fn edge(&mut self, g: &fs_dev::api::JumpedEdge, t: f64, h: f64) {
+        let width = (g.to - g.from) * h;
+        match self.edges.iter_mut().find(|x| x.inst == g.inst) {
+            Some(x) => {
+                x.count += 1;
+                x.width = fs_spec::fmin(x.width, width);
+                x.steps += h;
+            }
+            None => self.edges.push(EdgeHits {
+                inst: g.inst,
+                count: 1,
+                t,
+                width,
+                steps: h,
+            }),
+        }
+    }
+}
+
+/// The jumped edges of one source: how many, the end of the step with the first one, the
+/// narrowest (s), and the sum of the steps that jumped (s).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EdgeHits {
+    pub inst: fs_ir::InstId,
+    pub count: u64,
+    pub t: f64,
+    pub width: f64,
+    pub steps: f64,
 }
 
 /// The first unresolved G17 firing of an analysis and the largest backward error of any.
@@ -625,6 +659,16 @@ pub(crate) fn run_declined(stats: &RunStats) -> Result<(), SimError> {
 /// Run statistics.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RunStats {
+    /// Finished log lines of the analysis (`WARNING: ...`, `NOTICE: ...`; `.hb`).
+    pub notes: Vec<String>,
+    /// What a `.hb` solution used: tones, orders, the index vector of every row (`hb/name.rs`).
+    pub hb_lines: Option<String>,
+    /// Why a sweep point of `.hb` has no solution ([`Sim::run_hb_point`]); its rows are NaN.
+    pub hb_failed: Option<String>,
+    /// `.hb ... save`: the solutions of this point, one per run of `.net ... hb`.
+    pub hb_saved: Vec<fs_ir::hbfile::HbSolution>,
+    /// What the `.savebias` cards kept.
+    pub bias: Vec<fs_ir::files::Bias>,
     /// Step trace (diagnostics only, `Sim::set_step_trace`): one record per
     /// accepted point, empty otherwise.
     pub step_trace: Vec<StepRec>,
@@ -982,6 +1026,8 @@ pub struct Sim<'p> {
     /// Keep the `.op` solution ([`Sim::keep_op_solution`]); off by default, so a plain `.op`
     /// copies nothing.
     op_keep: bool,
+    /// The state the last `.tran` kept (`Circuit::tran_save`).
+    state: Option<Arc<fs_ir::transtate::TranState>>,
 }
 
 impl<'p> Sim<'p> {
@@ -1003,6 +1049,7 @@ impl<'p> Sim<'p> {
             op_start: None,
             op_x: Vec::new(),
             op_keep: false,
+            state: None,
         })
     }
 
@@ -1348,28 +1395,128 @@ impl<'p> Sim<'p> {
         if p.tran.is_none() {
             return Err(SimError::NoAnalysis("tran"));
         }
-        // A G6 stop next to a G24 retry replays the run once with G24 off from there on
-        let mut sink = SpotSink::new(sink);
-        loop {
-            let r = self.run_tran_once(tier, &mut sink);
-            match &r {
-                Err(SimError::TimestepTooSmall { .. } | SimError::RescueBudget { .. })
-                    if sink.replay() => {}
-                _ => {
-                    sink.release();
-                    return r;
+        self.state = None;
+        let segs = tran::segments(p)?;
+        let mut from = match &p.circuit.tran_start {
+            Some(st) => Some(crate::transtate::resolve(p, st).map_err(tran::state_err)?),
+            None => None,
+        };
+        let mut stats: Option<RunStats> = None;
+        if let Some(l) = &from {
+            let mut st = self.stats("");
+            st.notes = l.notes();
+            stats = Some(st);
+        }
+        for s in &segs {
+            // `steady jump`: what the next part begins with, and where the last jump began
+            let mut go_on: Option<tran::GoOn> = None;
+            let mut began: Option<(Box<crate::transtate::Loaded>, Box<crate::steady::SteadyRun>)> =
+                None;
+            let mut first = s.first;
+            let state = loop {
+                let seg = tran::Seg {
+                    // (the point itself, as a run from the file has it)
+                    from: from.as_ref().map_or(s.from, |l| l.time),
+                    start: from.as_ref(),
+                    first,
+                    ..*s
+                };
+                let mut carry;
+                // A G6 stop next to a G24 retry replays the run once with G24 off from there on
+                let mut spot = SpotSink::new(&mut *sink);
+                let r = loop {
+                    carry = tran::Carry {
+                        go_on: go_on.clone(),
+                        ..tran::Carry::default()
+                    };
+                    let r = self.run_tran_once(tier, &seg, stats.as_ref(), &mut carry, &mut spot);
+                    match &r {
+                        Err(SimError::TimestepTooSmall { .. } | SimError::RescueBudget { .. })
+                            if spot.replay() => {}
+                        _ => {
+                            spot.release();
+                            break r;
+                        }
+                    }
+                };
+                first = false;
+                let failed = match r {
+                    Ok(st) => {
+                        stats = Some(st);
+                        false
+                    }
+                    // the circuit cannot go on from a computed state: wait
+                    Err(
+                        SimError::TimestepTooSmall { .. }
+                        | SimError::RescueBudget { .. }
+                        | SimError::Diverged { .. },
+                    ) if began.is_some() => {
+                        sink.restart();
+                        true
+                    }
+                    Err(e) => return Err(e),
+                };
+                match carry.hop {
+                    Some(tran::Hop::Jump {
+                        to,
+                        lead,
+                        back,
+                        rule,
+                    }) if !failed => {
+                        go_on = Some(tran::GoOn::Test(lead));
+                        began = Some((back, rule));
+                        from = Some(*to);
+                    }
+                    None if !failed => break carry.state,
+                    _ => {
+                        let Some((back, mut rule)) = began.take() else {
+                            return Err(SimError::Internal("no state to go back to".into()));
+                        };
+                        if failed {
+                            rule.keep_from(back.time);
+                        }
+                        if let Some(Ok(l)) = &mut rule.lead {
+                            l.failed();
+                            if failed {
+                                l.stop();
+                            }
+                        }
+                        go_on = Some(tran::GoOn::Back(rule));
+                        from = Some(*back);
+                    }
                 }
+            };
+            if let Some(st) = state {
+                if !s.last {
+                    from = Some(crate::transtate::resolve(p, &st).map_err(tran::state_err)?);
+                }
+                self.state = Some(Arc::new(st));
             }
         }
+        stats.ok_or(SimError::NoAnalysis("tran"))
+    }
+
+    /// The state the last [`Sim::run_tran`] kept, when the circuit asks for one
+    /// (`Circuit::tran_save`). Put into `Circuit::tran_start` of the same circuit, or of one with
+    /// other values, the next run goes on from it.
+    pub fn take_state(&mut self) -> Option<Arc<fs_ir::transtate::TranState>> {
+        self.state.take()
     }
 
     fn run_tran_once(
         &mut self,
         tier: ExecTier,
+        seg: &tran::Seg<'_>,
+        before: Option<&RunStats>,
+        carry: &mut tran::Carry,
         sink: &mut SpotSink<'_>,
     ) -> Result<RunStats, SimError> {
         let p = self.plan;
         let probe = self.diag;
+        let stats = |tier| match before {
+            Some(st) => RunStats { tier, ..st.clone() },
+            None => self.stats(tier),
+        };
         match tier {
             ExecTier::T0 => {
                 let mut e = Rt::<T0>::new(p, &self.caches.dev).map_err(SimError::Internal)?;
@@ -1377,10 +1524,10 @@ impl<'p> Sim<'p> {
                 e.g17_cw = self.diag.g17_cw;
                 e.op_lr = !self.diag.op_lr_off;
                 e.interrupt = self.interrupt;
-                let mut st = self.stats("T0");
+                let mut st = stats("T0");
                 self.lu_jit = LuJitReport::default();
                 {
-                    let r = tran::run(p, &mut e, sink, &mut st, probe, self.notice);
+                    let r = tran::run(p, seg, carry, &mut e, sink, &mut st, probe, self.notice);
                     self.keep(finish(&mut e, r), st)
                 }
             }
@@ -1392,8 +1539,8 @@ impl<'p> Sim<'p> {
                 e.op_lr = !self.diag.op_lr_off;
                 e.nd = self.new_nd();
                 e.interrupt = self.interrupt;
-                let mut st = self.stats("T1");
-                let r = tran::run(p, &mut e, sink, &mut st, probe, self.notice);
+                let mut st = stats("T1");
+                let r = tran::run(p, seg, carry, &mut e, sink, &mut st, probe, self.notice);
                 self.nd = e.nd.take().map(|b| *b);
                 self.lu_jit = e.jit.take().map(|j| j.report).unwrap_or_default();
                 self.lu_jit.program = Some(e.b.lu.info());
@@ -1411,8 +1558,8 @@ impl<'p> Sim<'p> {
                 (e.r0.op_lr, e.r1.op_lr) = (!self.diag.op_lr_off, !self.diag.op_lr_off);
                 e.r1.nd = self.new_nd();
                 e.r0.interrupt = self.interrupt;
-                let mut st = self.stats("check");
-                let r = tran::run(p, &mut e, sink, &mut st, probe, self.notice);
+                let mut st = stats("check");
+                let r = tran::run(p, seg, carry, &mut e, sink, &mut st, probe, self.notice);
                 self.nd = e.r1.nd.take().map(|b| *b);
                 self.lu_jit = e.r1.jit.take().map(|j| j.report).unwrap_or_default();
                 self.lu_jit.program = Some(e.r1.b.lu.info());
@@ -1489,7 +1636,11 @@ impl<'p> Sim<'p> {
 impl Sim<'_> {
     /// Run one engine of `tier` through `f` (the `.ac`/`.dc`/`.tf` drivers; same tier set-up as
     /// [`Sim::run_op`]).
-    fn with_engine(&mut self, tier: ExecTier, f: &mut impl Driver) -> Result<RunStats, SimError> {
+    pub(crate) fn with_engine(
+        &mut self,
+        tier: ExecTier,
+        f: &mut impl Driver,
+    ) -> Result<RunStats, SimError> {
         let p = self.plan;
         match tier {
             ExecTier::T0 => {
@@ -1534,7 +1685,7 @@ impl Sim<'_> {
 
     /// `.ac`, `.noise` and `.tf` need the complex LU, which the block path does not have; the
     /// planner never selects it for such a circuit (`lublk::eligible`), this guards the API.
-    fn small_signal_lu(&self) -> Result<(), SimError> {
+    pub(crate) fn small_signal_lu(&self) -> Result<(), SimError> {
         if self.plan.sym.is_block() {
             return Err(SimError::Internal(
                 "small-signal analysis on a block-LU plan (no complex block LU)".into(),
@@ -1561,6 +1712,33 @@ impl Sim<'_> {
         self.with_engine(tier, &mut AnDriver { p, sink, kind: 3 })
     }
 
+    /// `.hb`: complex rows as `.ac`, one per frequency of the set, from 0 Hz.
+    pub fn run_hb(&mut self, tier: ExecTier, sink: &mut dyn RowSink) -> Result<RunStats, SimError> {
+        let p = self.plan;
+        self.small_signal_lu()?;
+        self.with_engine(tier, &mut AnDriver { p, sink, kind: 4 })
+    }
+
+    /// One point of a `.hb` sweep: [`Sim::run_hb`] that first tries the solution `start` of
+    /// another point, and gives its own for the next one. A point without a solution is no
+    /// error: its rows are NaN and [`RunStats::hb_failed`] has the reason.
+    pub fn run_hb_point(
+        &mut self,
+        tier: ExecTier,
+        sink: &mut dyn RowSink,
+        start: Option<crate::HbStart>,
+    ) -> Result<(RunStats, Option<crate::HbStart>), SimError> {
+        self.small_signal_lu()?;
+        let mut d = crate::hb::PointDriver {
+            p: self.plan,
+            sink,
+            start,
+            end: None,
+        };
+        let st = self.with_engine(tier, &mut d)?;
+        Ok((st, d.end))
+    }
+
     /// `.tf`: one row (transfer function, input impedance, output impedance).
     pub fn run_tf(&mut self, tier: ExecTier, sink: &mut dyn RowSink) -> Result<RunStats, SimError> {
         let p = self.plan;
@@ -1570,11 +1748,11 @@ impl Sim<'_> {
 }
 
 /// A driver generic over the engine (the tier dispatch of [`Sim::with_engine`]).
-trait Driver {
+pub(crate) trait Driver {
     fn run<E: Engine>(&mut self, e: &mut E, st: &mut RunStats, d: Diag) -> Result<(), SimError>;
 }
 
-/// `.ac` (0), `.dc` (1), `.tf` (2), `.noise` (3).
+/// `.ac` (0), `.dc` (1), `.tf` (2), `.noise` (3), `.hb` (4).
 struct AnDriver<'a, 's> {
     p: &'a Plan,
     sink: &'s mut dyn RowSink,
@@ -1587,6 +1765,7 @@ impl Driver for AnDriver<'_, '_> {
             0 => crate::ac::run_ac(self.p, e, self.sink, st, d),
             1 => crate::sweep::run_dc(self.p, e, self.sink, st, d),
             3 => crate::noise::run_noise(self.p, e, self.sink, st, d),
+            4 => crate::hb::run_hb(self.p, e, self.sink, st, d),
             _ => crate::sweep::run_tf(self.p, e, self.sink, st, d),
         };
         st.ac_tape_over = e.ac_tape_over();
@@ -1701,6 +1880,7 @@ fn run_op<E: Engine>(
             return Err(err);
         }
     };
+    crate::bias::at_op(p, e.x(), stats);
     let mut row = vec![0.0; p.saves.len()];
     e.output(&mut row);
     sink.begin("op", &p.columns);

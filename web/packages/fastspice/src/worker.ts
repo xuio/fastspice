@@ -47,6 +47,7 @@ scope.onmessageerror = () => fail("the run request could not be decoded in the w
 scope.onmessage = (ev) => {
   scope.postMessage({ type: "started" });
   const { module, input, stream, memory, parse } = ev.data;
+  input.ownFiles = true; // this message's own copies
   // the worker's own reader keeps the stream's records to rebuild the .raw (no column decode);
   // each chunk is a fresh copy and the reader copies what it keeps, so the chunk is transferred
   let keep = stream && parse ? new FsrsReader({ columns: false }) : undefined;

@@ -28,7 +28,7 @@ pub struct Goal {
 impl Goal {
     /// How far `v` lies outside the limits (negative = inside), or the objective as a value to
     /// minimize. The largest one over the operating conditions is the worst.
-    fn cost(&self, v: f64) -> f64 {
+    pub(super) fn cost(&self, v: f64) -> f64 {
         match self.want {
             Want::Limits { min, max, .. } => {
                 let low = min.map_or(f64::NEG_INFINITY, |m| m - v);
@@ -73,6 +73,15 @@ pub struct Score {
     /// Class 0: the objective, turned round for "maximize". Else the sum of (violation /
     /// scale)^2 over the goals that have a value.
     pub key: f64,
+}
+
+impl Score {
+    /// Without any result.
+    pub(super) const NONE: Score = Score {
+        class: 2,
+        missing: u32::MAX,
+        key: f64::INFINITY,
+    };
 }
 
 impl Eq for Score {}

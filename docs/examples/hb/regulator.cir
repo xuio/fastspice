@@ -1,0 +1,25 @@
+* Buck regulator with a closed loop, 12 V to 6 V, 333 kHz: loop gain and the way of the reference to the output
+* The comparison has two forms. For .hb it has a width of 10 mV (0.5 % of the ramp): with the plain one .hb finds
+* no solution, the pulse width would have to fit the time samples. .tran finds the instant of both.
+VIN vin 0 12
+VR r 0 PULSE(0 2 30n 2.7u 0.24u 30n 3u)
+B1 sw 0 V=V(vin)*limit((V(c)-V(r))/10m+0.5,0,1)
+*B1 sw 0 V=V(vin)*if(V(c)>V(r),1,0)
+L1 sw out 10u Rser=0.05
+RCO out co 0.05
+CO co 0 22u
+RL out 0 5
+VREF ref 0 1 AC 1
+R1 out fb 10k
+R2 fb 0 2k
+BE ea 0 V=limit(3e4*(V(ref)-V(fb)),0.04,2.4)
+R3 fb z 1.7k
+C3 z ea 22n
+C4 fb ea 220p
+* the loop is measured at this source: its + pin is at the output of the amplifier
+VP ea c 0
+.hb 333333.333333 order=255
+.ac dec 50 1k 100k hb
+.loopgain VP
+.meas ac g10k FIND mag(V(out)) AT=10k
+.end

@@ -79,7 +79,7 @@ function card(c: Circuit, relative: string, lazy: boolean): string {
 }
 
 function index(): string {
-  const groups = ["All", "Basics", "Power", "Analog", "Audio", "Filters", "Oscillators", "Digital"];
+  const groups = ["All", "Basics", "Power", "Analog", "Audio", "Filters", "Oscillators", "Digital", "RF and EMC"];
   return page("Circuit simulation examples • FastSpice gallery",
     "Explore LTspice-compatible netlists with simulated waveforms. Run filters, power converters, oscillators and amplifiers in your browser or download the circuits.",
     `<div class="intro">

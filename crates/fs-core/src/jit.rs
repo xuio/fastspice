@@ -15,6 +15,8 @@
 //!   (ski-rental, [`decide_auto`]). The simulation keeps
 //!   running on T1 meanwhile and attaches the result at the next step boundary. [`LuTier::T1`]:
 //!   never.
+//!   WebAssembly: the same rules with own constants (`model::wasm`); the host compiles on the
+//!   calling thread, and only programs inside `model::wasm::OPS` are compiled at all.
 //! - **Exactness.** T2 is bitwise T1 at every call boundary (fs-jit invariants), so attaching
 //!   at any step or iteration boundary changes no result bit; check mode compares T0 against
 //!   the active fast tier (T1 or T2) as before.
@@ -186,7 +188,11 @@ mod model {
     pub const T1_OVER_T2_ITER: f64 = 1.57;
     pub const T1_OVER_T2_STEP: f64 = 1.4;
     /// Progress fraction between decisions.
-    pub const STEP: f64 = 0.02;
+    pub const STEP: f64 = if cfg!(target_family = "wasm") {
+        0.005
+    } else {
+        0.02
+    };
     /// Compile time of the four transient kernels in the engine per [`super::transient_ops`]
     /// op, as a multiple of fs-jit's `CompileCost::DEFAULT` per op (which counts emitted
     /// statements: `transient_ops` counts fewer). Measured in the engine (wave 4):
@@ -212,6 +218,56 @@ mod model {
     /// only programs that certainly exceed [`MAX_CODE_BYTES`] (saving their compile: 33 s of CPU
     /// for the 2.49M-pair program); the compiled size is checked again before attaching.
     pub const MIN_CODE_BYTES_PER_OP: f64 = 10.0;
+
+    /// T1/T2 of the compile decision ([`super::decide`]); [`super::sparse_cycles`] keeps the native
+    /// ratios on every target, because the choice of the block LU must not depend on it.
+    pub const GAIN_ITER: f64 = if cfg!(target_family = "wasm") {
+        wasm::T1_OVER_T2
+    } else {
+        T1_OVER_T2_ITER
+    };
+    pub const GAIN_STEP: f64 = if cfg!(target_family = "wasm") {
+        wasm::T1_OVER_T2
+    } else {
+        T1_OVER_T2_STEP
+    };
+
+    /// WebAssembly (fs-jit `wasm.rs`; V8 on the M4 Pro, generated matrices and a set
+    /// of decks): the host compiles in 0.3 to 1 ms on the calling thread and makes
+    /// optimized code in the background. The worst deficit against T1 was 0.3 to 2.6 ms, made
+    /// good after 3 to 17 ms.
+    pub mod wasm {
+        /// Compile time and slow first calls together: fixed part and per 1000 [`transient_ops`].
+        ///
+        /// [`transient_ops`]: super::super::transient_ops
+        pub const MS: f64 = 4.0;
+        pub const MS_PER_KOP: f64 = 0.5;
+        /// T1/T2 of an iteration and of a step: 1.5 to 2.3 inside [`OPS`].
+        pub const T1_OVER_T2: f64 = 1.5;
+        /// Programs worth a module. Below, the call costs as much as the work (78 ops: 0.6 of
+        /// T1's speed, 144 ops: 1.5); above, the straight-line code no longer fits the
+        /// instruction cache (4,500 ops: 2.3, 7,100: 2.1, 12,600: 1.9, 13,500: 1.7, 16,000: 0.9
+        /// to 1.2). The limit leaves room for smaller caches.
+        pub const OPS: std::ops::RangeInclusive<usize> = 120..=10_000;
+    }
+}
+
+/// Modelled time of compiling a program of `ops` [`transient_ops`].
+fn compile_ms(ops: usize) -> f64 {
+    if cfg!(target_family = "wasm") {
+        model::wasm::MS + model::wasm::MS_PER_KOP * ops as f64 * 1e-3
+    } else {
+        model::COMPILE_SCALE * cost::CompileCost::DEFAULT.ms(ops)
+    }
+}
+
+/// Auto never compiles this program: T2 would not be faster than T1.
+fn never_wins(i: &lu::ProgramInfo) -> bool {
+    if cfg!(target_family = "wasm") {
+        !model::wasm::OPS.contains(&transient_ops(i))
+    } else {
+        too_large(i)
+    }
 }
 
 /// Total machine code of a compiled kernel set.
@@ -291,9 +347,9 @@ fn decide_auto(i: &lu::ProgramInfo, rem: (f64, f64), spent: (f64, f64)) -> (bool
 /// Returns (decision, T1 iteration cycles, T1 step cycles, compile ms).
 fn decide(i: &lu::ProgramInfo, rem_iters: f64, rem_steps: f64) -> (bool, f64, f64, f64) {
     let (ti, ts) = t1_cycles(i);
-    let gain = rem_iters * ti * (1.0 - 1.0 / model::T1_OVER_T2_ITER)
-        + rem_steps * ts * (1.0 - 1.0 / model::T1_OVER_T2_STEP);
-    let ms = model::COMPILE_SCALE * cost::CompileCost::DEFAULT.ms(transient_ops(i));
+    let gain = rem_iters * ti * (1.0 - 1.0 / model::GAIN_ITER)
+        + rem_steps * ts * (1.0 - 1.0 / model::GAIN_STEP);
+    let ms = compile_ms(transient_ops(i));
     let go = gain.is_finite() && gain > model::MARGIN * ms * model::GHZ * 1e6;
     (go, ti, ts, ms)
 }
@@ -532,7 +588,7 @@ impl JitCtl {
             return;
         }
         self.next_decide = f + model::STEP;
-        if too_large(&num.info()) || num.program_looped() {
+        if never_wins(&num.info()) || num.program_looped() {
             // size guard (a loop program has no pair lists to compile): T2 would run slower than T1 (settled: no compile for this program)
             self.settled = Some(h);
             self.report.size_guard += 1;
@@ -588,8 +644,7 @@ mod tests {
             bwd: 16,
         };
         let (_, ti, _, ms) = decide(&i, 0.0, 0.0);
-        let be =
-            model::MARGIN * ms * model::GHZ * 1e6 / (ti * (1.0 - 1.0 / model::T1_OVER_T2_ITER));
+        let be = model::MARGIN * ms * model::GHZ * 1e6 / (ti * (1.0 - 1.0 / model::GAIN_ITER));
         assert!(be > 1.0);
         assert!(!decide_auto(&i, (0.0, 0.0), (0.0, 0.0)).0);
         assert!(!decide_auto(&i, (0.99 * be, 0.0), (0.99 * be, 0.0)).0);

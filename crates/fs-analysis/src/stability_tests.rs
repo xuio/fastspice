@@ -444,3 +444,173 @@ fn rep_runs(f: &[f64]) -> Vec<AcRun> {
     b.label = Some("k=4".into());
     vec![a, b]
 }
+
+/// T = 20 / (1 + jf/1k)^3 has its crossover at 2523.5 Hz with a margin of -25.1 deg. Two
+/// points at 400 Hz and 20 kHz step the phase by 164 deg the wrong way: no number, no pass.
+#[test]
+fn a_sweep_too_coarse_gives_no_margin() {
+    let rep = analyze(
+        &set(vec![run_of(&[400.0, 20e3], three_pole(20.0))]),
+        &opts(),
+    );
+    let r = &rep.runs[0];
+    let l = r.loop_.as_ref().unwrap();
+    assert_eq!((l.phase_margin(), l.crossover_freq()), (None, None));
+    assert_eq!(l.gain_margin(), None);
+    assert!(l.pm_open.is_some() && l.gm_open.is_some() && !r.pass);
+    assert!(rep.meas_lines().contains("phase_margin(V(t)): not decided"));
+    // an ambiguous step far below 0 dB cannot hold a smaller gain margin: the numbers stay
+    let mut f = sweep(1.0, 4.0, 50);
+    f.push(1e6);
+    let delay = |f: f64| {
+        let w = -2.0 * PI * f * 40e-6;
+        mul(three_pole(2.0)(f), [w.cos(), w.sin()])
+    };
+    let rep = analyze(&set(vec![run_of(&f, delay)]), &opts());
+    let l = rep.runs[0].loop_.as_ref().unwrap();
+    assert!(l.gm_open.is_none() && l.gain_margin().is_some() && l.phase_margin().is_some());
+}
+
+/// 200 random loops of two to four poles on grids from 0.7 to 30 points per decade: a phase margin
+/// without a word is right within the interpolation error of an octave.
+#[test]
+fn a_margin_without_a_notice_is_right() {
+    let u = |k: usize, i: usize| crate::draw::uniform("margins", &[&k, &i]);
+    let (mut told, mut open) = (0, 0);
+    for k in 0..200 {
+        let poles: Vec<f64> = (0..2 + k % 3)
+            .map(|i| 10f64.powf(2.0 + 2.0 * u(k, i)))
+            .collect();
+        let gain = 10f64.powf(0.3 + 2.0 * u(k, 5));
+        let t = |f: f64| (poles.iter()).fold([gain, 0.0], |t, p| cdiv(t, [1.0, f / p]));
+        // the crossover by bisection: |T| falls all the way
+        let (mut a, mut b) = (0.0f64, 9.0f64);
+        for _ in 0..200 {
+            let m = 0.5 * (a + b);
+            if mag_db(t(10f64.powf(m))) > 0.0 {
+                a = m;
+            } else {
+                b = m;
+            }
+        }
+        let fc = 10f64.powf(a);
+        let pm = 180.0
+            - poles
+                .iter()
+                .map(|p| (fc / p).atan().to_degrees())
+                .sum::<f64>();
+        let per = 10f64.powf(-0.15 + 1.63 * u(k, 6));
+        let n = (6.0 * per).ceil() as usize;
+        let shift = u(k, 7);
+        let f: Vec<f64> = (0..=n)
+            .map(|i| 10f64.powf(0.5 + (i as f64 + shift) / per))
+            .collect();
+        let rep = analyze(&set(vec![run_of(&f, t)]), &opts());
+        let r = &rep.runs[0];
+        let l = r.loop_.as_ref().unwrap();
+        let few = r.notices.iter().any(|n| n.starts_with("few points"));
+        match l.phase_margin() {
+            Some(got) if !few => {
+                told += 1;
+                assert!(
+                    (wrap180(got - pm)).abs() < 5.0,
+                    "{k}: {got} vs {pm}, {per} per decade"
+                );
+            }
+            Some(_) => open += 1,
+            None => {
+                open += 1;
+                assert!(l.pm_open.is_some() && !r.pass, "{k}: {:?}", r.notices);
+            }
+        }
+    }
+    assert!(told > 100 && open > 20, "{told} {open}");
+}
+
+/// The points of a sweep are running sums; one meant to be ON a window limit is inside.
+/// 1 Hz pole, 22 points from 0.5 to 4 Hz: the fourth is 1 Hz less one bit. The level drops by 3 dB
+/// from the one at 1 Hz at sqrt(3) Hz.
+#[test]
+fn a_point_on_the_window_limit_is_inside() {
+    let grid = |a: f64, d: f64, n: usize| {
+        let mut f = vec![a];
+        for _ in 1..n {
+            f.push(f[f.len() - 1] + d);
+        }
+        f
+    };
+    let f = grid(0.5, 3.5 / 21.0, 22);
+    assert!(f[3] < 1.0);
+    let pole = |f: f64| cdiv([1.0, 0.0], [1.0, f]);
+    let o = |from, to| StabilityOptions {
+        input: InputKind::Response,
+        from,
+        to,
+        ..opts()
+    };
+    let rep = analyze(&set(vec![run_of(&f, pole)]), &o(Some(1.0), None));
+    let r = &rep.runs[0];
+    assert_eq!(r.f_min, Some(f[3]));
+    rel(
+        r.response.as_ref().unwrap().bw_freq.unwrap(),
+        3f64.sqrt(),
+        2e-3,
+        "bandwidth",
+    );
+    // 100 random grids, both limits meant to be on a point
+    let u = |k: usize, i: usize| crate::draw::uniform("grids", &[&k, &i]);
+    for k in 0..100 {
+        let (a, d) = (
+            1.0 + (99.0 * u(k, 0)).round(),
+            (1.0 + (99.0 * u(k, 1)).round()) / 100.0,
+        );
+        let f = grid(a, d, 400);
+        let (i, j) = ((150.0 * u(k, 2)) as usize, 200 + (150.0 * u(k, 3)) as usize);
+        let at = |i: usize| (a * 100.0 + (d * 100.0).round() * i as f64) / 100.0;
+        let rep = analyze(&set(vec![run_of(&f, pole)]), &o(Some(at(i)), Some(at(j))));
+        assert_eq!(rep.runs[0].points, j - i + 1, "{k}");
+    }
+}
+
+/// T = 1e4 (1 + jf/100)^2 / ((1 + jf/10)^3 (1 + jf/10k)^2) crosses -180 deg at 27.9 and
+/// 61.0 Hz with 52.3 and 35.3 dB, and at 9828 Hz with -25.7 dB: the margin is -52.3 dB.
+#[test]
+fn the_lowest_gain_margin_counts() {
+    let t = |f: f64| {
+        let l = |p: f64| [1.0, f / p];
+        let num = mul([1e4, 0.0], mul(l(100.0), l(100.0)));
+        let den = mul(mul(l(10.0), l(10.0)), l(10.0));
+        cdiv(cdiv(num, den), mul(l(1e4), l(1e4)))
+    };
+    let rep = analyze(&set(vec![run_of(&sweep(0.0, 6.0, 100), t)]), &opts());
+    let r = &rep.runs[0];
+    let l = r.loop_.as_ref().unwrap();
+    // the exact crossings by bisection of the phase
+    let phase =
+        |f: f64| 2.0 * (f / 100.0).atan() - 3.0 * (f / 10.0).atan() - 2.0 * (f / 1e4).atan() + PI;
+    let exact = |mut a: f64, mut b: f64| {
+        let up = phase(b) > phase(a);
+        for _ in 0..100 {
+            let m = (a * b).sqrt();
+            if (phase(m) > 0.0) == up {
+                b = m;
+            } else {
+                a = m;
+            }
+        }
+        (a, -mag_db(t(a)))
+    };
+    let (f, gm) = exact(20.0, 40.0);
+    rel(l.phase_crossover_freq().unwrap(), f, 1e-3, "frequency");
+    close(l.gain_margin().unwrap(), gm, 0.02, "GM");
+    assert!((gm + 52.3).abs() < 0.1 && !r.pass);
+    for (c, w) in l
+        .phase_crossings
+        .iter()
+        .zip([(20.0, 40.0), (40.0, 100.0), (5e3, 2e4)])
+    {
+        close(c.gain_margin, exact(w.0, w.1).1, 0.02, "each margin");
+    }
+    assert!(r.notices.iter().any(|n| n.contains("conditionally stable")));
+    close(l.phase_margin().unwrap(), 68.88, 0.05, "PM");
+}

@@ -452,7 +452,7 @@ fn decay_end(f: &dyn Fn(f64) -> f64, peak: f64, dt: f64, rel: f64, limit: f64) -
 }
 
 /// Peak of `f` on a uniform grid of `n` points over [0, t_end] (for tolerances / cut-offs).
-fn grid_peak(f: &dyn Fn(f64) -> f64, t_end: f64, n: usize) -> f64 {
+pub(crate) fn grid_peak(f: &dyn Fn(f64) -> f64, t_end: f64, n: usize) -> f64 {
     (0..=n)
         .map(|i| f(t_end * i as f64 / n as f64).abs())
         .fold(0.0, |a, b| if a > b { a } else { b })
@@ -464,7 +464,7 @@ const PWL_TOL: f64 = 1e-3;
 const PWL_END: f64 = 1e-4;
 
 /// One pulse as PWL points: sampled, then the final point forced to 0.
-fn pulse_points(f: &dyn Fn(f64) -> f64, dt_search: f64, limit: f64) -> Vec<(f64, f64)> {
+pub(crate) fn pulse_points(f: &dyn Fn(f64) -> f64, dt_search: f64, limit: f64) -> Vec<(f64, f64)> {
     let peak = grid_peak(f, limit, 20000);
     let t_end = decay_end(f, peak, dt_search, PWL_END, limit);
     let mut pts = sample(f, t_end, PWL_TOL * peak);
@@ -476,7 +476,7 @@ fn pulse_points(f: &dyn Fn(f64) -> f64, dt_search: f64, limit: f64) -> Vec<(f64,
 
 /// A number as SPICE text, rounded to 7 significant digits: plain decimal in [1e-3, 1e6),
 /// else `1.5e-9` style (mantissa zeros trimmed).
-fn num(x: f64) -> String {
+pub(crate) fn num(x: f64) -> String {
     num_digits(x, 6)
 }
 
@@ -550,10 +550,10 @@ fn esd_lib(s: &mut String, sub: &str, kv: f64, air: bool) {
 // EFT / burst
 
 /// IEC 61000-4-4 6.2: effective output impedance and DC blocking capacitor.
-const EFT_R: f64 = 50.0;
-const EFT_C: f64 = 10e-9;
+pub(crate) const EFT_R: f64 = 50.0;
+pub(crate) const EFT_C: f64 = 10e-9;
 /// Pulses per burst: 15 ms at 5 kHz = 0.75 ms at 100 kHz = 75 (6.2.2 burst durations).
-const EFT_PULSES: usize = 75;
+pub(crate) const EFT_PULSES: usize = 75;
 
 fn eft_lib(s: &mut String, sub: &str, kv: f64, burst_hz: Option<f64>) {
     s.push_str(
@@ -595,16 +595,16 @@ fn eft_lib(s: &mut String, sub: &str, kv: f64, burst_hz: Option<f64>) {
 
 /// Combination-wave generator elements (energy storage Cc with the duration resistor Rs1 in
 /// parallel, series Rm and the rise-time inductor Lr, Rs2 across the output). The values are
-/// fastspice's own least-squares fit to the 61000-4-5 Table 2 nominal times
-/// and the 2 ohm effective impedance (6.2) of the bare generator AND through the 18 uF
-/// line-to-line coupling capacitor (Tables 5, 6): every parameter lands inside the standard's
-/// tolerance in both cases (a fit to the bare generator alone gives 0.90 x V/2 through 18 uF).
-/// Not values from the standard.
-pub const CWG_CC: f64 = 6.472e-6;
-pub const CWG_RS1: f64 = 17.36;
-pub const CWG_RM: f64 = 0.7198;
-pub const CWG_LR: f64 = 11.22e-6;
-pub const CWG_RS2: f64 = 27.13;
+/// fastspice's own fit to 61000-4-5 Table 2: the times, the 2 ohm effective impedance (6.2) and
+/// the back swing of the current (at most 30 % of the peak), of the bare generator AND through
+/// the 18 uF line-to-line coupling capacitor (Tables 5, 6), as far from every edge as this
+/// circuit gets: 78 % of a tolerance at most. Up to version 1.1.0 the current swung back by 37 %,
+/// through 18 uF by 49 %. Not values from the standard.
+pub const CWG_CC: f64 = 8.89e-6;
+pub const CWG_RS1: f64 = 15.3;
+pub const CWG_RM: f64 = 1.113;
+pub const CWG_LR: f64 = 9.42e-6;
+pub const CWG_RS2: f64 = 19.6;
 
 /// The poles of the generator with Cc charged to 1 V at t = 0 and `r_series` in the inductor
 /// branch (Rm + Rs2 open circuit, Rm short circuit): s = -alpha +- sqrt(alpha^2 - w0^2).
@@ -657,7 +657,7 @@ fn surge_lib(s: &mut String, sub: &str, kv: f64, cdn: Cdn) {
          * +-20 %), short-circuit 8/20 us (+-20 %), V_oc,peak / I_sc,peak = 2 ohm, peaks +-10 % (Tables 2, 3).\n\
          * Generator: Cc (charged by the step source Vchg: an uncharged Cc in series with a step is a\n\
          * charged Cc switched at t = 0), Rs1, Rm, Lr, Rs2. Element values: fastspice's own fit to the\n\
-         * Table 2 times, bare and through 18 uF (not from the standard). Floating output.\n",
+         * Table 2 times and back swing (<= 30 %), bare and through 18 uF (not from the standard). Floating output.\n",
     );
     let out = if cdn == Cdn::None { "p" } else { "o" };
     match cdn {
@@ -850,7 +850,7 @@ pub fn interp(t: &[f64], y: &[f64], x: f64) -> f64 {
 // ---------------------------------------------------------------------------------------------
 // CLI
 
-fn json_str(s: &str) -> String {
+pub(crate) fn json_str(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
     for c in s.chars() {
@@ -1070,6 +1070,8 @@ fn write_cmd(args: &[String], out: &mut String, err: &mut String) -> i32 {
     }
     0
 }
+
+pub mod generators;
 
 #[cfg(test)]
 mod tests;

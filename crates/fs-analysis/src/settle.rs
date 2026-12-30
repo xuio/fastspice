@@ -224,7 +224,7 @@ fn judge(
 
 /// The slow part a settled signal may still hold: its largest distance from the steady state over
 /// the tolerance, when above 1 (None also with too few cycles to tell).
-fn slow_part(x: &[f64], y: &[f64], bounds: &[f64], tol: f64, abstol: f64) -> Option<f64> {
+pub fn slow_part(x: &[f64], y: &[f64], bounds: &[f64], tol: f64, abstol: f64) -> Option<f64> {
     let (&t0, rest) = bounds.split_first()?;
     let floor = vec![if abstol > 0.0 {
         abstol
@@ -314,6 +314,14 @@ pub fn analyze(set: &RunSet, o: &SettleOptions) -> SettleReport {
                 o.min_cycles
             ));
         }
+        let regular = cycles.regular_from();
+        if regular > 0 {
+            r.notices.push(format!(
+                "the clock {psig_name} changes: the period is {:e} s only from t = {:e} s on, so no \
+                 signal counts as settled before",
+                cycles.period, cycles.bounds[regular]
+            ));
+        }
         for name in &o.signals {
             let Some(sig) = run.signal(name) else {
                 r.signals.push(SignalSettle {
@@ -356,6 +364,13 @@ pub fn analyze(set: &RunSet, o: &SettleOptions) -> SettleReport {
             };
             let thr = o.tol * scale + o.abstol;
             let (n, j, worst) = judge(&m, &judged, thr, scale);
+            // cycles of another length are no repetition, whatever their values
+            let j = if j < regular { regular } else { j };
+            let n = if n > cycles.len() - regular {
+                cycles.len() - regular
+            } else {
+                n
+            };
             s.scale = scale;
             s.last = Some(last);
             s.settled_cycles = n;

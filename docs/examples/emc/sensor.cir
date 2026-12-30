@@ -1,0 +1,8 @@
+* sensor on a cable
+Vs s 0 2.5
+Rs s sig 1k
+R1 sig adc 10k
+C1 adc 0 1p
+.tran 0 20u
+.meas tran x max V(adc)
+.end

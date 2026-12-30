@@ -7,9 +7,9 @@
 //! charges of the clamps and the die capacitance (linear, owned by the core). What a term takes
 //! from the pad it gives to the supply node of its rail. `ku(t)`, `kd(t)` depend on time only, so
 //! inside Newton the element is a memoryless nonlinear conductor with three terminals. The supply
-//! current of the pre-driver (`fs_ibis::supply`) is a function of time from supply to ground, less
-//! the current of the part `C_up` of the die capacitance that is charged from the supply: also
-//! from ground to supply, so the pad sees the same capacitance as without it.
+//! current of the pre-driver (`fs_ibis::supply`) is a function of time from supply to ground. The
+//! part `C_up` of the die capacitance that it finds at the supply is a capacitor from the pad to
+//! the supply like the others.
 //!
 //! **Events.** The logic inputs are read at accepted points only. An input that crossed its
 //! threshold inside a step starts an edge at the crossing time (straight line between the two
@@ -44,6 +44,7 @@ use crate::api::{
     EvalError, Group, Init, IterCx, IterStatus, Phase, PhaseCx, PlanCx, StateId, States, StepCx,
     Tier, integrate,
 };
+use crate::memory::{Pack, Unpack};
 use crate::params;
 
 #[cfg(test)]
@@ -79,8 +80,7 @@ const S_I: usize = 3; // current from the pad to supply, to ground
 const S_G: usize = 5; // their slopes over pad, supply, ground
 const S_RX: usize = 11; // open-circuit voltage of rx
 const S_X: usize = 12; // current from supply to ground
-const S_UP: usize = 13; // charge of C_up over pad - supply, its current
-const NSTATE: usize = 15; // then q, i per charge
+const NSTATE: usize = 13; // then q, i per charge
 
 /// Currents from the pad to `supply` and `ground` with slopes over pad, supply and ground.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -116,6 +116,16 @@ struct Act<'a> {
     on: f64,
     holds: &'a [HoldState],
     pulses: &'a [PulseState],
+}
+
+/// The part of something that is active while the driver is off (0) or on (1).
+fn share(active: &[bool; 2], on: f64) -> f64 {
+    match active {
+        [true, true] => 1.0,
+        [true, false] => 1.0 - on,
+        [false, true] => on,
+        [false, false] => 0.0,
+    }
 }
 
 /// Everything resistive (spec function of every tier). `v`: pad, supply, ground.
@@ -172,12 +182,7 @@ fn conduction(e: &Element, v: &[f64; 3], act: &Act, gmin: f64) -> Flow {
             }
         }
     }
-    let weight = |active: &[bool; 2]| match active {
-        [true, true] => 1.0,
-        [true, false] => 1.0 - on,
-        [false, true] => on,
-        [false, false] => 0.0,
-    };
+    let weight = |active: &[bool; 2]| share(active, on);
     for (h, state) in e.holds.iter().zip(act.holds) {
         let w = weight(&h.active);
         for (rail, table, k) in [
@@ -254,6 +259,36 @@ impl Finder<'_> {
 
 fn trigger_late(t: f64) -> f64 {
     RX_ABS + RX_REL * t
+}
+
+fn save_course(c: &Course, w: &mut Pack) {
+    let s = c.settled;
+    w.b(s.up).b(s.down).b(s.driving).u(c.events.len() as u64);
+    for e in &c.events {
+        w.f(e.edge.start).b(e.edge.rising);
+        w.b(e.enable.is_some()).b(e.enable == Some(true));
+    }
+}
+
+fn load_course(w: &mut Unpack) -> Result<Course, String> {
+    let settled = Settled {
+        up: w.b()?,
+        down: w.b()?,
+        driving: w.b()?,
+    };
+    let mut events = Vec::new();
+    for _ in 0..w.count()? {
+        let edge = Edge {
+            start: w.f()?,
+            rising: w.b()?,
+        };
+        let (some, on) = (w.b()?, w.b()?);
+        events.push(Event {
+            edge,
+            enable: some.then_some(on),
+        });
+    }
+    Ok(Course { settled, events })
 }
 
 /// A bus hold.
@@ -408,8 +443,6 @@ struct Part {
     u: [UnknownId; 6],
     rx_used: bool,
     vlogic: f64,
-    /// `C_up`.
-    up: f64,
     /// Rows and columns pad, supply, ground.
     m: [[CellId; 3]; 3],
     rhs: [CellId; 3],
@@ -553,6 +586,56 @@ impl Part {
         self.course.settle(Settled::new(driving, high));
         (self.k, self.on) = self.switching(0.0);
         self.extra = self.extra(0.0);
+    }
+
+    /// What it remembers between two points of a transient ([`Group::memory_save`]).
+    fn save(&self, w: &mut Pack) {
+        w.b(self.input).b(self.driving).b(self.rx);
+        save_course(&self.course, w);
+        w.u(self.holds.len() as u64);
+        for h in &self.holds {
+            w.b(h.high).of(h.off_at);
+            save_course(&h.course, w);
+        }
+        w.u(self.pulses.len() as u64);
+        for p in &self.pulses {
+            w.of(p.start);
+        }
+        for v in [
+            self.w[0],
+            self.w[1],
+            self.y,
+            self.pad,
+            self.rate[0],
+            self.rate[1],
+        ] {
+            w.f(v);
+        }
+    }
+
+    fn load(&mut self, t: f64, w: &mut Unpack) -> Result<(), String> {
+        (self.input, self.driving, self.rx) = (w.b()?, w.b()?, w.b()?);
+        self.course = load_course(w)?;
+        if w.u()? != self.holds.len() as u64 {
+            return Err("the saved buffer has other bus holds".into());
+        }
+        for h in &mut self.holds {
+            (h.high, h.off_at) = (w.b()?, w.of()?);
+            h.course = load_course(w)?;
+        }
+        if w.u()? != self.pulses.len() as u64 {
+            return Err("the saved buffer has other pulsed clamps".into());
+        }
+        for p in &mut self.pulses {
+            p.start = w.of()?;
+        }
+        self.w = [w.f()?, w.f()?];
+        (self.y, self.pad) = (w.f()?, w.f()?);
+        self.rate = [w.f()?, w.f()?];
+        // the levels are known: no operating point to take them from
+        (self.implicit, self.uic) = (false, false);
+        self.evaluate(t);
+        Ok(())
     }
 
     /// Bus holds and pulsed clamps at rest.
@@ -760,6 +843,27 @@ pub struct IbisGroup {
 const PROBE: [&str; 6] = ["I1", "I2", "I3", "I4", "I5", "I6"];
 
 impl Group for IbisGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::Own
+    }
+    fn memory_save(&self, sink: &mut dyn FnMut(InstId, Pack)) {
+        for p in &self.parts {
+            let mut w = Pack::default();
+            p.save(&mut w);
+            sink(p.inst, w);
+        }
+    }
+    fn memory_load(
+        &mut self,
+        inst: InstId,
+        t: f64,
+        w: &mut Unpack,
+        _s0: &mut [f64],
+    ) -> Result<(), String> {
+        let p = (self.parts.iter_mut().find(|p| p.inst == inst)).ok_or("no such buffer")?;
+        p.load(t, w)?;
+        w.end()
+    }
     fn begin_phase(&mut self, cx: &PhaseCx) {
         self.reltol = cx.run.reltol;
         self.abstol = cx.run.abstol;
@@ -830,7 +934,7 @@ impl Group for IbisGroup {
                 pulses: &p.pulses,
             };
             let mut f = conduction(&p.e, &v, &act, self.gmin);
-            for (n, b) in p.e.charges.iter().enumerate() {
+            for (n, (active, b)) in p.e.charges.iter().enumerate() {
                 let r = p.e.rails[b.rail];
                 let side = usize::from(!r.high);
                 let (q, c) = b.f.at(v[0] - (v[1 + side] + r.offset));
@@ -838,20 +942,13 @@ impl Group for IbisGroup {
                 st.s0[at] = q;
                 if tran {
                     let (g, _) = integrate(cx.step, st, at as StateId, at as StateId + 1, c);
-                    f.add(side, (st.s0[at + 1], g));
-                } else {
-                    st.s0[at + 1] = 0.0;
-                }
-            }
-            // C_up: current from ground to supply, slope over pad (supply: the negative)
-            let (mut i_up, mut g_up) = (0.0, 0.0);
-            if p.up != 0.0 {
-                let at = s + S_UP;
-                st.s0[at] = p.up * (v[0] - v[1]);
-                if tran {
-                    let up = p.up;
-                    (g_up, _) = integrate(cx.step, st, at as StateId, at as StateId + 1, up);
-                    i_up = st.s0[at + 1];
+                    // The transit time gives a capacitance per conductance. It fades in and out with
+                    // its clamp as that capacitance: the charge itself follows the pad all the time,
+                    // so switching the driver makes no current pulse.
+                    match share(active, p.on) {
+                        1.0 => f.add(side, (st.s0[at + 1], g)),
+                        w => f.add(side, (w * st.s0[at + 1], w * g)),
+                    }
                 } else {
                     st.s0[at + 1] = 0.0;
                 }
@@ -870,7 +967,6 @@ impl Group for IbisGroup {
                     fail |= !((hat - i).abs() <= tol);
                 }
                 if p.e.supply.is_some() {
-                    // C_up is linear: only the part in time can jump
                     let (a, b) = (st.s0[s + S_X], p.extra);
                     let tol = self.reltol * fs_spec::fmax(a.abs(), b.abs()) + self.abstol;
                     fail |= !((a - b).abs() <= tol);
@@ -911,13 +1007,8 @@ impl Group for IbisGroup {
             out[p.rhs[1] as usize] = eq[0];
             out[p.rhs[2] as usize] = eq[1];
             if p.e.supply.is_some() {
-                let i = p.extra - (i_up - g_up * (v[0] - v[1]));
-                out[p.rhs[1] as usize] = eq[0] - i;
-                out[p.rhs[2] as usize] = eq[1] + i;
-                out[p.m[1][0] as usize] -= g_up;
-                out[p.m[1][1] as usize] += g_up;
-                out[p.m[2][0] as usize] += g_up;
-                out[p.m[2][1] as usize] -= g_up;
+                out[p.rhs[1] as usize] = eq[0] - p.extra;
+                out[p.rhs[2] as usize] = eq[1] + p.extra;
             }
             out[p.rx_cell[0] as usize] = RX_G;
             out[p.rx_cell[1] as usize] = RX_G * level;
@@ -968,7 +1059,7 @@ impl Group for IbisGroup {
     }
 
     fn currents(&self, x: &[f64], st: &States, out: &mut [f64]) {
-        let extra = |p: &Part| st.s0[p.st + S_X] - st.s0[p.st + S_UP + 1];
+        let extra = |p: &Part| st.s0[p.st + S_X];
         for (o, &(k, pin)) in out.iter_mut().zip(&self.probes) {
             let p = &self.parts[k];
             let i = |a: usize| st.s0[p.st + S_I + a];
@@ -1060,28 +1151,20 @@ impl Group for IbisGroup {
         for (p, small) in self.parts.iter().zip(&mut self.small) {
             let v = p.volts(x);
             let mut q = Flow::default();
-            for b in &p.e.charges {
+            for (active, b) in &p.e.charges {
                 let r = p.e.rails[b.rail];
                 let side = usize::from(!r.high);
-                q.add(side, b.f.at(v[0] - (v[1 + side] + r.offset)));
+                let (i, g) = b.f.at(v[0] - (v[1 + side] + r.offset));
+                match share(active, p.on) {
+                    1.0 => q.add(side, (i, g)),
+                    w => q.add(side, (w * i, w * g)),
+                }
             }
             let c = ac.c(Class::Iter);
             for k in 0..3 {
                 c[p.m[0][k] as usize] = q.g[0][k] + q.g[1][k];
                 c[p.m[1][k] as usize] = -q.g[0][k];
                 c[p.m[2][k] as usize] = -q.g[1][k];
-            }
-            // as currents from the pad to supply and ground, which cancel at the pad
-            for (a, up) in [(0, p.up), (1, -p.up)] {
-                q.g[a][0] += up;
-                q.g[a][1] -= up;
-            }
-            if p.up != 0.0 {
-                for a in 0..2 {
-                    for k in 0..2 {
-                        c[p.m[1 + a][k] as usize] = -q.g[a][k];
-                    }
-                }
             }
             let g = std::array::from_fn(|a| std::array::from_fn(|b| st.s0[p.st + S_G + 3 * a + b]));
             *small = [g, q.g];
@@ -1144,6 +1227,8 @@ fn start_value(c: &Circuit, node: UnknownId) -> Option<f64> {
         WaveKind::Pwl => Waveform::pwl(&w.pwl),
         WaveKind::Sin => Waveform::sin(&w.args, w.ncycles),
         WaveKind::Exp => Waveform::exp(&w.args, 1.0),
+        WaveKind::Tones => Waveform::tones(&w.args),
+        WaveKind::File => Waveform::file(w),
         WaveKind::Sffm | WaveKind::Fra => return None,
     };
     w.ok().map(|w| w.value(0.0))
@@ -1256,11 +1341,6 @@ impl DeviceKind for IbisKind {
                 let q = st + NSTATE as u32 + 2 * k;
                 cx.charge(i, q, q + 1);
             }
-            let up = e.supply.as_ref().map_or(0.0, |s| s.c_up);
-            if up != 0.0 {
-                let q = st + S_UP as u32;
-                cx.charge(i, q, q + 1);
-            }
             for &(rail, c) in &e.caps {
                 let node = if e.rails[rail].high { n[1] } else { n[2] };
                 cx.capacitance(i, n[0], node, c, true);
@@ -1294,7 +1374,6 @@ impl DeviceKind for IbisKind {
                 rhs,
                 rx_cell,
                 st: st as usize,
-                up,
                 start: [
                     start_value(cx.circuit(), u[IN]),
                     start_value(cx.circuit(), u[EN])

@@ -751,6 +751,9 @@ impl VdmosGroup {
 }
 
 impl Group for VdmosGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::States
+    }
     /// A limited VDMOS is turning on hard: the limiting cut (4.2 16) answers it with `h/8`.
     fn noncon_class(&self) -> crate::api::NonconClass {
         crate::api::NonconClass::CutLimit
@@ -828,6 +831,45 @@ impl Group for VdmosGroup {
                 );
             }
         }
+    }
+    /// Flicker noise follows the channel current (its direction: the mode); in the linear region
+    /// the channel has the thermal noise of its conductance ([`crate::api::noise::channel`]).
+    fn noise_moving(
+        &mut self,
+        cx: &crate::api::AcCx,
+        x: &[f64],
+        st: &States,
+        sink: &mut dyn FnMut(crate::api::noise::Moving),
+    ) {
+        use crate::api::noise::{Moving, Psd, channel, thermal};
+        let now: Vec<(f64, Option<Psd>)> = (self.lanes.iter().zip(&self.p))
+            .zip(self.nz.iter().zip(&self.nz_on))
+            .filter(|(_, (_, on))| **on)
+            .map(|((l, p), (nz, _))| (l, p, nz))
+            .map(|(l, p, nz)| {
+                let s0 = &st.s0[l.st as usize..l.st as usize + N_STATES];
+                let vds = s0[S_VDS];
+                let fwd = vds >= 0.0;
+                let vgs = if fwd { s0[S_VGS] } else { s0[S_VGS] - vds };
+                let c = super::channel(p, vgs, vds.abs());
+                let on = c.vgst > c.vdss && (fwd || !p.oneway);
+                let linear = on.then(|| {
+                    let end = super::channel(p, vgs, c.vgst / p.mtr).gm;
+                    let g = channel(1.0 - c.vdss / c.vgst, super::channel(p, vgs, 0.0).gds, end);
+                    Psd::White(thermal(nz[2], g))
+                });
+                (1f64.copysign(vds), linear)
+            })
+            .collect();
+        self.ac_noise(cx, x, st, &mut |k, a, b, psd| {
+            let mut m = Moving::new(k, a, b, psd);
+            let (sign, linear) = now[k as usize / 6];
+            m.sign = Some(sign);
+            if let (4, Some(psd)) = (k % 6, linear) {
+                (m.plain, m.psd) = (Some(m.psd), psd);
+            }
+            sink(m);
+        });
     }
     fn ac_load(
         &mut self,

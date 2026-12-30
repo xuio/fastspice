@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { defaultThreads, hasWasmThreads, moduleCandidates, runThreads, selectModule, sharedMemoryImport } from "../dist/index.js";
+import { FUSED_SUM, probeSum, RELAXED_PROBE, relaxedFused } from "../dist/probes.js";
 
 test("moduleCandidates: threads only with isolation + relaxed SIMD + more than one engine thread", () => {
   assert.deepEqual(moduleCandidates({ threads: true, relaxed: true, engineThreads: 4 }), ["threads", "relaxed", "plain"]);
@@ -88,4 +89,16 @@ test("every engine build is referenced as a literal new URL(..., import.meta.url
   for (const f of ["fastspice.wasm", "fastspice-relaxed.wasm", "fastspice-threads.wasm", "worker.js"]) {
     assert.ok(js.includes(`new URL("./${f}", import.meta.url)`), f);
   }
+});
+
+test("relaxedFused: the probe module runs, and tells a fused multiply-add from an unfused one", () => {
+  const unfused = (a0, a1, b0, b1, c0, c1) => [a0 * b0 + c0, a1 * b1 + c1, a0 * b0 + c0, a1 * b1 + c1];
+  assert.notEqual(probeSum(unfused), FUSED_SUM);
+  const { f } = new WebAssembly.Instance(new WebAssembly.Module(RELAXED_PROBE)).exports;
+  assert.deepEqual([...f(2, 3, 5, 7, 11, 13)], [21, 34, 21, 34]);
+  // (1 + 2^-30)(1 - 2^-30) - 1 is -2^-60 with one rounding, 0 with two
+  const e = 2 ** -30;
+  const [x] = f(1 + e, 0, 1 - e, 0, -1, 0);
+  assert.equal(relaxedFused(), x === -(e * e));
+  assert.equal(probeSum(f), x === 0 ? probeSum(unfused) : FUSED_SUM);
 });

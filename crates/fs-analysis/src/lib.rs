@@ -16,6 +16,8 @@
 //! * [`cycles`]: period estimate (given fundamental or rising crossings with hysteresis),
 //!   cycle boundaries, exact per-cycle metrics of the piecewise-linear signal, and the
 //!   whole-cycle window API ([`Cycles::window`]) that FFT / EMC / RMS / power code calls.
+//! * [`criteria`]: pass criteria of an EMC immunity run (time outside a window, recovery, shift,
+//!   peak, energy), read from a waveform and judged later.
 //! * [`settle`]: the settled-state criterion and the `settle` analysis.
 //! * [`eye`], [`eye_mask`]: the eye diagram of a two-level data signal (numbers, density grid)
 //!   and the user's pass / fail mask; clock edges, UI fit and settle start from [`jitter`].
@@ -25,6 +27,11 @@
 //!   interval, worst-case search).
 //! * [`draw`], [`sha256`]: reproducible random numbers of studies, a pure function of a name.
 //! * [`opt`]: the search code of the optimizer (`fastspice opt`), without files or threads.
+//! * [`flicker`]: the flicker meter on the envelope of the mains voltage and the voltage changes
+//!   dc, dmax, d(t), for `fastspice emc`.
+//! * [`noisepath`]: which source and which parts make a line of an emission spectrum, for
+//!   `fastspice emc --explain`; [`noisewhen`]: which edge or ringing in time.
+//! * [`emifilter`]: an EMI filter worked out from one switching run, for `fastspice emc --filter`.
 //! * Later lanes, one module each: distortion (THD, THD+N, SINAD, SNR, SFDR, ENOB, IMD), noise
 //!   (Welch PSD, band noise), power (P/Q/S/PF, IEC 61000-3-2 harmonics), loop (GM / PM /
 //!   crossover / -3 dB / Q from AC or FRA plots), stats (`.step` / MC histogram, yield, Cpk,
@@ -108,17 +115,23 @@
 //! reproducibility the JSON `options` record tol, abstol, N, the judged metrics and the scale
 //! rule (`"scale":"max_abs_final_cycle"`); each signal reports the scale s it used.
 
+pub mod criteria;
 pub mod cycles;
 pub mod distortion;
 pub mod draw;
+pub mod emifilter;
 pub mod equalizer;
 pub mod eye;
 pub mod eye_mask;
+pub mod fit;
+pub mod flicker;
 pub mod iec61000_3_2;
 pub mod input;
 pub mod jitter;
 pub mod json;
 pub mod noise;
+pub mod noisepath;
+pub mod noisewhen;
 pub mod opt;
 pub mod power;
 pub mod settle;
@@ -204,6 +217,8 @@ pub const KINDS: &[(&str, &str)] = &[
 /// Format tag of the JSON document (changes only on an incompatible change).
 pub const FORMAT: &str = "fastspice-analysis-1";
 
+#[cfg(test)]
+mod fit_tests;
 #[cfg(test)]
 mod power_tests;
 #[cfg(test)]

@@ -2,7 +2,8 @@
 
 use crate::C64;
 use crate::passive::{
-    Target, change, check, correct, enforce, near_crossings, sigma, sigma_from, sigma_inf,
+    Price, Target, change, check, correct, enforce, enforce_for, near_crossings, sigma, sigma_from,
+    sigma_inf,
 };
 use crate::rational::{Options, Rational, Row, Samples, Sum, fit};
 use fs_libm::{cos, sin};
@@ -259,8 +260,8 @@ fn splitting_and_planes_agree() {
                 max_order: 100,
             };
             let run = |split| {
-                let m = correct(&r, &before, &t, at_zero, 1e-7, f64::INFINITY, split);
-                let (m, c, rounds) = m.expect("a metric");
+                let m = correct(&r, &before, &t, at_zero, 1e-7, f64::INFINITY, None, split);
+                let (m, c, rounds, _) = m.expect("a metric");
                 assert!(
                     c.bad.is_empty() && c.proven,
                     "{seed} {split} {rounds}: {c:?}"
@@ -365,8 +366,8 @@ fn splitting_keeps_series_impedances() {
                     enough: 1e-3,
                     max_order: 100,
                 };
-                let m = correct(&raw, &before, &t, at_zero, 1e-7, f64::INFINITY, true);
-                let (m, c, rounds) = m.expect("a metric");
+                let m = correct(&raw, &before, &t, at_zero, 1e-7, f64::INFINITY, None, true);
+                let (m, c, rounds, _) = m.expect("a metric");
                 let passive = c.bad.is_empty() && c.proven;
                 let (error, first) = (far(&m), far(&raw));
                 // OPEN: with an error of 1e-2 this one stays at an excess of 1e-5, so it ends without a model
@@ -382,4 +383,53 @@ fn splitting_keeps_series_impedances() {
         }
     }
     assert_eq!(wrong, 0);
+}
+
+/// A correction whose model is refused anyway ends after the work it may still cost, with the errors so far. One
+/// that can be used does not notice the price: same bits.
+#[test]
+fn a_lost_correction_has_a_price() {
+    let w: Vec<f64> = (1..=80).map(|k| f64::from(k) / 80.0).collect();
+    let mut r = model(3, 5, 4, 0.05, true, false);
+    r.coef.iter_mut().for_each(|x| *x *= 1.2);
+    let weight = vec![1.0; w.len() * 25];
+    let t = Target {
+        w: &w,
+        weight: &weight,
+        sums: &[],
+        at_zero: None,
+        enough: f64::INFINITY,
+        max_order: 100,
+    };
+    let bits = |r: &Rational| -> Vec<u64> {
+        let all = r.coef.iter().chain(&r.d);
+        all.map(|x| x.to_bits()).collect()
+    };
+    let (whole, c) = enforce(&r, &t);
+    assert!(c.passive && c.rounds > 2, "{c:?}");
+    let run = |lost: &dyn Fn(&Rational) -> bool, most| {
+        crate::work::counted(f64::INFINITY, || {
+            let price = Price { lost, most };
+            let (m, c, given_up) = enforce_for(&r, &t, Some(&price), &mut |_| {});
+            (m, c, given_up, crate::work::used())
+        })
+    };
+    let (m, _, given_up, all) = run(&|_| false, 0.0);
+    assert!(!given_up && bits(&m) == bits(&whole));
+    // lost from the start, or after the first round
+    let (_, c, given_up, used) = run(&|_| true, 0.0);
+    assert!(
+        given_up && !c.passive && c.rounds == 1 && used < 0.7 * all,
+        "{used:e} {all:e} {c:?}"
+    );
+    let far = |m: &Rational| change(&r, m, &t) > 0.0;
+    let (m, c, given_up, used) = run(&far, 0.0);
+    assert!(
+        given_up && !c.passive && used < all,
+        "{used:e} {all:e} {c:?}"
+    );
+    assert!(change(&r, &m, &t) <= 1.001 * change(&r, &whole, &t));
+    // enough for the rest: it goes to its end
+    let (m, c, given_up, _) = run(&|_| true, 2.0 * all);
+    assert!(!given_up && c.passive && bits(&m) == bits(&whole));
 }

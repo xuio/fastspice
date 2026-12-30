@@ -94,6 +94,9 @@ fn load(lane: &mut Lane<Dev>, cx: &StepCx, x: &[f64], st: &mut States) {
 }
 
 impl Group for FGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::States
+    }
     fn hold_sources(&mut self, phase: Option<Phase>) {
         self.time_held = phase.is_some();
     }

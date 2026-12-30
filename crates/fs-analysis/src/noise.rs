@@ -290,6 +290,10 @@ fn welch(
     for v in &mut psd {
         *v *= norm;
     }
+    // the cells of DC and of the Nyquist frequency are half as wide as the others: the power in
+    // them belongs to df / 2
+    psd[0] *= 2.0;
+    psd[half] *= 2.0;
     if k < 4 {
         notes.push(format!(
             "{name}: only {k} Welch segment(s): the PSD varies by about {:.0} % from bin to bin \
@@ -323,19 +327,34 @@ fn welch(
     })
 }
 
+/// The power between `lo` and `hi`: bin k stands for its cell from (k - 1/2) df to (k + 1/2) df
+/// (cut at DC and Nyquist) and counts with the part of the cell inside the band (whole
+/// bins at both ends gave a band of one bin width twice its power). A band narrower than one bin
+/// has no result: the segments do not resolve it.
 fn welch_band(w: &Welch, lo: f64, hi: f64) -> (Option<(f64, f64)>, Option<f64>) {
     let nyq = w.fs / 2.0;
-    let half = w.psd.len() - 1;
-    let a = (lo / w.df).ceil();
-    let b = (hi / w.df).floor();
-    if a > half as f64 || b < a {
+    let hi = if hi < nyq { hi } else { nyq };
+    // in bins; the slack keeps a band of exactly one bin
+    let (a, b) = (lo / w.df, hi / w.df);
+    if b - a < 1.0 - 1e-9 {
         return (None, None);
     }
-    let a = a as usize;
-    let b = if b as usize > half { half } else { b as usize };
-    let p: f64 = w.psd[a..=b].iter().sum::<f64>() * w.df;
-    let used = (lo, if hi < nyq { hi } else { nyq });
-    (Some(used), Some(p))
+    let first = (a + 0.5).floor() as usize;
+    let mut p = 0.0;
+    for (k, s) in w.psd.iter().enumerate().skip(first) {
+        let k = k as f64;
+        let (l, r) = (
+            if k - 0.5 > a { k - 0.5 } else { a },
+            if k + 0.5 < b { k + 0.5 } else { b },
+        );
+        if l >= b {
+            break;
+        }
+        if r > l {
+            p += s * (r - l);
+        }
+    }
+    (Some((lo, hi)), Some(p * w.df))
 }
 
 fn spectrum_band(x: &[f64], y: &[f64], lo: f64, hi: f64) -> (Option<(f64, f64)>, Option<f64>) {
@@ -441,7 +460,8 @@ pub fn analyze(set: &RunSet, o: &NoiseOptions) -> NoiseReport {
                     }
                     Ok(w) => {
                         let bands = if o.bands.is_empty() {
-                            vec![(w.df, w.fs / 2.0)]
+                            // all but DC: from the lower end of the first bin's cell
+                            vec![(0.5 * w.df, w.fs / 2.0)]
                         } else {
                             o.bands.clone()
                         };
@@ -449,8 +469,9 @@ pub fn analyze(set: &RunSet, o: &NoiseOptions) -> NoiseReport {
                             let (used, p) = welch_band(&w, a, b);
                             if used.is_none() {
                                 r.notices.push(format!(
-                                    "{}: band [{a:e}, {b:e}] Hz holds no bin (df = {:e} Hz, \
-                                     Nyquist {:e} Hz): no result",
+                                    "{}: band [{a:e}, {b:e}] Hz holds less than one bin (df = \
+                                     {:e} Hz, Nyquist {:e} Hz): no result (a longer --segment \
+                                     has narrower bins)",
                                     sig.name,
                                     w.df,
                                     w.fs / 2.0

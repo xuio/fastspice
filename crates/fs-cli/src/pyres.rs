@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use fs_front::Severity;
 use fs_out::fra::FraRun;
+use fs_out::meas::eval::PowerTerms;
 use fs_out::meas::{FailReason, MeasResult, Num, Stop};
 use fs_out::plot::C64;
 use fs_out::post::{MeasDiag, MeasPrecision, PointPost};
@@ -111,11 +112,13 @@ pub fn worker_run(deck: &Path, o: &Opts, p: &PyJob) -> i32 {
         log: p.log,
         raw,
         fra_old: None,
+        from_state: false,
     };
     let ctl = Control {
         deadline,
         cancel: None,
         limit: None,
+        noise: None,
     };
     let r = job::run_job(deck, o, &req, ctl);
     let code = match &r {
@@ -288,6 +291,7 @@ fn meas(e: &mut Enc, m: &MeasResult) {
     opt_f64(e, m.from);
     opt_f64(e, m.to);
     f64s(e, &m.decided);
+    f64s(e, &m.parts);
 }
 fn get_meas(d: &mut Dec<'_>) -> io::Result<MeasResult> {
     let name = d.str()?;
@@ -317,6 +321,7 @@ fn get_meas(d: &mut Dec<'_>) -> io::Result<MeasResult> {
         from: get_opt_f64(d)?,
         to: get_opt_f64(d)?,
         decided: get_f64s(d)?,
+        parts: get_f64s(d)?,
     })
 }
 
@@ -459,6 +464,10 @@ fn get_step(d: &mut Dec<'_>) -> io::Result<StepResult> {
         missing,
         messages,
         fra,
+        // not in the file: only library callers read them, from their own runs
+        ahead: Vec::new(),
+        state: None,
+        period: None,
     })
 }
 
@@ -486,6 +495,13 @@ pub fn encode_result(r: &Result<JobOutput, JobError>) -> Vec<u8> {
             e.f64(o.tstart);
             opt_str(&mut e, o.log.as_deref());
             e.f64(o.wall_s);
+            e.u64(o.powers.len() as u64);
+            for (n, terms) in &o.powers {
+                e.str(n).u64(terms.len() as u64);
+                for (v, i, sign) in terms {
+                    e.str(v).str(i).f64(*sign);
+                }
+            }
             notices(&mut e, &o.notices);
         }
         Err(x) => {
@@ -512,6 +528,20 @@ pub fn encode_result(r: &Result<JobOutput, JobError>) -> Vec<u8> {
         }
     }
     e.0
+}
+
+fn get_powers(d: &mut Dec<'_>) -> io::Result<Vec<(String, PowerTerms)>> {
+    let n = len(d)?;
+    (0..n)
+        .map(|_| {
+            let name = d.str()?;
+            let n = len(d)?;
+            let terms = (0..n)
+                .map(|_| Ok((d.str()?, d.str()?, d.f64()?)))
+                .collect::<io::Result<_>>()?;
+            Ok((name, terms))
+        })
+        .collect()
 }
 
 /// [`encode_result`] back.
@@ -550,6 +580,7 @@ pub fn decode_result(b: &[u8]) -> io::Result<Result<JobOutput, JobError>> {
                 tstart: d.f64()?,
                 log: get_opt_str(d)?,
                 wall_s: d.f64()?,
+                powers: get_powers(d)?,
                 notices: get_notices(d)?,
             })
         }
@@ -617,6 +648,7 @@ mod tests {
                         from: None,
                         to: None,
                         decided: vec![0.5],
+                        parts: vec![],
                     },
                     MeasResult {
                         name: "b".into(),
@@ -625,6 +657,7 @@ mod tests {
                         from: Some(0.0),
                         to: Some(1.0),
                         decided: vec![],
+                        parts: vec![],
                     },
                 ],
                 vectors: vec![
@@ -644,6 +677,9 @@ mod tests {
                         end: 1e-3,
                     },
                 }],
+                ahead: Vec::new(),
+                state: None,
+                period: None,
             }],
             stepped: true,
             warnings: vec![Finding {
@@ -663,6 +699,7 @@ mod tests {
             tstart: 0.0,
             log: Some("log".into()),
             wall_s: 0.25,
+            powers: vec![("r1".into(), vec![("v(a)".into(), "i(r1)".into(), -1.0)])],
             notices: vec![
                 Notice {
                     kind: "G16".into(),

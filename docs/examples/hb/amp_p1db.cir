@@ -1,0 +1,19 @@
+* Gain, distortion and 1 dB compression of a transistor amplifier (user guide 4.8)
+VCC vcc 0 5
+V1 s 0 TONE(100Meg dbm={pin}) Rser=50
+CI s b 1n
+RB1 vcc b 15k
+RB2 b 0 4.7k
+Q1 c b e NRF
+RE e 0 47
+RC vcc c 220
+CO c out 1n
+RL out 0 500
+.model NRF NPN(IS=1e-15 BF=120 VAF=60 CJE=1p CJC=0.4p TF=20p)
+.step param pin -30 5 1
+.hb 100Meg order=31
+.meas hb pout DBM P(RL) AT=100Meg
+.meas hb gain GAIN V(out) AT=100Meg IN=V(s)
+.meas hb dist THD V(out) AT=100Meg
+.meas hb p1 P1DB P(RL) AT=100Meg IN=-P(V1)
+.end

@@ -1,0 +1,18 @@
+# fastspice emc buck_input.toml
+deck = "buck_input.cir"
+
+[board]
+plane = { C = "100p" }
+strays = { sw = "0.2p" }
+
+[port.dcin]
+wires = ["vin"]
+outside = ["V1"]
+
+[test.supply]
+type = "conducted-emission"
+limits = "cispr32b"
+period = "2.5u"
+
+[variant.coil]
+L1 = "22u"

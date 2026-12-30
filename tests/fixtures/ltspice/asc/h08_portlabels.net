@@ -1,0 +1,13 @@
+V1 N001 0 PULSE(0 1 0 1u 1u 1m 2m)
+XX1 N001 N002 NC_01 blk8
+Rload N002 0 10k
+
+* block symbol definitions
+.subckt blk8 IN OUT G
+R1 IN OUT 1k
+R2 IN G 1k
+.ends blk8
+
+.tran 1m
+.backanno
+.end

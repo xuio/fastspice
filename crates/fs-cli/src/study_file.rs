@@ -185,7 +185,7 @@ pub struct StudyFile {
     /// In the order of the file.
     pub goals: Vec<Goal>,
     pub conditions: Vec<Condition>,
-    rest: Table,
+    pub rest: Table,
 }
 
 /// The keys both studies share.
@@ -536,7 +536,8 @@ fn goals(e: &Entry, p: &mut Problems) -> Vec<Goal> {
 const GOAL_FORMS: &str =
     "need { min = ... }, { max = ... }, { min = ..., max = ... }, \"minimize\" or \"maximize\"";
 
-fn conditions(e: &Entry, p: &mut Problems) -> Vec<Condition> {
+/// The table `[condition]`.
+pub fn conditions(e: &Entry, p: &mut Problems) -> Vec<Condition> {
     let mut out = Vec::new();
     for c in named(e, p) {
         let what = format!("[condition] {}", c.key);
@@ -604,8 +605,85 @@ fn conditions(e: &Entry, p: &mut Problems) -> Vec<Condition> {
     out
 }
 
+/// A JSON object as plain data, its names in the order of the text; `null` is a name that is not
+/// there. The browser build has no TOML parser and takes its files in this form.
+pub fn from_json(text: &str, name: &str) -> Result<Table, Problems> {
+    use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+
+    struct Json(Option<Data>);
+
+    impl<'de> Deserialize<'de> for Json {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Json, D::Error> {
+            d.deserialize_any(Plain).map(Json)
+        }
+    }
+
+    struct Plain;
+
+    impl<'de> Visitor<'de> for Plain {
+        type Value = Option<Data>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a JSON value")
+        }
+        fn visit_unit<E>(self) -> Result<Option<Data>, E> {
+            Ok(None)
+        }
+        fn visit_bool<E>(self, v: bool) -> Result<Option<Data>, E> {
+            Ok(Some(Data::Bool(v)))
+        }
+        fn visit_i64<E>(self, v: i64) -> Result<Option<Data>, E> {
+            Ok(Some(Data::Int(v)))
+        }
+        fn visit_u64<E>(self, v: u64) -> Result<Option<Data>, E> {
+            Ok(Some(
+                i64::try_from(v).map_or(Data::Num(v as f64), Data::Int),
+            ))
+        }
+        fn visit_f64<E>(self, v: f64) -> Result<Option<Data>, E> {
+            Ok(Some(Data::Num(v)))
+        }
+        fn visit_str<E>(self, v: &str) -> Result<Option<Data>, E> {
+            Ok(Some(Data::Text(v.into())))
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Option<Data>, A::Error> {
+            let mut l = Vec::new();
+            while let Some(Json(v)) = a.next_element()? {
+                let data = v.ok_or_else(|| A::Error::custom("null in a list"))?;
+                l.push(Node { line: 0, data });
+            }
+            Ok(Some(Data::List(l)))
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Option<Data>, A::Error> {
+            let mut t = Table::default();
+            while let Some((key, Json(v))) = a.next_entry::<String, Json>()? {
+                if t.get(&key).is_some() {
+                    return Err(A::Error::custom(format!("{key} is there twice")));
+                }
+                t.0.extend(v.map(|data| Entry {
+                    key,
+                    line: 0,
+                    value: Node { line: 0, data },
+                }));
+            }
+            Ok(Some(Data::Table(t)))
+        }
+    }
+
+    let mut p = Problems::new(name);
+    match serde_json::from_str::<Json>(text.strip_prefix('\u{feff}').unwrap_or(text)) {
+        Ok(Json(Some(Data::Table(t)))) => return Ok(t),
+        Ok(_) => p.at(0, "need a JSON object { ... }"),
+        // its text ends with the place
+        Err(e) => p.at(0, e),
+    }
+    p.check()?;
+    Ok(Table::default())
+}
+
+/// A TOML text as plain data.
 #[cfg(not(target_family = "wasm"))]
-fn from_toml(text: &str, name: &str) -> Result<Table, Problems> {
+pub fn from_toml(text: &str, name: &str) -> Result<Table, Problems> {
     use toml::de::{DeTable, DeValue};
 
     struct Lines(Vec<usize>);
@@ -671,6 +749,46 @@ mod tests {
 
     fn parse(s: &str) -> Result<StudyFile, Problems> {
         StudyFile::parse(s, "a.toml", Path::new("dir"))
+    }
+
+    #[test]
+    fn json_is_the_same_plain_data() {
+        fn text(d: &Data) -> String {
+            match d {
+                Data::Table(t) => {
+                    let all =
+                        t.0.iter()
+                            .map(|e| format!("{}={}", e.key, text(&e.value.data)));
+                    format!("{{{}}}", all.collect::<Vec<_>>().join(";"))
+                }
+                Data::List(l) => {
+                    let all = l.iter().map(|n| text(&n.data));
+                    format!("[{}]", all.collect::<Vec<_>>().join(","))
+                }
+                d => format!("{d:?}"),
+            }
+        }
+        let a = from_toml(
+            "z = 1\na = [\"x\", 2.5, true]\n[t.b]\nk = \"1k\"\n[t.a]\nn = -3\n",
+            "",
+        );
+        let b = from_json(
+            r#"{"z": 1, "a": ["x", 2.5, true], "none": null, "t": {"b": {"k": "1k"}, "a": {"n": -3}}}"#,
+            "",
+        );
+        assert_eq!(
+            text(&Data::Table(a.unwrap())),
+            text(&Data::Table(b.unwrap()))
+        );
+        for (bad, why) in [
+            ("[1]", "need a JSON object"),
+            ("{\"a\": 1, \"a\": 2}", "a is there twice"),
+            ("{\"a\": [null]}", "null in a list"),
+            ("{\"a\": }", "line 1 column 7"),
+        ] {
+            let e = from_json(bad, "p.json").unwrap_err().to_string();
+            assert!(e.starts_with("p.json") && e.contains(why), "{e}");
+        }
     }
 
     #[test]

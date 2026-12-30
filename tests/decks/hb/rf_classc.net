@@ -1,0 +1,21 @@
+* rf_classc: class C stage at 50 MHz with a tuned load
+*# purpose: class C stage at 50 MHz with a tuned load
+*# kind: solved
+*# out: V(b) V(out)
+*# period: 2e-08
+*# settle: 250
+*# steps: 4000
+*# grid: 121
+VCC vcc 0 5
+V1 s 0 SINE(0 1.6 50Meg)
+RS s ss 25
+CI ss b 1n
+RB b 0 220
+Q1 c b 0 NP
+LC vcc c 50n Rser=0
+CC c 0 180p
+CO c out 1n
+RL out 0 100
+.model NP NPN(IS=1e-14 BF=80 VAF=60 CJE=8p CJC=4p TF=100p)
+.hb 50Meg order=63
+.end

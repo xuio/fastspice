@@ -134,6 +134,9 @@ pub fn write(p: &NPort, opt: &WriteOptions) -> Result<Written, Error> {
     for c in &opt.comments {
         comment(&mut o, c);
     }
+    for c in p.large_signal() {
+        comment(&mut o, c);
+    }
     for (i, name) in p.names().iter().enumerate() {
         comment(
             &mut o,

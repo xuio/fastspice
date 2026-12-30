@@ -61,7 +61,7 @@ impl Series {
 
     /// The values from `min` to `max` (both included, `min > 0`), ascending. Each is the f64
     /// nearest to its decimal text.
-    fn values(self, min: f64, max: f64) -> Vec<f64> {
+    pub(crate) fn values(self, min: f64, max: f64) -> Vec<f64> {
         let decade = self.decade();
         // a limit typed as "4.7n" may be read one bit off the series value
         let (lo, hi) = (min * (1.0 - 1e-12), max * (1.0 + 1e-12));

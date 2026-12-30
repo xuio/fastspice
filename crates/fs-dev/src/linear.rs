@@ -11,7 +11,8 @@
 //!   current is held in the transient OP and in the `.op`/`.ac`/`.noise` OP (q6 `l_op`), not
 //!   in AC: `i = ic + (1e-12/L)*v_L` (q7; probe `l_ic` has v_L = 0, an exact hold there).
 //!   In `.tran` decks, an inductor without an `rpar` marker (explicit Rpar, capacitor Lser)
-//!   gets LTspice's damping `Rpar = L*1e12` a-c in the transient phases.
+//!   gets LTspice's damping `Rpar = L*1e12` a-c in the transient phases; its current
+//!   is part of the reported `I(L)` (a probe), not of the branch unknown.
 //! - **K**: every pair of its inductors gets `M = k*sqrt(Li*Lj)`.
 //! - **E/G/F/H**: textbook MNA stamps; `m != 1` is declined (unprobed).
 
@@ -62,6 +63,9 @@ struct ConstGroup {
 }
 
 impl Group for ConstGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::Nothing
+    }
     /// Small signal: the DC load at the OP is the small-signal model.
     fn ac_support(&self) -> crate::api::AcSupport {
         crate::api::AcSupport::Static
@@ -131,6 +135,10 @@ struct CapGroup {
 }
 
 impl Group for CapGroup {
+    /// Only the hold of the operating point; the charge is the core's.
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::Nothing
+    }
     /// Small signal: the DC load at the OP is the small-signal model.
     fn ac_support(&self) -> crate::api::AcSupport {
         crate::api::AcSupport::Static
@@ -357,22 +365,41 @@ pub fn lrpar_default(ir: &fs_ir::Circuit) -> bool {
         .any(|a| matches!(a, fs_ir::Analysis::Tran { .. }))
 }
 
+/// The default damping ([`LRPAR_PER_HENRY`]) of one inductor.
+struct Damping {
+    /// (a,a), (c,c), (a,c), (c,a).
+    cells: [CellId; 4],
+    /// Index in [`IndGroup::rows`].
+    row: usize,
+    /// `1/(L*1e12)`.
+    g: f64,
+    inst: InstId,
+    /// The unknowns of the terminals a, c and of the branch.
+    ends: [u32; 3],
+}
+
 struct IndGroup {
     /// Per instance: (b,a), (b,c), (b,b) cells, rhs b cell, rser, ic, the OP hold's parallel
     /// conductance `1e-12/L` ([`IND_IC_HOLD_GL`]).
     rows: Vec<([CellId; 4], f64, Option<f64>, f64)>,
     incidence: ConstGroup,
     hold: bool,
-    /// Default damping (LRPAR_PER_HENRY): per instance the (a,a), (c,c), (a,c), (c,a) cells,
-    /// the index of its row in `rows` and the conductance 1/(L*1e12); stamped in the transient
-    /// and its OP only (not while the row's `ic=` hold is on, which carries it).
-    damp: Vec<([CellId; 4], usize, f64)>,
+    /// Default damping, stamped in the transient and its OP only (not while the row's `ic=` hold is
+    /// on, which carries it).
+    damp: Vec<Damping>,
     tran: bool,
+    /// The `ic=` holds were on at the last accepted point (the t = 0 row is written after the
+    /// transient phase has begun).
+    held: bool,
     /// Noise: per noisy instance (instance, branch unknown, 4kT*Rser).
     noise: Vec<(InstId, u32, f64)>,
 }
 
 impl Group for IndGroup {
+    /// Only the hold of the operating point; the flux is the core's.
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::Nothing
+    }
     /// Small signal: the DC load at the OP is the small-signal model.
     fn ac_support(&self) -> crate::api::AcSupport {
         crate::api::AcSupport::Static
@@ -408,6 +435,41 @@ impl Group for IndGroup {
         self.hold = cx.run.ic_hold(cx.phase);
         self.tran = matches!(cx.phase, Phase::TranOp | Phase::Tran);
     }
+    fn drop_damping(&mut self) -> bool {
+        self.damp.iter_mut().for_each(|d| d.g = 0.0);
+        !self.damp.is_empty()
+    }
+    fn accept(&mut self, _cx: &crate::api::StepCx, _x: &[f64], _st: &mut crate::api::States) {
+        self.held = self.hold;
+    }
+    /// The reported current: the branch current plus the current of the default damping, as
+    /// in LTspice.
+    fn current_probes(&self, sink: &mut dyn FnMut(InstId, &'static str)) {
+        for d in &self.damp {
+            sink(d.inst, "");
+        }
+    }
+    fn currents(&self, x: &[f64], _st: &crate::api::States, out: &mut [f64]) {
+        let total = |d: &Damping| {
+            let [a, c, b] = d.ends.map(|u| x[u as usize]);
+            b + d.g * (a - c)
+        };
+        if self.tran && !self.held {
+            for (o, d) in out.iter_mut().zip(&self.damp) {
+                *o = total(d);
+            }
+            return;
+        }
+        for (o, d) in out.iter_mut().zip(&self.damp) {
+            // an `ic=` hold has the damping in the branch already
+            let held = self.held && self.rows[d.row].2.is_some();
+            *o = if self.tran && !held {
+                total(d)
+            } else {
+                x[d.ends[2] as usize]
+            };
+        }
+    }
     /// The `ic=` hold is OP-only: AC sees the plain branch (as without the hold).
     fn ac_load(
         &mut self,
@@ -431,11 +493,11 @@ impl Group for IndGroup {
     }
     fn eval_const(&self, out: &mut [f64]) {
         self.incidence.eval_const(out);
-        for (c, r, g) in &self.damp {
+        for d in &self.damp {
             // an `ic=` hold carries this conductance itself (`i = ic + (1e-12/L)*v_L` is the
             // branch current LTspice reports, probe q7 `l_tran`): not twice
-            let held = self.hold && self.rows[*r].2.is_some();
-            let g = if self.tran && !held { *g } else { 0.0 };
+            let held = self.hold && self.rows[d.row].2.is_some();
+            let (c, g) = (&d.cells, if self.tran && !held { d.g } else { 0.0 });
             out[c[0] as usize] = g;
             out[c[1] as usize] = g;
             out[c[2] as usize] = -g;
@@ -532,7 +594,13 @@ impl DeviceKind for Inductor {
                         cx.matrix(i, a, c, Class::Const),
                         cx.matrix(i, c, a, Class::Const),
                     ];
-                    damp.push((cells, rows.len() - 1, g));
+                    damp.push(Damping {
+                        cells,
+                        row: rows.len() - 1,
+                        g,
+                        inst: i,
+                        ends: [a, c, b],
+                    });
                 }
             }
             // noise: an explicitly given Rser is a thermal series voltage
@@ -553,6 +621,7 @@ impl DeviceKind for Inductor {
             noise,
             damp,
             tran: false,
+            held: false,
         })))
     }
 }
@@ -597,7 +666,11 @@ impl DeviceKind for Mutual {
                     return Err(Decline::new(
                         "lt:elem:K:flux",
                         Some(i),
-                        "K couples a Flux= inductor (LTspice does not support it)",
+                        format!(
+                            "{}: K cannot couple {}, a coil with Flux= or with a magnetic core \
+                             (nor in LTspice): put it across one side of an ideal transformer",
+                            inst.name, ci.name
+                        ),
                     ));
                 }
                 if ci.kind != InstKind::Inductor {
@@ -847,6 +920,9 @@ struct CtlGroup {
 }
 
 impl Group for CtlGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::Nothing
+    }
     /// Small signal: the DC load at the OP is the small-signal model.
     fn ac_support(&self) -> crate::api::AcSupport {
         crate::api::AcSupport::Static

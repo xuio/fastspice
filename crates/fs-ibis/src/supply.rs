@@ -52,7 +52,8 @@ pub struct SupplyCurrent {
     /// Starts at the settled current of a low output and ends at that of a high one.
     pub rise: Curve,
     pub fall: Curve,
-    /// Part of the die capacitance whose current comes from the supply instead of the ground.
+    /// Part of the die capacitance that is between the pad and the supply instead of the ground,
+    /// next to what the file itself puts there. It is in [`crate::element::Element::caps`].
     pub c_up: f64,
     /// Largest current of the file's tables: what the tolerances refer to.
     pub size: f64,
@@ -129,11 +130,27 @@ impl IbisPart {
         if let Some(r) = self.terminator.rpower {
             i += (v - s.power_clamp) / r;
         }
-        if let CComp::Split(c) = self.c_comp {
-            let c = (c[0] + c[2]) + if ecl { c[1] } else { 0.0 };
-            i += c * dv;
+        match self.capacitance_at_supply() {
+            0.0 => i,
+            c => i + c * dv,
         }
-        i
+    }
+
+    /// The part of `C_comp` that the file puts at the supply: of a split one that of the pull-up and
+    /// of the power clamp; the pull-down of an ECL type hangs on the supply, and a single `C_comp`
+    /// with it.
+    fn capacitance_at_supply(&self) -> f64 {
+        let ecl = self.model_type.ecl();
+        match self.c_comp {
+            CComp::Lumped(c) => {
+                if ecl {
+                    c
+                } else {
+                    0.0
+                }
+            }
+            CComp::Split(c) => (c[0] + c[2]) + if ecl { c[1] } else { 0.0 },
+        }
     }
 
     /// The extra current of both edges, from the fixtures that gave `ku` and `kd`. `None` without
@@ -202,17 +219,15 @@ impl IbisPart {
     }
 
     /// `C_up` by least squares over both edges: `e_1 - e_2 = -C_up d(V_1 - V_2)/dt`; 0 without a
-    /// second fixture. It comes on top of what a split `C_comp` puts at the supply (and may be
+    /// second fixture. It comes on top of what the file puts at the supply (and may be
     /// negative then), so that the sum stays between 0 and the whole die capacitance.
     fn capacitance_up(&self, edges: &[Option<Fixtures>; 2]) -> f64 {
-        let (lo, hi) = match self.c_comp {
-            CComp::Lumped(all) => (0.0, all),
-            CComp::Split(c) => {
-                let up = (c[0] + c[2]) + if self.model_type.ecl() { c[1] } else { 0.0 };
-                let all = c.iter().fold(0.0, |s, c| s + c);
-                (-up, all - up)
-            }
+        let up = self.capacitance_at_supply();
+        let all = match self.c_comp {
+            CComp::Lumped(all) => all,
+            CComp::Split(c) => c.iter().fold(0.0, |s, c| s + c),
         };
+        let (lo, hi) = (0.0 - up, all - up);
         let (mut a, mut b) = (0.0, 0.0);
         for f in edges.iter().flatten() {
             let [x, y] = &f.e[..] else { continue };

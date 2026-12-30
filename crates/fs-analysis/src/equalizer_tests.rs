@@ -343,3 +343,126 @@ fn ctle_undoes_a_pole_of_the_channel() {
     assert!(r.meas_lines().starts_with("equalizer: CTLE gain 0 dB"));
     assert!(r.json(false).contains("\"equalizer\":{\"note\":"));
 }
+
+/// Decisions of every history before the first bit, straight from the definition.
+fn every_history(v: &[f64], level: f64, taps: &[f64]) -> Vec<Vec<bool>> {
+    let n = taps.len();
+    (0..1usize << n)
+        .map(|h| {
+            // the past, the latest bit last
+            let mut d: Vec<bool> = (0..n).map(|i| h >> i & 1 == 1).collect();
+            for v in v {
+                let f: f64 = (taps.iter().zip(d.iter().rev()))
+                    .map(|(t, d)| if *d { *t } else { -t })
+                    .sum();
+                d.push(v - f > level);
+            }
+            d.split_off(n)
+        })
+        .collect()
+}
+
+#[test]
+fn feedback_that_holds_the_opposite_bits_is_found() {
+    // +1 V, -1 V, .. with taps 1, -1: from (+, +) the decisions are +, -, .. with 3 V to spare,
+    // from (+, -) they are -, +, .. for ever with 1 V
+    let v: Vec<f64> = (0..50)
+        .map(|k| if k % 2 == 0 { 1.0 } else { -1.0 })
+        .collect();
+    let all = every_history(&v, 0.0, &[1.0, -1.0]);
+    assert!(all.iter().any(|a| a[49] != all[0][49]));
+    assert_eq!(decide(&v, 0.0, &[1.0, -1.0]), Err(Lost::Holds));
+    // smaller taps cannot turn a decision
+    assert_eq!(decide(&v, 0.0, &[0.4, -0.4]).unwrap().first, 3);
+}
+
+#[test]
+fn constant_histories_are_not_enough() {
+    // taps of either sign: before the window 0 0, 1 0 and 1 1 give the same decisions, 0 1
+    // gives others up to bit 5 (all four followed outside of this code). In step with the bits 6 and
+    // 7, so bit 9 is the first that counts.
+    let v = [
+        0.1, -0.8, -0.4, 0.3, 0.1, -0.1, 0.8, -0.3, 0.4, -0.3, -0.8, 0.3, 0.4, -0.3, 0.4, -0.3,
+    ];
+    let d = decide(&v, 0.0, &[0.25, -0.2]).unwrap();
+    assert_eq!(d.first, 9);
+    let ones: Vec<u8> = d.ones[7..].iter().map(|b| u8::from(*b)).collect();
+    assert_eq!(ones, [0, 1, 0, 0, 1, 0, 1, 0, 1]);
+    // 0.2 V for ever with taps 0.5, 0.5: 1 1 0 1 1 0 .. in a phase that the first bits choose
+    let mut v = vec![0.2; 20];
+    v[..2].fill(-0.9);
+    assert_eq!(decide(&v, 0.0, &[0.5, 0.5]), Err(Lost::Holds));
+}
+
+/// The bits behind a channel with two post-cursors are one of the histories, so decisions that are
+/// the same for all of them are the bits sent, and the equalised value is the main cursor.
+#[test]
+fn sure_decisions_are_the_bits_sent() {
+    let mut seed = 0x0dd0_beef_1234_5677u64;
+    let mut bit = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 33) & 1 == 1
+    };
+    let mut open = 0;
+    for case in 0..60 {
+        let sent: Vec<bool> = (0..62).map(|_| bit()).collect();
+        let s = |k: usize| if sent[k] { 1.0 } else { -1.0 };
+        let v: Vec<f64> = (2..62)
+            .map(|k| 0.35 * s(k) + 0.25 * s(k - 1) - 0.2 * s(k - 2))
+            .collect();
+        let Ok(d) = decide(&v, 0.0, &[0.25, -0.2]) else {
+            continue;
+        };
+        open += 1;
+        for k in d.first..v.len() {
+            assert_eq!(d.ones[k], sent[k + 2], "case {case} bit {k}");
+            let eq = v[k] - d.feedback[k];
+            assert!((eq - 0.35 * s(k + 2)).abs() < 1e-12, "case {case}: {eq}");
+        }
+    }
+    assert!(open > 40, "{open}");
+}
+
+#[test]
+fn random_feedback_against_every_history() {
+    let mut seed = 0x1234_5678_9abc_def1u64;
+    let mut rnd = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+    };
+    let mut seen = [0; 2];
+    for case in 0..500 {
+        let n = 1 + case % 5;
+        let taps: Vec<f64> = (0..n).map(|_| 0.9 * rnd()).collect();
+        let v: Vec<f64> = (0..30).map(|_| 1.5 * rnd()).collect();
+        let all = every_history(&v, 0.1, &taps);
+        // the first bit from which on the last n decisions are those of every history
+        let sure = |k: usize| (k + 1 - n..=k).all(|i| all.iter().all(|a| a[i] == all[0][i]));
+        let want = (n - 1..v.len()).find(|&k| sure(k));
+        match (decide(&v, 0.1, &taps), want) {
+            (Ok(d), Some(k)) => {
+                assert_eq!(d.first, k + 2, "case {case}");
+                assert_eq!(d.ones[k..], all[0][k..], "case {case}");
+                seen[0] += 1;
+            }
+            (Err(Lost::Holds), None) => seen[1] += 1,
+            x => panic!("case {case}: {x:?}"),
+        }
+    }
+    assert!(seen.iter().all(|n| *n > 20), "{seen:?}");
+}
+
+#[test]
+fn many_taps_are_never_guessed() {
+    // 40 small taps cannot turn a bit of 1 V: in step after 40 bits
+    let v: Vec<f64> = (0..200)
+        .map(|k| if k % 3 == 0 { 1.0 } else { -1.0 })
+        .collect();
+    assert_eq!(decide(&v, 0.0, &[0.01; 40]).unwrap().first, 41);
+    // large ones can: no proof, no eye
+    assert_eq!(decide(&v, 0.0, &[1.0; 40]), Err(Lost::TooMany));
+}

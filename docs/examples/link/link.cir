@@ -1,0 +1,32 @@
+* 16 Gb/s over a coupled pair of 60 cm on a board, with a second pair beside it
+V1 s1 0 0
+V2 s2 0 0
+V3 s3 0 0
+V4 s4 0 0
+R1 s1 a1 50
+R2 s2 a2 50
+R3 s3 a3 50
+R4 s4 a4 50
+* capacitance of the drivers' pads and packages
+C1 a1 0 0.25p
+C2 a2 0 0.25p
+C3 a3 0 0.25p
+C4 a4 0 0.25p
+W1 a1 a2 a3 a4 0 b1 b2 b3 b4 0 N=4 L=0.6 RLGCMODEL=pairs fmax=100g
+.model pairs W MODELTYPE=RLGC N=4
++ Lo=330n  45n 330n  9n 18n 330n  4n 9n 45n 330n
++ Co=134p  -15.4p 134.4p  -2.2p -5.5p 134.4p  -0.7p -2.2p -15.4p 134p
++ Ro=6  0.3 6  0.1 0.2 6  0.05 0.1 0.3 6
++ Rs=1.3m  0.1m 1.3m  20u 40u 1.3m  10u 20u 0.1m 1.3m
++ Gd=15p  -1.5p 15p  -0.2p -0.5p 15p  -0.1p -0.2p -1.5p 15p
+* coupling capacitors and the terminations in the receiver
+C5 b1 r1 220n
+C6 b2 r2 220n
+C7 r1 0 {crx}
+C8 r2 0 {crx}
+R5 r1 0 50
+R6 r2 0 50
+R7 b3 0 50
+R8 b4 0 50
+.param crx=0.3p
+.end

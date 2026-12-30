@@ -1,0 +1,9 @@
+* TONE sources: AM carrier in dBm with bias on a diode, a second tone from a current source
+V1 rf 0 0.2 TONE(80Meg dbm=0 am=0.8 fam=1Meg ph=30) Rser=50
+R1 rf a 10
+D1 a 0 DX
+C1 a 0 5p
+I1 0 a TONE(79Meg dbm=-30 z=50)
+.model DX D(IS=1e-12 N=1.05 CJO=2p TT=1n RS=2)
+.hb 80Meg 1Meg order=9,8 maxorder=14
+.end

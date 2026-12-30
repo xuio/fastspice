@@ -45,8 +45,110 @@
 //! **Bounded work.** Periods are collected in blocks; when [`BLOCKS`] are full, neighbours are
 //! joined. Memory is `O(signals)`, a test costs `O(signals)`, and there are at most
 //! `BLOCKS / 2` tests per doubling of the time.
+//!
+//! **Is the settled result that of the circuit?** The rule compares periods made with
+//! the same steps, so it cannot see an error every period shares. [`step_error`] is the free
+//! bound on it, [`limit`] says where a circuit goes from the first periods after a change.
 
 use crate::{fmax, fmin};
+
+/// Error of one integration step for a part of the solution that oscillates with `wh` radians
+/// per step, relative to that part (leading term of the difference between the rule's factor per
+/// step and `exp(j wh)`): backward Euler loses `(wh)^2 / 2` of the amplitude, the trapezoidal
+/// rule turns the phase by `(wh)^3 / 12`, Gear order 2 by `(wh)^3 / 3`.
+///
+/// Summed over a period this is what a resonance is detuned by per period; over its time constant
+/// of `n` periods it adds up `n` times: `2 pi n (2 pi / P)^2 / 12` for `P` equal trapezoidal steps
+/// per period. It is an upper bound: a slow part that does not oscillate is not detuned.
+#[inline]
+pub fn step_error(wh: f64, order: u32, gear: bool) -> f64 {
+    match (order, gear) {
+        (0 | 1, _) => 0.5 * wh * wh,
+        (_, false) => wh * wh * wh / 12.0,
+        (_, true) => wh * wh * wh / 3.0,
+    }
+}
+
+/// The longest time constant, in periods, of a part that starts at the size it ends with (a
+/// resonance starts from rest) and is within `tol` of its end after `periods`.
+pub fn longest(periods: f64, tol: f64) -> f64 {
+    periods / fs_libm::log(1.0 / tol)
+}
+
+/// Blocks [`limit`] is given.
+pub const PROBE_BLOCKS: usize = 12;
+/// The two estimates of a [`Limit::Rough`] differ by at most this part of the change.
+pub const AGREE: f64 = 0.3;
+
+/// Where a value goes after a change of the circuit, from its means over [`PROBE_BLOCKS`] blocks of
+/// equal length after the change (complex: a phasor).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Limit {
+    /// It has arrived here.
+    At([f64; 2]),
+    /// It still moves, about to here. Exact for a single decaying part only: with two slow parts
+    /// (a resonance and the detector behind it) wrong by a factor of 2 and more. Good for a
+    /// decision, not for a number in a message.
+    Rough([f64; 2]),
+    /// It still moves, by up to this much.
+    Open(f64),
+}
+
+/// `from`: the value before the change; `longest`: the longest time constant there is, in blocks;
+/// `tol`: what does not matter.
+///
+/// A part with the time constant `n` that moves by `D` within `w` blocks is at most `D n / w` from
+/// its end. `D` is the rise of the straight line through the last two thirds of the blocks,
+/// where it shows beside the scatter ([`LINE`]). Within `tol`: arrived. Else the means `M1..M3` of
+/// three windows on one decaying part, `M_k = z + c q^k` with a complex `q`, give
+/// `z = M1 + (M2 - M1) / (1 - q)`, `q = (M3 - M2) / (M2 - M1)` (Aitken); the estimate from all
+/// blocks and the one from the last three quarters must agree within [`AGREE`] of the change.
+pub fn limit(z: &[[f64; 2]], from: [f64; 2], longest: f64, tol: f64) -> Limit {
+    let sub = |a: [f64; 2], b: [f64; 2]| [a[0] - b[0], a[1] - b[1]];
+    let abs = |a: [f64; 2]| (a[0] * a[0] + a[1] * a[1]).sqrt();
+    let div = |a: [f64; 2], b: [f64; 2]| {
+        let n = b[0] * b[0] + b[1] * b[1];
+        [
+            (a[0] * b[0] + a[1] * b[1]) / n,
+            (a[1] * b[0] - a[0] * b[1]) / n,
+        ]
+    };
+    let mean = |z: &[[f64; 2]]| {
+        let s = (z.iter()).fold([0.0; 2], |a, v| [a[0] + v[0], a[1] + v[1]]);
+        [s[0] / z.len() as f64, s[1] / z.len() as f64]
+    };
+    let late = &z[z.len() / 3..];
+    let part = |q: usize| line(&late.iter().map(|v| v[q]).collect::<Vec<_>>());
+    let ((r0, a0), (r1, a1)) = (part(0), part(1));
+    let (rise, around) = (abs([r0, r1]), abs([a0, a1]));
+    if rise.is_nan() || around.is_nan() {
+        return Limit::Open(f64::INFINITY);
+    }
+    let left = if rise > LINE * around {
+        rise * longest / late.len() as f64
+    } else {
+        0.0
+    };
+    if left <= tol {
+        return Limit::At(mean(late));
+    }
+    let fit = |z: &[[f64; 2]]| {
+        let w = z.len() / 3;
+        let m = |k: usize| mean(&z[k * w..(k + 1) * w]);
+        let (d1, d2) = (sub(m(1), m(0)), sub(m(2), m(1)));
+        let q = div(d2, d1);
+        let r = abs(q);
+        // no slower than the slowest part there is
+        (r < 1.0 && -fs_libm::log(r) >= w as f64 / (2.0 * longest)).then(|| {
+            let s = div(d1, sub([1.0, 0.0], q));
+            [m(0)[0] + s[0], m(0)[1] + s[1]]
+        })
+    };
+    match (fit(z), fit(&z[z.len() / 4..])) {
+        (Some(a), Some(b)) if abs(sub(a, b)) <= AGREE * abs(sub(b, from)) + tol => Limit::Rough(b),
+        _ => Limit::Open(left),
+    }
+}
 
 /// `.options sstol`: the allowed distance from the steady state relative to the signal's largest
 /// value (LTspice's name and default).
@@ -162,6 +264,8 @@ pub struct Detector {
     s: Vec<Open>,
     /// Start of the open period.
     t0: f64,
+    /// The means over the last finished period.
+    mean: Vec<f64>,
     /// Periods per block, periods in the open block, periods in all.
     m: u64,
     fill: u64,
@@ -186,6 +290,7 @@ impl Detector {
             // the first period has no swing to compare with
             s: x.iter().map(|&v| Open::new(v, f64::INFINITY)).collect(),
             t0: t,
+            mean: vec![0.0; n],
             m: 1,
             fill: 0,
             periods: 0,
@@ -222,6 +327,7 @@ impl Detector {
         for i in 0..self.floor.len() {
             let o = self.s[i];
             let mean = o.s[0] / span;
+            self.mean[i] = mean;
             let ms = o.s[1] / span;
             // rounding can leave a tiny negative mean square for a zero signal
             let v = [mean, if ms > 0.0 { ms.sqrt() } else { 0.0 }];
@@ -283,9 +389,51 @@ impl Detector {
         self.last
     }
 
+    /// The signals' means over the last finished period.
+    pub fn mean(&self) -> &[f64] {
+        &self.mean
+    }
+
     /// Finished periods.
     pub fn periods(&self) -> u64 {
         self.periods
+    }
+
+    /// How far each signal can still move, as a share of its largest value: for a run that ended
+    /// without being steady, where [`Verdict::ratio`] is the worst case. Empty: too few periods.
+    pub fn ahead(&self) -> Vec<Ahead> {
+        let n = self.floor.len();
+        let nb = self.blocks.len().checked_div(n).unwrap_or(0);
+        if nb < MIN_BLOCKS {
+            return Vec::new();
+        }
+        let of = |i: usize| {
+            let cells = || (0..nb).map(|b| &self.blocks[b * n + i]);
+            let peak = cells().skip(nb / 4).fold(0.0, |a, c| fmax(a, c.peak));
+            let all = peak + self.floor[i] / self.tol;
+            let mut a = Ahead {
+                size: peak,
+                ..Ahead::default()
+            };
+            for q in 0..2 {
+                let y: Vec<f64> = cells().map(|c| c.sum[q] / self.m as f64).collect();
+                let w = nb / 4;
+                let first = mean(&y[nb - 3 * w..nb - 2 * w]);
+                let (go, drifts) = to_go(&y, all, SLOWEST, Faster::One);
+                let (mut soon, _) = to_go(&y, all, SOON, Faster::Both);
+                let moved = (y[nb - 1] - first).abs() / all;
+                // so fast a growth that the window before the last one shows nothing yet
+                if drifts && go.is_infinite() && moved > GROWN {
+                    soon = go;
+                }
+                a.moved = fmax(a.moved, moved);
+                a.slow = fmax(a.slow, go / all);
+                a.soon = fmax(a.soon, soon / all);
+                a.drifts |= drifts;
+            }
+            a
+        };
+        (0..n).map(of).collect()
     }
 
     fn test(&self) -> Option<Verdict> {
@@ -337,6 +485,155 @@ impl Detector {
         }
         Some(worst)
     }
+}
+
+/// What a signal does at the end of a run that is not steady ([`Detector::ahead`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ahead {
+    /// Its largest value in the last three quarters of the run.
+    pub size: f64,
+    /// Its last value against the mean of the first of these quarters, as a share of `size` ...
+    pub moved: f64,
+    /// ... and what is still to come at most, when no part of the circuit is slower than
+    /// [`SLOWEST`] runs. Infinite: the drift gets faster ([`Faster::One`]).
+    pub slow: f64,
+    /// The same within [`SOON`] runs. Infinite: the drift gets faster ([`Faster::Both`], or [`Faster::One`]
+    /// and it has moved by more than [`GROWN`]).
+    pub soon: f64,
+    /// It drifts by more than its scatter explains.
+    pub drifts: bool,
+}
+
+/// [`to_go`]: the slowest time constant, in lengths of the run.
+pub const SLOWEST: f64 = 100.0;
+/// The same for a signal nobody judges: so slow a drift is told, but refuses no result.
+pub const SOON: f64 = 10.0;
+/// ... unless it gets faster and has moved by more than this part of its value.
+pub const GROWN: f64 = 0.01;
+
+/// [`to_go`]: which of the two windows have to show that a drift gets faster, so that it has no end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Faster {
+    /// One of them.
+    One,
+    /// One of them, unless in the other the steps clearly get smaller or turn round: for a signal that
+    /// is judged. (With both, growth by e per run is missed: the short window sees half of it.)
+    Unopposed,
+    /// Both; else it is a drift like any other.
+    Both,
+}
+/// Standard deviations a step between two windows is uncertain by.
+const UNSURE: f64 = 3.0;
+/// ... and part of itself: a fast part that is still fading makes a slow drift look as if it would end
+/// soon.
+const SPEED: f64 = 0.02;
+/// A drift that gets faster by this factor per window has no end ...
+pub const GROWS: f64 = 1.2;
+/// ... when it is more than this part of the signal per window: less can be rounding.
+pub const GROWS_FROM: f64 = 1e-5;
+
+fn mean(y: &[f64]) -> f64 {
+    y.iter().sum::<f64>() / y.len() as f64
+}
+
+/// In the message of a run that ended before the delays of the circuit have passed: what looks at rest may only
+/// wait for the first wave.
+pub const DELAYED: &str = "the longest delay of the circuit is";
+
+/// How far a signal of the size `most` can still move from its mean over the last quarter of the
+/// run: `y` has one value per period (its mean, its highest or lowest value) or per block of periods,
+/// from the change on; and whether it drifts by more than its scatter explains. An upper bound at
+/// three standard deviations, for circuits without a time constant above `runs` times the run.
+///
+/// Three windows that follow each other give two steps `D1`, `D2`. One part that decays has
+/// `D2^2 / (D1 - D2)` still to go. Scatter (a beat, edges between the time points) can hide or feign the
+/// decay, and so can a second part; so both steps are taken at their worst within [`UNSURE`] and
+/// [`SPEED`]; where no decay is left for sure, the
+/// drift goes on for that time. The larger result of the last three quarters and the
+/// last three eighths counts, so that a fast part does not hide a slow one, but no more than
+/// the drift of a line through the last three quarters makes in that time. Infinite: the drift grows ([`Faster`]), there
+/// are fewer than [`MIN_BLOCKS`] values, or one is no number.
+///
+/// Limits: a drift far below the scatter leaves no trace in the values, and a fast part that fades against
+/// a slow one at the edge of the range hides up to a fifth of it. A run that is longer shows both.
+pub fn to_go(y: &[f64], most: f64, runs: f64, faster: Faster) -> (f64, bool) {
+    let n = y.len();
+    if n < MIN_BLOCKS || y.iter().any(|v| !v.is_finite()) {
+        return (f64::INFINITY, false);
+    }
+    let (one, q) = scatter(&y[n - 3 * n / 8..]);
+    let unsure = |w: usize| UNSURE * one * (q as f64 / w as f64).sqrt();
+    let steps = [n / 4, n / 8].map(|w| {
+        let c = [3, 2, 1].map(|k| mean(&y[n - k * w..n - (k - 1) * w]));
+        let u = std::f64::consts::SQRT_2 * unsure(w);
+        (w, c[1] - c[0], c[2] - c[1], u)
+    });
+    let up = steps.map(|(_, d1, d2, u)| {
+        let (a1, a2) = (d1.abs(), d2.abs());
+        d1 * d2 >= 0.0 && a2 - u > GROWS * (a1 + u) && a2 > GROWS_FROM * most
+    });
+    let down = steps.map(|(_, d1, d2, u)| {
+        let (a1, a2) = (d1.abs(), d2.abs());
+        match d1 * d2 >= 0.0 {
+            true => a2 + u < a1 - u,
+            false => a1 > u && a2 > u,
+        }
+    });
+    if match faster {
+        Faster::One => up[0] || up[1],
+        Faster::Unopposed => (up[0] && !down[1]) || (up[1] && !down[0]),
+        Faster::Both => up[0] && up[1],
+    } {
+        return (f64::INFINITY, true);
+    }
+    let mut go: f64 = 0.0;
+    for (w, d1, d2, u) in steps {
+        let (a1, a2) = (d1.abs(), d2.abs());
+        let same = d1 * d2 >= 0.0;
+        let (a1, a2) = (
+            if same { a1 * (1.0 - SPEED) - u } else { 0.0 },
+            a2 * (1.0 + SPEED) + u,
+        );
+        let on = runs * n as f64 / w as f64 * a2;
+        go = fmax(
+            go,
+            if a1 > a2 {
+                fmin(on, a2 * a2 / (a1 - a2))
+            } else {
+                on
+            },
+        );
+    }
+    let late = &y[n - 3 * n / 4..];
+    let m = late.len();
+    let (rise, u) = (line(late).0, 12f64.sqrt() * unsure(m));
+    let on = runs * n as f64 / m as f64 * (rise + u);
+    // (a constant has the drift of the last bits)
+    (fmin(go, on), rise > u && rise > GROWS_FROM * most)
+}
+
+/// The standard deviation of a mean over `q` values, and `q`, a sixth of `v`: from the single
+/// values and from the six means (a beat), without the parabola through `v` (a drift is no scatter).
+fn scatter(v: &[f64]) -> (f64, usize) {
+    let m = v.len() as f64;
+    let at = |i: usize| i as f64 - 0.5 * (m - 1.0);
+    let bow = |x: f64| x * x - (m * m - 1.0) / 12.0;
+    let fit = |p: &dyn Fn(f64) -> f64| {
+        let (a, b) = (v.iter().enumerate()).fold((0.0, 0.0), |(a, b), (i, y)| {
+            let p = p(at(i));
+            (a + p * y, b + p * p)
+        });
+        a / b
+    };
+    let (c0, c1, c2) = (mean(v), fit(&|x| x), fit(&bow));
+    let r: Vec<f64> = (v.iter().enumerate())
+        .map(|(i, y)| y - c0 - c1 * at(i) - c2 * bow(at(i)))
+        .collect();
+    let q = v.len() / 6;
+    let sq = |s: f64, d: f64| s + d * d;
+    let single = (r.iter().copied().fold(0.0, sq) / (m - 3.0)).sqrt();
+    let means = (r.chunks_exact(q).take(6).map(mean).fold(0.0, sq) / 3.0).sqrt();
+    (fmax(single / (q as f64).sqrt(), means), q)
 }
 
 /// The largest distance from the steady state each rule leaves open, for block values `y` (three
@@ -414,6 +711,130 @@ mod tests {
         2.0 * w - 1.0
     }
 
+    /// As for a signal that is judged.
+    fn judged(y: &[f64], most: f64) -> (f64, bool) {
+        to_go(y, most, SLOWEST, Faster::Unopposed)
+    }
+
+    #[test]
+    fn what_is_still_to_go() {
+        // a decay without scatter: never too little, and close to it
+        for tau in [0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0] {
+            for a in [-0.5, 0.5] {
+                let f = |k: u32| 2.0 + a * fs_libm::exp(-f64::from(k) / (100.0 * tau));
+                let y: Vec<f64> = (0..100).map(f).collect();
+                let left = (mean(&y[75..]) - 2.0).abs();
+                let (go, drifts) = judged(&y, 2.5);
+                assert!(go >= 0.99 * left && drifts, "{tau}: {go} of {left}");
+                // (2 % of each step: 1.4 times the rest at 0.3, 1.66 times at 1)
+                assert!(tau > 1.0 || go < 1.7 * left + 1e-3, "{tau}: {go} of {left}");
+            }
+        }
+        let (go, drifts) = judged(&[1.0; 40], 1.0);
+        assert!(go < 1e-12 && !drifts);
+        // too short, no number, growth
+        assert_eq!(judged(&[1.0; 23], 1.0).0, f64::INFINITY);
+        assert_eq!(judged(&[f64::NAN; 40], 1.0).0, f64::INFINITY);
+        let grows: Vec<f64> = (0..80).map(|k| fs_libm::exp(f64::from(k) / 20.0)).collect();
+        assert_eq!(judged(&grows, 50.0), (f64::INFINITY, true));
+        // growth by e^1 per run, and 1 % of the way to the limit is done: no pass, clean and with a
+        // little scatter; both windows together would not see it
+        for g in [1.0, 1.4, 2.0, 5.0] {
+            for jitter in [0.0, 1e-5] {
+                let f = |k: u32| {
+                    let x = f64::from(k) / 99.0 - 1.0;
+                    1.0 + 1e-3 * fs_libm::exp(g * x) + jitter * scatter(f64::from(k))
+                };
+                let y: Vec<f64> = (0..100).map(f).collect();
+                assert_eq!(judged(&y, 1.0).0, f64::INFINITY, "{g} {jitter}");
+                let soon = to_go(&y, 1.0, SOON, Faster::Both).0;
+                assert!(g > 1.4 || soon < 0.1, "{g}: {soon}");
+            }
+        }
+        // per signal: one that rests, one that drifts by 1e-3 per period
+        let mut d = Detector::new(SSTOL, vec![1e-9; 2], 0.0, &[5.0, 0.0]);
+        for k in 1..=90 {
+            let t = f64::from(k);
+            d.advance(t, &[5.0, 1e-3 * t]);
+            d.end_period();
+        }
+        let a = d.ahead();
+        assert!(a[0].slow < 1e-9 && a[0].moved < 1e-9, "{a:?}");
+        assert!(
+            !a[0].drifts && a[1].drifts && (a[0].size, a[1].size) == (5.0, 0.09),
+            "{a:?}"
+        );
+        // 0.09 per run, and that is its value
+        assert!((a[1].slow - 100.0).abs() < 1.5, "{a:?}");
+        assert!((a[1].soon - 10.0).abs() < 0.2, "{a:?}");
+        // (from the middle of the second quarter to the end)
+        assert!((a[1].moved - 0.62).abs() < 0.02, "{a:?}");
+    }
+
+    /// Growth so fast that only the last window shows it: it counts from 1 to 2 % of the value on; a
+    /// drift that does not grow stays one.
+    #[test]
+    fn growth_out_of_nothing_counts() {
+        let of = |f: &dyn Fn(f64) -> f64| {
+            let mut d = Detector::new(SSTOL, vec![1e-9], 0.0, &[f(0.0)]);
+            for k in 1..=100 {
+                let t = f64::from(k);
+                d.advance(t, &[f(t / 100.0)]);
+                d.end_period();
+            }
+            d.ahead()[0]
+        };
+        for g in [14.0, 20.0] {
+            let grows = |way: f64| of(&|x| 1.0 + way * fs_libm::exp(g * (x - 1.0)));
+            let a = grows(0.02);
+            assert!(a.drifts && a.soon > 0.1, "{g}: {a:?}");
+            // (at e^20 the bend counts as scatter: a drift, no growth)
+            assert_eq!(a.soon.is_infinite(), g < 20.0, "{g}: {a:?}");
+            assert!((0.015..0.02).contains(&a.moved), "{g}: {a:?}");
+            // the limit of the rule: told, but no more
+            let a = grows(0.005);
+            assert!(a.slow > 0.1 && a.soon < 0.1, "{g}: {a:?}");
+        }
+        for way in [0.02, 0.05] {
+            for tau in [0.3, 1.0, 3.0, 100.0] {
+                let a = of(&|x| 1.0 - way * fs_libm::exp(-x / tau));
+                assert!(
+                    a.soon.is_finite() && a.slow.is_finite(),
+                    "{way} {tau}: {a:?}"
+                );
+            }
+        }
+    }
+
+    /// A slow part under scatter and under a beat: the end is within what is said to be to go.
+    #[test]
+    fn scatter_hides_no_drift() {
+        let (mut wrong, mut all) = (0, 0);
+        for tau in [0.3, 1.0, 3.0, 10.0, 30.0, 100.0] {
+            for size in [0.02, 0.1, 0.3] {
+                for n in 0..200 {
+                    let part = 1.0 + f64::from(n);
+                    let turn = 0.05 + 0.002 * f64::from(n);
+                    let f = |k: u32| {
+                        let k = f64::from(k);
+                        let s = match n % 2 {
+                            0 => scatter(k + 1000.0 * f64::from(n)),
+                            _ => fs_libm::sin(2.0 * std::f64::consts::PI * turn * k),
+                        };
+                        0.5 * size * s - part * fs_libm::exp(-k / (100.0 * tau))
+                    };
+                    let y: Vec<f64> = (0..100).map(f).collect();
+                    // the scatter itself is no drift
+                    let left = -mean(&y[75..]) - size;
+                    wrong += usize::from(judged(&y, part).0 < left);
+                    all += 1;
+                }
+            }
+        }
+        // three standard deviations
+        assert!(wrong * 200 < all, "{wrong} of {all}");
+    }
+
     #[test]
     fn a_constant_stops_at_the_first_chance() {
         let first = MIN_BLOCKS as u64 * (HOLD + 1) / HOLD;
@@ -489,6 +910,99 @@ mod tests {
         assert_eq!(stop(|k| 1.0 + 0.01 * fs_libm::sin(0.02 * k), 20_000), None);
         assert_eq!(stop(|k| 1.0 + 0.01 * (k % 2.0), 5000), None);
         assert_eq!(stop(|_| f64::NAN, 500), None);
+    }
+
+    /// The factor of a rule per step against `exp(j wh)`.
+    #[test]
+    fn step_errors_of_the_rules() {
+        for wh in [0.01, 0.03, 0.06] {
+            let (c, s) = (fs_libm::cos(wh), fs_libm::sin(wh));
+            // |factor - exp(j wh)| for y' = j w y
+            let off = |re: f64, im: f64| ((re - c) * (re - c) + (im - s) * (im - s)).sqrt();
+            let near = |a: f64, b: f64| assert!((a / b - 1.0).abs() < 2.0 * wh, "{wh}: {a} {b}");
+            // backward Euler: 1 / (1 - j wh)
+            let n = 1.0 + wh * wh;
+            near(off(1.0 / n, wh / n), step_error(wh, 1, false));
+            // trapezoidal: (1 + j wh/2) / (1 - j wh/2)
+            let u = 0.25 * wh * wh;
+            near(
+                off((1.0 - u) / (1.0 + u), wh / (1.0 + u)),
+                step_error(wh, 2, false),
+            );
+            // Gear 2: the residual of 3/2 y0 - 2 y1 + 1/2 y2 = j wh y0 at the exact solution,
+            // over the 1 (= 3/2 - 1/2) by which the principal factor answers to it
+            let (c2, s2) = (fs_libm::cos(2.0 * wh), fs_libm::sin(2.0 * wh));
+            let re = 1.5 - 2.0 * c + 0.5 * c2;
+            let im = 2.0 * s - 0.5 * s2 - wh;
+            near((re * re + im * im).sqrt(), step_error(wh, 2, true));
+        }
+        // 100 steps per period and 318 periods: 0.66 rad
+        let wh = 2.0 * std::f64::consts::PI / 100.0;
+        assert!((318.0 * 100.0 * step_error(wh, 2, false) - 0.657).abs() < 0.002);
+    }
+
+    /// Block means of `end + sum c exp(-k / n + j k d)`.
+    fn blocks(end: [f64; 2], parts: &[(f64, f64, f64)], noise: f64) -> Vec<[f64; 2]> {
+        (0..PROBE_BLOCKS)
+            .map(|k| {
+                let k = k as f64;
+                let mut z = [
+                    end[0] + noise * scatter(k),
+                    end[1] + noise * scatter(k + 50.0),
+                ];
+                for &(c, n, d) in parts {
+                    let a = c * fs_libm::exp(-k / n);
+                    z[0] += a * fs_libm::cos(k * d);
+                    z[1] += a * fs_libm::sin(k * d);
+                }
+                z
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_limit_of_one_part_is_exact() {
+        for n in [0.3, 2.0, 10.0, 80.0] {
+            for d in [0.0, 0.02, -0.1] {
+                let z = blocks([1.1, 0.2], &[(-0.1, n, d)], 0.0);
+                let e = match limit(&z, [1.0, 0.2], 100.0, 1e-3) {
+                    Limit::At(e) if n < 1.0 => e,
+                    Limit::Rough(e) if n > 1.0 => e,
+                    l => panic!("{n} {d}: {l:?}"),
+                };
+                let off = (e[0] - 1.1).abs() + (e[1] - 0.2).abs();
+                assert!(off < 1.5e-3, "{n} {d}: {e:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_that_moves_has_not_arrived() {
+        // a detector that follows a resonance starts slowly: no single decaying part
+        let z: Vec<[f64; 2]> = (0..PROBE_BLOCKS)
+            .map(|k| [1.0 + 1e-4 * (k * k) as f64, 0.0])
+            .collect();
+        assert!(matches!(limit(&z, [1.0, 0.0], 100.0, 1e-4), Limit::Open(l) if l > 0.01));
+        // two slow parts: whatever comes out, it is not taken for an arrival
+        for (a, b) in [(-0.1, 0.05), (0.02, 0.1), (-0.1, -0.1)] {
+            let z = blocks([1.0, 0.0], &[(a, 80.0, 0.01), (b, 250.0, 0.0)], 1e-7);
+            let l = limit(&z, [1.0 + a + b, 0.0], 300.0, 1e-3);
+            assert!(!matches!(l, Limit::At(_)), "{a} {b}: {l:?}");
+        }
+        let z = vec![[f64::NAN; 2]; PROBE_BLOCKS];
+        assert_eq!(limit(&z, [1.0, 0.0], 9.0, 1e-4), Limit::Open(f64::INFINITY));
+    }
+
+    #[test]
+    fn scatter_is_no_movement() {
+        // another level at once, with scatter: a converter's ripple with other steps
+        for noise in [0.0, 1e-4, 3e-3] {
+            let z = blocks([1.02, 0.0], &[], noise);
+            let Limit::At(e) = limit(&z, [1.0, 0.0], 500.0, 1e-4) else {
+                panic!("{noise}")
+            };
+            assert!((e[0] - 1.02).abs() <= noise + 1e-15, "{noise}: {e:?}");
+        }
     }
 
     #[test]

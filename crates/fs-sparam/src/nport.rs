@@ -40,6 +40,9 @@ pub struct NPort {
     modes: Vec<Mode>,
     waves: Option<Vec<C64>>,
     noise: Vec<NoisePoint>,
+    /// See [`NPort::matched_nf`].
+    matched: Vec<f64>,
+    large: Vec<String>,
 }
 
 fn rising(f: impl Iterator<Item = f64>) -> Result<(), Error> {
@@ -91,6 +94,8 @@ impl NPort {
             modes: Vec::new(),
             waves: None,
             noise: Vec::new(),
+            matched: Vec::new(),
+            large: Vec::new(),
         })
     }
 
@@ -105,6 +110,18 @@ impl NPort {
         }
         self.names = names;
         Ok(self)
+    }
+
+    /// Large-signal S-parameters: `lines` say so and for which levels, the first beginning with
+    /// [`crate::touchstone::LARGE_SIGNAL`]. The writer puts them into every file.
+    pub fn with_large_signal(mut self, lines: Vec<String>) -> NPort {
+        self.large = lines;
+        self
+    }
+
+    /// Empty: a linear network, as far as is known.
+    pub fn large_signal(&self) -> &[String] {
+        &self.large
     }
 
     /// Declares mixed-mode data: one mode per row. Every line `0..n` must appear either in one
@@ -138,6 +155,21 @@ impl NPort {
         }
         rising(noise.iter().map(|p| p.f))?;
         self.noise = noise;
+        self.matched = Vec::new();
+        Ok(self)
+    }
+
+    /// Noise figures (dB) with the reference resistance of port 1 as the source, one per row of the
+    /// noise table, from a source that computed them directly.
+    pub fn with_matched_nf(mut self, nf_db: Vec<f64>) -> Result<NPort, Error> {
+        if nf_db.len() != self.noise.len() {
+            return Err(Error::new(format!(
+                "{} noise figures for {} rows of noise parameters",
+                nf_db.len(),
+                self.noise.len()
+            )));
+        }
+        self.matched = nf_db;
         Ok(self)
     }
 
@@ -170,6 +202,10 @@ impl NPort {
     /// The modes of mixed-mode data; empty = single-ended ports 1..n.
     pub fn modes(&self) -> &[Mode] {
         &self.modes
+    }
+    /// The noise figures of [`NPort::with_matched_nf`]; empty if there are none.
+    pub fn matched_nf(&self) -> &[f64] {
+        &self.matched
     }
     /// Noise wave correlation matrices, if known.
     pub fn waves(&self) -> Option<&[C64]> {
@@ -215,6 +251,12 @@ impl NPort {
                 .collect(),
             waves: self.waves.as_deref().map(pick),
             noise: if same { self.noise.clone() } else { Vec::new() },
+            matched: if same {
+                self.matched.clone()
+            } else {
+                Vec::new()
+            },
+            large: self.large.clone(),
         })
     }
 

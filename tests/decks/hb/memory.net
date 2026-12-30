@@ -1,0 +1,20 @@
+* .hb: LAPLACE filters, ddt, idt, delay and a carrier written with time, around a diode detector
+V1 in 0 SINE(0.2 1 1Meg)
+R1 in a 100
+B1 a 0 I=1n*ddt(V(a))*(1+0.3*V(a))
+* a phase detector's loop filter: the integral feeds back, so its mean is settled
+B2 lf 0 V=0.3*idt(2Meg*(V(det)-V(lf)))
+E1 f 0 LAPLACE {V(a)+0.2*V(a)**2}={(1+s*20n)/(1+s*80n+(s*60n)**2)}
+R2 f d 50
+D1 d det DX
+C1 det 0 200p
+R3 det 0 2k
+G1 0 g LAPLACE {V(det,a)}={1m/(1+s*100n)}
+R4 g 0 1k
+B3 dl 0 V=tanh(2*delay(V(g)+V(a),130n))
+R5 dl 0 1k
+B4 mix 0 V=V(dl)*sin(2*pi*2Meg*time+0.4+0.5*V(det))
+R6 mix 0 1k
+.model DX D(IS=1e-10 N=1.1 CJO=5p RS=3 TT=1n)
+.hb 1Meg order=31
+.end

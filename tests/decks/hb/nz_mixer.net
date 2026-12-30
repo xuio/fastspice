@@ -1,0 +1,19 @@
+* noise figure of a diode mixer: input at 100 MHz + f, output at f, flicker noise of the diodes
+VLO lo 0 SINE(0 0.8 100Meg)
+R1 lo m 50
+VRF rf 0 0 AC 1 Rser=50
+C1 rf a 1n
+L1 a 0 1u
+D1 a b DX
+R2 m b 25
+C2 b 0 10p
+R3 b out 200
+C3 out 0 20p
+R4 out 0 1k
+.model DX D(IS=5n N=1.05 RS=6 CJO=0.7p KF=1e-15)
+.hb 100Meg order=31
+.noise V(out) VRF dec 10 100 10Meg hb 1
+.meas noise nf FIND V(nfssb) AT=1Meg
+.meas noise image FIND V(gain@-1) AT=1Meg
+.meas noise total INTEG V(onoise) FROM 100 TO 1Meg
+.end

@@ -32,9 +32,16 @@ use crate::wire::{Dec, Enc};
 /// file, a temporary in the output directory removed when the run ends. Every output path
 /// comes from `job::out_path` (which asserts [`is_output_ext`]) or, for the FRA raws, from the
 /// stem of the `.raw`/`.log` path (the same place); fs-out writes only the paths it is given.
-/// LTspice's other outputs (`.op.raw`, `.fft`, `wavefile=`) are not written (wavefile sources
-/// are declined).
-pub const OUTPUT_EXTS: [&str; 3] = ["log", "raw", "stats.json"];
+/// LTspice's other outputs (`.op.raw`, `.fft`) are not written. The files that `.savebias` and
+/// `.wave` name stay on the coordinator ([`Bundle::writes`]).
+pub const OUTPUT_EXTS: [&str; 6] = [
+    "log",
+    "raw",
+    "stats.json",
+    fs_out::hb::WAVE_EXT,
+    fs_out::hb::SAVE_EXT,
+    fs_ir::transtate::EXT,
+];
 
 /// The output of a Python API job's deck process (`crate::pyres`): the encoded job result. Never
 /// written by a CLI run.
@@ -57,10 +64,14 @@ pub fn is_output_ext(ext: &str) -> bool {
     OUTPUT_EXTS.contains(&ext) || ext == PY_RESULT_EXT || fra_dev(ext).is_some()
 }
 
-/// The fixed extension whose comparison rule ([`masked`]) an output follows: an FRA raw is a
-/// `raw`.
+/// The fixed extension whose comparison rule ([`masked`]) an output follows: an FRA raw and a
+/// `.hb` waveform file are a `raw`.
 pub fn ext_kind(ext: &str) -> &str {
-    if fra_dev(ext).is_some() { "raw" } else { ext }
+    if fra_dev(ext).is_some() || ext == fs_out::hb::WAVE_EXT {
+        "raw"
+    } else {
+        ext
+    }
 }
 
 /// The outputs `<stem>.<ext>` present in `dir`: [`OUTPUT_EXTS`] in their order, then the FRA
@@ -161,6 +172,17 @@ pub struct Bundle {
     /// The coordinator's `<deck>.log` (named in the done line).
     pub log_shown: String,
     pub raw: RawMode,
+    /// The deck writes a file of a name of its own (`.savebias`, `.wave`): a batch runs it on the
+    /// coordinator, a worker never names a path here. Not sent.
+    pub writes: bool,
+    /// The deck's text when it is in no file. Not sent as such, it goes as the deck's file.
+    pub text: Option<std::sync::Arc<[u8]>>,
+}
+
+/// Where the contents of a file come from that a worker asks for.
+pub enum Source {
+    File(PathBuf),
+    Text(std::sync::Arc<[u8]>),
 }
 
 fn utf8(p: &Path) -> io::Result<String> {
@@ -189,7 +211,17 @@ pub fn plan(
         dialect,
         ..fs_front::FrontOptions::default()
     };
-    let inputs = fs_front::input_files(deck, &fo)?;
+    plan_with(deck, args, &fo, raw)
+}
+
+/// [`plan`] with all options of the loader.
+pub fn plan_with(
+    deck: &Path,
+    args: &[String],
+    fo: &fs_front::FrontOptions,
+    raw: RawMode,
+) -> io::Result<Bundle> {
+    let inputs = fs_front::input_files(deck, fo)?;
     let mut hashed: BTreeMap<PathBuf, ([u8; 32], u64)> = BTreeMap::new();
     let mut files: Vec<VFile> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -199,6 +231,12 @@ pub fn plan(
         }
         let (sha, size) = match hashed.get(canon) {
             Some(h) => *h,
+            // the deck's text that is in no file ([`fs_front::Swaps::text`])
+            None if opened == deck && fo.swaps.text.is_some() => {
+                let t = fo.swaps.text.as_deref().unwrap_or_default();
+                let sha = crate::wire::copy_hashed(&mut &t[..], &mut io::sink(), t.len() as u64)?;
+                (sha, t.len() as u64)
+            }
             None => {
                 let mut f = std::fs::File::open(opened)?;
                 let size = f.metadata()?.len();
@@ -229,6 +267,8 @@ pub fn plan(
         resolved,
         log_shown: utf8(&deck.with_extension("log"))?,
         raw,
+        writes: inputs.writes,
+        text: fo.swaps.text.clone(),
     })
 }
 
@@ -306,7 +346,17 @@ impl Bundle {
             resolved,
             log_shown,
             raw,
+            writes: false,
+            text: None,
         })
+    }
+
+    /// The contents of `f`, a file of this bundle.
+    pub fn source(&self, f: &VFile) -> Source {
+        match &self.text {
+            Some(t) if f.opened == self.deck => Source::Text(t.clone()),
+            _ => Source::File(PathBuf::from(&f.opened)),
+        }
     }
 
     /// The distinct blobs (hash, size) of the bundle.
@@ -586,6 +636,8 @@ mod tests {
             spill_dir: None,
             remote: None,
             swaps: Default::default(),
+            smooth_all: false,
+            unsmoothed: false,
             fra_old: None,
         }
     }
@@ -603,6 +655,38 @@ mod tests {
         let mut err = Vec::new();
         let s = job::run_batch_with(deck, o, &sj, &mut err).expect("run");
         (err, s.log.display().to_string())
+    }
+
+    /// A deck whose text is in no file, only its path is given. Its folder is that of the
+    /// path; table, hashes and circuit are those of the same text in a file.
+    #[test]
+    fn a_deck_from_memory() {
+        let dir = tmp("memory");
+        std::fs::write(dir.join("d.lib"), ".model DX D(Is=1e-12)\n").unwrap();
+        let text = "* t\n.lib d.lib\nV1 a 0 1\nR1 a b 1k\nD1 b 0 DX\n.op\n.end\n";
+        let (file, none) = (dir.join("a.net"), dir.join("b.net"));
+        std::fs::write(&file, text).unwrap();
+        let mut o = opts();
+        o.swaps.text = Some(text.as_bytes().into());
+        let fo = fs_front::FrontOptions {
+            swaps: o.swaps.clone(),
+            ..Default::default()
+        };
+        let a = plan_with(
+            &file,
+            &[],
+            &fs_front::FrontOptions::default(),
+            RawMode::Drop,
+        )
+        .unwrap();
+        let b = plan_with(&none, &[], &fo, RawMode::Drop).unwrap();
+        let sums = |b: &Bundle| b.files.iter().map(|f| (f.sha, f.size)).collect::<Vec<_>>();
+        assert_eq!((sums(&a).len(), sums(&a)), (2, sums(&b)));
+        let c = |p: &Path, o: &Opts| job::load_run(p, o).map(|d| format!("{:?}", d.circuits));
+        let (a, b) = (c(&file, &opts()), c(&none, &o));
+        assert_eq!(a.unwrap(), b.unwrap().replace("b.net", "a.net"));
+        assert!(matches!(c(&none, &opts()), Err(job::JobError::Io(_))) && !none.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -656,17 +740,63 @@ mod tests {
     /// file:line paths), the done line's log path and every output are those of the local run.
     #[test]
     fn replay_is_the_local_run() {
-        let t = tmp("replay");
+        let mut kinds = replay(".hb 1Meg order=3 wave save", &[]);
+        kinds.extend(replay(".tran 0 5u save", &[]));
+        // the two decks write every kind
+        assert!(OUTPUT_EXTS.iter().all(|x| kinds.contains(x)), "{kinds:?}");
+    }
+
+    /// The files that cards name go to the worker with the deck.
+    #[test]
+    fn data_files_travel_with_the_deck() {
+        let step = ("models/v.txt", &b"1k\n2k ; two\n"[..]);
+        replay(
+            ".step param q file=Models/V.txt\n.param q=1\nR7 b 0 {q}\n.op",
+            &[step],
+        );
+        // a sound file is no text: its bytes travel as they are
+        let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+        wav.extend([0xe8, 3, 0, 0, 0xd0, 7, 0, 0, 2, 0, 16, 0]);
+        wav.extend(b"data\x04\0\0\0\0\0\xff\x7f");
+        replay(
+            "V7 c 0 wavefile=x.wav\nR7 c 0 1k\n.meas m MAX V(c)\n.tran 2m",
+            &[("x.wav", &wav)],
+        );
+    }
+
+    /// A deck that writes files of its own names runs here, not on another machine.
+    #[test]
+    fn decks_that_write_files_stay() {
+        let t = tmp("writes");
+        let deck = t.join("top.net");
+        for (card, want) in [
+            ("", false),
+            (".savebias b.nds", true),
+            (".wave o.wav 16 8k V(a)", true),
+        ] {
+            let text = format!("* t\nV1 a 0 1\nR1 a 0 1k\n.tran 1m\n{card}\n.end\n");
+            std::fs::write(&deck, text).unwrap();
+            let b = plan(&deck, &[], &[], None, RawMode::Fetch).unwrap();
+            assert_eq!(b.writes, want, "{card}");
+        }
+    }
+
+    /// The outputs that a run with `card` writes; `files`: what the card names.
+    fn replay(card: &str, files: &[(&str, &[u8])]) -> Vec<&'static str> {
+        let t = tmp(&format!("replay{}", files.len()));
         let d = t.join("d");
         std::fs::create_dir_all(d.join("models")).unwrap();
         std::fs::write(d.join("models/Opamp.LIB"), "R2 a b 1k\n+\n").unwrap();
         std::fs::write(d.join("r.inc"), "R9 b 0 1k\n").unwrap();
         std::fs::write(t.join("abs.inc"), "R8 a 0 2k\n").unwrap();
+        for (name, bytes) in files {
+            std::fs::write(d.join(name), bytes).unwrap();
+        }
         let deck = d.join("top.net");
         std::fs::write(
             &deck,
             format!(
-                "* top\n+ orphan\n.include r.inc\n.lib MODELS\\opamp.lib\n.include {}\n.include nothere.inc\nV1 a 0 1\n.op\n.end\n",
+                "* top\n+ orphan\n.include r.inc\n.lib MODELS\\opamp.lib\n.include {}\n.include nothere.inc\nV1 a 0 SINE(0 1 1Meg)\n{card}\n.end\n",
                 t.join("abs.inc").display()
             ),
         )
@@ -684,18 +814,18 @@ mod tests {
             .replace(".include nothere.inc\n", "");
         std::fs::write(&deck, text).unwrap();
         let b = plan(&deck, &[], &[], None, RawMode::Fetch).unwrap();
-        assert_eq!(b.blobs().len(), 4);
+        assert_eq!(b.blobs().len(), 4 + files.len());
         let mut e = Enc::default();
         b.encode(&mut e);
         let b2 = Bundle::decode(&mut Dec(&e.0)).unwrap();
         assert_eq!(b, b2);
 
         let (err_local, log_local) = run(&deck, &opts());
-        let outs_local: Vec<Vec<u8>> = OUTPUT_EXTS
+        let outs_local: Vec<(&str, Vec<u8>)> = OUTPUT_EXTS
             .iter()
-            .map(|x| std::fs::read(deck.with_extension(x)).unwrap())
+            .filter_map(|x| Some((*x, std::fs::read(deck.with_extension(x)).ok()?)))
             .collect();
-        for x in OUTPUT_EXTS {
+        for (x, _) in &outs_local {
             std::fs::remove_file(deck.with_extension(x)).unwrap();
         }
 
@@ -723,11 +853,12 @@ mod tests {
         );
         assert!(String::from_utf8_lossy(&err_local).contains("top.net"));
         assert_eq!(log_remote, log_local);
-        for (x, l) in OUTPUT_EXTS.iter().zip(&outs_local) {
+        for (x, l) in &outs_local {
             let r = std::fs::read(out.join(format!("deck.{x}"))).unwrap();
             assert_eq!(masked(x, &r), masked(x, l), "{x}");
         }
         std::fs::remove_dir_all(&t).ok();
+        outs_local.iter().map(|o| o.0).collect()
     }
 
     /// A worker returns every output of an FRA deck (`.fra` with three devices, one

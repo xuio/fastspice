@@ -6,7 +6,7 @@
 use fs_ir::{InstKind, Param, Value};
 
 use super::law::{self, Law, Mult, Par, Sw};
-use crate::api::{Init, IterCx, Mode, Phase, PhaseCx, Tier};
+use crate::api::{Init, IterCx, Mode, Phase, PhaseCx, States, Tier};
 use crate::devtest::{Rng, Sim, circuit, inst, run_iter, step_cx};
 use crate::testkit::default_run;
 
@@ -760,6 +760,87 @@ fn rejected_steps_never_commit_and_op_is_open() {
         s.s[0].iter().any(|v| *v != 0.0),
         "Cout charge written to s0"
     );
+}
+
+/// The output current that is written: with the current of Cout on a waveform (`.hb`), also after an
+/// operating point whose pseudo-transient ended at its first point; at t = 0 of a
+/// transient that of the operating point, here 0 by `ic=0`.
+#[test]
+fn output_current_after_a_new_operating_point() {
+    let mk = |ic: bool| {
+        let mut c = circuit(3, 0);
+        let mut ps = vec![
+            p("g", 1e-3),
+            p("iout", 1e-4),
+            p("rout", 1e4),
+            p("cout", 1e-9),
+        ];
+        if ic {
+            ps.push(p("ic", 0.0));
+        }
+        c.instances.push(ota("a1", &[1, 2, 0, 0, 0, 0, 3, 0], ps));
+        c
+    };
+    let begin = |s: &mut Sim, phase| {
+        s.groups[0].begin_phase(&PhaseCx {
+            phase,
+            tier: Tier::Ref,
+            run: default_run(),
+        });
+    };
+    let x = [0.0, 0.03, -0.01, 0.2];
+    let start = |s: &mut Sim| {
+        let (s0, rest) = s.s.split_first_mut().unwrap();
+        let mut st = States {
+            s0,
+            hist: [&rest[0], &rest[1], &rest[2]],
+        };
+        s.groups[0].accept(&step_cx(0.0, 0.0), &x, &mut st);
+    };
+    let current = |s: &Sim| {
+        let st = States {
+            s0: &mut s.s[0].clone(),
+            hist: [&s.s[1], &s.s[2], &s.s[3]],
+        };
+        let mut i = [0.0; 2];
+        s.groups[0].currents(&x, &st, &mut i);
+        i[1]
+    };
+    // a load on a waveform: the charge moves by Cout * 0.2 V
+    let load = |s: &mut Sim| {
+        let st = step_cx(1e-6, 1e-8);
+        let cx = IterCx {
+            step: &st,
+            mode: Mode {
+                phase: Phase::Tran,
+                init: Init::Float,
+            },
+            iter: 1,
+            lin_check: false,
+        };
+        let _ = run_iter(s, Tier::Ref, &cx, &x);
+        current(s)
+    };
+    let c = mk(false);
+    let want = load(&mut Sim::new(&c, Tier::Ref));
+    let mut s = Sim::new(&c, Tier::Ref);
+    begin(&mut s, Phase::DcOp);
+    begin(&mut s, Phase::Tran);
+    start(&mut s);
+    begin(&mut s, Phase::DcOp);
+    let still = current(&s);
+    begin(&mut s, Phase::Tran);
+    let got = load(&mut s);
+    assert_eq!(got.to_bits(), want.to_bits());
+    assert!((got - still).abs() > 1e-3, "{got} {still}");
+
+    let c = mk(true);
+    let mut s = Sim::new(&c, Tier::Ref);
+    begin(&mut s, Phase::TranOp);
+    start(&mut s);
+    begin(&mut s, Phase::Tran);
+    // the row t = 0 is still the operating point's: gm held off by ic=0, 0.2 V over Rout
+    assert_eq!(current(&s), 2e-5);
 }
 
 /// (LTspice 17.2.4 probe `tests/decks/front/fe2/ota/d_ic.net`): `ic=0` holds

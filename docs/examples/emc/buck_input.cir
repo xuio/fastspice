@@ -1,0 +1,17 @@
+* 24 V input of a buck converter, for a conducted emission test
+* The converter is what its input sees: 2 A pulses at 400 kHz, and the switch node.
+* Fault: the filter coil L1 was replaced by a bridge (10 nH of wire).
+V1 vin 0 24
+L1 vin in 10n
+C1 vin 0 4.7u Rser=5m Lser=1n
+C2 in 0 4.7u Rser=5m Lser=1n
+* damps the ringing of the ceramic capacitors with L1
+C3 vin 0 10u Rser=1
+I1 in 0 PULSE(2 0 0.5u 20n 20n 1.46u 2.5u)
+* the run starts with the mean current of 0.816 A: from 0 A the feed coils of the test network and
+* the capacitors would ring for milliseconds
+I2 in 0 PWL(0 -1.184 1n 0)
+Vsw sw 0 PULSE(24 0 0.5u 20n 20n 1.46u 2.5u)
+Rsw sw 0 1k
+.tran 0 200u
+.end

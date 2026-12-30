@@ -185,6 +185,8 @@ pub enum AnalysisKind {
     Op,
     Noise,
     Tf,
+    /// `.hb`: peak phasors over the frequency set.
+    Hb,
 }
 
 impl AnalysisKind {
@@ -196,6 +198,7 @@ impl AnalysisKind {
             AnalysisKind::Op => "op",
             AnalysisKind::Noise => "noise",
             AnalysisKind::Tf => "tf",
+            AnalysisKind::Hb => "hb",
         }
     }
     pub fn from_keyword(s: &str) -> Option<Self> {
@@ -206,6 +209,7 @@ impl AnalysisKind {
             "op" => AnalysisKind::Op,
             "noise" => AnalysisKind::Noise,
             "tf" => AnalysisKind::Tf,
+            "hb" => AnalysisKind::Hb,
             _ => return None,
         })
     }
@@ -224,6 +228,7 @@ impl AnalysisKind {
             ("integrated noise", None),
             ("noise", Some(AnalysisKind::Noise)),
             ("transfer function", Some(AnalysisKind::Tf)),
+            ("harmonic balance", Some(AnalysisKind::Hb)),
         ] {
             if n.contains(key) {
                 return k;
@@ -240,6 +245,7 @@ impl AnalysisKind {
             AnalysisKind::Op => "Operating Point",
             AnalysisKind::Noise => "Noise Spectral Density - (V/Hz½ or A/Hz½)",
             AnalysisKind::Tf => "Transfer Function",
+            AnalysisKind::Hb => "Harmonic Balance",
         }
     }
 }

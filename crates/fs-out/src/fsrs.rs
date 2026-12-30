@@ -139,6 +139,22 @@ fn step_payload(index: u64, first_row: u64, label: &str) -> io::Result<Vec<u8>> 
     Ok(p)
 }
 
+/// Where the columns `all` stand in `own`; the n-th of a name belongs to the n-th. `Err`: a name that
+/// is not there.
+pub(crate) fn places(all: &[String], own: &[String]) -> Result<Vec<usize>, String> {
+    let mut at: std::collections::BTreeMap<&str, Vec<usize>> = Default::default();
+    for (i, n) in own.iter().enumerate().rev() {
+        at.entry(n).or_default().push(i);
+    }
+    (all.iter())
+        .map(|n| {
+            at.get_mut(n.as_str())
+                .and_then(Vec::pop)
+                .ok_or_else(|| n.clone())
+        })
+        .collect()
+}
+
 /// How one point's rows become records (the file raw's [`crate::raw::RowsPart`] rule).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RecordShape {
@@ -161,6 +177,14 @@ impl RecordShape {
     /// Values per row the record takes (the rest are ignored, as the file writer does).
     fn nvals(&self) -> usize {
         self.nvars.saturating_sub(usize::from(self.has_first()))
+    }
+    /// Bytes of a value that is not the first variable.
+    fn value_len(&self) -> usize {
+        match (self.complex, self.double) {
+            (true, _) => 16,
+            (_, true) => 8,
+            _ => 4,
+        }
     }
     pub fn record_len(&self) -> usize {
         let nv = self.nvars;
@@ -187,6 +211,9 @@ pub struct PointBegin {
 struct PointState {
     /// Record length once the point began.
     rec: Option<usize>,
+    /// Its columns, unless they are known to be those of the header; the bytes of a value.
+    columns: Option<Vec<String>>,
+    value: usize,
     /// Blocks held until the point is streamed (reorder buffer), after those in `spill`.
     held: Vec<(Vec<u8>, u32)>,
     /// The point's older held blocks, moved to a file when held memory passed its bound.
@@ -218,6 +245,11 @@ struct HubState {
     tx: Option<FrameTx>,
     points: Vec<PointState>,
     labels: Vec<String>,
+    /// The names of the header: those of point 0.
+    columns: Option<Vec<String>>,
+    /// Of the live point: per value of a header record its place in the point's own records, and
+    /// the bytes of a value; `None`: the same order.
+    order: Option<(Vec<usize>, usize)>,
     /// Record length of the header (`None` until `HEAD` is sent).
     rec: Option<usize>,
     /// The point being streamed.
@@ -438,6 +470,8 @@ impl Hub {
                 tx: Some(sink),
                 points: vec![PointState::default()],
                 labels: Vec::new(),
+                columns: None,
+                order: None,
                 rec: None,
                 live: 0,
                 rows: 0,
@@ -530,6 +564,8 @@ impl Hub {
                 tx: Some(tx),
                 points: (0..n).map(|_| PointState::default()).collect(),
                 labels,
+                columns: None,
+                order: None,
                 rec: None,
                 live: 0,
                 rows: 0,
@@ -610,6 +646,19 @@ impl Hub {
         }
     }
 
+    /// The columns of point `k`, before it begins. Every point writes under the header of point 0.
+    pub(crate) fn columns(&self, k: usize, columns: &[String]) {
+        let mut st = lock(&self.st);
+        let st = &mut *st;
+        if k == 0 {
+            st.columns = Some(columns.to_vec());
+        } else if st.columns.as_deref() != Some(columns)
+            && let Some(p) = st.points.get_mut(k)
+        {
+            p.columns = Some(columns.to_vec());
+        }
+    }
+
     /// Point `k` begins its rows (point 0 brings the header and sends `HEAD`).
     pub fn begin(&self, k: usize, b: &PointBegin) {
         let mut st = lock(&self.st);
@@ -629,6 +678,7 @@ impl Hub {
             return;
         }
         p.rec = Some(b.shape.record_len());
+        p.value = b.shape.value_len();
         if let Some(h) = &b.header {
             if k != 0 || st.rec.is_some() {
                 self.fail_internal(st, "a header after the first point".into());
@@ -666,6 +716,21 @@ impl Hub {
                 st,
                 format!("point {k}: {p}-byte records, the header has {rec} (columns differ)"),
             );
+            return;
+        }
+        // the same number of columns: other names would be a wrong result that looks right
+        st.order = None;
+        let own = st.points[k].columns.take();
+        if let (Some(all), Some(own)) = (&st.columns, own)
+            && *all != own
+        {
+            match places(all, &own) {
+                Ok(o) => st.order = Some((o, st.points[k].value)),
+                Err(name) => {
+                    let e = format!("point {k} has no column {name} (columns differ)");
+                    self.fail_internal(st, e);
+                }
+            }
         }
     }
 
@@ -673,6 +738,16 @@ impl Hub {
         let recs = block.len() - ROWS_PREFIX;
         if st.rec.is_none_or(|r| r == 0 || recs != r * n as usize) {
             return self.fail_internal(st, "a block of the wrong size".into());
+        }
+        if let (Some((order, value)), Some(rec)) = (&st.order, st.rec) {
+            let head = rec - order.len() * value;
+            let mut own = vec![0; rec - head];
+            for r in block[ROWS_PREFIX..].chunks_exact_mut(rec) {
+                own.copy_from_slice(&r[head..]);
+                for (to, &from) in r[head..].chunks_exact_mut(*value).zip(order) {
+                    to.copy_from_slice(&own[from * value..][..*value]);
+                }
+            }
         }
         let len = (block.len() - FRAME_HEADER_LEN) as u64;
         block[..FRAME_HEADER_LEN].copy_from_slice(&frame_header(TAG_ROWS, 0, len));
@@ -915,6 +990,8 @@ pub struct PointTap {
     point: usize,
     shape: Option<RecordShape>,
     block: Vec<u8>,
+    /// End of the records in `block`.
+    at: usize,
     n: u32,
     /// Hub epoch when the block's oldest row came (streams only; a file is cut by size).
     since: Option<u64>,
@@ -940,6 +1017,7 @@ impl PointTap {
             point,
             shape: None,
             block: Vec::new(),
+            at: 0,
             n: 0,
             since: None,
             cap,
@@ -958,7 +1036,8 @@ impl PointTap {
 
     fn flush(&mut self) {
         if self.n > 0 {
-            let b = std::mem::take(&mut self.block);
+            let mut b = std::mem::take(&mut self.block);
+            b.truncate(self.at);
             self.hub.rows(self.point, b, self.n);
             self.n = 0;
             self.since = None;
@@ -979,14 +1058,16 @@ impl PointTap {
             return;
         }
         if self.n == 0 {
+            // the whole block at once (a record ends at most `rec` bytes past `cap`), so that a row
+            // is one write into it: no growth and no zero fill per row
             self.block.clear();
-            self.block.reserve(ROWS_PREFIX + self.cap + rec);
-            self.block.resize(ROWS_PREFIX, 0);
+            self.block.resize(ROWS_PREFIX + self.cap + rec, 0);
+            self.at = ROWS_PREFIX;
             // a file has no reader waiting: its blocks are cut by size only (no clock per row)
             self.since = (!self.hub.is_file()).then(|| self.hub.epoch.load(Ordering::Relaxed));
         }
-        let at = self.block.len();
-        self.block.resize(at + rec, 0);
+        let at = self.at;
+        self.at += rec;
         let axis = match s.axis_offset {
             Some(off) => Some(if off != 0.0 { scale - off } else { scale }),
             None => s.lead,
@@ -998,14 +1079,14 @@ impl PointTap {
             axis,
             row,
             s.complex_rows,
-            &mut self.block[at..],
+            &mut self.block[at..at + rec],
         );
         self.n += 1;
         #[cfg(target_family = "wasm")]
         if self.since.is_some() && self.n % WASM_TICK_ROWS == 0 {
             self.hub.wasm_tick();
         }
-        if self.block.len() - ROWS_PREFIX >= self.cap
+        if self.at - ROWS_PREFIX >= self.cap
             || self
                 .since
                 .is_some_and(|e0| self.hub.epoch.load(Ordering::Relaxed) >= e0 + 2)
@@ -1036,6 +1117,7 @@ impl StoreTap {
         StoreTap { tap, make }
     }
     pub(crate) fn begin(&mut self, columns: &[String], complex: bool) {
+        self.tap.hub.columns(self.tap.point, columns);
         let b = (self.make)(columns, complex);
         self.tap.begin(b);
     }

@@ -62,6 +62,7 @@ use fs_ir::{InstId, InstKind, Method, UnknownId, UnknownKind};
 use crate::api::{
     CellId, Class, Decline, DeviceKind, Diagnostic, Group, Phase, PhaseCx, PlanCx, States, StepCx,
 };
+use crate::memory::{Pack, Unpack};
 use crate::params;
 
 pub struct TLine;
@@ -260,6 +261,48 @@ fn wave_lte(cx: &StepCx, ord: usize, v: &[f64; 4], t: &[f64; 4], scale: f64) -> 
 }
 
 impl Group for TLineGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::Own
+    }
+    fn memory_save(&self, sink: &mut dyn FnMut(InstId, Pack)) {
+        for l in &self.lines {
+            let mut p = Pack::default();
+            p.f(l.z0).u(l.hist.len() as u64);
+            for s in &l.hist {
+                p.f(s.t).f(s.w1).f(s.w2).b(s.bk).b(s.kink);
+            }
+            p.of(l.post).f(l.last_post).f(l.wmax[0]).f(l.wmax[1]);
+            sink(l.inst, p);
+        }
+    }
+    fn memory_load(
+        &mut self,
+        inst: InstId,
+        _t: f64,
+        w: &mut Unpack,
+        _s0: &mut [f64],
+    ) -> Result<(), String> {
+        let l = (self.lines.iter_mut().find(|l| l.inst == inst)).ok_or("no such line")?;
+        if w.f()?.to_bits() != l.z0.to_bits() {
+            return Err("its Z0 was changed, and the waves on it belong to the old one".into());
+        }
+        l.hist.clear();
+        for _ in 0..w.count()? {
+            l.hist.push_back(Sample {
+                t: w.f()?,
+                w1: w.f()?,
+                w2: w.f()?,
+                bk: w.b()?,
+                kink: w.b()?,
+            });
+        }
+        (l.post, l.last_post) = (w.of()?, w.f()?);
+        l.wmax = [w.f()?, w.f()?];
+        if (l.hist.back()).is_some_and(|b| b.t - l.td < l.hist[1].t) {
+            return Err(crate::memory::SHORT.into());
+        }
+        w.end()
+    }
     /// Small signal: the port equations with the delay as
     /// `e^{-jwTd}`, `V1 - Z0*I1 = e^{-jwTd} (V2 + Z0*I2)` and symmetrically (probe
     /// `tests/decks/ac/ac_tline`): the DC coupling cells hold `-e`, `+e`, `-Z0*e`.
@@ -444,6 +487,10 @@ impl Group for TLineGroup {
             }
         }
         h
+    }
+
+    fn longest_delay(&self, _st: &States) -> f64 {
+        (self.lines.iter()).fold(0.0, |a, l| fs_spec::fmax(a, l.td))
     }
 
     /// Wave LTE only (`cx.run.wave_lte`): the wave LTE of the module docs, floored at

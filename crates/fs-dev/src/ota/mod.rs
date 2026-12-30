@@ -307,7 +307,9 @@ impl OtaGroup {
                 // q, i states integrated by the device; NOT declared with `cx.charge`: LTspice
                 // does not truncation-control Cout
                 // (probes tests/decks/front/fe2/ota/oc_*)
-                cx.states(i, 2)
+                let st = cx.states(i, 2);
+                cx.own_charge(i, st);
+                st
             } else {
                 NO_STATE
             };
@@ -398,6 +400,9 @@ fn sel_of(o: &law::Out, recip_neg: bool, pu: bool) -> Sel {
 }
 
 impl Group for OtaGroup {
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::States
+    }
     fn diag_save(&mut self) {
         self.diag_saved = Some((self.be_steps.clone(), self.counters));
     }
@@ -415,7 +420,15 @@ impl Group for OtaGroup {
     fn begin_phase(&mut self, cx: &PhaseCx) {
         self.phase = cx.phase;
         self.temp = cx.run.temp;
+        // a new operating point: the last accepted point is not its result. (Not at the start of
+        // the transient phase: that comes after the operating point is accepted.) Without it a
+        // pseudo-transient without a step left `.hb` the OP law in the output current
+        if self.op_phase() {
+            self.op_row = false;
+        }
         self.lin_ok.iter_mut().for_each(|b| *b = false);
+        // (every attempt's first load does the same; `.hb` has none)
+        self.held.fill(None);
     }
 
     fn dc_sweep_mode(&mut self, on: bool) {
@@ -469,7 +482,7 @@ impl Group for OtaGroup {
             let mut o = law::eval(p, sw, &v);
             // NONCON on a changed discontinuous selection; A B A B cycles are held (13.9)
             let mut sel = sel_of(&o, recip_neg, pu);
-            if cx.iter <= 1 {
+            if cx.iter <= 1 || cx.step.hb_load() {
                 // a new attempt
                 self.held[k] = None;
                 self.sel1[k] = sel;
@@ -750,7 +763,7 @@ pub const COUT_BE_K: f64 = 10.0;
 /// this step: a trapezoidal method (Gear is L-stable), and `h > COUT_BE_K * Cout / Gout`.
 #[inline]
 pub fn cout_be(cx: &StepCx, cap: f64, gout: f64) -> bool {
-    !matches!(cx.method, fs_ir::Method::Gear) && cx.h * gout > COUT_BE_K * cap
+    !matches!(cx.method, fs_ir::Method::Gear) && cx.h * gout > COUT_BE_K * cap && !cx.hb_load()
 }
 
 /// Integrates the Cout (q, i) states at `s`: backward Euler under [`cout_be`] (from the stored

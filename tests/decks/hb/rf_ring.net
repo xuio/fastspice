@@ -1,0 +1,32 @@
+* rf_ring: diode ring mixer, 100 MHz LO and 110 MHz input
+*# purpose: diode ring mixer, 100 MHz LO and 110 MHz input
+*# kind: solved
+*# out: V(if) V(r1)
+*# period: 1e-07
+*# settle: 20
+*# steps: 20000
+*# grid: 203,7
+V1 lo 0 SINE(0 1 100Meg)
+RLO lo l0 50
+L1 l0 0 1u Rser=0
+L2 l1 0 1u Rser=0
+L3 0 l2 1u Rser=0
+K1 L1 L2 0.999
+K2 L1 L3 0.999
+K3 L2 L3 0.999
+V2 rf 0 SINE(0 0.1 110Meg)
+RRF rf r0 50
+L4 r0 0 1u Rser=0
+L5 r1 if 1u Rser=0
+L6 if r2 1u Rser=0
+K4 L4 L5 0.999
+K5 L4 L6 0.999
+K6 L5 L6 0.999
+RIF if 0 50
+D1 l1 r1 DS
+D2 r1 l2 DS
+D3 l2 r2 DS
+D4 r2 l1 DS
+.model DS D(IS=1e-8 N=1.05 CJO=0.6p VJ=0.5 M=0.4)
+.hb 100Meg 110Meg order=47,3 maxorder=50
+.end

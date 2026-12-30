@@ -29,6 +29,7 @@
 //! without duplicates. `.dc` sweeps (`fs_spec::sweep::dc_values`) have their own bands.
 
 use fs_dev::api::{Decline, Init, Mode, Phase, StepCx};
+pub(crate) use fs_dev::range::freq_list;
 use fs_ir::output::{RowFlags, RowSink};
 use fs_ir::{Analysis, Circuit, Method, Sweep};
 use fs_lu::{C64, Scalar};
@@ -47,6 +48,8 @@ pub(crate) struct AcSpec {
     pub log: bool,
     /// `.loopgain` probes, in card order (one more output column each).
     pub loops: Vec<LoopSpec>,
+    /// `.ac ... hb`: on the `.hb` solution, with the sidebands up to this index sum.
+    pub hb: Option<u32>,
 }
 
 /// A `.loopgain` probe: the V source(s) as unknowns.
@@ -86,7 +89,7 @@ impl LoopSpec {
     /// The two right-hand sides (unknown u at index u - 1). E: 1 V in the source, no current
     /// injected; J: the source at 0 V, 1 A into its node A. A pair splits them: `dm` +-0.5 V
     /// and +-1 A, `cm` 1 V and 0.5 A each.
-    fn rhs(&self, n: usize) -> [Vec<C64>; 2] {
+    pub fn rhs(&self, n: usize) -> [Vec<C64>; 2] {
         use fs_ir::LoopGainMode::*;
         let (e, j): (&[f64], &[f64]) = match self.mode {
             Single => (&[1.0], &[1.0]),
@@ -103,7 +106,7 @@ impl LoopSpec {
 
     /// Voltage of side A and probe current in one of the two solutions (`dm`: difference of
     /// the voltages, half the difference of the currents; `cm`: mean voltage, summed current).
-    fn read(&self, x: &[C64]) -> (C64, C64) {
+    pub fn read(&self, x: &[C64]) -> (C64, C64) {
         use fs_ir::LoopGainMode::*;
         let at = |k: usize| {
             let (a, br) = self.at[k];
@@ -130,7 +133,7 @@ impl LoopSpec {
 /// `q = I`; `d = i1 v2 - p q`, `D = (p + q) + 2 d`, `T = D / (1 - D)`. Positive at DC for
 /// negative feedback, critical point -1. Products and quotient as written (no fused
 /// multiply-add; the quotient by Smith's rule). `None`: `1 - D` is exactly 0.
-fn loop_gain((p, i1): (C64, C64), (v2, q): (C64, C64)) -> Option<C64> {
+pub(crate) fn loop_gain((p, i1): (C64, C64), (v2, q): (C64, C64)) -> Option<C64> {
     let mul = |a: C64, b: C64| C64::new(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re);
     let d = mul(i1, v2).sub(mul(p, q));
     let n = C64::new((p.re + q.re) + 2.0 * d.re, (p.im + q.im) + 2.0 * d.im);
@@ -202,76 +205,21 @@ pub(crate) struct SmallSignal {
     pub tf: Option<TfSpec>,
     /// `.noise`.
     pub noise: Option<crate::noise::NoiseSpec>,
+    /// `.hb`.
+    pub hb: Option<crate::hb::HbSpec>,
 }
 
 fn bad(key: &str, msg: impl Into<String>) -> Decline {
     Decline::new(key, None, msg)
 }
 
-/// Swept values with the LTspice `.ac` end rule (module docs), `start <= stop`.
-fn sweep_to(start: f64, stop: f64, next: impl Fn(f64) -> f64) -> Result<Vec<f64>, Decline> {
-    use fs_spec::sweep::{EndBand, SweepErr};
-    fs_spec::sweep::sweep_to(start, stop, EndBand::AcForward, next).map_err(|e| match e {
-        SweepErr::Stall => bad("lt:sweep:step", "sweep does not advance"),
-        SweepErr::TooMany => bad("lt:sweep:too-many", "sweep has too many points"),
-    })
-}
-
-/// The `.ac` frequency list (module docs).
-pub(crate) fn freq_list(
-    sweep: Sweep,
-    points: f64,
-    f0: f64,
-    f1: f64,
-    list: &[f64],
-) -> Result<Vec<f64>, Decline> {
-    let finite = points.is_finite() && f0.is_finite() && f1.is_finite();
-    match sweep {
-        Sweep::List => {
-            let mut v = list.to_vec();
-            if v.is_empty() || v.iter().any(|f| !f.is_finite() || *f < 0.0) {
-                return Err(bad(
-                    "lt:ac:list",
-                    ".ac list needs finite, non-negative frequencies",
-                ));
-            }
-            v.sort_by(f64::total_cmp);
-            v.dedup();
-            Ok(v)
-        }
-        Sweep::Dec | Sweep::Oct => {
-            if !finite || points < 1.0 || f0 <= 0.0 || f1 <= 0.0 {
-                return Err(bad(
-                    "lt:ac:range",
-                    ".ac dec/oct needs points >= 1 and positive frequencies",
-                ));
-            }
-            let base: f64 = if sweep == Sweep::Dec { 10.0 } else { 2.0 };
-            let r = fs_libm::exp(fs_libm::log(base) / points);
-            let (a, b) = if f0 <= f1 { (f0, f1) } else { (f1, f0) };
-            sweep_to(a, b, |x| x * r)
-        }
-        Sweep::Lin => {
-            if !finite || points < 1.0 || f0 < 0.0 || f1 < 0.0 {
-                return Err(bad(
-                    "lt:ac:range",
-                    ".ac lin needs points >= 1 and non-negative frequencies",
-                ));
-            }
-            let (a, b) = if f0 <= f1 { (f0, f1) } else { (f1, f0) };
-            let n = points.floor();
-            if n <= 1.0 || a == b {
-                return Ok(vec![a]);
-            }
-            let d = (b - a) / (n - 1.0);
-            sweep_to(a, b, |x| x + d)
-        }
-    }
-}
-
 impl SmallSignal {
     pub fn any(&self) -> bool {
-        self.ac.is_some() || self.dc.is_some() || self.tf.is_some() || self.noise.is_some()
+        self.ac.is_some()
+            || self.dc.is_some()
+            || self.tf.is_some()
+            || self.noise.is_some()
+            || self.hb.is_some()
     }
 
     pub fn resolve(c: &Circuit) -> Result<SmallSignal, Decline> {
@@ -284,6 +232,7 @@ impl SmallSignal {
                     fstart,
                     fstop,
                     list,
+                    hb,
                 } => {
                     if s.ac.is_some() {
                         return Err(bad("lt:ac:multiple", "more than one .ac"));
@@ -294,6 +243,11 @@ impl SmallSignal {
                         loops: (c.loopgains.iter())
                             .map(|l| LoopSpec::resolve(c, l))
                             .collect::<Result<_, _>>()?,
+                        hb: if *hb {
+                            Some(crate::hb::side_option(c)?)
+                        } else {
+                            None
+                        },
                     });
                 }
                 // a single `.dc temp` level: every point is a circuit of its own (front end) that
@@ -319,7 +273,24 @@ impl SmallSignal {
                     }
                     s.noise = Some(crate::noise::resolve(c, a)?);
                 }
+                Analysis::Hb { .. } => {
+                    if s.hb.is_some() {
+                        return Err(bad("fs:hb:multiple", "more than one .hb"));
+                    }
+                    let mut hb = crate::hb::HbSpec::resolve(a)?;
+                    hb.stable = crate::hb::stable_option(c)?;
+                    s.hb = Some(hb);
+                }
                 _ => {}
+            }
+        }
+        if let Some(hb) = &mut s.hb {
+            hb.osc = crate::hb::oscillator(c)?;
+        }
+        if let (Some(hb), Some(k)) = (&s.hb, s.noise.as_mut().and_then(|n| n.hb.as_mut())) {
+            match hb.osc {
+                Some(_) => crate::hb::harmonic(k, hb)?,
+                None => crate::hb::input_side(k, hb)?,
             }
         }
         Ok(s)
@@ -343,7 +314,7 @@ pub(crate) fn dc_step(p: &Plan) -> StepCx {
 }
 
 /// Per output column: how its AC value is formed.
-enum AcCol {
+pub(crate) enum AcCol {
     Unk(usize),
     /// `sign * x[u]`.
     Signed(usize, f64),
@@ -484,7 +455,7 @@ pub(crate) fn probe_port_col(p: &Plan, k: u32) -> crate::plan::PortCol {
 }
 
 /// The core-owned capacitors of probe `k` (`Group::probe_caps`): (cap index, sign).
-fn probe_caps(p: &Plan, k: u32) -> Vec<(usize, f64)> {
+pub(crate) fn probe_caps(p: &Plan, k: u32) -> Vec<(usize, f64)> {
     p.probes
         .caps
         .iter()
@@ -527,7 +498,7 @@ fn cap_col(p: &Plan, state: u32) -> AcCol {
 }
 
 /// The value of one AC output column at angular frequency `w` (`x`: the solution).
-fn col_value(
+pub(crate) fn col_value(
     p: &Plan,
     a: &crate::engine::AcBufs,
     x: &[C64],
@@ -595,7 +566,7 @@ fn col_value(
 }
 
 /// `acc` plus the currents `sign * j*w*C*v` of the listed linear capacitors.
-fn cap_sum(p: &Plan, caps: &[(usize, f64)], x: &[C64], w: f64, mut acc: C64) -> C64 {
+pub(crate) fn cap_sum(p: &Plan, caps: &[(usize, f64)], x: &[C64], w: f64, mut acc: C64) -> C64 {
     for &(k, sg) in caps {
         let v = x[p.caps.a[k] as usize].sub(x[p.caps.b[k] as usize]);
         let wc = w * p.caps.c[k];
@@ -639,9 +610,10 @@ fn ac_columns(p: &Plan) -> Vec<AcCol> {
     p.saves.iter().map(|s| ac_column(p, s)).collect()
 }
 
-fn ac_column(p: &Plan, s: &SaveCol) -> AcCol {
+pub(crate) fn ac_column(p: &Plan, s: &SaveCol) -> AcCol {
     match *s {
-        SaveCol::Unk(u) => AcCol::Unk(u as usize),
+        // no default damping of inductors in the small signal
+        SaveCol::Unk(u) | SaveCol::UnkProbe(u, _) => AcCol::Unk(u as usize),
         SaveCol::Probe(k) => probe_col(p, k),
         SaveCol::State(j) => cap_col(p, j),
         // the probe's row sum already holds the instance's own linear capacitors
@@ -775,11 +747,15 @@ pub(crate) fn run_ac<E: Engine>(
     let Some(spec) = &p.ss.ac else {
         return Err(SimError::NoAnalysis("ac"));
     };
+    if let Some(limit) = spec.hb {
+        return crate::hb::run_ac_hb(p, spec, limit, e, sink, stats, diag);
+    }
     let sc = dc_step(p);
     e.s2(Phase::DcOp).map_err(SimError::Internal)?;
     let mut cyc = Cycle::new(p.n_unk, p.n_decisions);
     cyc.g7_off = diag.g7_off;
     stats.op_path = op_checked(e, &sc, Phase::DcOp, stats, &mut cyc)?;
+    crate::bias::at_op(p, e.x(), stats);
     let ic = fs_dev::api::IterCx {
         step: &sc,
         mode: Mode {

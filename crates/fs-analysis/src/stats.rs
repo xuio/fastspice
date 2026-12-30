@@ -417,6 +417,12 @@ pub fn histogram(v: &[f64], bins: usize, min: f64, max: f64) -> Histogram {
     Histogram { edges, counts }
 }
 
+/// A result that can be judged: not NaN or infinite, nor the +-1e308 that `.meas` writes for a
+/// division by zero or an overflow on a waveform, as LTspice does.
+pub fn usable(v: f64) -> bool {
+    v.abs() < 1e300
+}
+
 fn mean_min_max(v: &[f64]) -> (f64, f64, f64) {
     let (mut s, mut mn, mut mx) = (0.0, v[0], v[0]);
     for &x in v {
@@ -428,7 +434,18 @@ fn mean_min_max(v: &[f64]) -> (f64, f64, f64) {
             mx = x;
         }
     }
+    if rounding(mn, mx) {
+        // equal values have this mean, not the rounded sum over n
+        s = v.iter().fold(0.0, |s, x| s + (x - mn));
+        return (mn + s / v.len() as f64, mn, mx);
+    }
     (s / v.len() as f64, mn, mx)
+}
+
+/// Values from `mn` to `mx` differ by no more than rounding: their spread says nothing.
+fn rounding(mn: f64, mx: f64) -> bool {
+    let (a, b) = (mn.abs(), mx.abs());
+    mx - mn <= 1e-12 * if a > b { a } else { b }
 }
 
 fn stats_of(
@@ -464,7 +481,7 @@ fn stats_of(
         .iter()
         .enumerate()
         .map(|(i, v)| match v {
-            Value::Num(x) if x.is_finite() => Some(*x),
+            Value::Num(x) if usable(*x) => Some(*x),
             Value::Num(x) => {
                 st.non_finite += 1;
                 st.failed_runs.push((i, format!("not finite ({x})")));
@@ -575,7 +592,8 @@ fn stats_of(
             &valid,
             st.runs,
             mean,
-            st.sigma,
+            // a capability index against rounding would be a huge number without a meaning
+            st.sigma.map(|s| if rounding(mn, mx) { 0.0 } else { s }),
             &mut st.notices,
         ));
     }
@@ -632,7 +650,7 @@ fn limit_stats(
     }
     let usable_sigma = sigma.filter(|s| *s > 0.0);
     if sigma == Some(0.0) {
-        notices.push("sigma is 0 (all valid runs equal): no Cp / Cpk".into());
+        notices.push("sigma is 0 (all valid runs equal within rounding): no Cp / Cpk".into());
     } else if sigma.is_none() {
         notices.push("no sigma: no Cp / Cpk".into());
     }

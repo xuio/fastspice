@@ -2,7 +2,12 @@
 CLI of this build gives the local run's results."""
 from __future__ import annotations
 
+import os
+import signal
+import subprocess
+import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -182,3 +187,139 @@ def test_raw_dir_equals_cli_raw(cli, tmp_path):
                            raw_dir=tmp_path / "local")
     with pytest.raises(ValueError):
         fastspice.run(decks[0], raw_dir=tmp_path / "no_such_dir")
+
+
+@pytest.fixture
+def wheel_only(monkeypatch):
+    """No `fastspice` program: neither $FASTSPICE_EXE nor on PATH."""
+    monkeypatch.delenv("FASTSPICE_EXE", raising=False)
+    monkeypatch.setenv("PATH", "")
+
+
+def test_local_without_the_program(wheel_only, tmp_path, capfd):
+    """`local` without `exe=` runs on threads of this process: the results, their order
+    and the notices of `run_many(jobs=)`; a second host may take part."""
+    bad = tmp_path / "declined.net"
+    bad.write_text(DECLINED_DECK)
+    decks = [str(d) for d in CORPUS] + [str(bad), str(tmp_path / "missing.net")]
+    here = fastspice.run_many(decks, jobs=3, vectors="all", log=True)
+    lines = sorted(capfd.readouterr().err.splitlines())
+    for hosts in (["local?jobs=3"], ["local?jobs=2", "local?jobs=1"]):
+        events = []
+        there = fastspice.run_many(decks, vectors="all", log=True, hosts=hosts,
+                                   progress=events.append)
+        err = capfd.readouterr().err.splitlines()
+        assert sorted(ln for ln in err if ": --hosts " not in ln) == lines
+        assert [r.deck for r in there] == decks
+        for a, b in zip(here, there):
+            same_result(a, b)
+            assert a.notices == b.notices
+        assert {r.host for r in there[:-1]} == {"local"}
+        ends = [e["index"] for e in events if e["event"] == "end"]
+        assert sorted(ends) == list(range(len(decks)))
+        assert sum(h["decks"] for h in there.hosts) == len(decks) - 1
+
+
+def test_local_without_the_program_raw(wheel_only, tmp_path):
+    decks = [str(d) for d in CORPUS[:3]]
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    fastspice.run_many(decks, jobs=1, raw_dir=a)
+    rs = fastspice.run_many(decks, hosts="local?jobs=2", raw_dir=b)
+    # the same files, nothing staged left
+    assert sorted(p.name for p in a.iterdir()) == sorted(p.name for p in b.iterdir())
+    for r in rs:
+        assert Path(r.raw_path).parent == b
+        name = Path(r.raw_path).name
+        assert undated((a / name).read_bytes()) == undated((b / name).read_bytes())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the lock of the other batch is flock's")
+def test_local_without_the_program_shares_the_machine(wheel_only, tmp_path, monkeypatch, capfd):
+    """Next to a batch with large decks a script on threads gets half of the runs, says so
+    once, and tells the others its own; its files are gone at the end."""
+    import fcntl
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "Library/Caches"))
+    boot = Path("/proc/sys/kernel/random/boot_id")
+    share = tmp_path / "Library/Caches/fastspice" / (
+        "share-1" + (boot.read_text().strip() if boot.exists() else ""))
+    n = max(8, 2 * (os.cpu_count() or 1))
+    decks = [str(CORPUS[0])] * n
+    want = fastspice.run_many(decks[:1], jobs=1)[0]
+    seen = []
+
+    def look(ev):
+        for p in share.glob(f"{os.getpid()}-*.now"):
+            try:
+                seen.append(p.read_text().split())
+            except FileNotFoundError:
+                pass  # the batch ended before its last event was looked at
+
+    # alone: every run it asked for
+    fastspice.run_many(decks, hosts=f"local?jobs={n}", progress=look)
+    assert "for now" not in capfd.readouterr().err
+    assert seen and all(int(want) == n for want, _, _ in seen)
+    assert max(int(runs) for _, runs, _ in seen) <= n
+    assert not share.exists()
+    share.mkdir()
+    with open(share / "1-0.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        (share / "1-0.now").write_text(f"2 1000 {1000 * (200 << 20)}\n")
+        rs = fastspice.run_many(decks, hosts=f"local?jobs={n}")
+        err = capfd.readouterr().err
+        assert err.count(f": {n // 2} of {n} runs for now, other batches there: 1") == 1
+        assert sorted(p.name for p in share.iterdir()) == ["1-0.lock", "1-0.now"]
+    for r in rs:
+        same_result(want, r)
+
+
+LONG_DECK = """* a run that ends only when it is stopped
+V1 a 0 SIN(0 1 1meg)
+R1 a b 1k
+C1 b 0 1n
+.tran 0 1000 0 1n
+.end
+"""
+
+
+def test_local_without_the_program_stops(wheel_only, tmp_path):
+    """The running decks of a stopped batch end at once, as with `jobs=`."""
+    decks = []
+    for k in range(3):
+        decks.append(tmp_path / f"long{k}.net")
+        decks[-1].write_text(LONG_DECK)
+    t = time.monotonic()
+    ev = threading.Event()
+    threading.Timer(1.0, ev.set).start()
+    rs = fastspice.run_many(decks, hosts="local?jobs=2", cancel=ev)
+    assert [r.error for r in rs] == ["cancelled"] * 3
+
+    def boom(e):
+        raise RuntimeError("stop here")
+
+    with pytest.raises(RuntimeError, match="stop here"):
+        fastspice.run_many(decks, hosts="local?jobs=2", progress=boom)
+    rs = fastspice.run_many(decks[:2], hosts="local?jobs=2", timeout=0.5)
+    ref = fastspice.run_many(decks[:2], jobs=2, timeout=0.5)
+    assert [(r.error, r.exit_code) for r in rs] == [(r.error, r.exit_code) for r in ref]
+    # Ctrl-C
+    code = ("import sys, fastspice\n"
+            "try:\n    fastspice.run_many(sys.argv[1:], hosts='local?jobs=2')\n"
+            "except KeyboardInterrupt:\n    print('interrupted')\n")
+    p = subprocess.Popen([sys.executable, "-c", code, *map(str, decks)],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for ln in p.stderr:
+        if ": 2 slot(s), speed " in ln:
+            break
+    time.sleep(0.3)
+    p.send_signal(signal.SIGINT)
+    assert p.communicate(timeout=30)[0] == "interrupted\n"
+    assert time.monotonic() - t < 60
+
+
+def test_local_without_the_program_refusals(wheel_only):
+    for opt in ("qos=utility", "mem=100", "cache=/tmp/x"):
+        with pytest.raises(ValueError, match=opt.split("=")[0] + "= needs exe="):
+            fastspice.run_many(CORPUS[:1], hosts=f"local?{opt}")

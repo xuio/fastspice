@@ -45,7 +45,6 @@ pub struct Folder {
     dir: PathBuf,
     /// Bytes.
     most: u64,
-    seq: AtomicU64,
 }
 
 /// The folder that the variables (`get`) ask for; `None` = no cache.
@@ -69,6 +68,11 @@ pub fn install(option: Option<OsString>) {
     if let Some(f) = wanted(option, |k| std::env::var_os(k)) {
         set_disk(Box::new(f));
     }
+}
+
+/// The folder for the options `args`; `None` = no cache.
+pub fn dir(args: &[String]) -> Option<PathBuf> {
+    wanted(option(args), |k| std::env::var_os(k)).map(|f| f.dir)
 }
 
 /// The value of the option in a command line, the last one as for every option. A missing value is
@@ -135,6 +139,33 @@ fn open_private(p: &Path, new: bool) -> std::io::Result<File> {
     o.open(p)
 }
 
+/// Writes the file `name` of the folder: a reader sees all of it or what was there before.
+pub fn write_whole(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    make_private(dir)?;
+    let to = dir.join(name);
+    // a name can be taken by a process that ended before the renaming; its file is not ours
+    let mut tries = 0;
+    let (tmp, mut f) = loop {
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = to.with_extension(format!("{}-{n}.tmp", std::process::id()));
+        match open_private(&tmp, true) {
+            Ok(f) => break (tmp, f),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && tries < 100 => tries += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    let done = f
+        .write_all(bytes)
+        .map(|()| drop(f))
+        .and_then(|()| std::fs::rename(&tmp, &to));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
 /// Another process waits while this exists.
 struct Claim {
     path: PathBuf,
@@ -151,39 +182,11 @@ impl Drop for Claim {
 
 impl Folder {
     pub fn new(dir: PathBuf, most: u64) -> Folder {
-        Folder {
-            dir,
-            most,
-            seq: AtomicU64::new(0),
-        }
+        Folder { dir, most }
     }
 
     fn path(&self, key: &Key, ext: &str) -> PathBuf {
         self.dir.join(format!("{}.{ext}", hex(key)))
-    }
-
-    fn write(&self, key: &Key, bytes: &[u8]) -> std::io::Result<()> {
-        use std::io::Write;
-        make_private(&self.dir)?;
-        // a name can be taken by a process that ended before the renaming; its file is not ours
-        let mut tries = 0;
-        let (tmp, mut f) = loop {
-            let n = self.seq.fetch_add(1, Ordering::Relaxed);
-            let tmp = self.path(key, &format!("{}-{n}.tmp", std::process::id()));
-            match open_private(&tmp, true) {
-                Ok(f) => break (tmp, f),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists && tries < 100 => tries += 1,
-                Err(e) => return Err(e),
-            }
-        };
-        let done = f
-            .write_all(bytes)
-            .map(|()| drop(f))
-            .and_then(|()| std::fs::rename(&tmp, self.path(key, "fsmodel")));
-        if done.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        done
     }
 
     /// Removes what nobody owns, and the entries unused for the longest time until the rest fits.
@@ -248,7 +251,7 @@ impl Disk for Folder {
         if len > ENTRY || len > self.most {
             return;
         }
-        if self.write(key, bytes).is_ok() {
+        if write_whole(&self.dir, &format!("{}.fsmodel", hex(key)), bytes).is_ok() {
             self.shrink();
         }
     }

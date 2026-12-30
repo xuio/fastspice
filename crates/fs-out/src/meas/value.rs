@@ -233,12 +233,13 @@ pub fn select(c: &V, a: &V, b: &V) -> VResult {
     })
 }
 
-/// Elementwise selection between complex operands by a predicate on both (complex min/max).
-pub fn select_by(a: &V, b: &V, take_a: impl Fn(C64, C64) -> bool) -> VResult {
+/// Elementwise selection between complex operands by a predicate on the place and both (complex
+/// min/max).
+pub fn select_by(a: &V, b: &V, take_a: impl Fn(usize, C64, C64) -> bool) -> VResult {
     let n = common_len(&[a, b])?;
     let f = |i: usize| {
         let (x, y) = (a.c_at(i), b.c_at(i));
-        if take_a(x, y) { x } else { y }
+        if take_a(i, x, y) { x } else { y }
     };
     Ok(match n {
         None => V::C(f(0)),

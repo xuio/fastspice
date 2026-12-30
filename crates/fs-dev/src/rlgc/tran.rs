@@ -45,6 +45,7 @@ use fs_spec::guards::TLINE_LTE_FLOOR;
 use fs_spec::{fmax, fmin};
 
 use crate::api::{Phase, PhaseCx, States, StepCx};
+use crate::memory::{Pack, Unpack};
 use crate::nport::{Rows, Transient};
 use crate::poles::{Lte, PoleBank};
 
@@ -126,6 +127,9 @@ struct Sample {
 }
 
 pub struct LineTran {
+    /// Highest frequency of the fit, for a run that goes on from a saved state (`super::band`); 0:
+    /// not from the sources.
+    pub f_max: f64,
     n: usize,
     w_inv: Vec<f64>,
     /// `W'`.
@@ -186,6 +190,45 @@ fn at(hist: &VecDeque<Sample>, t: f64, from: usize, out: &mut [f64]) {
     }
 }
 
+/// The end, at most `best`, of the longest window from `(x0, y0)` in which the line through `points`
+/// (times after `x0`, rising) stays within `tol` of the chord between the window's ends.
+///
+/// Each stored point `(x, y)` that a chord passes limits its slope to `(y - y0 -+ tol) / (x - x0)`.
+/// The window grows point by point while the slope to its end lies within all limits so far; in the
+/// segment where it leaves them the end is solved for (the slope to a point on a straight segment is
+/// monotonic).
+pub(crate) fn chord_end(
+    points: impl Iterator<Item = (f64, f64)>,
+    x0: f64,
+    y0: f64,
+    tol: f64,
+    mut best: f64,
+) -> f64 {
+    let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+    let (mut xa, mut ya) = (0.0, y0);
+    for (t, y) in points {
+        if xa >= best {
+            break;
+        }
+        let x = t - x0;
+        let slope = (y - y0) / x;
+        if slope < lo || slope > hi {
+            // y = ya + m (x - xa) meets y0 + k x
+            let k = if slope < lo { lo } else { hi };
+            let m = (y - ya) / (x - xa);
+            let end = (y0 - ya + m * xa) / (m - k);
+            // written so that NaN keeps the last good point
+            let end = if end > xa && end < x { end } else { xa };
+            best = fmin(best, end);
+            break;
+        }
+        lo = fmax(lo, (y - y0 - tol) / x);
+        hi = fmin(hi, (y - y0 + tol) / x);
+        (xa, ya) = (x, y);
+    }
+    best
+}
+
 impl LineTran {
     pub fn new(m: &Model) -> LineTran {
         let n = m.n;
@@ -221,6 +264,7 @@ impl LineTran {
         let rows = m.w_inv.chunks_exact(n);
         let groups = m.delays.len();
         LineTran {
+            f_max: 0.0,
             n,
             w_t,
             unit: rows.map(|r| r.iter().map(|v| v.abs()).sum()).collect(),
@@ -281,12 +325,8 @@ impl LineTran {
     }
 
     /// Longest step for which every stored wave stays within `tol` (per mode) of the chord between
-    /// its values at the two ends of the step, as seen after the delay; at most `most`.
-    ///
-    /// From the start `(x0, y0)` of the window each stored point `(x, y)` that a chord passes limits
-    /// its slope to `(y - y0 -+ tol) / (x - x0)`. The window grows point by point while the slope to
-    /// its end lies within all limits so far; in the segment where it leaves them the end is solved
-    /// for (the slope to a point on a straight segment is monotonic).
+    /// its values at the two ends of the step, as seen after the delay; at most `most`
+    /// ([`chord_end`]).
     fn ahead(&self, t: f64, most: f64, tol: impl Fn(usize) -> f64) -> f64 {
         let n = self.n;
         let mut best = most;
@@ -296,29 +336,8 @@ impl LineTran {
             at(&self.hist, x0, 0, &mut y0);
             let from = self.hist.partition_point(|s| s.t <= x0);
             for (j, y0) in y0.iter().enumerate() {
-                let tol = tol(j % n);
-                let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
-                let (mut xa, mut ya) = (0.0, *y0);
-                for s in self.hist.range(from..) {
-                    if xa >= best {
-                        break;
-                    }
-                    let (x, y) = (s.t - x0, s.w[j]);
-                    let slope = (y - y0) / x;
-                    if slope < lo || slope > hi {
-                        // y = ya + m (x - xa) meets y0 + k x
-                        let k = if slope < lo { lo } else { hi };
-                        let m = (y - ya) / (x - xa);
-                        let end = (y0 - ya + m * xa) / (m - k);
-                        // written so that NaN keeps the last good point
-                        let end = if end > xa && end < x { end } else { xa };
-                        best = fmin(best, end);
-                        break;
-                    }
-                    lo = fmax(lo, (y - y0 - tol) / x);
-                    hi = fmin(hi, (y - y0 + tol) / x);
-                    (xa, ya) = (x, y);
-                }
+                let points = self.hist.range(from..).map(|s| (s.t, s.w[j]));
+                best = chord_end(points, x0, *y0, tol(j % n), best);
             }
         }
         best
@@ -372,6 +391,37 @@ impl LineTran {
 }
 
 impl Transient for LineTran {
+    fn memory_save(&self, p: &mut Pack) {
+        p.f(self.f_max).u(self.hist.len() as u64);
+        for s in &self.hist {
+            p.f(s.t).fs(&s.w).b(s.landed);
+        }
+        p.f(self.largest).fs(&self.post).fs(&self.posted);
+    }
+    fn memory_load(&mut self, t: f64, w: &mut Unpack) -> Result<(), String> {
+        if w.f()?.to_bits() != self.f_max.to_bits() {
+            return Err("its model is fitted up to another frequency".into());
+        }
+        self.hist.clear();
+        for _ in 0..w.count()? {
+            let s = Sample {
+                t: w.f()?,
+                w: w.fs()?,
+                landed: w.b()?,
+            };
+            if s.w.len() != 2 * self.n {
+                return Err("the saved waves belong to a line with other conductors".into());
+            }
+            self.hist.push_back(s);
+        }
+        (self.largest, self.post, self.posted) = (w.f()?, w.fs()?, w.fs()?);
+        // corners on their way: the table of the run that goes on does not have them
+        self.post.extend(&self.posted);
+        self.post.retain(|p| *p > t);
+        self.post.sort_unstable_by(f64::total_cmp);
+        self.post.dedup();
+        Ok(())
+    }
     fn states(&self) -> u32 {
         // both ends, and the largest wave so far
         (2 * self.end() + 1) as u32
@@ -658,5 +708,9 @@ impl Transient for LineTran {
         // while the waves are quiet the look ahead would go through all points of a delay
         let most = fmin(shortest, cx.out_of_reach());
         fmax(self.ahead(cx.t, most, tol), self.finest(cx))
+    }
+
+    fn longest_delay(&self) -> f64 {
+        self.delays.iter().fold(0.0, |a, &d| fmax(a, d))
     }
 }

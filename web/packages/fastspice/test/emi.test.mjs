@@ -45,6 +45,27 @@ test("emiInThread: receiver verdict and final table on a simulated raw", async (
   }
 });
 
+// The quasi-peak detector is the native one, the default included: pulses of 1 kHz read 85.74 dBuV on it, the
+// detector up to version 1.1.0 (`--qp-model exponential`) reads 0.58 dB more. A steady tone cannot tell them apart.
+test("emiInThread: pulses read what the native receiver reads", async () => {
+  const pulses = "* pulses\nV1 a 0 PULSE(0 1 500u 2u 2u 8u)\nR1 a 0 50\n.tran 0 1m 0 1u\n.end\n";
+  const run = await runInThread(module, pulses);
+  assert.equal(run.exitCode, 0, run.stderr);
+  const raw = run.files["deck.raw"];
+  const options = { traces: ["V(a)"], bands: ["B"], period: 1e-3 };
+  const rep = await emiInThread(module, raw, options);
+  const qp = (r) => r.runs[0].lines[0].rows[0].qp;
+  assert.ok(Math.abs(qp(rep) - 85.74) < 0.1, `QP ${qp(rep)}`);
+  if (native) {
+    const p = join(mkdtempSync(join(tmpdir(), "fs-web-emi-")), "run.raw");
+    writeFileSync(p, raw);
+    const cli = (...more) => JSON.parse(spawnSync(native, [...emiArgs(p, options), ...more], { encoding: "utf8" }).stdout);
+    assert.deepEqual({ ...cli(), raw: rep.raw }, rep, "native and wasm receiver JSON identical");
+    const old = qp(cli("--qp-model", "exponential")) - qp(rep);
+    assert.ok(old > 0.4 && old < 0.8, `old detector ${old} dB more`);
+  }
+});
+
 // the threads build imports its shared memory: emiInThread passes it
 const threadsWasm = join(here, "../dist/fastspice-threads.wasm");
 test("emiInThread: threads build, same report as the plain build", { skip: !existsSync(threadsWasm) && "no threads build" }, async () => {

@@ -1,0 +1,29 @@
+# fastspice emc converter.toml
+# A burst (IEC 61000-4-4) on a 24 V input. The enable input of the converter has no capacitor.
+deck = "converter.cir"
+
+[board]
+plane = { C = "100p" }
+strays = { en = "2p", sw = "10p" }
+
+[port.dcin]
+wires = ["vin"]
+outside = ["Vin"]
+
+[pass.enable]
+signal = "V(en)"
+min = 1.2
+outside_for = "5n"
+
+[pass.output]
+signal = "V(out)"
+shift = 0.5
+
+[test.burst]
+pulses = 2
+tail = "20u"
+levels = [500, 2000]
+polarity = "both"
+
+[variant.cap]
+Cen = "10n"

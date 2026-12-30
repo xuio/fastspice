@@ -199,18 +199,26 @@ pub fn metrics(x: &[f64], y: &[f64], a: f64, b: f64) -> CycleMetrics {
     }
 }
 
-/// Rising crossings of `level` in [lo, hi], re-armed below `level - hyst`, at the
-/// linear-interpolated crossing time.
+/// Rising crossings of `level` with a time in [lo, hi], re-armed at or below `level - hyst`, at the
+/// linear-interpolated crossing time. They are those of the whole record: the points on either side
+/// of a crossing and the point that armed it may lie outside the window.
 pub fn rising_crossings(x: &[f64], y: &[f64], lo: f64, hi: f64, level: f64, hyst: f64) -> Vec<f64> {
     let mut out = vec![];
-    let start = x.partition_point(|&v| v < lo);
-    let end = x.partition_point(|&v| v <= hi);
-    let mut armed = false;
-    for i in start..end {
-        if y[i] <= level - hyst {
+    // the last point before the window
+    let start = x.partition_point(|&v| v < lo).saturating_sub(1);
+    // was the signal low there after it was last high?
+    let low = |v: f64| v <= level - hyst;
+    let mut armed = (y[..x.len().min(start + 1)].iter().rev())
+        .find(|v| low(**v) || **v >= level)
+        .is_some_and(|v| low(*v));
+    for i in start + 1..x.len() {
+        if x[i - 1] > hi {
+            break;
+        }
+        if low(y[i]) {
             armed = true;
         }
-        if armed && i > start && y[i] >= level && y[i - 1] < level {
+        if armed && y[i] >= level && y[i - 1] < level {
             let (x0, x1, y0, y1) = (x[i - 1], x[i], y[i - 1], y[i]);
             let t = if x1 > x0 {
                 x0 + (x1 - x0) * ((level - y0) / (y1 - y0))
@@ -220,10 +228,29 @@ pub fn rising_crossings(x: &[f64], y: &[f64], lo: f64, hi: f64, level: f64, hyst
             if t >= lo && t <= hi {
                 out.push(t);
             }
-            armed = y[i] <= level - hyst;
+            armed = low(y[i]);
         }
     }
     out
+}
+
+/// Smallest and largest value of the piecewise-linear waveform over [a, b], both inside the record.
+pub fn extent(x: &[f64], y: &[f64], a: f64, b: f64) -> (f64, f64) {
+    let v0 = value_at(x, y, a);
+    let (mut mn, mut mx) = (v0, v0);
+    let (i, j) = (
+        x.partition_point(|&v| v < a),
+        x.partition_point(|&v| v <= b),
+    );
+    for v in y[i..j].iter().copied().chain([value_at(x, y, b)]) {
+        if v > mx {
+            mx = v;
+        }
+        if v < mn {
+            mn = v;
+        }
+    }
+    (mn, mx)
 }
 
 fn median(v: &mut [f64]) -> f64 {
@@ -302,17 +329,7 @@ impl Cycles {
     ) -> Result<Cycles, CycleError> {
         // range over the last half of the window (the part closest to the settled state)
         let mid = lo + 0.5 * (hi - lo);
-        let a = x.partition_point(|&v| v < mid);
-        let b = x.partition_point(|&v| v <= hi);
-        let (mut mx, mut mn) = (value_at(x, y, mid), value_at(x, y, mid));
-        for &v in &y[a..b] {
-            if v > mx {
-                mx = v;
-            }
-            if v < mn {
-                mn = v;
-            }
-        }
+        let (mn, mx) = extent(x, y, mid, hi);
         if level.is_none() && mx == mn {
             return Err(CycleError::Constant(mx));
         }
@@ -330,8 +347,15 @@ impl Cycles {
                 level,
             });
         }
+        // the intervals that reach into the last half of the window, by TIME: after a slow clock
+        // became fast most crossings are fast ones, however long the slow part was
         let iv: Vec<f64> = bounds.windows(2).map(|w| w[1] - w[0]).collect();
-        let half = &iv[iv.len() / 2..];
+        let first = bounds[1..].partition_point(|&b| b <= mid);
+        let half = &iv[if first < iv.len() {
+            first
+        } else {
+            iv.len() - 1
+        }..];
         let period = median(&mut half.to_vec());
         let spread = half
             .iter()
@@ -360,6 +384,14 @@ impl Cycles {
         self.spread > IRREGULAR_SPREAD
     }
 
+    /// The first boundary from which on every interval is one period (within
+    /// [`IRREGULAR_SPREAD`]): cycles before it ran at another clock.
+    pub fn regular_from(&self) -> usize {
+        (self.bounds.windows(2))
+            .rposition(|w| (w[1] - w[0] - self.period).abs() > IRREGULAR_SPREAD * self.period)
+            .map_or(0, |i| i + 1)
+    }
+
     /// The per-cycle metrics of signal `y` (same time axis `x`).
     pub fn metrics(&self, x: &[f64], y: &[f64]) -> Vec<CycleMetrics> {
         self.bounds
@@ -369,7 +401,8 @@ impl Cycles {
     }
 
     /// The whole-cycle window API: the LATEST whole cycles inside [from, to] (None: unbounded),
-    /// at most `max_cycles` of them (None: all). None when no whole cycle fits.
+    /// at most `max_cycles` of them (None: all), none from before a change of the clock
+    /// ([`Cycles::regular_from`]). None when no whole cycle fits.
     pub fn window(
         &self,
         from: Option<f64>,
@@ -378,8 +411,7 @@ impl Cycles {
     ) -> Option<Window> {
         // boundaries within 1e-9 periods of the limits count as inside (floating-point slack)
         let eps = 1e-9 * self.period;
-        let inside: Vec<f64> = self
-            .bounds
+        let inside: Vec<f64> = self.bounds[self.regular_from()..]
             .iter()
             .copied()
             .filter(|&b| from.is_none_or(|f| b >= f - eps) && to.is_none_or(|t| b <= t + eps))

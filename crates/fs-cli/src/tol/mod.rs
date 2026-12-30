@@ -20,7 +20,7 @@ use fs_front::vary::{Assigned, Catalog, Nominal, Op, Override, Slot};
 
 use crate::study::Study;
 use crate::study_file::{
-    Data, Entry, Node, Problems, Span, StudyFile, fields, named, number_text, whole,
+    Data, Entry, Node, Problems, Span, StudyFile, Table, fields, named, number_text, whole,
 };
 
 /// Boards without a `runs` line.
@@ -130,6 +130,15 @@ impl Config {
     /// Reads the tables; all problems at once.
     pub fn read(f: &StudyFile) -> Result<Config, Problems> {
         let mut p = Problems::new(&f.name);
+        let mut c = Config::tables(&f.rest, &mut p);
+        c.variants = alt::variants(f, &c, &mut p);
+        p.check()?;
+        Ok(c)
+    }
+
+    /// The same without `[alternative]`.
+    pub fn tables(t: &Table, p: &mut Problems) -> Config {
+        let table = |k: &str| t.0.iter().find(|e| e.key == k);
         let mut c = Config {
             runs: DEFAULT_RUNS,
             required: None,
@@ -138,16 +147,16 @@ impl Config {
             lines: Vec::new(),
             groups: Vec::new(),
         };
-        if let Some(e) = f.table("runs") {
-            c.runs = whole(e, 2, &mut p).unwrap_or(DEFAULT_RUNS);
+        if let Some(e) = table("runs") {
+            c.runs = whole(e, 2, p).unwrap_or(DEFAULT_RUNS);
         }
-        let default = match f.table("dist") {
-            Some(e) => dist(e, "dist", &mut p).unwrap_or_default(),
+        let default = match table("dist") {
+            Some(e) => dist(e, "dist", p).unwrap_or_default(),
             None => Dist::default(),
         };
         c.dist = default;
-        if let Some(e) = f.table("yield") {
-            let known = fields("[yield]", &e.value, &["min"], &mut p);
+        if let Some(e) = table("yield") {
+            let known = fields("[yield]", &e.value, &["min"], p);
             match known.and_then(|t| t.0.iter().find(|x| x.key == "min")) {
                 Some(m) => {
                     let v = match amount(&m.value) {
@@ -166,25 +175,23 @@ impl Config {
                 None => p.at(e.line, "[yield]: need min = 0.99"),
             }
         }
-        if let Some(e) = f.table("tolerance") {
-            for t in named(e, &mut p) {
-                c.lines.extend(line(t, default, &mut p));
+        if let Some(e) = table("tolerance") {
+            for t in named(e, p) {
+                c.lines.extend(line(t, default, p));
             }
         }
-        if let Some(e) = f.table("group") {
-            for g in named(e, &mut p) {
-                c.groups.extend(group(g, default, &mut p));
+        if let Some(e) = table("group") {
+            for g in named(e, p) {
+                c.groups.extend(group(g, default, p));
             }
         }
-        c.variants = alt::variants(f, &c, &mut p);
         if c.lines.is_empty() && c.groups.is_empty() && p.list.is_empty() {
             p.at(
                 0,
                 "nothing varies: write a [tolerance] table, e.g. \"R*\" = \"1%\"",
             );
         }
-        p.check()?;
-        Ok(c)
+        c
     }
 }
 
@@ -309,11 +316,13 @@ fn group(e: &Entry, default: Dist, p: &mut Problems) -> Option<Group> {
 }
 
 /// A study file applied to its deck: every name is found, every limit makes sense.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Plan {
     pub model: Model,
     /// Per quantity: a range of `[condition]`. It is searched, but no board draws it.
     pub ranges: Vec<bool>,
+    /// The ranges as (quantity, value of the deck, lower end, upper end).
+    spans: Vec<(usize, f64, f64, f64)>,
     /// Values every run gets: nominal values moved to a preferred number.
     fixed: Vec<Override>,
     /// Every operating condition with the values it sets, and its name (`temp=-40 v1=4.5`).
@@ -343,6 +352,7 @@ impl Plan {
         let mut plan = Plan {
             model: Model::default(),
             ranges: Vec::new(),
+            spans: Vec::new(),
             fixed: Vec::new(),
             conditions: Vec::new(),
             notices: Vec::new(),
@@ -508,6 +518,7 @@ impl Plan {
                             hi: hi - v,
                             dist: Dist::Uniform,
                         };
+                        self.spans.push((self.ranges.len(), *v, *lo, *hi));
                         self.model.part(&name, true, q);
                         self.ranges.push(true);
                     }
@@ -537,13 +548,39 @@ impl Plan {
         }
     }
 
+    /// The value of the range `q` (a quantity of `[condition]`) moved by `d`.
+    pub fn range_value(&self, q: usize, d: f64) -> f64 {
+        let Some(&(_, v, lo, hi)) = self.spans.iter().find(|s| s.0 == q) else {
+            return f64::NAN;
+        };
+        let l = &self.model.quantities[q];
+        // the ends exactly as written
+        if d == 0.0 {
+            v
+        } else if d == l.lo {
+            lo
+        } else if d == l.hi {
+            hi
+        } else {
+            v + d
+        }
+    }
+
     /// The overrides of one run. At nominal and without a condition there are none: the run is
     /// the deck as written.
     pub fn overrides(&self, condition: usize, dev: &[f64]) -> Vec<Override> {
-        // in this order for one name: the condition's value, then its tolerance
+        // in this order for one name: the condition's value, then its tolerance. A range is a
+        // condition too: it sets the value the tolerance belongs to, as a list does
         let mut o = self.fixed.clone();
         o.extend(self.conditions[condition].0.iter().cloned());
-        o.extend(self.model.changes(dev).into_iter().map(|(t, c)| {
+        let mut parts = dev.to_vec();
+        let moved = dev.iter().any(|d| *d != 0.0);
+        for &(q, ..) in self.spans.iter().filter(|_| moved) {
+            let x = self.range_value(q, dev[q]);
+            o.push(set(self.model.quantities[q].name.clone(), x));
+            parts[q] = 0.0;
+        }
+        o.extend(self.model.changes(&parts).into_iter().map(|(t, c)| {
             use fs_analysis::tol::dist::Change;
             Override {
                 target: t.to_string(),
@@ -554,6 +591,92 @@ impl Plan {
             }
         }));
         o
+    }
+}
+
+/// The tolerances of a deck without a study file, for runs that take values.
+pub struct Drawn {
+    model: Model,
+    /// The values of the deck, by the name of the part.
+    nominal: Vec<(String, f64)>,
+}
+
+impl Drawn {
+    /// `own`: more parts than those of the deck, with their values; only their full name means them.
+    pub fn new(
+        name: &str,
+        c: &Config,
+        study: &Study,
+        own: &[(String, f64)],
+    ) -> Result<Drawn, Problems> {
+        let mut p = Problems::new(name);
+        let mut plan = Plan::default();
+        let of = |l: &Line| own.iter().find(|o| o.0.eq_ignore_ascii_case(&l.pattern));
+        let (mine, rest) = c.lines.iter().cloned().partition(|l| of(l).is_some());
+        let c = Config {
+            lines: rest,
+            ..c.clone()
+        };
+        plan.parts(&c, study, &[], &mut p);
+        let cat = study.catalog();
+        let mut nominal: Vec<(String, f64)> = Vec::new();
+        for t in plan.model.parts.iter().map(|p| p.target.as_str()) {
+            let a = cat.assign(&[t]).unwrap_or_default();
+            nominal.extend(a.iter().filter_map(|a| match a.nominal {
+                Nominal::Num(v) => Some((t.to_string(), v)),
+                _ => None,
+            }));
+        }
+        for l in &mine {
+            let l: &Line = l;
+            let Some((n, v)) = of(l) else { continue };
+            let a = Assigned {
+                pattern: 0,
+                slot: Slot::Main(n.clone()),
+                nominal: Nominal::Num(*v),
+            };
+            plan.part(l, &a, n.clone(), &mut p);
+            nominal.push((n.clone(), *v));
+        }
+        if !plan.fixed.is_empty() {
+            let m = "[tolerance] series: not here; write the value into the deck";
+            p.at(0, m);
+        }
+        p.check()?;
+        Ok(Drawn {
+            model: plan.model,
+            nominal,
+        })
+    }
+
+    /// What is drawn for each board, by name.
+    pub fn names(&self) -> Vec<String> {
+        let all = self.model.quantities.iter();
+        all.map(|q| q.name.clone()).collect()
+    }
+
+    /// The deviations of a board; 0: the deck.
+    pub fn board(&self, seed: u64, board: u64) -> Vec<f64> {
+        match board {
+            0 => vec![0.0; self.model.quantities.len()],
+            k => self.model.board(seed, k),
+        }
+    }
+
+    /// The values of a board that are not those of the deck.
+    pub fn values(&self, seed: u64, board: u64) -> Vec<(String, f64)> {
+        use fs_analysis::tol::dist::Change;
+        let dev = self.board(seed, board);
+        let of = |t: &str| (self.nominal.iter().find(|n| n.0 == t)).map_or(f64::NAN, |n| n.1);
+        (self.model.changes(&dev).into_iter())
+            .map(|(t, c)| {
+                let v = match c {
+                    Change::Scale(k) => of(t) * k,
+                    Change::Add(d) => of(t) + d,
+                };
+                (t.to_string(), v)
+            })
+            .collect()
     }
 }
 

@@ -425,6 +425,7 @@ fn verifier_changes_no_code() {
 /// The emitted code contains exactly the requested fused multiply-adds (Cranelift never fuses a
 /// multiply and an add on its own).
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "reads machine code")]
 fn no_unrequested_fusion() {
     let m = mnagen::mna(&MnaOpts::mixed(60), 99);
     let sym = Symbolic::analyze(&m.pattern()).unwrap();
@@ -517,6 +518,7 @@ fn background_compile() {
 /// N concurrent background requests for one program: one compile, every request gets the same
 /// code (also requests for a kernel subset of the pending compile).
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "starts threads")]
 fn background_compile_dedup() {
     let m = mnagen::mna(&MnaOpts::mixed(40), 7);
     let sym = Symbolic::analyze(&m.pattern()).unwrap();
@@ -573,6 +575,7 @@ fn background_compile_dedup() {
 /// A failing background compile: every subscriber gets the error, nothing is cached, and the
 /// pending entry is gone (a later request compiles again).
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "starts threads")]
 fn background_compile_dedup_error() {
     let m = mnagen::mna(&MnaOpts::mixed(30), 3);
     let sym = Symbolic::analyze(&m.pattern()).unwrap();
@@ -604,6 +607,7 @@ fn background_compile_dedup_error() {
 /// a subset) share one compile and one cache entry, whatever the interleaving; a subscriber
 /// that goes away does not cancel the compile for the others.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "starts threads")]
 fn concurrent_identical_requests_compile_once() {
     let m = mnagen::mna(&MnaOpts::mixed(30), 5);
     let sym = Symbolic::analyze(&m.pattern()).unwrap();
@@ -789,6 +793,7 @@ fn pivlo_equivalent_to_spec_predicate() {
 /// to while another holder has the context, across moved buffers, changing tolerances and
 /// concurrent callers sharing one `LuJit`.
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "starts threads")]
 fn persistent_context_matches_fallback() {
     let mut checked = 0;
     for seed in 0..24u64 {
@@ -834,4 +839,80 @@ fn persistent_context_matches_fallback() {
         checked += 1;
     }
     assert!(checked > 10, "{checked}");
+}
+
+/// WebAssembly: a value kept in a local instead of read again is the value in memory, for every
+/// window and chunk size (the modules differ, the bits do not), and buffers may move between calls.
+#[cfg(target_family = "wasm")]
+#[test]
+fn wasm_windows_and_moved_buffers() {
+    let mut forwarded = 0;
+    for seed in 0..24u64 {
+        let m = family(seed);
+        let Ok(sym) = Symbolic::analyze(&m.pattern()) else {
+            continue;
+        };
+        let vals = values_of(&m, &sym);
+        let mut t0 = Numeric::new(&sym, Tier::Ref);
+        if t0.reorder(&vals, PRM).is_err() {
+            continue;
+        }
+        let pr = t0.export_program();
+        let mut want = None;
+        for (window, chunk_ops) in [(0, 16000), (3, 5), (48, 1000), (100_000, 16000)] {
+            let o = JitOptions {
+                window,
+                chunk_ops,
+                ..Default::default()
+            };
+            let j = LuJit::compile(&pr, &o).unwrap();
+            for (_, r) in &j.report().kernels {
+                assert!(window > 0 || r.forwarded == 0);
+                forwarded += r.forwarded;
+            }
+            for _ in 0..2 {
+                // fresh vectors: other addresses than in the call before
+                let v = vals.clone();
+                let mut lu = vec![0.0; pr.nent + 1];
+                let r = j.factor_raw(&v, &mut lu, PRM.pivtol);
+                let got = (r, bits(&lu));
+                assert_eq!(
+                    want.get_or_insert_with(|| got.clone()),
+                    &got,
+                    "seed {seed} {o:?}"
+                );
+            }
+        }
+    }
+    assert!(forwarded > 0);
+}
+
+/// WebAssembly: a faulty module (one statement changed after validation) is caught by the
+/// comparison every differential test and the engine's check mode make.
+#[cfg(target_family = "wasm")]
+#[test]
+fn wasm_changed_statement_is_seen() {
+    let m = mnagen::mna(&MnaOpts::mixed(20), 7);
+    let sym = Symbolic::analyze(&m.pattern()).unwrap();
+    let vals = values_of(&m, &sym);
+    let mut t0 = Numeric::new(&sym, Tier::Ref);
+    t0.reorder(&vals, PRM).unwrap();
+    let mut pr = t0.export_program();
+    let good = LuJit::compile(&pr, &JitOptions::default()).unwrap();
+    let e = (0..pr.nent)
+        .find(|&e| pr.pair_beg[e + 1] - pr.pair_beg[e] > 1)
+        .unwrap();
+    pr.pl[pr.pair_beg[e] as usize] = pr.diag[0];
+    let bad = LuJit::compile(&pr, &JitOptions::default()).unwrap();
+    let run = |j: &LuJit| {
+        let mut lu = vec![0.0; pr.nent + 1];
+        let r = j.factor_raw(&vals, &mut lu, 0.0);
+        (r, bits(&lu))
+    };
+    assert_ne!(run(&good), run(&bad));
+    // and such kernels are not attached to the unchanged program
+    let mut t1 = Numeric::new(&sym, Tier::Tape);
+    t1.reorder(&vals, PRM).unwrap();
+    assert!(!t1.attach_kernels(Arc::new(bad)));
+    assert!(t1.attach_kernels(Arc::new(good)));
 }

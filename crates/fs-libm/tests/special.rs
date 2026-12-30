@@ -520,9 +520,15 @@ fn sincos_and_powi_entry_points() {
             same(s, fs_libm::sin(x)) && same(c, fs_libm::cos(x)),
             "sincos({x:e})"
         );
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(any(
+            target_arch = "aarch64",
+            all(target_family = "wasm", target_feature = "relaxed-simd")
+        ))]
         {
+            #[cfg(target_arch = "aarch64")]
             use fs_libm::neon;
+            #[cfg(target_family = "wasm")]
+            use fs_libm::wasm as neon;
             let (vs, vc) = neon::sincos(neon::from_lanes(x, 0.3));
             assert!(
                 same(neon::to_lanes(vs)[0], s) && same(neon::to_lanes(vc)[0], c),

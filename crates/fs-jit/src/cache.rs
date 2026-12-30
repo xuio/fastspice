@@ -335,6 +335,12 @@ impl JitCache {
         opts: JitOptions,
         which: &[Kernel],
     ) -> BackgroundCompile {
+        // a WebAssembly module goes into the function table of the thread that asks for it
+        if cfg!(target_family = "wasm") {
+            let r = self.get_or_compile_kernels(&prog, &opts, which);
+            let (_, rx) = mpsc::channel();
+            return BackgroundCompile { rx, done: Some(r) };
+        }
         let (tx, rx) = mpsc::channel();
         // lookup, subscribe and registration under one lock: the compile thread inserts the
         // result and removes its pending entry under the same lock, so no request falls between

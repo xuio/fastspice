@@ -1,0 +1,13 @@
+* large-signal S-parameters of a diode mixer: RF 110 MHz, IF 10 MHz, oscillator 100 MHz
+V1 rf 0 TONE(110Meg dbm={p}) Rser=50
+VLO lo 0 SINE(0.3 0.5 100Meg) Rser=50
+R1 rf a 20
+R2 lo a 20
+D1 a if DX
+C1 if 0 20p
+V2 if 0 TONE(10Meg dbm=-20) Rser=50
+.model DX D(IS=1e-9 N=1.05 RS=5 CJO=1p TT=0)
+.step param p list -40 -10 0
+.hb 100Meg 10Meg order=15,5 maxorder=15
+.net V1 V2 hb
+.end

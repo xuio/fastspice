@@ -28,7 +28,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 # The true minimum for the whole workspace: Cranelift 0.132 (fs-jit, fs-exprjit; fs-core and
 # everything above it depend on them) needs 1.93. Checked by building with Rust 1.93.0.
@@ -89,6 +89,12 @@ debug = "line-tables-only"
 
 # the fits of its tests take minutes without optimization (checks and assertions stay on)
 [profile.dev.package.fs-sparam]
+opt-level = 2
+
+# the wire solver and the receiver of its tests, for the same reason
+[profile.dev.package.fs-emi]
+opt-level = 2
+[profile.dev.package.fs-dsp]
 opt-level = 2
 
 [profile.release]

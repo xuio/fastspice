@@ -1,0 +1,13 @@
+Version 4
+SymbolType BLOCK
+RECTANGLE Normal -48 -16 48 48
+SYMATTR Value cap
+SYMATTR Value2 a=1
+SYMATTR SpiceLine b=2
+SYMATTR SpiceLine2 c=3
+PIN -64 0 NONE 8
+PINATTR PinName IN
+PINATTR SpiceOrder 1
+PIN 64 0 NONE 8
+PINATTR PinName OUT
+PINATTR SpiceOrder 2

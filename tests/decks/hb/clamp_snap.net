@@ -1,0 +1,13 @@
+* snap-back clamp driven far past its trigger level: no way there from the operating point
+V1 in 0 SINE(0 25 5Meg)
+R1 in p 120
+.func on(x) {max(min(x,1),0)}
+.func hold(q) {8-5*on(q)}
+.func pos(x) {0.5*(x+sqrt(x*x+1e-5))}
+Vs p pt 0
+Cq q 0 1.2p
+Rq q 0 1000Meg
+Bq 0 q I=1e-3*(0.5+0.5*tanh((abs(I(Vs))-6m+4m*on(V(q)))/0.2m)-V(q))
+Bt pt 0 I=(pos(V(p)-hold(V(q)))-pos(-V(p)-hold(V(q))))/0.4
+.hb 5Meg order=15
+.end

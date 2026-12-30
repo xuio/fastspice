@@ -6,7 +6,8 @@ import os
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Iterable, Mapping, Optional, Union
 
-from . import _native
+from . import _circuit, _native
+from ._api import _study_hosts
 
 if TYPE_CHECKING:
     from ._tolerance import TolResult
@@ -55,14 +56,15 @@ class OptResult:
         return self.text
 
 
-def optimize(deck: PathLike, param: Mapping, goal: Mapping, *,
+def optimize(deck: _circuit.Deck, param: Mapping, goal: Mapping, *,
              condition: Optional[Mapping] = None, tolerance: Optional[Mapping] = None,
              group: Optional[Mapping] = None, alternative: Optional[Mapping] = None,
              min_yield: Optional[float] = None, dist: Optional[str] = None,
              tolerance_runs: Optional[int] = None, method: str = "auto",
              max_designs: Optional[int] = None, seed: int = 1, jobs: Optional[int] = None,
              max_steps: Optional[int] = None, mode: str = "run",
-             lib_dirs: Iterable[PathLike] = ()) -> OptResult:
+             lib_dirs: Iterable[PathLike] = (), hosts=None, ssh_cmd=None,
+             exe=None) -> OptResult:
     """Changes the values in `param` until the `.meas` results of the deck meet `goal`.
 
         r = fastspice.optimize(
@@ -84,12 +86,14 @@ def optimize(deck: PathLike, param: Mapping, goal: Mapping, *,
                the design. `tolerance_runs`: boards, default 1000
     max_designs  default 200 per parameter, at least 400
     seed, jobs   the result depends on the seed, not on jobs
+    hosts      do the runs on several machines, as in `run_many`; the result is the same
 
     A start near a hand calculation helps the search more than any setting; without "start" it
     begins at the value the deck has, if that is inside the range. The best design found is not proven to
     be the best possible one. The user guide describes the method and the report."""
+    path, deck_text, _ = _circuit.deck(deck)
     study = {
-        "deck": os.fspath(deck), "seed": seed, "max_steps": max_steps, "param": dict(param),
+        "deck": path, "seed": seed, "max_steps": max_steps, "param": dict(param),
         "goal": dict(goal), "condition": dict(condition) if condition else None,
         "optimize": {"method": method, "max_designs": max_designs},
         "tolerance": dict(tolerance) if tolerance else None,
@@ -98,10 +102,12 @@ def optimize(deck: PathLike, param: Mapping, goal: Mapping, *,
         "yield": None if min_yield is None else {"min": min_yield},
         "dist": dist, "runs": tolerance_runs,
     }
-    options = {"mode": mode, "lib_dirs": [os.fspath(p) for p in lib_dirs]}
-    code, doc, text, runs = _native._optimize(study, jobs=jobs, **options)
-    if not doc:
-        raise StudyError(text, code)
+    options = {"mode": mode, "lib_dirs": [os.fspath(p) for p in lib_dirs], "text": deck_text}
+    with _circuit.lines(deck):
+        code, doc, text, runs = _native._optimize(
+            study, jobs=jobs, hosts=_study_hosts(hosts, ssh_cmd, exe), **options)
+        if not doc:
+            raise StudyError(text, code)
     r = json.loads(doc)
     found = r["result"] in ("met", "missed")
     check = None

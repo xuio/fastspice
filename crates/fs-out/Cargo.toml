@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+fs-dsp.workspace = true
 fs-ir.workspace = true
 fs-libm.workspace = true
 fs-spec.workspace = true

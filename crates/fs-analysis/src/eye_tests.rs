@@ -660,3 +660,73 @@ fn density_grid() {
     let e = analyze(&set(x, vec![("V(d)", y)]), &o).unwrap_err();
     assert!(e.contains("--max-cells 100"), "{e}");
 }
+
+/// Clock edges alternately 0.8 and 1.2 UI apart (the fitted UI is 1 ns), the data switch with them.
+/// One dip to -1.4 V at 9.9 ns, in the bit from 9.8 ns on.
+fn uneven_clock() -> RunSet {
+    let (mut x, mut y) = (vec![0.0], vec![-1.0]);
+    for j in 0..21 {
+        let t = f64::from(1 + j) - if j % 2 == 1 { 0.2 } else { 0.0 };
+        for d in [-0.025, -0.015, 0.015, 0.025] {
+            x.push((t + d) * T);
+            y.push(d / 0.025 * if j % 2 == 0 { 1.0 } else { -1.0 });
+        }
+    }
+    let at = x.partition_point(|v| *v < 9.86 * T);
+    let mut ring = y.clone();
+    for (k, (t, v)) in [(9.86, -1.0), (9.90, -1.4), (9.94, -1.0)]
+        .into_iter()
+        .enumerate()
+    {
+        x.insert(at + k, t * T);
+        y.insert(at + k, -1.0);
+        ring.insert(at + k, v);
+    }
+    x.push(21.55 * T);
+    y.push(1.0);
+    ring.push(1.0);
+    set(
+        x,
+        vec![("V(ck)", y.clone()), ("V(d)", y), ("V(ring)", ring)],
+    )
+}
+
+fn clocked(signal: &str) -> EyeOptions {
+    EyeOptions {
+        signals: vec![signal.into()],
+        clock: Some("V(ck)".into()),
+        edges: Some(Edges::Both),
+        level: Some(0.0),
+        grid: false,
+        ..EyeOptions::default()
+    }
+}
+
+#[test]
+fn the_shortest_bit_ends_the_opening() {
+    // The feedback of the next bit comes 0.8 UI after the start of a short one
+    let o = EyeOptions {
+        dfe: vec![0.05],
+        ..clocked("V(d)")
+    };
+    let r = analyze(&uneven_clock(), &o).unwrap();
+    near(r.runs[0].signals[0].open_width, 0.8 * T, 2e-6 * T);
+    // sampled after that time there is no opening
+    let r = analyze(&uneven_clock(), &EyeOptions { sample: 0.9, ..o }).unwrap();
+    let s = &r.runs[0].signals[0];
+    assert!(s.open_width.is_none() && !s.open(), "{:?}", s.open_width);
+}
+
+#[test]
+fn an_instant_belongs_to_one_bit() {
+    // The dip is 0.1 ns after the start of its bit and within 1 UI of the one before
+    let o = EyeOptions {
+        mask: Some(mask("bottom -1.2\n")),
+        ..clocked("V(ring)")
+    };
+    let r = analyze(&uneven_clock(), &o).unwrap();
+    let m = r.runs[0].signals[0].mask.clone().unwrap();
+    assert_eq!(m.hits, 1);
+    let [t, u, v] = m.first.unwrap();
+    assert!((t - 9.88 * T).abs() < 1e-6 * T && (u - 0.08).abs() < 1e-6 && (v + 1.2).abs() < 1e-6);
+}

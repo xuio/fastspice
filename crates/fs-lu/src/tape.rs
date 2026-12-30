@@ -910,19 +910,15 @@ impl Tape {
         let (le, lk) = (self.lrow_e.as_ptr(), self.lrow_k.as_ptr());
         for (ss, (&(q0, q1), &a0)) in self.fwd_iter.iter().zip(fwd_acc).enumerate() {
             let s = p + ss;
-            let mut acc = a0;
+            let mut acc = Acc::new(a0);
             // SAFETY: q0 <= q1 <= lrow_e.len() == lrow_k.len(), lrow_e[q] < nent + 1 == lu.len(),
             // lrow_k[q] <= n < y.len(), piv_row[s] < n == b.len(), s < n (Tape::build,
             // check_solve)
             unsafe {
                 for q in q0 as usize..q1 as usize {
-                    acc = fs_libm::fma(
-                        *lp.add(*le.add(q) as usize),
-                        *yp.add(*lk.add(q) as usize),
-                        acc,
-                    );
+                    acc = cells(acc, lp, le.add(q), yp, lk.add(q));
                 }
-                *yp.add(s) = *bp.add(*self.piv_row.get_unchecked(s) as usize) - acc;
+                *yp.add(s) = *bp.add(*self.piv_row.get_unchecked(s) as usize) - acc.get();
             }
         }
         run_bwd(&self.bwd, lu, y, x, self.neon);
@@ -932,6 +928,144 @@ impl Tape {
 
 // ------------------------------------------------------------------------------------------------
 // kernels
+
+/// An fma chain and the operands of its pairs. The chain is `acc = fma(l, u, acc)` in pair order
+/// for every implementation.
+#[cfg(not(all(target_family = "wasm", target_feature = "relaxed-simd")))]
+mod chain {
+    #[derive(Clone, Copy)]
+    pub(super) struct Acc(f64);
+
+    impl Acc {
+        #[inline(always)]
+        pub fn new(acc0: f64) -> Acc {
+            Acc(acc0)
+        }
+
+        /// `fma(*l, *u, acc)`.
+        ///
+        /// # Safety
+        /// `l` and `u` are readable.
+        #[inline(always)]
+        pub unsafe fn fma(self, l: *const f64, u: *const f64) -> Acc {
+            // SAFETY: caller guarantees both reads.
+            Acc(fs_libm::fma(unsafe { *l }, unsafe { *u }, self.0))
+        }
+
+        #[inline(always)]
+        pub fn get(self) -> f64 {
+            self.0
+        }
+    }
+
+    /// The cells `a[*i]` and `x[*j]` added to the chain.
+    ///
+    /// # Safety
+    /// `i` and `j` are readable, the indices in bounds of the arrays behind `a` and `x`.
+    #[inline(always)]
+    pub(super) unsafe fn cells(
+        acc: Acc,
+        a: *const f64,
+        i: *const u32,
+        x: *const f64,
+        j: *const u32,
+    ) -> Acc {
+        // SAFETY: caller guarantees the reads.
+        let (l, u) = unsafe { (*a.add(*i as usize), *x.add(*j as usize)) };
+        Acc(fs_libm::fma(l, u, acc.0))
+    }
+
+    /// Pair `q` of the record pairs at `r`: [`cells`] with `r[2q]` and `r[2q + 1]`.
+    ///
+    /// # Safety
+    /// As [`cells`].
+    #[inline(always)]
+    pub(super) unsafe fn step(
+        acc: Acc,
+        a: *const f64,
+        x: *const f64,
+        r: *const u32,
+        q: usize,
+    ) -> Acc {
+        // SAFETY: caller guarantees the reads.
+        unsafe { cells(acc, a, r.add(2 * q), x, r.add(2 * q + 1)) }
+    }
+}
+
+/// WebAssembly has no scalar fma, only the two-lane `f64x2.relaxed_madd` (fused on every host this
+/// build runs on, `fs_libm::fma_ready`). The accumulator stays in lane 0 of a vector over the
+/// whole chain, so no lane is extracted and splatted between two steps; `v128.load64_zero` loads
+/// an operand into lane 0 with one plain load, and lane 1 computes `0 * 0 + 0`. One 64 bit load
+/// reads both indices of a pair (V8 on arm64: 10 % faster than two loads).
+#[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+mod chain {
+    use core::arch::wasm32::{
+        f64x2, f64x2_extract_lane, f64x2_relaxed_madd, v128, v128_load64_zero,
+    };
+
+    #[derive(Clone, Copy)]
+    pub(super) struct Acc(v128);
+
+    impl Acc {
+        #[inline(always)]
+        pub fn new(acc0: f64) -> Acc {
+            Acc(f64x2(acc0, 0.0))
+        }
+
+        /// `fma(*l, *u, acc)`.
+        ///
+        /// # Safety
+        /// `l` and `u` are readable.
+        #[inline(always)]
+        pub unsafe fn fma(self, l: *const f64, u: *const f64) -> Acc {
+            // SAFETY: caller guarantees both reads.
+            let (l, u) = unsafe { (v128_load64_zero(l.cast()), v128_load64_zero(u.cast())) };
+            Acc(f64x2_relaxed_madd(l, u, self.0))
+        }
+
+        #[inline(always)]
+        pub fn get(self) -> f64 {
+            f64x2_extract_lane::<0>(self.0)
+        }
+    }
+
+    /// The cells `a[*i]` and `x[*j]` added to the chain.
+    ///
+    /// # Safety
+    /// `i` and `j` are readable, the indices in bounds of the arrays behind `a` and `x`.
+    #[inline(always)]
+    pub(super) unsafe fn cells(
+        acc: Acc,
+        a: *const f64,
+        i: *const u32,
+        x: *const f64,
+        j: *const u32,
+    ) -> Acc {
+        // SAFETY: caller guarantees the reads.
+        unsafe { acc.fma(a.add(*i as usize), x.add(*j as usize)) }
+    }
+
+    /// Pair `q` of the record pairs at `r`: [`cells`] with `r[2q]` and `r[2q + 1]`.
+    ///
+    /// # Safety
+    /// As [`cells`].
+    #[inline(always)]
+    pub(super) unsafe fn step(
+        acc: Acc,
+        a: *const f64,
+        x: *const f64,
+        r: *const u32,
+        q: usize,
+    ) -> Acc {
+        // SAFETY: caller guarantees the reads; the two indices are 8 bytes (WebAssembly is
+        // little-endian).
+        unsafe {
+            let w = r.add(2 * q).cast::<u64>().read_unaligned();
+            acc.fma(a.add(w as u32 as usize), x.add((w >> 32) as usize))
+        }
+    }
+}
+use chain::{Acc, cells, step};
 
 /// acc = fma over P pairs (a[r[2q]], x[r[2q+1]]) from +0.0.
 ///
@@ -949,20 +1083,14 @@ unsafe fn dot<const P: usize>(a: *const f64, x: *const f64, r: *const u32) -> f6
 /// As [`dot`].
 #[inline(always)]
 unsafe fn dot_from<const P: usize>(acc0: f64, a: *const f64, x: *const f64, r: *const u32) -> f64 {
-    let mut acc = acc0;
+    let mut acc = Acc::new(acc0);
     let mut q = 0;
     while q < P {
         // SAFETY: caller guarantees the indices are in bounds.
-        let (l, u) = unsafe {
-            (
-                *a.add(*r.add(2 * q) as usize),
-                *x.add(*r.add(2 * q + 1) as usize),
-            )
-        };
-        acc = fs_libm::fma(l, u, acc);
+        acc = unsafe { step(acc, a, x, r, q) };
         q += 1;
     }
-    acc
+    acc.get()
 }
 
 /// Variable count (multiple of 4, padded with the zero cell).
@@ -977,42 +1105,27 @@ unsafe fn dot_var(a: *const f64, x: *const f64, r: *const u32, m: usize) -> f64 
 
 /// [`dot_var`] continuing the chain from `acc0`. The padding pairs (zero cell x zero cell) add
 /// `fma(+0, +0, acc) = acc` exactly unless `acc` is -0: chains here start at +0.0 or at an
-/// `acc_l` value (itself such a chain, or +0.0), and a chain started at +0.0 never becomes -0
-/// (an exact zero sum is +0 in round-to-nearest unless both addends are -0).
+/// `acc_l` value (itself such a chain, or +0.0), and a chain started at +0.0 becomes -0 only
+/// where a negative product underflows to zero (an exact zero sum is +0 in round-to-nearest
+/// unless both addends are -0).
 ///
 /// # Safety
 /// As [`dot`] for `m` pairs.
 #[inline(always)]
 unsafe fn dot_var_from(acc0: f64, a: *const f64, x: *const f64, r: *const u32, m: usize) -> f64 {
-    let mut acc = acc0;
+    let mut acc = Acc::new(acc0);
     let mut q = 0;
     while q < m {
         // SAFETY: caller guarantees the indices are in bounds.
         unsafe {
-            acc = fs_libm::fma(
-                *a.add(*r.add(2 * q) as usize),
-                *x.add(*r.add(2 * q + 1) as usize),
-                acc,
-            );
-            acc = fs_libm::fma(
-                *a.add(*r.add(2 * q + 2) as usize),
-                *x.add(*r.add(2 * q + 3) as usize),
-                acc,
-            );
-            acc = fs_libm::fma(
-                *a.add(*r.add(2 * q + 4) as usize),
-                *x.add(*r.add(2 * q + 5) as usize),
-                acc,
-            );
-            acc = fs_libm::fma(
-                *a.add(*r.add(2 * q + 6) as usize),
-                *x.add(*r.add(2 * q + 7) as usize),
-                acc,
-            );
+            acc = step(acc, a, x, r, q);
+            acc = step(acc, a, x, r, q + 1);
+            acc = step(acc, a, x, r, q + 2);
+            acc = step(acc, a, x, r, q + 3);
         }
         q += 4;
     }
-    acc
+    acc.get()
 }
 
 /// acc = fma over m pairs (a[r[q]], x[q]) from +0.0, in pair order (contiguous-x record).
@@ -1021,23 +1134,23 @@ unsafe fn dot_var_from(acc0: f64, a: *const f64, x: *const f64, r: *const u32, m
 /// `r[0..m]` in bounds of `a`; `x[0..m]` in bounds (validated at build: `x0 + m <= len`).
 #[inline(always)]
 unsafe fn dot_contig(a: *const f64, x: *const f64, r: *const u32, m: usize) -> f64 {
-    let mut acc = 0.0;
+    let mut acc = Acc::new(0.0);
     let mut q = 0;
     // SAFETY (whole loop): caller guarantees the bounds.
     unsafe {
         while q + 4 <= m {
-            acc = fs_libm::fma(*a.add(*r.add(q) as usize), *x.add(q), acc);
-            acc = fs_libm::fma(*a.add(*r.add(q + 1) as usize), *x.add(q + 1), acc);
-            acc = fs_libm::fma(*a.add(*r.add(q + 2) as usize), *x.add(q + 2), acc);
-            acc = fs_libm::fma(*a.add(*r.add(q + 3) as usize), *x.add(q + 3), acc);
+            acc = acc.fma(a.add(*r.add(q) as usize), x.add(q));
+            acc = acc.fma(a.add(*r.add(q + 1) as usize), x.add(q + 1));
+            acc = acc.fma(a.add(*r.add(q + 2) as usize), x.add(q + 2));
+            acc = acc.fma(a.add(*r.add(q + 3) as usize), x.add(q + 3));
             q += 4;
         }
         while q < m {
-            acc = fs_libm::fma(*a.add(*r.add(q) as usize), *x.add(q), acc);
+            acc = acc.fma(a.add(*r.add(q) as usize), x.add(q));
             q += 1;
         }
     }
-    acc
+    acc.get()
 }
 
 /// Factor kernel for one run with P pairs per record.
@@ -1651,6 +1764,80 @@ fn run_bwd(seq: &Seq, lu: &[f64], y: &[f64], x: &mut [f64], neon: bool) {
                 by_p!(r.np, k_bwd, lp, yp, xp, rec, r.count as usize)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod chain_tests {
+    use super::*;
+    use crate::mnagen::Rng;
+
+    /// Every chain kernel against `fs_libm::fma` pair by pair, bits compared: random values of
+    /// all signs and exponents, zeros and subnormals, every length up to 40, chains from +0.0 and
+    /// from a prefix.
+    #[test]
+    fn chains_are_the_scalar_fma_chain() {
+        let mut rng = Rng(11);
+        const LEN: usize = 97;
+        let value = |rng: &mut Rng| match rng.below(12) {
+            0 => 0.0,
+            1 => -0.0,
+            2 => rng.sign() * f64::from_bits(1 + rng.next_u64() % 1000),
+            3 => rng.sign() * rng.logu(1e-200, 1e-150),
+            _ => rng.sign() * rng.logu(1e-12, 1e12),
+        };
+        for round in 0..400 {
+            let a: Vec<f64> = (0..LEN).map(|_| value(&mut rng)).collect();
+            let x: Vec<f64> = (0..LEN).map(|_| value(&mut rng)).collect();
+            let acc0 = if round % 3 == 0 { 0.0 } else { value(&mut rng) };
+            for m in 0..=40usize {
+                let ia: Vec<u32> = (0..m).map(|_| rng.below(LEN) as u32).collect();
+                let ix: Vec<u32> = (0..m).map(|_| rng.below(LEN) as u32).collect();
+                let rec: Vec<u32> = ia.iter().zip(&ix).flat_map(|(&i, &j)| [i, j]).collect();
+                let want = |acc0: f64, xi: &dyn Fn(usize) -> usize| {
+                    (0..m).fold(acc0, |c, q| fs_libm::fma(a[ia[q] as usize], x[xi(q)], c))
+                };
+                let w = want(acc0, &|q| ix[q] as usize).to_bits();
+                let (ap, xp, r) = (a.as_ptr(), x.as_ptr(), rec.as_ptr());
+                // SAFETY: every index is below LEN, the records hold m pairs, x0 + m <= LEN.
+                unsafe {
+                    if m % 4 == 0 {
+                        let v = dot_var_from(acc0, ap, xp, r, m);
+                        assert_eq!(v.to_bits(), w, "gather, {m} pairs");
+                    }
+                    let fixed = match m {
+                        0 => dot_from::<0>(acc0, ap, xp, r),
+                        1 => dot_from::<1>(acc0, ap, xp, r),
+                        3 => dot_from::<3>(acc0, ap, xp, r),
+                        8 => dot_from::<8>(acc0, ap, xp, r),
+                        _ => f64::from_bits(w),
+                    };
+                    assert_eq!(fixed.to_bits(), w, "fixed, {m} pairs");
+                    let x0 = rng.below(LEN - m);
+                    let c = dot_contig(ap, xp.add(x0), ia.as_ptr(), m);
+                    let w = want(0.0, &|q| x0 + q).to_bits();
+                    assert_eq!(c.to_bits(), w, "contiguous, {m} pairs");
+                }
+            }
+        }
+    }
+
+    /// A product that underflows turns a chain from +0.0 into -0.0, and a padding pair after it
+    /// gives +0.0: the order and the number of the padding pairs are part of the result.
+    #[test]
+    fn negative_underflow_and_padding() {
+        let a = [-f64::from_bits(1), 0.0];
+        let x = [0.5, 0.0];
+        // SAFETY: indices 0 and 1 of two cells.
+        let (one, padded) = unsafe {
+            let r = [0u32, 0, 1, 1, 1, 1, 1, 1];
+            (
+                dot::<1>(a.as_ptr(), x.as_ptr(), r.as_ptr()),
+                dot_var(a.as_ptr(), x.as_ptr(), r.as_ptr(), 4),
+            )
+        };
+        assert_eq!(one.to_bits(), (-0.0f64).to_bits());
+        assert_eq!(padded.to_bits(), 0.0f64.to_bits());
     }
 }
 

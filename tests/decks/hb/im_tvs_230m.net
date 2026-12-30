@@ -1,0 +1,22 @@
+* im_tvs_230m: 230 MHz, 30 V over 150 ohm into a TVS with series resistance and a filter
+*# purpose: 230 MHz, 30 V over 150 ohm into a TVS with series resistance and a filter
+*# kind: solved
+*# out: V(pin) V(out)
+*# period: 4.34782608696e-09
+*# settle: 1000
+*# steps: 2000
+*# grid: 101
+V1 src 0 SINE(0 30 230Meg)
+R1 src s1 150
+CC s1 pin 47p
+VDD vdd 0 3.3
+RP vdd pin 4.7k
+LT pin t0 1n Rser=0
+RT t0 t1 0.6
+D1 0 t1 DTVS
+RF pin out 470
+CF out 0 47p
+RL out 0 47k
+.model DTVS D(IS=1e-13 N=1.1 CJO=15p VJ=0.8 M=0.35 TT=5n BV=6 IBV=1m)
+.hb 230Meg order=63
+.end

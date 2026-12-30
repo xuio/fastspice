@@ -632,3 +632,98 @@ fn w_without_n_stays_the_switch() {
     let v = complex(&r.plots[0], "V(b)")[0].0;
     assert!((v - 0.5).abs() < 1e-3, "{v}");
 }
+
+/// A passive causal line whose R falls with the frequency, `z = s 250 nH + 0.5/(1 + s/w0)`
+/// per metre, `w0 = 2 pi 1 MHz`, C = 100 pF/m, 0.1 m, shorted: `sqrt(z/y) tanh(l sqrt(z y))`. At the
+/// rows of the table `.ac` gives the table's line (1.1.0: 50.0 instead of 0.495 mohm at 10 MHz), and
+/// `.tran` names the error of its fit.
+#[test]
+fn falling_resistance_follows_the_table() {
+    let z = |f: f64| Z(0.5, 0.0) / Z(1.0, f / 1e6) + Z(0.0, 2.0 * PI * f * 250e-9);
+    let input = |f: f64| {
+        let (a, b, _) = abcd(z(f), Z(0.0, 2.0 * PI * f * 100e-12), 0.1);
+        b / a
+    };
+    let table = |per_decade: u32| {
+        let mut t = String::from(
+            "# rlgc 1\nconductors 1\nunit f Hz  R ohm/m  L H/m  G S/m  C F/m\n\
+             0 0.5 1.704225284540523e-07 0 1e-10\n",
+        );
+        for k in 0..=2 * per_decade {
+            let f = 1e5 * fs_libm::pow(10.0, f64::from(k) / f64::from(per_decade));
+            let z = z(f);
+            t += &format!(
+                "{f:.17e} {:.17e} {:.17e} 0 1e-10\n",
+                z.0,
+                z.1 / (2.0 * PI * f)
+            );
+        }
+        t
+    };
+    let file = std::env::temp_dir().join(format!("fs-fall-{}.rlgc", tmp_tag()));
+    let deck = |more: &str| {
+        format!(
+            "* short\nI1 0 a AC 1\nVs b 0 0\nW1 a 0 b 0 N=1 L=0.1 FILE=\"{}\"\n{more}\n.end\n",
+            file.display()
+        )
+    };
+    for (per_decade, between) in [(1, 0.35), (10, 0.02)] {
+        std::fs::write(&file, table(per_decade)).unwrap();
+        let r = run("line_fall", &deck(".ac dec 20 100k 10meg"));
+        let p = &r.plots[0];
+        for (k, (f, v)) in freqs(p).iter().zip(complex(p, "V(a)")).enumerate() {
+            let want = input(*f);
+            let e = v.0 / want.0 - 1.0;
+            let limit = if k % (20 / per_decade) as usize == 0 {
+                1e-6
+            } else {
+                between
+            };
+            assert!(
+                e.abs() < limit,
+                "{per_decade}: R at {f:e}: {} {}",
+                v.0,
+                want.0
+            );
+        }
+        assert!(
+            !r.log.contains("the fit of the table for .tran"),
+            "{}",
+            r.log
+        );
+    }
+    let r = run(
+        "line_fall",
+        &deck("I2 0 a PULSE(0 1m 0 1u 1u 5u 20u)\n.tran 10u"),
+    );
+    std::fs::remove_file(&file).ok();
+    let said = "WARNING: lossy line w1: the fit of the table for .tran, largest errors at its rows";
+    assert!(r.log.contains(said), "{}", r.log);
+}
+
+/// G = f Gd from 1 Hz to 15 GHz within 1 %; outside the notice gives the deviation.
+#[test]
+fn dielectric_loss_holds_from_1_hz() {
+    let deck = |sweep: &str| {
+        format!(
+            "* Gd\nV1 a 0 AC 1\nW1 a 0 b 0 N=1 L=1u RLGCMODEL=m\nRb b 0 1e18\n\
+             .model m W MODELTYPE=RLGC N=1 Lo=0.3u Co=100p Gd=1e-11\n.ac {sweep}\n.end\n"
+        )
+    };
+    let r = run("line_gd1", &deck("list 1 1k 1meg 1g 15g"));
+    let p = &r.plots[0];
+    for (f, y) in freqs(p).iter().zip(complex(p, "I1(W1)")) {
+        // the load of 1e18 ohm is in y
+        let g = (y.0 - 1e-18) / 1e-6 / f;
+        assert!((g / 1e-11 - 1.0).abs() < 0.01, "G at {f:e}: {g:e}");
+    }
+    assert!(
+        r.log
+            .contains("G = Go + f Gd within 1 % from 1 Hz to 15 GHz")
+    );
+    assert!(!r.log.contains("the part f Gd is"), "{}", r.log);
+    // 1 - (2/pi) atan(1 THz / 100 GHz) = (2/pi) atan(0.1)
+    let r = run("line_gd2", &deck("dec 1 1 100g"));
+    let said = "at 1.000e11 Hz the part f Gd is 6.3 % smaller";
+    assert!(r.log.contains(said), "{}", r.log);
+}

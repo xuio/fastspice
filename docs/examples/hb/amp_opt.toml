@@ -1,0 +1,12 @@
+# fastspice opt amp_opt.toml
+# The most gain that keeps an intercept point of 15 dBm at the output and a current of 8 mA.
+deck = "amp_ip3.cir"
+
+[param]
+RE = { min = 22, max = 220, series = "E12" }
+RC = { min = 100, max = 470, series = "E12" }
+
+[goal]
+oip3 = { min = 15 }          # dBm at the output
+icc = { max = "8m" }         # A, the mean value
+gain = "maximize"            # dB

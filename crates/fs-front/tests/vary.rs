@@ -418,6 +418,7 @@ fn a_swap_is_the_deck_with_the_name_typed_in() {
                     .map(PathBuf::from)
                     .collect(),
                 values: Vec::new(),
+                text: None,
             },
             ..FrontOptions::default()
         };

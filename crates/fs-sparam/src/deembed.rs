@@ -35,8 +35,10 @@ pub struct Deembedded {
     /// lost frequencies. Noise data is not carried over (removing the noise of a fixture is not
     /// defined here).
     pub net: NPort,
-    /// `|Foi^-1| |Fio^-1|` (largest singular values) per frequency: by this factor an error of the
-    /// measurement grows. 100 for 20 dB of loss on each side; inf if the fixture does not transmit.
+    /// `|(1 - D Fii) Foi^-1| |Fio^-1 (1 - Fii D)|` (largest singular values, `D` = the device) per
+    /// frequency: by this factor a small error of the measurement grows, in the worst direction. 100 for
+    /// 20 dB of loss on each side of a matched fixture; a reflection of its inner side can make that up to
+    /// 4 times as much for a passive device. Inf if the fixture does not transmit.
     pub amplification: Vec<f64>,
     /// Number of lost frequencies: the amplification exceeds [`AMPLIFICATION_MAX`], a matrix is
     /// singular, or the input was not finite.
@@ -196,7 +198,21 @@ fn one(
         }
         m[i * n + i] = add(m[i * n + i], ONE);
     }
-    (amp, solve_right(n, &x, &m))
+    let Some(dut) = solve_right(n, &x, &m) else {
+        return (amp, None);
+    };
+    // M = Foo + Foi (1 - D Fii)^-1 D Fio, so dD = (1 - D Fii) Foi^-1 dM Fio^-1 (1 - Fii D)
+    let rest = |a: &[C64], b: &[C64]| -> Vec<C64> {
+        let ab = matmul(n, a, b);
+        id.iter().zip(ab).map(|(i, v)| sub(*i, v)).collect()
+    };
+    let left = matmul(n, &rest(&dut, ii), &a);
+    let right = matmul(n, &b, &rest(ii, &dut));
+    let amp = largest_singular_value(n, &left) * largest_singular_value(n, &right);
+    if amp.is_nan() || amp > AMPLIFICATION_MAX {
+        return (if amp.is_nan() { f64::INFINITY } else { amp }, None);
+    }
+    (amp, Some(dut))
 }
 
 fn inverse(n: usize, a: &[C64], id: &[C64]) -> Option<Vec<C64>> {

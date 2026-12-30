@@ -1,0 +1,26 @@
+* rf_doubler: diode frequency doubler, 100 to 200 MHz, tuned output
+*# purpose: diode frequency doubler, 100 to 200 MHz, tuned output
+*# kind: solved
+*# out: V(x) V(out)
+*# period: 1e-08
+*# settle: 300
+*# steps: 2000
+*# grid: 81
+V1 s 0 SINE(0 3 100Meg)
+RS s p 50
+L1 p 0 1u Rser=0
+L2 a 0 1u Rser=0
+L3 0 b 1u Rser=0
+K1 L1 L2 0.99
+K2 L1 L3 0.99
+K3 L2 L3 0.99
+D1 a x DS
+D2 b x DS
+RX x 0 150
+CX x out 5p
+LO out 0 40n Rser=0
+CO out 0 10.8p
+RO out 0 750
+.model DS D(IS=1e-8 N=1.05 CJO=0.6p VJ=0.5 M=0.4)
+.hb 100Meg order=63
+.end

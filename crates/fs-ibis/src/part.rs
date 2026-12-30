@@ -855,13 +855,13 @@ impl IbisPart {
                 }
             }
         }
-        if t.assumed && t.vdiff.is_none() {
-            self.note(
-                Level::Notice,
-                "thresholds",
-                line,
-                "Vinl or Vinh is missing: the format's defaults 0.8 V and 2.0 V are used",
-            );
+        if t.assumed {
+            let msg = if t.vdiff.is_some() {
+                "only thresholds of a differential pair (Vdiff_ac): rx of a single pin is not available"
+            } else {
+                "Vinl or Vinh is missing: the format's defaults 0.8 V and 2.0 V are used"
+            };
+            self.note(Level::Notice, "thresholds", line, msg);
         }
         if t.vinl > t.vinh {
             let msg = format!("Vinl {} V is above Vinh {} V", t.vinl, t.vinh);

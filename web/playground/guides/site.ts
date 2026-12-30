@@ -150,7 +150,7 @@ const tools = [
   ["loop-stability/", "Loop gain and phase margin"],
   ["optimize/buck-converter/", "Buck converter optimizer"],
   ["optimize/monte-carlo/", "Monte Carlo analysis"],
-  ["gallery/", "40 circuit examples"],
+  ["gallery/", "43 circuit examples"],
 ];
 function page(g?: (typeof guides)[number]) {
   const root = g ? "../../" : "../";

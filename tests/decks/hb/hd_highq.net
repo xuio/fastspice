@@ -1,0 +1,20 @@
+* hd_highq: resonator with Q = 1000 and a detector: .tran needs thousands of periods
+*# purpose: resonator with Q = 1000 and a detector: .tran needs thousands of periods
+*# kind: solved
+*# out: V(t) V(det)
+*# period: 1e-07
+*# settle: 6000
+*# steps: 4000
+*# grid: 61
+V1 s 0 SINE(0 1 10Meg)
+RS s s1 50
+CK s1 t 1p
+L1 t l1 1u Rser=0
+R1 l1 0 62.8m
+C1 t 0 251.8p
+D1 t det DDET
+CD det 0 10p
+RD det 0 10Meg
+.model DDET D(IS=1e-9 N=1.05 CJO=0.3p VJ=0.5 M=0.4)
+.hb 10Meg order=15
+.end

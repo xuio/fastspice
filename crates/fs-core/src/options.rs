@@ -327,6 +327,10 @@ pub struct Opts {
     /// switched the expression retries to end just before the located crossing; a short step
     /// then crosses it. On by default; 0 = off, bit for bit the steps without the rule.
     pub bloc: bool,
+    /// The same for the narrow smooth edges of such sources, `limit((V(c)-V(r))/10m+0.5,0,1)`
+    /// (`.options fs_bedge=0|1`). On by default; 0 = off, bit for
+    /// bit the steps without the rule. A run that jumped many of them ends with a WARNING.
+    pub bedge: bool,
     /// OP envelope check (`.options fs_openv`, op.rs `op_checked`): on by default; 0
     /// accepts a direct Newton OP beyond the envelope without the second opinion.
     pub openv: bool,
@@ -340,6 +344,10 @@ pub struct Opts {
     /// not a spec): when G17 refinement does not converge, the LU is reordered with
     /// `pivrel = max(pivrel, this)` for the rest of the run and the iteration repeated (once).
     pub g17_repivot: f64,
+    /// `fs_noiselin`: `.noise` takes the channel noise of MOSFETs and JFETs in the linear
+    /// region from the channel's conductance, as `.noise ... hb` does. Default off: LTspice's
+    /// `8/3 kT gm`.
+    pub noise_linear: bool,
 }
 
 /// `.tran` parameters.
@@ -457,16 +465,39 @@ pub const OPTIONS: &[&str] = &[
     "fs_swloc",
     "fs_swlocj",
     "fs_bloc",
+    "fs_bedge",
     "fs_openv",
     "fs_latent",
     // read by the output stage ([`meas_smooth`])
     "fs_meassmooth",
+    // sidebands `.ac ... hb` writes (`hb::side_option`)
+    "fs_hbside",
+    // 0: no check whether the `.hb` solution is stable (`hb::stable_option`)
+    "fs_hbstable",
+    // 1: channel noise in the linear region for `.noise` ([`noise_linear`])
+    "fs_noiselin",
 ];
 
 /// `.options fs_meassmooth`: `.meas` reads the modified-trap smoothed
 /// values, as LTspice does (default), or with `0` the values the solver computed.
 pub fn meas_smooth(c: &Circuit) -> bool {
     fs_flag_on(c, "fs_meassmooth")
+}
+
+/// `fs_noiselin`: the last setting wins; 0 (default) or 1.
+fn noise_linear(c: &Circuit) -> Result<bool, Decline> {
+    let set = |p: &&fs_ir::Param| p.key == "fs_noiselin";
+    match c.options.other.iter().rev().find(set).map(|p| &p.value) {
+        None => Ok(false),
+        Some(fs_ir::Value::Num(v)) if *v == 0.0 || *v == 1.0 => Ok(*v == 1.0),
+        Some(_) => Err(Decline::new(
+            "lt:option:fs_noiselin:invalid",
+            None,
+            "option fs_noiselin must be 0 or 1: does .noise take the channel noise of MOSFETs and \
+             JFETs in the linear region from the channel's conductance"
+                .to_string(),
+        )),
+    }
 }
 
 /// `fs_g17repivot`: the last setting wins; 0 (off) or a pivot threshold in (0, 1].
@@ -1105,6 +1136,7 @@ impl Opts {
             swloc: int_opt(c, "fs_swloc", 0, 1, 1)? == 1,
             swlocj: int_opt(c, "fs_swlocj", 1, 9, 1)? as u8,
             bloc: int_opt(c, "fs_bloc", 0, 1, 1)? == 1,
+            bedge: int_opt(c, "fs_bedge", 0, 1, 1)? == 1,
             openv: fs_flag_on(c, "fs_openv"),
             latent_bsim3: latent_bsim3(c)?,
             itl,
@@ -1183,6 +1215,7 @@ impl Opts {
             s1_lanes: s1_level(c)?,
             lu_s1: lu_s1(c)?,
             g17_repivot: g17_repivot(c)?,
+            noise_linear: noise_linear(c)?,
         })
     }
 }
@@ -1237,7 +1270,8 @@ pub fn analyses(c: &Circuit) -> Result<(Option<TranSpec>, bool), Decline> {
             Analysis::Ac { .. }
             | Analysis::Dc { .. }
             | Analysis::Tf { .. }
-            | Analysis::Noise { .. } => {}
+            | Analysis::Noise { .. }
+            | Analysis::Hb { .. } => {}
         }
     }
     Ok((tran, op))

@@ -1,0 +1,15 @@
+XU[0] D[0] o m9
+XU[1] D[1] o m9
+XX5 o 0 chip
+XU6 o 0 chip
+
+* block symbol definitions
+.subckt m9 IN OUT
+R1 IN OUT 1k
+XU5 IN OUT chip
+.ends m9
+
+.op
+.lib chip.lib
+.backanno
+.end

@@ -1,8 +1,13 @@
 //! Stability, gains, VSWR and group delay: pure functions of S.
 //!
 //! `D = S11 S22 - S12 S21`, `t = |S12 S21|`, `n = 1 - |S11|^2 - |S22|^2 + |D|^2`.
+//!
+//! These textbook forms lose all digits when both reflections are next to 1 (a part close to
+//! an open got K = 0). With `p = 1 - |S11|^2`, `q = 1 - |S22|^2` they are, exactly,
+//! `n = p q - 2 Re(S11 S22 (S12 S21)*) + t^2` and `S22 - D S11* = S22 p + S11* S12 S21`; nothing
+//! cancels there that does not cancel in the network.
 
-use crate::dense::{ONE, abs, abs2, add, conj, fma, mul, neg, sub};
+use crate::dense::{ONE, abs, abs2, add, conj, fma, mul, neg, one_less_abs2, scale, sub};
 use crate::{C64, NPort};
 
 /// Stability and maximum gain of a two-port at one frequency (ratios, not dB).
@@ -36,9 +41,10 @@ pub fn stability(s: &[C64]) -> Stability {
     let bc = mul(b, c);
     let d = fma(a, e, neg(bc));
     let t = abs(bc);
-    let n = 1.0 - abs2(a) - abs2(e) + abs2(d);
-    let mu1 = (1.0 - abs2(a)) / (abs(sub(e, mul(d, conj(a)))) + t);
-    let mu2 = (1.0 - abs2(e)) / (abs(sub(a, mul(d, conj(e)))) + t);
+    let (p, q) = (one_less_abs2(a), one_less_abs2(e));
+    let n = p * q - 2.0 * mul(mul(a, e), conj(bc)).re + abs2(bc);
+    let mu1 = p / (abs(fma(conj(a), bc, scale(e, p))) + t);
+    let mu2 = q / (abs(fma(conj(e), bc, scale(a, q))) + t);
     let msg = abs(c) / abs(b);
     let mag = if mu1 >= 1.0 {
         let q = (n - 2.0 * t) * (n + 2.0 * t);
@@ -83,26 +89,32 @@ pub fn gains(s: &[C64], gs: C64, gl: C64) -> Gains {
     let (a, e) = (s[0], s[3]);
     let bc = mul(s[1], s[2]);
     let g = abs2(s[2]);
-    let u = sub(ONE, mul(a, gs));
-    let v = sub(ONE, mul(e, gl));
-    let ps = 1.0 - abs2(gs);
-    let pl = 1.0 - abs2(gl);
+    let u = fma(neg(a), gs, ONE);
+    let v = fma(neg(e), gl, ONE);
+    let ps = one_less_abs2(gs);
+    let pl = one_less_abs2(gl);
+    // |x|^2 - |s x + y|^2
+    let less = |x: C64, s: C64, y: C64| {
+        abs2(x) * one_less_abs2(s) - 2.0 * mul(mul(s, x), conj(y)).re - abs2(y)
+    };
     let over = |num: f64, den: f64| if den > 0.0 { num / den } else { f64::NAN };
     let loop_ = fma(u, v, neg(mul(bc, mul(gs, gl))));
     Gains {
         gt: ps * g * pl / abs2(loop_),
-        ga: over(ps * g, abs2(u) - abs2(fma(e, u, mul(bc, gs)))),
-        gp: over(g * pl, abs2(v) - abs2(fma(a, v, mul(bc, gl)))),
+        ga: over(ps * g, less(u, e, mul(bc, gs))),
+        gp: over(g * pl, less(v, a, mul(bc, gl))),
     }
 }
 
 /// Voltage standing wave ratio `(1 + |Sii|)/(1 - |Sii|)`; inf for `|Sii| >= 1`.
 pub fn vswr(sii: C64) -> f64 {
-    let m = abs(sii);
-    if m >= 1.0 {
+    // (1 - m) (1 + m)
+    let q = one_less_abs2(sii);
+    if q <= 0.0 {
         return f64::INFINITY;
     }
-    (1.0 + m) / (1.0 - m)
+    let m = abs(sii);
+    (1.0 + m) * (1.0 + m) / q
 }
 
 /// Group delay of one S-parameter.

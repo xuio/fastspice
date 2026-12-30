@@ -1,0 +1,13 @@
+* cf_diode1: diode on a voltage source, one tone: modified Bessel functions I_n
+*# purpose: diode on a voltage source, one tone: modified Bessel functions I_n
+*# kind: closed
+*# out: I(V1)
+*# period: 1e-06
+*# settle: 2
+*# steps: 4000
+*# grid: 81
+V1 a 0 SINE(0.45 0.3 1Meg)
+D1 a 0 DX
+.model DX D(IS=1e-12 N=1.2)
+.hb 1Meg order=25
+.end

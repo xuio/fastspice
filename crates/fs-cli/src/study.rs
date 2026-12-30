@@ -12,9 +12,14 @@
 //! - `run <i> <point|-> <max steps> {<slot> <operations>}`,
 //! - `fs-run <i> <status> <reason> <steps> <applied...> <points...> <notices...>`,
 //!
+//! - without a model cache, in both directions before these lines: `model ...`, a fitted model of an S-parameter
+//!   file or line that the other side may not have (as in [`crate::steppool`]): no process fits again what another
+//!   one has fitted. A damaged one costs a fit, never a result,
+//!
 //! fields separated by tabs, numbers as the bits of the f64. A process that ends without its
 //! answer fails its run with [`Status::Internal`]; the next run gets a new one.
 
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -22,19 +27,30 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use fs_front::FrontOptions;
+use fs_front::typed::rewire::at_home;
 use fs_front::vary::{Applied, Catalog, Op, Override, Resolved, Slot};
+use fs_ir::transtate::{TranSave, TranState};
+use fs_ir::{Analysis, Circuit, FuncDef};
 use fs_out::AnalysisKind;
 use fs_out::meas::MeasSpec;
 use fs_out::meas::eval::{FailReason, Num, Stop};
-use fs_out::meas::expr::Node;
 use fs_out::meas::parse::parse_meas;
 use fs_out::plot::C64;
 use fs_out::post::MeasPrecision;
+use fs_sparam::stored;
 
 use crate::engine;
-use crate::job::{self, Control, JobError, JobRequest, Opts, StepLimit};
+use crate::job::{self, Control, JobError, JobRequest, Opts, StepLimit, VecData, VectorSel};
+use crate::meas_sort::{Card, Sort, sort_of};
 use crate::par::{self, MemBudget};
-use crate::steppool::Transport;
+use crate::points::Points;
+use crate::steppool::{Conn, Transport, model_from, model_line};
+
+pub mod hosts;
+pub mod many;
+
+use hosts::{Hosts, There};
 
 /// The hidden flag that makes `fastspice` a run worker of one deck.
 pub const RUN_WORKER_FLAG: &str = "--jobs-run-worker";
@@ -134,7 +150,7 @@ pub struct RunResult {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Part {
     /// 20 log10 of the magnitude, as the `.log` shows it. A [`Study`] reads the real part of a
-    /// card that gives dB itself ([`reads_db`]).
+    /// card that gives a number itself ([`reads_real`]).
     #[default]
     Db,
     Mag,
@@ -159,6 +175,16 @@ impl Part {
             Part::Im => z.im,
         }
     }
+
+    /// [`Part::of`] when it is a number that can be judged ([`fs_analysis::stats::usable`]).
+    pub fn usable(self, v: Num) -> Option<f64> {
+        use fs_analysis::stats::usable;
+        let there = match v {
+            Num::R(x) => usable(x),
+            Num::C(z) => usable(z.re) && usable(z.im),
+        };
+        Some(self.of(v)).filter(|x| there && usable(*x))
+    }
 }
 
 /// A required range of a `.meas` value, at every `.step` point.
@@ -168,6 +194,47 @@ pub struct Goal {
     pub part: Part,
     pub min: Option<f64>,
     pub max: Option<f64>,
+}
+
+/// Gives a column of a run by its name.
+pub type Columns<'a> = &'a dyn Fn(&str) -> Option<Vec<f64>>;
+
+/// Gives a column of a `.hb` run by its name: one complex value (re, im) per line.
+pub type Lines<'a> = &'a dyn Fn(&str) -> Option<Vec<(f64, f64)>>;
+
+/// Reads the waveforms of a run where it was made; what it gives is added to the run's values
+/// ([`PointValues::values`]). Only for runs on threads.
+pub trait WaveReader: Send + Sync + std::fmt::Debug {
+    /// The columns it needs, as `V(out)`, `I(R1)`.
+    fn columns(&self) -> Vec<String>;
+    /// `set`: the values of the run. `col` gives a column by its name in [`WaveReader::columns`],
+    /// `None`: the run has none. `settled`: a `.tran ... steady` that stopped by itself.
+    fn read(
+        &self,
+        set: &[Applied],
+        t: &[f64],
+        col: Columns<'_>,
+        settled: bool,
+    ) -> Vec<(String, Value)>;
+    /// What more there is to say about a `.tran ... steady` that did not stop by itself; `ahead`:
+    /// [`job::StepResult::ahead`].
+    fn unsettled(
+        &self,
+        _: &[Applied],
+        _ahead: &[(String, fs_spec::steady::Ahead)],
+        _t: &[f64],
+        _: Columns<'_>,
+    ) -> Vec<(String, Value)> {
+        Vec::new()
+    }
+    /// The deck has `.hb` in place of `.tran`: [`WaveReader::read_lines`] is called.
+    fn lines(&self) -> bool {
+        false
+    }
+    /// The same from the spectrum of a `.hb` run; `f`: the frequencies, from 0 Hz.
+    fn read_lines(&self, _: &[Applied], _f: &[f64], _: Lines<'_>) -> Vec<(String, Value)> {
+        Vec::new()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -180,7 +247,17 @@ pub struct StudyOptions {
     /// Ends a run after this many accepted steps plus Newton iterations: reproducible, unlike a
     /// time limit.
     pub max_steps: Option<u64>,
+    /// The same for single runs, by their number.
+    pub most: Arc<BTreeMap<u64, u64>>,
+    /// Ends a run after this time. Runs on threads only; which runs it ends depends on the
+    /// machine and on what else runs there.
+    pub time_limit: Option<Duration>,
     pub goals: Vec<Goal>,
+    pub reader: Option<Arc<dyn WaveReader>>,
+    /// Runs on threads only: the time all runs have in common is simulated once.
+    pub settled: Option<Settled>,
+    /// The runs are done there, as many at the same time as these machines allow.
+    pub hosts: Option<Arc<Hosts>>,
 }
 
 impl StudyOptions {
@@ -190,8 +267,76 @@ impl StudyOptions {
             jobs: 1,
             mem: None,
             max_steps: None,
+            most: Arc::default(),
+            time_limit: None,
             goals: Vec::new(),
+            reader: None,
+            settled: None,
+            hosts: None,
         }
+    }
+
+    /// The most steps of the run `index`.
+    pub(crate) fn steps_of(&self, index: u64) -> Option<u64> {
+        let l = self.most.get(&index).copied();
+        self.max_steps.into_iter().chain(l).min()
+    }
+}
+
+/// Two states agree within this part of a value, or this many V or A, the accuracy of a run
+/// (default reltol and vntol): another gain in the matrix rounds the last digits in another way,
+/// and that moves the time steps of a converter (measured: 3e-5).
+const SAME: (f64, f64) = (1e-3, 1e-6);
+
+type Cell = Arc<Mutex<Option<Option<Arc<TranState>>>>>;
+
+/// Runs of one circuit that differ only from the time `at` on: the state there is found
+/// once for each set of the other values, by the run that needs it first, and all start from it.
+/// It is used only when nothing of what differs is there before `at`: the state with it switched
+/// off and the one with it at its largest must agree in every unknown ([`SAME`]). Else, and when the time before
+/// cannot be run alone, every run is a whole one.
+#[derive(Clone, Debug)]
+pub struct Settled {
+    at: f64,
+    /// Parameters that act from `at` on only: name, value that switches it off, largest value.
+    acts: Vec<(String, f64, f64)>,
+    states: Arc<Mutex<HashMap<String, Cell>>>,
+}
+
+impl Settled {
+    pub fn new(at: f64, acts: Vec<(String, f64, f64)>) -> Settled {
+        Settled {
+            at,
+            acts,
+            states: Arc::default(),
+        }
+    }
+
+    fn acts(&self, s: &Slot) -> Option<&(String, f64, f64)> {
+        self.acts
+            .iter()
+            .find(|a| matches!(s, Slot::Param(n) if *n == a.0))
+    }
+
+    /// The place of the state that the run `set` starts from.
+    fn cell(&self, set: &Resolved) -> Cell {
+        let other = set.slots().iter().filter(|s| self.acts(&s.0).is_none());
+        let key = format!("{:?}", other.collect::<Vec<_>>());
+        let mut all = self.states.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::clone(all.entry(key).or_default())
+    }
+
+    /// `set` with everything that acts later switched off, or at its largest.
+    fn before(&self, set: &Resolved, largest: bool) -> Resolved {
+        let mut r = Resolved::default();
+        for (s, ops) in set.slots() {
+            let ops = match self.acts(s) {
+                Some(a) => vec![Op::Set(if largest { a.2 } else { a.1 })],
+                None => ops.clone(),
+            };
+            r.push(s.clone(), ops);
+        }
+        r
     }
 }
 
@@ -224,33 +369,13 @@ impl From<JobError> for StudyError {
     }
 }
 
-/// The result of the card is in dB because its expression makes it so (`FIND db(V(out))`, or
-/// `PARAM g1-g2` of two such cards). The engine keeps such a value as a complex number with the
-/// dB in the real part, so a goal reads that part and does not take the dB of it again.
-pub fn reads_db(card: &MeasSpec, cards: &[MeasSpec]) -> bool {
-    fn db(n: &Node, cards: &[MeasSpec], depth: usize) -> bool {
-        match n {
-            Node::Call(f, a) => match f.to_ascii_lowercase().as_str() {
-                "db" => true,
-                "min" | "max" => a.iter().any(|n| db(n, cards, depth)),
-                _ => false,
-            },
-            Node::Un(_, a) => db(a, cards, depth),
-            Node::Bin("+" | "-" | "*" | "/", a, b) | Node::Tern(_, a, b) => {
-                db(a, cards, depth) || db(b, cards, depth)
-            }
-            // the result of another card; a circle of names ends at the depth
-            Node::Name(s) => (cards.iter().find(|c| c.name.eq_ignore_ascii_case(s)))
-                .is_some_and(|c| depth > 0 && of(c, cards, depth - 1)),
-            Node::Num(_) | Node::Probe(_) | Node::Bin(..) => false,
-        }
-    }
-    fn of(card: &MeasSpec, cards: &[MeasSpec], depth: usize) -> bool {
-        (card.expr.as_deref())
-            .and_then(|e| fs_out::meas::expr::parse(e).ok())
-            .is_some_and(|n| db(&n, cards, depth))
-    }
-    of(card, cards, cards.len().min(50))
+/// The result of the card is a number and no complex signal: `mag()`, `ph()`, a time, a constant,
+/// `PARAM` of those, or a level (`FIND db(V(out))`, `if(c,db(V(a)),db(V(b)))`, a `.func` of the
+/// deck around it). The engine may keep such a value as a complex number with the value in the
+/// real part, so a goal reads that part and takes no dB of it. The same rule as in `analyze stats`.
+pub fn reads_real(card: &MeasSpec, cards: &[MeasSpec], funcs: &[FuncDef]) -> bool {
+    let all: Vec<Card> = cards.iter().map(Card::of).collect();
+    sort_of(&Card::of(card), &all, funcs) != Sort::Signal
 }
 
 /// A deck opened for many runs.
@@ -258,17 +383,41 @@ pub struct Study {
     deck: PathBuf,
     o: StudyOptions,
     catalog: Catalog,
-    /// The `.meas` cards that give dB ([`reads_db`]), lower case.
-    in_db: Vec<String>,
+    /// The `.meas` cards that give a number ([`reads_real`]), lower case.
+    numbers: Vec<String>,
     /// `.step` points of the deck as written.
     points: usize,
     procs: Option<Box<dyn Transport + Send>>,
+    there: Option<There>,
     idle: Mutex<Vec<Worker>>,
     /// Working memory of one run, bytes.
     each: AtomicU64,
+    /// Unknowns of the circuit.
+    pub unknowns: usize,
+    /// Its S-parameter files.
+    pub snps: Vec<fs_ir::SnpBlock>,
 }
 
 impl Study {
+    /// [`Study::open`] of a deck that a command made from the one that `user` reads: an error names
+    /// the line there.
+    pub fn open_made(
+        deck: &Path,
+        o: StudyOptions,
+        user: &FrontOptions,
+    ) -> Result<Study, StudyError> {
+        let made = o.opts.swaps.text.clone().unwrap_or_default();
+        Study::open(deck, o, None).map_err(|mut e| {
+            if let StudyError::Job(JobError::Declined(found)) = &mut e {
+                for f in found {
+                    f.text = at_home(&f.text, deck, user, &made);
+                    f.loc = f.loc.take().map(|l| at_home(&l, deck, user, &made));
+                }
+            }
+            e
+        })
+    }
+
     /// Reads the deck and checks that it can run as written. `procs`: the workers are processes
     /// (else threads).
     pub fn open(
@@ -276,6 +425,14 @@ impl Study {
         mut o: StudyOptions,
         procs: Option<Box<dyn Transport + Send>>,
     ) -> Result<Study, StudyError> {
+        if o.reader.is_some() {
+            if procs.is_some() || o.hosts.is_some() {
+                return Err(StudyError::Input(vec![
+                    "internal: waveforms are read on threads only".into(),
+                ]));
+            }
+            o.opts.raw_double = true;
+        }
         // differences of small effects would drown in float32
         o.opts.meas_precision = Some(MeasPrecision::Double);
         o.opts = job::with_spill_dir(deck, &o.opts);
@@ -292,10 +449,11 @@ impl Study {
         let cards: Vec<MeasSpec> = (d.circuits[0].meas.iter())
             .filter_map(|c| parse_meas(&c.text, AnalysisKind::Tran).ok())
             .collect();
+        let funcs = &d.circuits[0].funcs;
         let mut missing = Vec::new();
         for g in &mut o.goals {
             match cards.iter().find(|c| c.name.eq_ignore_ascii_case(&g.name)) {
-                Some(c) if g.part == Part::Db && reads_db(c, &cards) => g.part = Part::Re,
+                Some(c) if g.part == Part::Db && reads_real(c, &cards, funcs) => g.part = Part::Re,
                 Some(_) => {}
                 None => missing.push(format!("{}: no .meas of this deck has that name", g.name)),
             }
@@ -304,36 +462,52 @@ impl Study {
             return Err(StudyError::Input(missing));
         }
         let each = match o.mem {
-            Some(_) => engine::work_bytes(&d.circuits[0], o.opts.spec).bytes(),
-            None => 0,
+            _ if o.mem.is_some() || o.hosts.is_some() => {
+                engine::work_bytes(&d.circuits[0], o.opts.spec, &engine::Caches::default()).bytes()
+            }
+            _ => 0,
         };
+        let there = (o.hosts.as_ref()).map(|h| There::new(h, deck, &o.opts, each));
         Ok(Study {
             deck: deck.to_path_buf(),
             catalog: src.catalog(),
-            in_db: (cards.iter().filter(|c| reads_db(c, &cards)))
+            numbers: (cards.iter().filter(|c| reads_real(c, &cards, funcs)))
                 .map(|c| c.name.to_lowercase())
                 .collect(),
             points: d.circuits.len(),
+            unknowns: d.circuits[0].unknowns.len(),
+            snps: d.circuits[0].snps.clone(),
             o,
             procs,
+            there: there.transpose()?,
             idle: Mutex::new(Vec::new()),
             each: AtomicU64::new(each),
         })
     }
 
     /// The part to take of the value of the `.meas` `name` when a goal asks for `part`: a card
-    /// that gives dB itself has them in the real part.
+    /// that gives a number itself has it in the real part.
     pub fn part_to_read(&self, name: &str, part: Part) -> Part {
-        if part == Part::Db && self.in_db.contains(&name.to_lowercase()) {
+        if part == Part::Db && self.numbers.contains(&name.to_lowercase()) {
             Part::Re
         } else {
             part
         }
     }
 
+    /// The working memory of one run, bytes (0 without [`StudyOptions::mem`]).
+    pub fn work_bytes(&self) -> u64 {
+        self.each.load(Ordering::SeqCst)
+    }
+
     /// The engine options of the runs.
     pub fn opts(&self) -> &Opts {
         &self.o.opts
+    }
+
+    /// `.step` points of the deck as written (1 without `.step`).
+    pub fn points(&self) -> usize {
+        self.points
     }
 
     /// The names and values of the deck.
@@ -372,16 +546,26 @@ impl Study {
         mut sink: impl FnMut(RunResult) -> ControlFlow<()>,
     ) -> Result<(), StudyError> {
         let sets = self.check(specs)?;
-        let budget = MemBudget::new(self.o.mem.unwrap_or(u64::MAX));
+        // elsewhere each machine looks after its own memory
+        let (jobs, mem) = match &self.o.hosts {
+            Some(h) => (h.lanes(), None),
+            None => (self.o.jobs.max(1), self.o.mem),
+        };
+        let budget = MemBudget::new(mem.unwrap_or(u64::MAX));
         let stopped = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
         let mut cancelled = false;
         par::ordered(
             specs.len(),
-            self.o.jobs.max(1),
+            jobs,
             &budget,
             &self.each,
             |i, stop| {
-                let line = request(specs[i].index, specs[i].point, self.o.max_steps, &sets[i]);
+                let line = request(
+                    specs[i].index,
+                    specs[i].point,
+                    self.o.steps_of(specs[i].index),
+                    &sets[i],
+                );
                 let stop = || stop.is_some_and(|c| c.load(Ordering::Relaxed)) || stopped();
                 self.on_worker(specs[i].index, line, &stop)
             },
@@ -398,7 +582,8 @@ impl Study {
             },
         );
         if cancelled {
-            return Err(JobError::Cancelled.into());
+            let lost = self.o.hosts.as_ref().and_then(|h| h.error());
+            return Err(lost.unwrap_or(JobError::Cancelled.into()));
         }
         Ok(())
     }
@@ -477,7 +662,10 @@ impl Study {
             ..JobRequest::default()
         };
         let mut w = Runner::open(&self.deck, self.o.opts.clone());
-        let max = self.o.max_steps;
+        w.reader.clone_from(&self.o.reader);
+        w.time_limit = self.o.time_limit;
+        w.settled.clone_from(&self.o.settled);
+        let max = self.o.steps_of(spec.index);
         let (mut r, text) = w.run(spec.index, spec.point, max, &set, cancel, &req);
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) && r.status == Status::Failed {
             return Err(JobError::Cancelled.into());
@@ -489,52 +677,84 @@ impl Study {
         Ok(r)
     }
 
+    /// The time axis and the columns `names` of one run (those it has), in this thread.
+    pub fn waves(&self, spec: &RunSpec, names: &[String]) -> Result<Waves, StudyError> {
+        Ok(self.waves_said(spec, names)?.0)
+    }
+
+    /// [`Study::waves`] and the notices of the run.
+    pub fn waves_said(
+        &self,
+        spec: &RunSpec,
+        names: &[String],
+    ) -> Result<(Waves, Vec<String>), StudyError> {
+        let set = self.check(std::slice::from_ref(spec))?.swap_remove(0);
+        let mut w = Runner::open(&self.deck, self.o.opts.clone());
+        let keep = Arc::new(Keep(names.to_vec(), Mutex::default()));
+        w.reader = Some(keep.clone());
+        let req = JobRequest::default();
+        let (r, _) = w.run(spec.index, spec.point, self.o.max_steps, &set, None, &req);
+        if r.status != Status::Ok {
+            return Err(StudyError::Input(vec![r.reason]));
+        }
+        let got = std::mem::take(&mut *keep.1.lock().unwrap_or_else(|e| e.into_inner()));
+        Ok((got, r.notices))
+    }
+
     /// One run on an idle or a new worker. `None`: stopped.
     fn on_worker(&self, index: u64, line: String, stop: &dyn Fn() -> bool) -> Option<RunResult> {
         if stop() {
             return None;
+        }
+        if let Some(t) = &self.there {
+            return t.run(self, index, &line, stop);
         }
         let idle = self.idle.lock().unwrap_or_else(|e| e.into_inner()).pop();
         let mut w = match idle.map_or_else(|| self.start(), Ok) {
             Ok(w) => w,
             Err(m) => return Some(internal(index, format!("no worker can be started: {m}"))),
         };
-        if let Err(m) = (w.send)(line) {
-            (w.kill)();
-            return Some(internal(index, m));
-        }
-        loop {
-            match w.rx.recv_timeout(Duration::from_millis(20)) {
-                Ok(l) => match RunResult::from_line(&l) {
-                    Some(r) if r.index == index => {
-                        self.idle.lock().unwrap_or_else(|e| e.into_inner()).push(w);
-                        return Some(r);
-                    }
-                    _ => {
-                        (w.kill)();
-                        return Some(internal(index, format!("bad answer of a worker: {l:.200}")));
-                    }
-                },
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if stop() {
-                        (w.kill)();
-                        return None;
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    (w.kill)();
-                    let m = "the worker ended without a result (crashed or killed)";
-                    return Some(internal(index, m.into()));
-                }
+        match exchange(&mut w, index, line, stop) {
+            End::Answer(r) => {
+                self.idle.lock().unwrap_or_else(|e| e.into_inner()).push(w);
+                Some(r)
             }
+            End::Stopped => None,
+            End::Gone(m) => Some(internal(index, m)),
         }
     }
 
     fn start(&self) -> Result<Worker, String> {
         match &self.procs {
             Some(t) => start_process(&**t),
-            None => start_thread(self.deck.clone(), self.o.opts.clone()),
+            None => start_thread(
+                self.deck.clone(),
+                self.o.opts.clone(),
+                self.o.reader.clone(),
+                self.o.time_limit,
+                self.o.settled.clone(),
+            ),
         }
+    }
+}
+
+/// Time and named columns of a run.
+pub type Waves = (Vec<f64>, Vec<(String, Vec<f64>)>);
+
+/// Keeps the columns it reads ([`Study::waves`]).
+#[derive(Debug)]
+struct Keep(Vec<String>, Mutex<Waves>);
+
+impl WaveReader for Keep {
+    fn columns(&self) -> Vec<String> {
+        self.0.clone()
+    }
+    fn read(&self, _: &[Applied], t: &[f64], col: Columns<'_>, _: bool) -> Vec<(String, Value)> {
+        let cols = (self.0.iter())
+            .filter_map(|n| Some((n.clone(), col(n)?)))
+            .collect();
+        *self.1.lock().unwrap_or_else(|e| e.into_inner()) = (t.to_vec(), cols);
+        Vec::new()
     }
 }
 
@@ -572,12 +792,15 @@ fn judge(goals: &[Goal], r: &mut RunResult) {
                 .values
                 .iter()
                 .find(|(n, _)| n.eq_ignore_ascii_case(&g.name));
-            let v = match v.map(|(_, v)| v.as_ref().map(|v| g.part.of(*v))) {
-                Some(Ok(v)) if !v.is_nan() => v,
+            // a MAX or MIN over no usable point is -inf or +inf: inside a one-sided limit, but
+            // no value
+            let v = match v.map(|(_, v)| v.as_ref().map(|v| g.part.usable(*v))) {
+                Some(Ok(Some(v))) => v,
                 other => {
                     let why = match other {
                         Some(Err(m)) => m.as_str(),
-                        _ => "no value",
+                        Some(Ok(_)) => "no finite value",
+                        None => "no value",
                     };
                     // worse than a missed limit
                     r.status = Status::Missing;
@@ -623,7 +846,70 @@ struct Worker {
     kill: Box<dyn FnMut() + Send>,
 }
 
-fn start_thread(deck: PathBuf, o: Opts) -> Result<Worker, String> {
+/// How a request to a worker ended.
+enum End {
+    Answer(RunResult),
+    /// `stop` said so; the worker was stopped.
+    Stopped,
+    /// The worker is gone, and why.
+    Gone(String),
+}
+
+/// Sends `line`, the run `index`, and waits for its answer.
+fn exchange(w: &mut Worker, index: u64, line: String, stop: &dyn Fn() -> bool) -> End {
+    let end = match (w.send)(line) {
+        Ok(()) => loop {
+            match w.rx.recv_timeout(Duration::from_millis(20)) {
+                Ok(l) => match RunResult::from_line(&l) {
+                    Some(r) if r.index == index => return End::Answer(r),
+                    _ => break End::Gone(format!("bad answer of a worker: {l:.200}")),
+                },
+                Err(mpsc::RecvTimeoutError::Timeout) if stop() => break End::Stopped,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let m = "the worker ended without a result (crashed or killed)";
+                    break End::Gone(m.into());
+                }
+            }
+        },
+        Err(m) => End::Gone(m),
+    };
+    (w.kill)();
+    end
+}
+
+/// The browser build has no thread to spare: the run is done where it is asked for. It cannot be
+/// stopped in the middle; the page ends the whole engine instead.
+#[cfg(target_family = "wasm")]
+fn start_thread(
+    deck: PathBuf,
+    o: Opts,
+    reader: Option<Arc<dyn WaveReader>>,
+    time_limit: Option<Duration>,
+    settled: Option<Settled>,
+) -> Result<Worker, String> {
+    let (answers, rx) = mpsc::channel::<String>();
+    let mut r = Runner::open(&deck, o);
+    r.reader = reader;
+    r.time_limit = time_limit;
+    r.settled = settled;
+    Ok(Worker {
+        send: Box::new(move |l| {
+            (answers.send(r.answer(&l, None))).map_err(|_| "the study ended".to_string())
+        }),
+        rx,
+        kill: Box::new(|| {}),
+    })
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn start_thread(
+    deck: PathBuf,
+    o: Opts,
+    reader: Option<Arc<dyn WaveReader>>,
+    time_limit: Option<Duration>,
+    settled: Option<Settled>,
+) -> Result<Worker, String> {
     let (tx, requests) = mpsc::channel::<String>();
     let (answers, rx) = mpsc::channel::<String>();
     let stop = Arc::new(AtomicBool::new(false));
@@ -633,6 +919,9 @@ fn start_thread(deck: PathBuf, o: Opts) -> Result<Worker, String> {
         .stack_size(par::STACK)
         .spawn(move || {
             let mut r = Runner::open(&deck, o);
+            r.reader = reader;
+            r.time_limit = time_limit;
+            r.settled = settled;
             // the sender is dropped with the study
             for line in requests {
                 if answers.send(r.answer(&line, Some(&flag))).is_err() {
@@ -655,6 +944,11 @@ fn start_process(t: &dyn Transport) -> Result<Worker, String> {
         let _g = START.lock().unwrap_or_else(|e| e.into_inner());
         t.start().map_err(|e| e.to_string())?
     };
+    over(c)
+}
+
+/// The worker at the other end of `c`.
+fn over(c: Conn) -> Result<Worker, String> {
     let (answers, rx) = mpsc::channel::<String>();
     let from = c.from;
     std::thread::Builder::new()
@@ -662,7 +956,11 @@ fn start_process(t: &dyn Transport) -> Result<Worker, String> {
         .spawn(move || {
             for line in BufReader::new(from).lines() {
                 let Ok(line) = line else { return };
-                if line.starts_with(ANSWER) {
+                if let Some(m) = line.strip_prefix(MODEL) {
+                    if let Some(h) = model_from(m) {
+                        stored::take_over(h);
+                    }
+                } else if line.starts_with(ANSWER) {
                     if answers.send(line).is_err() {
                         return;
                     }
@@ -673,10 +971,17 @@ fn start_process(t: &dyn Transport) -> Result<Worker, String> {
         })
         .map_err(|e| e.to_string())?;
     let mut to = c.to;
+    // so many of the models known here it has
+    let mut models = 0;
     Ok(Worker {
         send: Box::new(move |mut l| {
             l.push('\n');
-            (to.write_all(l.as_bytes()).and_then(|()| to.flush()))
+            let new = stored::handed(models);
+            models += new.len();
+            (new.iter())
+                .try_for_each(|h| to.write_all(model_line(h).as_bytes()))
+                .and_then(|()| to.write_all(l.as_bytes()))
+                .and_then(|()| to.flush())
                 .map_err(|e| format!("the worker is gone: {e}"))
         }),
         rx,
@@ -702,17 +1007,39 @@ impl Drop for Study {
 pub fn worker_main(deck: &Path, o: &Opts) -> i32 {
     let mut r = Runner::open(deck, o.clone());
     let lines = crate::steppool::parent_watch();
+    if !stored::has_disk() {
+        stored::hand_over();
+    }
     for line in lines.iter() {
         let Ok(line) = line else { return 70 };
+        if let Some(m) = line.strip_prefix(MODEL) {
+            if let Some(h) = model_from(m) {
+                stored::take_over(h);
+            }
+            continue;
+        }
+        let known = stored::handed_count();
         if !lines.start_point() {
             return 70;
         }
         let a = r.answer(&line, None);
         let mut out = std::io::stdout().lock();
+        let models = stored::handed(known);
+        let sent = (models.iter()).try_for_each(|h| out.write_all(model_line(h).as_bytes()));
+        if sent.is_err() {
+            return 70;
+        }
         if writeln!(out, "{a}").and_then(|()| out.flush()).is_err() {
             return 70;
         }
         lines.end_point();
+        if engine::phases_on() {
+            engine::phase_line(format_args!(
+                "fastspice: phases run worker {}: fits {}",
+                std::process::id(),
+                stored::made()
+            ));
+        }
     }
     0
 }
@@ -723,6 +1050,26 @@ struct Runner {
     o: Opts,
     src: Result<fs_front::Source, JobError>,
     caches: engine::Caches,
+    reader: Option<Arc<dyn WaveReader>>,
+    time_limit: Option<Duration>,
+    settled: Option<Settled>,
+}
+
+/// The longest step of the `.tran` of `c`.
+fn ceiling(c: &Circuit) -> f64 {
+    match c.analyses[..] {
+        [Analysis::Tran { tstop, tmax, .. }, ..] => {
+            fs_spec::wave::lt_maxstep(Some(tstop), tmax, c.options.maxstep)
+        }
+        _ => f64::INFINITY,
+    }
+}
+
+/// Its `.tran` lasts `f(tstop)` with steps up to `step`.
+fn lasts(c: &mut Circuit, step: f64, f: impl Fn(f64) -> f64) {
+    if let Some(Analysis::Tran { tstop, tmax, .. }) = c.analyses.first_mut() {
+        (*tstop, *tmax) = (f(*tstop), Some(step));
+    }
 }
 
 impl Runner {
@@ -734,7 +1081,71 @@ impl Runner {
             deck: deck.to_path_buf(),
             o,
             caches: engine::Caches::default(),
+            reader: None,
+            time_limit: None,
+            settled: None,
         }
+    }
+
+    /// The state the run `set` can start from ([`Settled`]). `None`: it has to be a whole one.
+    fn state(&mut self, set: &Resolved, stop: Option<&AtomicBool>) -> Option<Arc<TranState>> {
+        let all = self.settled.clone()?;
+        let cell = all.cell(set);
+        // the others that need the same state wait here for it
+        let mut cell = cell.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(known) = &*cell {
+            return known.clone();
+        }
+        let mut found =
+            [false, true].map(|largest| self.settle(&all.before(set, largest), all.at, stop));
+        let quiet = found[0].take();
+        if stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
+            return None;
+        }
+        let near =
+            |a: f64, b: f64| (a - b).abs() <= SAME.0 * fs_spec::fmax(a.abs(), b.abs()) + SAME.1;
+        let agree = |a: &TranState, b: &TranState| {
+            let mut all = a.unknowns.iter().zip(&b.unknowns);
+            a.unknowns.len() == b.unknowns.len() && all.all(|(a, b)| near(a.1, b.1))
+        };
+        let same = quiet.filter(|q| found[1].as_ref().is_some_and(|l| agree(q, l)));
+        cell.insert(same).clone()
+    }
+
+    fn settle(
+        &mut self,
+        set: &Resolved,
+        at: f64,
+        stop: Option<&AtomicBool>,
+    ) -> Option<Arc<TranState>> {
+        let src = self.src.as_mut().ok()?;
+        let (mut d, _) = job::source_run(src, set, None, &self.o).ok()?;
+        let c = Arc::make_mut(&mut d.circuits[0]);
+        if c.tran_start.is_some() || c.tran_save.is_some() {
+            return None;
+        }
+        let step = ceiling(c);
+        lasts(c, step, |_| at);
+        c.meas.clear();
+        c.tran_save = Some(TranSave::default());
+        let ctl = Control {
+            deadline: self.time_limit.map(|d| Instant::now() + d),
+            cancel: stop,
+            limit: None,
+            noise: None,
+        };
+        let out = job::run_deck(
+            &self.deck,
+            &Points::whole(d, &self.o),
+            &self.o,
+            &JobRequest::default(),
+            ctl,
+            &self.caches,
+            Vec::new(),
+            true,
+            Instant::now(),
+        );
+        out.ok()?.steps.first_mut()?.state.take()
     }
 
     fn answer(&mut self, line: &str, stop: Option<&AtomicBool>) -> String {
@@ -758,23 +1169,38 @@ impl Runner {
         req: &JobRequest,
     ) -> (RunResult, Option<String>) {
         let mut log = None;
+        let mut req = req.clone();
+        if let Some(r) = &self.reader {
+            let axis = if r.lines() { "frequency" } else { "time" };
+            let axis = std::iter::once(axis.to_string());
+            req.vectors = VectorSel::Names(axis.chain(r.columns()).collect());
+        }
+        let req = &req;
+        let from = self.state(set, stop);
         let limit = StepLimit::new(max.unwrap_or(u64::MAX));
         let ctl = Control {
-            deadline: None,
+            deadline: self.time_limit.map(|d| Instant::now() + d),
             cancel: stop,
             limit: Some(&limit),
+            noise: None,
         };
         let mut applied = Vec::new();
         let r = match &mut self.src {
             Err(e) => Err(e.clone()),
-            Ok(src) => job::source_run(src, set, point, &self.o).and_then(|(d, a)| {
+            Ok(src) => job::source_run(src, set, point, &self.o).and_then(|(mut d, a)| {
                 applied = a;
+                if let Some(s) = from {
+                    let c = Arc::make_mut(&mut d.circuits[0]);
+                    let step = ceiling(c);
+                    lasts(c, step, |stop| stop - s.time);
+                    c.tran_start = Some(s);
+                }
                 if let Some(p) = &req.raw {
                     job::check_fra_targets(&self.deck, p, &d.circuits[0])?;
                 }
                 job::run_deck(
                     &self.deck,
-                    &d,
+                    &Points::whole(d, &self.o),
                     &self.o,
                     req,
                     ctl,
@@ -796,11 +1222,15 @@ impl Runner {
                 out.status = Status::Ok;
                 out.notices = j.notices.into_iter().map(|n| n.message).collect();
                 out.points = (j.steps.into_iter())
-                    .map(|s| PointValues {
-                        step: s.values,
-                        values: (s.meas.into_iter())
+                    .map(|mut s| PointValues {
+                        values: (std::mem::take(&mut s.meas).into_iter())
                             .map(|m| (m.name, m.value.map_err(|e| stop_text(&e))))
+                            .chain(
+                                (self.reader.iter())
+                                    .flat_map(|r| read_waves(&**r, &out.applied, &s)),
+                            )
                             .collect(),
+                        step: s.values,
                     })
                     .collect();
             }
@@ -809,6 +1239,11 @@ impl Runner {
                 // the step that passed the limit was not done
                 out.steps = max.unwrap_or(out.steps);
                 out.reason = format!("stopped after {} steps (max_steps)", out.steps);
+            }
+            Err(JobError::Timeout(_)) if self.time_limit.is_some() => {
+                out.status = Status::Stopped;
+                let s = self.time_limit.map_or(0.0, |d| d.as_secs_f64());
+                out.reason = format!("stopped after {s} s (time_limit)");
             }
             Err(e) => {
                 out.status = match e {
@@ -825,10 +1260,40 @@ impl Runner {
     }
 }
 
+/// What `r` reads from the vectors of a finished point.
+fn read_waves(r: &dyn WaveReader, set: &[Applied], s: &job::StepResult) -> Vec<(String, Value)> {
+    if r.lines() {
+        let col = |n: &str| match &s.vectors.iter().find(|v| v.0 == n)?.1 {
+            VecData::Complex(v) => Some(v.clone()),
+            VecData::F64(v) => Some(v.iter().map(|&x| (x, 0.0)).collect()),
+            VecData::F32(v) => Some(v.iter().map(|&x| (f64::from(x), 0.0)).collect()),
+        };
+        let f: Vec<f64> = (col("frequency").unwrap_or_default().iter())
+            .map(|z| z.0)
+            .collect();
+        return r.read_lines(set, &f, &col);
+    }
+    let col = |n: &str| {
+        let v = s.vectors.iter().find(|v| v.0 == n)?;
+        match &v.1 {
+            VecData::F64(v) => Some(v.clone()),
+            VecData::F32(v) => Some(v.iter().map(|&x| f64::from(x)).collect()),
+            VecData::Complex(_) => None,
+        }
+    };
+    let t = col("time").unwrap_or_default();
+    let mut v = r.read(set, &t, &col, s.period.is_some());
+    if !s.ahead.is_empty() {
+        v.extend(r.unsettled(set, &s.ahead, &t, &col));
+    }
+    v
+}
+
 // ---------------------------------------------------------------------------------------------
 // lines
 
 const ANSWER: &str = "fs-run\t";
+const MODEL: &str = "model ";
 
 /// Tab-separated fields; a tab, line end or backslash in a text is escaped.
 #[derive(Default)]

@@ -19,7 +19,7 @@
 use crate::{Analysis, Circuit, ExprNode, IStr, Options, Param, SnpData, SnpDc, StepPoint, Value};
 
 /// FNV-1a 64.
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
         h ^= u64::from(b);
@@ -96,6 +96,7 @@ fn zero_analysis(a: &mut Analysis) {
             }
         }
         Analysis::Tf { .. } => {}
+        Analysis::Hb { tones, .. } => tones.iter_mut().for_each(|f| *f = 0.0),
     }
     if let Analysis::Noise { output, input, .. } | Analysis::Tf { output, input } = a {
         output.clear();
@@ -125,6 +126,7 @@ pub fn hash_structure(c: &Circuit) -> u64 {
                 w.ncycles = None;
                 w.pwl.clear();
                 w.pwl_repeat = None;
+                w.samples = None;
             }
         }
         if let Some(l) = &mut i.laplace {
@@ -174,6 +176,10 @@ pub fn hash_structure(c: &Circuit) -> u64 {
     }
     s.temp = 0.0;
     s.meas.clear();
+    s.hb_start = None;
+    s.tran_start = None;
+    s.savebias.clear();
+    s.waves.clear();
     s.step = StepPoint::default();
     s.params.clear();
     s.funcs.clear();
@@ -299,6 +305,7 @@ mod tests {
                 }],
                 noise: false,
                 stab: false,
+                hb: false,
                 loc: None,
             });
             c

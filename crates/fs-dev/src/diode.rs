@@ -1410,6 +1410,10 @@ fn chunk<L: Lanes>(
 }
 
 impl Group for DiodeGroup {
+    /// The evaluation records are no memory: they only spare work.
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::States
+    }
     fn eval_lanes(&self) -> Option<(u32, u32)> {
         Some(self.evald)
     }
@@ -1649,6 +1653,25 @@ impl Group for DiodeGroup {
                 );
             }
         }
+    }
+
+    /// Flicker noise follows the junction current of [`Self::ac_noise`].
+    fn noise_moving(
+        &mut self,
+        cx: &crate::api::AcCx,
+        x: &[f64],
+        st: &States,
+        sink: &mut dyn FnMut(crate::api::noise::Moving),
+    ) {
+        let sign: Vec<f64> = (self.lanes.iter().zip(&self.noise))
+            .filter(|(_, n)| n.2)
+            .map(|(l, n)| 1f64.copysign(st.s0[(l.st + S_CD) as usize] + n.0[4]))
+            .collect();
+        self.ac_noise(cx, x, st, &mut |k, a, b, psd| {
+            let mut m = crate::api::noise::Moving::new(k, a, b, psd);
+            m.sign = Some(sign[k as usize / 3]);
+            sink(m);
+        });
     }
 
     /// Anode to cathode (LTspice's `I(D)`; devprobe d_tran): the junction current incl. gmin

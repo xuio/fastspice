@@ -170,6 +170,72 @@ D1 b 0 dmod\n\
 .op\n\
 .end\n";
 
+/// 19 points in groups that start from each other (`job::Chain`); at 0.3 and 0.32 there is no
+/// solution.
+const HB: &str = "* hb step\n\
+V1 in 0 SINE(0.1 {60*a} 1Meg)\n\
+R1 in d 50\n\
+D1 d 0 dmod\n\
+C1 d 0 1n\n\
+.model dmod D(Is=1e-14 N=1.05 Cjo=10p TT=5n)\n\
+V2 s 0 SINE(0 {a} 1Meg)\n\
+B1 out 0 I=V(out)*V(out)-V(out)+V(s)\n\
+.step param a list 0.01 0.02 0.03 0.05 0.07 0.1 0.12 0.15 0.18 0.2 0.3 0.21 0.22 0.17 0.32 0.13 0.08 0.04 0.19\n\
+.hb 1Meg order=21\n\
+.meas hb mean FIND V(out) AT=0\n\
+.end\n";
+
+/// Two settled states from step 5 on: groups run again from the end of the one before.
+const HB_BEND: &str = "* hb bend\n\
+V1 in 0 SINE(0 0.4 {f})\n\
+R1 in a 15.9\n\
+L1 a out 25.33u Rser=0\n\
+C1 out 0 Q=1n*(x+0.2*x**3)\n\
+.param f=table(n,0,1.05Meg,3,0.9Meg,8,0.75Meg,26,0.72Meg)\n\
+.step param n 0 26 1\n\
+.hb {f} order=7\n\
+.meas hb top FIND mag(V(out)) AT={f}\n\
+.end\n";
+
+#[test]
+fn hb_groups_that_run_again_do_not_depend_on_jobs() {
+    let one = run("hbb1", &[("hbb", HB_BEND)], &["--jobs", "1"]);
+    assert_eq!(one.code, Some(0), "{}", one.stderr);
+    assert_eq!(
+        one.stderr.matches("more than one solution").count(),
+        1,
+        "{}",
+        one.stderr
+    );
+    for j in ["2", "4", "7"] {
+        same(&one, &run("hbbn", &[("hbb", HB_BEND)], &["--jobs", j]), j);
+    }
+}
+
+#[test]
+fn hb_groups_do_not_depend_on_jobs() {
+    let one = run("hb1", &[("hb", HB)], &["--jobs", "1"]);
+    assert_eq!(one.code, Some(1), "{}", one.stderr);
+    assert_eq!(
+        one.stderr.matches("no solution at").count(),
+        2,
+        "{}",
+        one.stderr
+    );
+    assert_eq!(one.files.len(), 3);
+    for j in ["2", "4", "7"] {
+        same(&one, &run("hbn", &[("hb", HB)], &["--jobs", j]), j);
+    }
+    // the points of a deck of a batch
+    let two = [("hb", HB), ("op", OP)];
+    let (a, b) = (
+        run("hbd1", &two, &["--jobs", "1"]),
+        run("hbd2", &two, &["--jobs", "2"]),
+    );
+    same(&a, &b, "two decks");
+    assert_eq!(a.files[0], one.files[0]);
+}
+
 const NOISE: &str = "* noise step\n\
 V1 in 0 AC 1\n\
 R1 in out {r}\n\
@@ -431,6 +497,32 @@ fn many_small_points_and_a_tiny_memory_budget() {
         small.stderr
     );
     assert_eq!(small.files, one.files);
+}
+
+/// The first point's matrix, which the memory estimate of a batch analyses and the run reuses, is
+/// not that of the others: series resistances of 0 have no node of their own.
+const PARTS: &str = "* parts that come and go\n\
+V1 in 0 PULSE(0 5 0 1u 1u 20u 50u)\n\
+R1 in a 100\n\
+D1 a out dmod\n\
+.model dmod D(Is=1e-14 Rs={r} Cjo=10p)\n\
+C1 out 0 100n Rser={r}\n\
+L1 out b 10u Rser={if(n>2,0,1m)}\n\
+R2 b 0 {if(n==1,1k,50)}\n\
+.param r=table(n,0,0,1,0.1,2,0,3,2)\n\
+.step param n list 0 1 2 3 0 1\n\
+.tran 100u\n\
+.meas tran top MAX V(out)\n\
+.end\n";
+
+#[test]
+fn a_matrix_that_changes_after_the_estimate() {
+    let decks = [("parts", PARTS), ("op", OP), ("again", PARTS)];
+    let one = run("parts1", &decks, &[]);
+    assert_eq!(one.code, Some(0), "{}", one.stderr);
+    for a in [&["--jobs", "3"][..], &["--jobs", "3", "--jobs-mem", "1"]] {
+        same(&one, &run("parts3", &decks, a), &format!("{a:?}"));
+    }
 }
 
 #[test]

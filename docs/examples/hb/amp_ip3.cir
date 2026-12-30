@@ -1,0 +1,21 @@
+* Third-order and second-order intercept of a transistor amplifier (user guide 4.8)
+VCC vcc 0 5
+V1 s 0 TONE(100Meg dbm={pin}) TONE(101Meg dbm={pin}) Rser=50
+CI s b 1n
+RB1 vcc b 15k
+RB2 b 0 4.7k
+Q1 c b e NRF
+RE e 0 47
+RC vcc c 220
+CO c out 1n
+RL out 0 500
+.model NRF NPN(IS=1e-15 BF=120 VAF=60 CJE=1p CJC=0.4p TF=20p)
+* two low levels: the slope of the products is checked with them
+.step param pin list -40 -30
+.hb 100Meg 101Meg order=5 maxorder=7
+.meas hb oip3 IP3 P(RL) AT=100Meg,101Meg
+.meas hb iip3 IP3 P(RL) AT=100Meg,101Meg IN=-P(V1)
+.meas hb oip2 IP2 P(RL) AT=100Meg,101Meg
+.meas hb gain GAIN P(RL) AT=100Meg IN=-P(V1)
+.meas hb icc FIND -I(VCC) AT=0
+.end

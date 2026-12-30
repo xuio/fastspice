@@ -10,7 +10,9 @@ use crate::check::clockwise_share;
 use crate::dense::{abs, largest_singular_value, sub, svd};
 use crate::joint;
 use crate::loads;
-use crate::passive::{Correction, Target, enforce, enforce_telling, sigma_from};
+use crate::ohms::{Spread, partner, uncertain};
+pub use crate::ohms::{dc_resistances, dc_to_ground, resistances};
+use crate::passive::{Correction, Price, Target, enforce, enforce_for, sigma_from};
 use crate::rational::{self, End, MIN_SAMPLES, Rational, Row, SHARP, SHARPER, Samples, Sum};
 use crate::small::{self, Direction, Value};
 use crate::{C64, Error, Mode, NPort, work};
@@ -269,6 +271,8 @@ pub struct Report {
     pub s0_from: DcSource,
     /// The R or G at 0 Hz of this many directions is the mean of the row at 0 Hz and the low end.
     pub s0_mean: usize,
+    /// The error of S(0) by the noise of the data, if the value comes from the data.
+    pub s0_spread: Spread,
     /// `max |Re S(first) - S(0)|`.
     pub s0_step: Option<f64>,
     /// Weighted and absolute error at every second point of a fit of the others.
@@ -332,7 +336,7 @@ pub(crate) fn seconds(t: f64) -> String {
     format!("{:.3} {u}", t * k)
 }
 
-fn ohm(r: f64) -> String {
+pub(crate) fn ohm(r: f64) -> String {
     match r {
         r if r.is_infinite() || r.abs() >= 1e9 => "open".into(),
         r if r.abs() >= 1e6 => format!("{:.3} Mohm", r / 1e6),
@@ -386,66 +390,6 @@ fn two_values(row: &[f64], other: &[f64], p: usize) -> String {
     format!(". {}", v.join("; "))
 }
 
-/// The resistances `S(0)` stands for: of a one-port, its input resistance; else for each port the
-/// resistance to the port it is best connected to,
-/// `sqrt(R_i R_j) ((1 + S_ii)(1 + S_jj) - S_ij S_ji) / (2 S_ji)` (`B` of the chain matrix from i to
-/// j, all other ports terminated).
-pub fn dc_resistances(s0: &[f64], z0: &[f64]) -> Vec<(usize, usize, f64)> {
-    let p = z0.len();
-    if p == 1 {
-        return vec![(0, 0, z0[0] * (1.0 + s0[0]) / (1.0 - s0[0]))];
-    }
-    let mut out: Vec<(usize, usize, f64)> = Vec::new();
-    for i in 0..p {
-        let j = partner(p, i, &|i, j| s0[j * p + i].abs());
-        let (a, b) = if i < j { (i, j) } else { (j, i) };
-        if out.iter().any(|x| (x.0, x.1) == (a, b)) {
-            continue;
-        }
-        let s = |i: usize, j: usize| s0[i * p + j];
-        let num = (1.0 + s(a, a)) * (1.0 + s(b, b)) - s(a, b) * s(b, a);
-        let den = 2.0 * s(b, a);
-        let r = if den == 0.0 {
-            f64::INFINITY
-        } else {
-            (z0[a] * z0[b]).sqrt() * num / den
-        };
-        out.push((a, b, r));
-    }
-    out
-}
-
-/// The other port with the largest `size(i, j)`, the lowest number on ties.
-fn partner(p: usize, i: usize, size: &dyn Fn(usize, usize) -> f64) -> usize {
-    let mut best = if i == 0 { 1 } else { 0 };
-    for j in 0..p {
-        if j != i && size(i, j) > size(i, best) {
-            best = j;
-        }
-    }
-    best
-}
-
-/// [`dc_resistances`] as text.
-pub fn resistances(s0: &[f64], z0: &[f64]) -> String {
-    let all = dc_resistances(s0, z0);
-    let mut v: Vec<String> = all
-        .iter()
-        .take(8)
-        .map(|(i, j, r)| {
-            if z0.len() == 1 {
-                format!("port 1: {}", ohm(*r))
-            } else {
-                format!("port {} to {}: {}", i + 1, j + 1, ohm(*r))
-            }
-        })
-        .collect();
-    if all.len() > 8 {
-        v.push(format!("{} more", all.len() - 8));
-    }
-    v.join(", ")
-}
-
 /// Where S(0) comes from, for the log.
 pub(crate) fn dc_text(from: DcSource) -> &'static str {
     match from {
@@ -485,6 +429,11 @@ pub fn edge(rise: f64, f_last: f64) -> Option<(Verdict, String)> {
 }
 
 impl Report {
+    /// Small resistances at 0 Hz that the noise of the data hides ([`uncertain`]).
+    pub fn hidden(&self) -> Option<String> {
+        uncertain(self.s0.as_ref()?, &self.z0, &self.s0_spread)
+    }
+
     /// The strongest verdict of all findings.
     pub fn verdict(&self) -> Verdict {
         let worst = self.findings.iter().map(|f| f.verdict).max();
@@ -565,7 +514,17 @@ impl Report {
                     c.before.sigma, c.after.sigma, p.change
                 );
                 if c.dc_factor < 1.0 {
-                    t += &format!(", S(0) scaled by 1 - {:.1e}", 1.0 - c.dc_factor);
+                    // an open port, S(0) = 1, becomes R (1 + k) / (1 - k)
+                    let z = self
+                        .z0
+                        .iter()
+                        .fold(f64::INFINITY, |a, z| if *z < a { *z } else { a });
+                    let k = c.dc_factor;
+                    t += &format!(
+                        ", S(0) scaled by 1 - {:.1e} (an open port gets {:.1e} ohm at 0 Hz)",
+                        1.0 - k,
+                        z * (1.0 + k) / (1.0 - k)
+                    );
                 }
                 v.push(t);
             }
@@ -594,7 +553,7 @@ impl Report {
         }
         if let Some(s) = &self.s0 {
             let from = dc_text(self.s0_from);
-            let r = resistances(s, &self.z0);
+            let r = resistances(s, &self.z0, &self.s0_spread);
             let mean = match self.s0_mean {
                 0 => "",
                 _ => ", averaged with the low end within the noise",
@@ -1120,24 +1079,25 @@ impl Data {
     /// The row at 0 Hz is one noisy sample; the R of a 1 mohm shunt is far better known from all points
     /// of the low end. Where both agree within the noise, the mean of all of them takes the place of
     /// the row. Returns the number of directions that were changed.
-    fn average_at_zero(&mut self) -> usize {
+    fn average_at_zero(&mut self) -> Vec<(Vec<f64>, usize)> {
         let (p, start) = (self.p, self.first());
         let pp = p * p;
-        let Some(z) = &mut self.s0 else { return 0 };
-        let mut count = 0;
+        let mut means = Vec::new();
+        let Some(z) = &mut self.s0 else { return means };
         let s = &self.s[start * pp..];
         for d in small::directions(p, &s[..pp]) {
             let zero: Vec<C64> = z.iter().map(|x| C64::new(*x, 0.0)).collect();
             let old = d.of(&zero).re;
-            let Some(new) = small::at_zero(&d, &self.w[start..], s, old, self.level) else {
+            let Some((new, count)) = small::at_zero(&d, &self.w[start..], s, old, self.level)
+            else {
                 continue;
             };
             for (e, z) in z.iter_mut().enumerate() {
                 *z += d.v[e / p] * d.v[e % p] * (new - old);
             }
-            count += 1;
+            means.push((d.v, count));
         }
-        count
+        means
     }
 
     /// The small quantities of a model against the data, at the low end and at resonances.
@@ -1613,6 +1573,10 @@ const LOSSLESS: f64 = 3e-3;
 /// unless one test for passivity of the larger model takes more work than `FINER_TEST`.
 const FINER: f64 = 16.0;
 const FINER_TEST: f64 = 2e9;
+/// A fit above this between two points of a passive part does not follow the part there.
+const SWINGS: f64 = 2.0;
+/// A model whose errors are this many times the limits is refused, whatever the correction still changes.
+const FAR: f64 = 1.25;
 /// The second fit and its correction may take this many times the work of everything before them, or
 /// `FINER_LEAST` if that is more.
 const FINER_WORK: f64 = 2.5;
@@ -1688,8 +1652,26 @@ pub fn fit_within(
 /// target.
 const USUAL_ORDER: usize = 60;
 
+/// Is the new try the better one? Each: passive, given up because of its errors, score. One that was given up is never
+/// used, whatever its score: it would hide a passive one that is accepted.
+pub(crate) fn replaces(new: (bool, bool, f64), old: (bool, bool, f64)) -> bool {
+    match (new, old) {
+        ((true, ..), (_, true, _)) => true,
+        ((_, true, _), (true, ..)) => false,
+        _ => new.2 < old.2,
+    }
+}
+
 /// Work up to which a part of the band is tried after a decline.
 const PARTS: f64 = 10.0 * work::PER_SECOND;
+/// All parts together take at most this many times the work of the fit that was declined, or
+/// `PARTS_LEAST` if that is more: they are only good for advice.
+const PARTS_WORK: f64 = 2.0;
+const PARTS_LEAST: f64 = work::PER_SECOND;
+/// Most work of the search for the nearest passive model of a file about to be refused, or as much as everything
+/// before it if that is more. Where it saved one it took up to 13 s and five times the work of the fits, or minutes
+/// after minutes of fits.
+const LAST_LOOK: f64 = 20.0 * work::PER_SECOND;
 
 /// The look for a contradiction after a fit that ended at its limit has that much work of its own.
 fn beyond<T>(f: impl FnOnce() -> T) -> T {
@@ -1739,13 +1721,25 @@ fn part(net: &NPort, opt: &Options, rep: &Report, begin: &mut dyn FnMut(f64, f64
     ends.sort_by(|a, b| b.total_cmp(a));
     let pp = net.n() * net.n();
     let mut tried: Option<f64> = None;
+    let begun = work::used();
+    let most = if PARTS_WORK * begun > PARTS_LEAST {
+        PARTS_WORK * begun
+    } else {
+        PARTS_LEAST
+    };
+    let until = if begun + most < PARTS {
+        begun + most
+    } else {
+        PARTS
+    };
     for f in ends {
         let f = two_digits(f);
         // nearly the same part again tells nothing new
         if tried.is_some_and(|t| f > 0.8 * t) {
             continue;
         }
-        if work::used() > PARTS {
+        let left = until - work::used();
+        if left <= 0.0 {
             break;
         }
         let kk = net.f().partition_point(|x| *x <= f);
@@ -1755,10 +1749,16 @@ fn part(net: &NPort, opt: &Options, rep: &Report, begin: &mut dyn FnMut(f64, f64
             hold_out: false,
             ..opt.clone()
         };
-        let o = whole(&cut, &q, true, begin).ok()?;
+        let run = || (whole(&cut, &q, true, begin), work::over());
+        let (o, over) = work::part(left, run);
+        let o = o.ok()?;
         if o.model.is_some() {
             let above = rep.after.filter(|e| error && e.max_f > f).map(|e| e.max);
             return Some(Part::UpTo { f, above });
+        }
+        // given up: nothing is known about this part
+        if over {
+            break;
         }
         tried = Some(f);
     }
@@ -1824,6 +1824,11 @@ fn whole(
             _ => DcSource::User,
         },
         s0_mean: 0,
+        s0_spread: if start == 1 && opt.dc == Dc::Data {
+            Spread::of_row(net)
+        } else {
+            Spread::default()
+        },
         s0_step: None,
         hold_out: None,
         findings: Vec::new(),
@@ -1947,7 +1952,9 @@ fn whole(
             return declined(rep);
         }
     }
-    let mut gain = rep.data_sigma > 1.01 + 8.0 * seen * (p as f64).sqrt();
+    let over = rep.data_sigma > 1.01 + 8.0 * seen * (p as f64).sqrt();
+    // an active part may have less gain than the errors of the data, or none
+    let mut gain = opt.active || over;
     // Data with gain: a narrow resonance between two samples has nothing that bounds it, or too much for the
     // correction to take out. Half a step is what [`resonances`] looks for.
     let mut sharp = if gain && (opt.active || blunt) {
@@ -1957,7 +1964,7 @@ fn whole(
     };
     // the gain that is an error of the data
     let mut too_much = 0.0;
-    if gain {
+    if over {
         let text = format!(
             "the data has gain ({:.4} at {})",
             rep.data_sigma,
@@ -2052,7 +2059,8 @@ fn whole(
         made: 0,
     };
     if !gain && rep.s0_from == DcSource::Data {
-        rep.s0_mean = data.average_at_zero();
+        rep.s0_spread.means = data.average_at_zero();
+        rep.s0_mean = rep.s0_spread.means.len();
     }
     if !gain {
         data.low = small::over_the_band(p, &data.s[start * pp..]);
@@ -2075,6 +2083,40 @@ fn whole(
         let k = if named >= NAMED { WIDER } else { 1.0 };
         k * opt.max_peak * largest
     };
+    let asked = if opt.asked { opt.allow } else { 0.0 };
+    // too far beyond the limits to come back
+    let hopeless_error = |e: &FitError| {
+        let within = |weighted: f64, max: f64| e.weighted <= FAR * weighted && e.max <= FAR * max;
+        let runs = within(opt.max_error, peak(0.0)) || within(opt.allow, peak(asked));
+        !(runs || e.max <= FAR * FLOOR)
+    };
+
+    let named = if opt.asked { opt.allow } else { 0.0 };
+    let within = |e: &FitError, limit: f64, named: f64| e.weighted <= limit && e.max <= peak(named);
+    // the error is the file's own: about as near as any passive model
+    let excused = |e: &FitError, plain: f64, c: &Option<Contradiction>| {
+        c.as_ref().is_some_and(|c| {
+            let single = e.max <= peak(NAMED) || e.max <= AS_NEAR * c.single;
+            plain <= AS_NEAR * c.size && e.weighted <= MOST_ERROR && single
+        })
+    };
+    let refused_for = |e: &FitError| too_bad(e) && !within(e, opt.allow, named);
+    // the look for a contradiction in the file that excuses the error, once
+    let disputed: std::cell::OnceCell<Option<Contradiction>> = std::cell::OnceCell::new();
+    let hopeless_model = |m: &Rational, poles: &[C64]| {
+        let e = data.error(m, |_| true);
+        if !hopeless_error(&e) {
+            return false;
+        }
+        if gain || opt.allow < NAMED || !(e.weighted <= FAR * MOST_ERROR) {
+            return true;
+        }
+        let c = disputed.get_or_init(|| data.contradiction(poles));
+        !c.as_ref().is_some_and(|c| {
+            let single = e.max <= FAR * peak(NAMED) || e.max <= FAR * AS_NEAR * c.single;
+            data.plain(m).0 <= FAR * AS_NEAR * c.size && single
+        })
+    };
 
     // fit and correction. If the correction fails, residues above the band are damped so that |S| = 1
     // there costs as much as the target; then with 3 x the target, the error that is accepted after
@@ -2085,6 +2127,10 @@ fn whole(
         model: Rational,
         fit: rational::Fit,
         correction: Option<Correction>,
+        /// Target of its fit.
+        target: f64,
+        /// The correction was given up: no model near it is accepted.
+        lost: bool,
         /// Largest single error, weighted error and small quantities ([`Data::misfit`]).
         errors: [f64; 3],
         /// Without a value at 0 Hz: S goes on from the first point to 0 Hz without a step.
@@ -2098,6 +2144,9 @@ fn whole(
     let mut fewer = usize::MAX;
     let mut nearest = f64::INFINITY;
     let mut finer = false;
+    // where the search was when a correction was given up first, and whether it went back there
+    let mut again: Option<(f64, bool, bool, usize)> = None;
+    let mut second = false;
     let mut usable = false;
     let mut may_take = 0.0;
     let limit = if rep.reciprocal {
@@ -2145,6 +2194,7 @@ fn whole(
             }
             None => data.fit(|_| true, &weight, data.s0.as_deref(), &o, &from, begin),
         };
+        let fit_from = work::used();
         let fit = if finer {
             let used = work::used();
             let most = FINER_WORK * (used - begun);
@@ -2169,6 +2219,7 @@ fn whole(
             work::go_on();
         }
         let raw = fit.model.clone();
+        let fit_work = work::used() - fit_from;
         let end = fit.end;
         let raw_error = data.error(&raw, |_| true);
         // with a warning too
@@ -2184,11 +2235,13 @@ fn whole(
         if gain || !useful || !(raw_error.max <= peak(MOST_ERROR)) {
             if best.is_none() {
                 best = Some(Try {
+                    target,
                     score: f64::INFINITY,
                     model: raw.clone(),
                     raw,
                     fit,
                     correction: None,
+                    lost: false,
                     errors: [f64::INFINITY; 3],
                     flat: true,
                 });
@@ -2210,17 +2263,31 @@ fn whole(
             enough: if finer || large { target } else { opt.target },
             max_order,
         };
-        let (model, c) = if finer {
-            work::part(may_take - work::used(), || enforce(&raw, &goal))
+        // whether it is refused is known long before the last places are passive: from there on the correction
+        // may cost as much as the fit
+        let (model, c, lost) = if finer {
+            let (model, c) = work::part(may_take - work::used(), || enforce(&raw, &goal));
+            (model, c, false)
         } else {
-            enforce_telling(&raw, &goal, &mut |work| {
+            let lost = |m: &Rational| hopeless_model(m, &raw.poles);
+            let price = Price {
+                lost: &lost,
+                most: if fit_work < PARTS { fit_work } else { PARTS },
+            };
+            enforce_for(&raw, &goal, Some(&price), &mut |work| {
                 begin(used + 0.4 * work, used + 1.2 * work)
             })
         };
         let small = data.misfit(&model);
         let e = data.error(&model, |_| true);
-        let error = if c.passive { e.weighted } else { f64::INFINITY };
-        let failed = !c.passive;
+        // Most corrections come to an end, so one that was given up counts as passive with these errors at first. If
+        // that leads to no model, the search goes on from there as after a failure.
+        let ended = c.passive || lost && !second;
+        let error = if ended { e.weighted } else { f64::INFINITY };
+        let failed = !ended;
+        if lost && !second && again.is_none() {
+            again = Some((target, damped, prolonged.is_some(), tries));
+        }
         if c.passive && runs(&e) {
             usable = true;
             work::usable();
@@ -2239,14 +2306,14 @@ fn whole(
         let low = data.quantities(&model, &zero);
         let off = worst(&low, &|_, _| true).map_or(0.0, |(_, v)| v.off() / allowed(v));
         // a small quantity that is off: once more with a smaller target, but not many more poles
-        fewer = if c.passive && !costly && off > 1.0 && error <= 3.0 * opt.target {
+        fewer = if ended && !costly && off > 1.0 && error <= 3.0 * opt.target {
             2 * raw.order() + 8
         } else {
             usize::MAX
         };
         // further fits that do not bring it clearly nearer never do
-        let hopeless = c.passive && off > NEARER * nearest && off > 1.0;
-        if c.passive && off > 1.0 && off < nearest {
+        let hopeless = ended && off > NEARER * nearest && off > 1.0;
+        if ended && off > 1.0 && off < nearest {
             nearest = off;
         }
         let refused = worst(&low, &|d, v| hard(d, v, opt.likely)).is_some();
@@ -2254,14 +2321,18 @@ fn whole(
         let states = if strict { raw.order() as f64 } else { 0.0 };
         // of two that are about as good the smaller one
         let outside = if too_bad(&e) { opt.max_error } else { 0.0 };
-        let score = error + part * opt.max_error + 1e-5 * states + 10.0 * outside;
+        let known = if lost { e.weighted } else { error };
+        let score = known + part * opt.max_error + 1e-5 * states + 10.0 * outside;
         let close = error <= 3.0 * opt.target || end != End::Target;
         // for a large file the first model within the limits is it: a closer one takes hours
-        let done = c.passive && off <= 1.0 && (!costly && close || large && !too_bad(&e));
+        let done = ended && off <= 1.0 && (!costly && close || large && !too_bad(&e));
         // a further fit because of the costs has to pay
         let vain = costly
-            && (best.as_ref())
-                .is_some_and(|b| b.score.is_finite() && !(score < rational::PROGRESS * b.score));
+            && best.as_ref().is_some_and(|b| {
+                b.score.is_finite()
+                    && !(second && b.lost)
+                    && !(score < rational::PROGRESS * b.score)
+            });
         let errors = [e.max, error, small];
         let flat = data.s0.is_some()
             || (data.s[start * pp..].iter().zip(&zero)).all(|(a, b)| (a.re - b).abs() <= near);
@@ -2277,17 +2348,20 @@ fn whole(
                     && fine(&model) <= rational::PROGRESS * fine(&b.model)
                     && (errors[2] <= 1.02 * small || errors[2] <= rational::MET * opt.target)
             } else {
-                score < b.score
+                let passive = b.correction.as_ref().is_some_and(|c| c.passive);
+                replaces((c.passive, lost, score), (passive, b.lost, b.score))
             }
         };
         let order = raw.order();
         if best.as_ref().is_none_or(better) {
             best = Some(Try {
+                target,
                 score,
                 raw,
                 model,
                 fit,
                 correction: Some(c),
+                lost,
                 errors,
                 flat,
             });
@@ -2296,6 +2370,7 @@ fn whole(
         let more = order + order / 2 + 4;
         let larger = more as f64 / if order > 0 { order } else { 1 } as f64;
         if done
+            && !lost
             && !finer
             && end == End::Target
             && more <= max_order
@@ -2312,8 +2387,29 @@ fn whole(
             }
         }
         let last = finer || done || vain || hopeless || work::over();
-        if last || end != End::Target && tries > 1 && target < opt.target {
-            break;
+        let mut failed = failed;
+        if last
+            || end != End::Target && tries > 1 && target < opt.target
+            || !finer && tries >= most_tries
+        {
+            // nothing that runs: the first correction that was given up may be one without an end
+            let runs = again.is_none()
+                || best.as_ref().is_some_and(|b| {
+                    let e = data.error(&b.model, |_| true);
+                    let c = b.correction.as_ref().is_some_and(|c| c.passive);
+                    c && (!refused_for(&e) || {
+                        let c = disputed.get_or_init(|| data.contradiction(&b.raw.poles));
+                        excused(&e, data.plain(&b.model).0, c)
+                    })
+                });
+            let Some(state) = again.take().filter(|_| !runs && !work::over()) else {
+                break;
+            };
+            let was;
+            (target, damped, was, tries) = state;
+            prolonged = prolonged.filter(|_| was);
+            (second, failed, finer) = (true, true, false);
+            (fewer, nearest) = (usize::MAX, f64::INFINITY);
         }
         if failed && prolonged.is_some() {
             prolonged = None;
@@ -2347,16 +2443,6 @@ fn whole(
         }
         return Err(Error::new("no fit")); // not reached: the data was checked above
     };
-    let named = if opt.asked { opt.allow } else { 0.0 };
-    let within = |e: &FitError, limit: f64, named: f64| e.weighted <= limit && e.max <= peak(named);
-    // the error is the file's own: about as near as any passive model
-    let excused = |e: &FitError, plain: f64, c: &Option<Contradiction>| {
-        c.as_ref().is_some_and(|c| {
-            let single = e.max <= peak(NAMED) || e.max <= AS_NEAR * c.single;
-            plain <= AS_NEAR * c.size && e.weighted <= MOST_ERROR && single
-        })
-    };
-    let refused_for = |e: &FitError| too_bad(e) && !within(e, opt.allow, named);
     // does the model of a part with gain grow with other loads where the file does not?
     let mut grows = None;
     let mut own = data.error(&best.model, |_| true);
@@ -2523,19 +2609,45 @@ fn whole(
             {
                 return (found, None);
             }
-            for cap in CAPS {
-                let Some(m) = data.nearest(&poles, cap, max_order) else {
-                    break;
+            // a correction that was given up is finished if the file's own error can excuse the model
+            let e = data.error(&best.model, |_| true);
+            if best.lost && excused(&e, data.plain(&best.model).0, &found) {
+                let weight = data.weights(noise, best.target, share);
+                let mut sums = data.sums(|_| true, best.target, SUM_ROWS);
+                for (e, _) in sums.iter_mut().flat_map(|s| &mut s.of) {
+                    *e = data.entries[*e];
+                }
+                let goal = Target {
+                    w: &data.w[start..],
+                    weight: &weight[start * pp..],
+                    sums: &sums,
+                    at_zero: data.s0.as_deref(),
+                    enough: if large { best.target } else { opt.target },
+                    max_order,
                 };
-                if good(&m.1, &m.2) {
-                    return (found, Some(m));
+                let (model, c) = enforce(&best.raw, &goal);
+                if good(&model, &c) {
+                    return (found, Some((best.raw.clone(), model, c)));
                 }
             }
-            (found, None)
+            // a last look has a price of its own
+            let used = work::used();
+            let most = if used > LAST_LOOK { used } else { LAST_LOOK };
+            let near = work::part(most, || {
+                for cap in CAPS {
+                    let m = data.nearest(&poles, cap, max_order)?;
+                    if good(&m.1, &m.2) {
+                        return Some(m);
+                    }
+                }
+                None
+            });
+            (found, near)
         });
         against = found;
         if let Some((raw, model, c)) = other {
             (best.raw, best.model, best.correction) = (raw, model, Some(c));
+            best.lost = false;
         }
     }
     let mut few = false;
@@ -2634,7 +2746,7 @@ fn whole(
     }
 
     // after a failed correction only the fit itself says something about the error
-    let failed = best.correction.as_ref().is_some_and(|c| !c.passive);
+    let failed = !best.lost && best.correction.as_ref().is_some_and(|c| !c.passive);
     let shown = if failed { before } else { after };
     rep.follows = data.follows(&model, opt);
     let proven = gain || best.correction.as_ref().is_some_and(|c| c.passive);
@@ -2793,9 +2905,14 @@ fn whole(
         rep.find(Verdict::Decline, Cause::TooLarge { states: n * p }, text);
     }
     if let Some(c) = best.correction {
-        if !c.passive {
+        // one that was given up because of its errors is refused for them
+        let for_errors = best.lost && error;
+        let swings = between_points(&c.before, &data.w[start..]);
+        if !c.passive && (!for_errors || swings.is_some()) {
             let f = c.after.at / std::f64::consts::TAU;
-            let text = if c.after.bad.is_empty() {
+            let text = if let Some(text) = swings {
+                format!("no passive model: {text}")
+            } else if c.after.bad.is_empty() {
                 "model not proven passive: too close to 1 at too many frequencies".to_string()
             } else {
                 format!(
@@ -2894,7 +3011,7 @@ fn whole(
                 },
                 format!(
                     "no value at 0 Hz; S(0) taken from the fit ({step:.1e} from the first point): {}",
-                    resistances(&s0, &rep.z0)
+                    resistances(&s0, &rep.z0, &rep.s0_spread)
                 ),
             ),
             (_, false) => rep.find(
@@ -3163,6 +3280,23 @@ fn piled(w: &[f64], r: &Rational) -> Option<(f64, f64)> {
         }
     }
     None
+}
+
+/// A fit that is far above 1 inside the band, although it meets the points: they are too far apart there. Not
+/// the correction is to blame then, and what it leaves tells nothing.
+fn between_points(before: &crate::passive::Check, w: &[f64]) -> Option<String> {
+    let k = w.partition_point(|x| *x < before.at);
+    if !(before.sigma > SWINGS) || k == 0 || k == w.len() {
+        return None;
+    }
+    let hz = |w: f64| hz(w / std::f64::consts::TAU);
+    Some(format!(
+        "at {} the fit reaches {:.1e} between two points of the file ({} and {}); a file with more points there",
+        hz(before.at),
+        before.sigma,
+        hz(w[k - 1]),
+        hz(w[k])
+    ))
 }
 
 /// Resonances in the band that are narrower than half the grid step there and higher than `limit`:

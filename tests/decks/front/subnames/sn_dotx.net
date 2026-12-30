@@ -1,0 +1,22 @@
+* subcircuit instances with a dot in their names: saved currents inside them
+V1 in 0 SIN(5 5 1k)
+XU1.A in out BLK
+X.1 in out BLK
+X2 in out OUTER
+RL out 0 2k
+.subckt BLK in out
+R1 in mid 1k
+R.top mid m.1 1k
+D.1 m.1 out DM
+.ends
+.subckt OUTER p q
+X_i.n p q BLK
+.ends
+.model DM D(Is=1e-9 Rs=1)
+.tran 0 1m 0 5u
+.options plotwinsize=0
+.save V(out) V(u1.a:mid) V(u1.a:m.1) I(u1.a:R1) I(.1:R.top) I(u1.a:D.1) I(2:_i.n:R.top) I(2:_i.n:R1)
+.meas tran i1 max I(u1.a:R1)
+.meas tran i2 max I(.1:R.top)
+.meas tran i3 max I(2:_i.n:R.top)
+.end

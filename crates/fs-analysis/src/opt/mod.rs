@@ -7,11 +7,12 @@
 //!
 //! * [`space`]: parameters, preferred-number grids, the unit box of all points.
 //! * [`score`]: goals and the ranking (limits first, then the objective).
-//! * `simplex`, `cma`: the two methods. Draws come from [`crate::draw`].
+//! * `slope`, `simplex`, `cma`: the methods. Draws come from [`crate::draw`].
 
 mod cma;
 pub mod score;
 mod simplex;
+mod slope;
 pub mod space;
 #[cfg(test)]
 mod tests;
@@ -22,7 +23,12 @@ pub use space::{Kind, Param, Series, Space};
 use crate::draw;
 use cma::Cma;
 use simplex::Simplex;
+use slope::Slope;
 use std::collections::BTreeMap;
+
+/// Whether [`Method::Auto`] starts with steps along slopes when there are only limits. The one
+/// place that decides it.
+const SLOPES_FIRST: bool = true;
 
 const TAG: &str = "fs-opt-1";
 /// Designs per batch of the full list and of the random search. A constant: a batch size taken
@@ -34,8 +40,8 @@ const IDLE: usize = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
-    /// Every combination if they fit into the limit; else simplex, from 6 parameters on
-    /// followed by CMA-ES.
+    /// Every combination if they fit into the limit; else, with limits only, steps along
+    /// slopes as long as they help; else simplex, from 6 parameters on followed by CMA-ES.
     Auto,
     Simplex,
     Cma,
@@ -48,8 +54,6 @@ pub struct Options {
     pub seed: u64,
     /// Largest number of designs of the search; `None` = [`default_designs`].
     pub max_designs: Option<usize>,
-    /// No objective: stop after the first batch with a design that meets all limits.
-    pub limits_only: bool,
 }
 
 /// The default limit for `n` parameters.
@@ -84,6 +88,16 @@ pub enum Stop {
     NoResult,
 }
 
+/// How far a search went along slopes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slopes {
+    /// Another method from the first design on.
+    No,
+    All,
+    /// Up to this design, then the other methods.
+    Until(usize),
+}
+
 /// A design one step away from the best one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Neighbour {
@@ -98,6 +112,8 @@ struct Record {
     x: Vec<f64>,
     values: Vec<f64>,
     score: Option<Score>,
+    /// The measured values, condition by condition, each in the order of the goals.
+    measured: Vec<Option<f64>>,
 }
 
 /// What a method sees when it asks for points.
@@ -127,6 +143,7 @@ impl Context<'_> {
 }
 
 enum Engine {
+    Slope(Box<Slope>),
     Simplex(Simplex),
     /// Simplex that hands over to CMA-ES after one descent or this many points.
     Both(Simplex, usize),
@@ -153,6 +170,7 @@ impl Engine {
             *self = Engine::Cma(Box::new(Cma::new(c, c.best.to_vec(), 0.1)));
         }
         match self {
+            Engine::Slope(s) => s.ask(),
             Engine::Simplex(s) => s.ask(c),
             Engine::Both(s, left) => {
                 let pts = s.ask(c);
@@ -168,8 +186,9 @@ impl Engine {
         }
     }
 
-    fn tell(&mut self, c: &Context, scores: &[Score]) {
+    fn tell(&mut self, c: &Context, scores: &[Score], measured: &[&[Option<f64>]]) {
         match self {
+            Engine::Slope(s) => s.tell(c, scores, measured),
             Engine::Simplex(s) | Engine::Both(s, _) => s.tell(c, scores),
             Engine::Cma(m) => m.tell(scores),
             Engine::Random(_) => {}
@@ -192,8 +211,11 @@ enum Phase {
 pub struct Search {
     space: Space,
     options: Options,
+    /// No objective: stop after the first batch with a design that meets all limits.
+    limits_only: bool,
     max: usize,
     phase: Phase,
+    slopes: Slopes,
     batch: u64,
     records: Vec<Record>,
     /// Bits of the values -> record.
@@ -216,11 +238,13 @@ pub struct Search {
 }
 
 impl Search {
-    pub fn new(space: Space, options: Options) -> Search {
+    pub fn new(space: Space, options: Options, goals: &Goals) -> Search {
         let max = options
             .max_designs
             .unwrap_or_else(|| default_designs(space.params().len()));
         let list = options.method == Method::Auto && space.combinations().is_some_and(|c| c <= max);
+        let limits_only = goals.limits_only();
+        let slopes = SLOPES_FIRST && options.method == Method::Auto && limits_only && !list;
         let phase = if list {
             let mut all = space.all();
             all.reverse();
@@ -233,13 +257,19 @@ impl Search {
                 batch: 0,
                 best: &start,
             };
-            Phase::Method(Engine::new(options.method, start.clone(), &c))
+            Phase::Method(if slopes {
+                Engine::Slope(Box::new(Slope::new(&c, &start, goals.clone())))
+            } else {
+                Engine::new(options.method, start.clone(), &c)
+            })
         };
         Search {
             space,
             options,
+            limits_only,
             max,
             phase,
+            slopes: if slopes { Slopes::All } else { Slopes::No },
             batch: 0,
             records: vec![],
             known: BTreeMap::new(),
@@ -276,7 +306,13 @@ impl Search {
             self.steps.clear();
             let points = match &mut self.phase {
                 Phase::Done => return vec![],
-                Phase::Method(e) => e.ask(&c),
+                Phase::Method(e) => {
+                    if matches!(e, Engine::Slope(s) if s.over) {
+                        *e = Engine::new(self.options.method, best.clone(), &c);
+                        self.slopes = Slopes::Until(self.records.len());
+                    }
+                    e.ask(&c)
+                }
                 Phase::Explore => c.random_points((best.len() + 1).max(RANDOM_BATCH)),
                 Phase::List(rest) => {
                     let k = rest.len().saturating_sub(LIST_BATCH);
@@ -334,36 +370,35 @@ impl Search {
                 x,
                 values,
                 score: None,
+                measured: vec![],
             });
         }
     }
 
-    /// The scores of the designs [`Search::next_batch`] gave, in their order.
+    /// The scores of the designs [`Search::next_batch`] gave, in their order, each with its
+    /// measured values: condition by condition, in the order of the goals.
     ///
     /// # Panics
     /// When the number of scores is not the number of designs.
-    pub fn tell(&mut self, scores: &[Score]) {
+    pub fn tell(&mut self, scores: Vec<(Score, Vec<Option<f64>>)>) {
+        let told = scores.len();
         let new = &mut self.records[self.first_new..];
-        assert_eq!(new.len(), scores.len(), "one score per design");
-        for (r, s) in new.iter_mut().zip(scores) {
-            r.score = Some(*s);
+        assert_eq!(new.len(), told, "one score per design");
+        for (r, (s, m)) in new.iter_mut().zip(scores) {
+            (r.score, r.measured) = (Some(s), m);
         }
         if let Phase::Explore = self.phase {
-            self.random += scores.len();
+            self.random += told;
         } else if let Phase::Method(Engine::Random(_)) = self.phase {
             // the first design is the start point
-            self.random += scores.len() - usize::from(self.first_new == 0);
+            self.random += told - usize::from(self.first_new == 0);
         }
         self.settle();
     }
 
     fn score(&self, i: usize) -> Score {
         // set by `tell` before any use
-        self.records[i].score.unwrap_or(Score {
-            class: 2,
-            missing: u32::MAX,
-            key: f64::INFINITY,
-        })
+        self.records[i].score.unwrap_or(Score::NONE)
     }
 
     /// Take a complete batch in: best design, method, stop rules.
@@ -380,6 +415,8 @@ impl Search {
         }
         if !self.cut && matches!(self.phase, Phase::Method(_)) {
             let scores: Vec<Score> = self.slots.iter().map(|i| self.score(*i)).collect();
+            let measured = self.slots.iter().map(|i| &self.records[*i].measured[..]);
+            let measured: Vec<_> = measured.collect();
             let c = Context {
                 space: &self.space,
                 seed: self.options.seed,
@@ -387,12 +424,12 @@ impl Search {
                 best: &self.records[best].x,
             };
             if let Phase::Method(e) = &mut self.phase {
-                e.tell(&c, &scores);
+                e.tell(&c, &scores, &measured);
             }
         }
         let (n, count) = (self.space.params().len(), self.records.len());
         let class = self.score(best).class;
-        if self.options.limits_only && class == 0 {
+        if self.limits_only && class == 0 {
             return self.end(Stop::LimitsMet);
         }
         if let Phase::List(rest) = &self.phase {
@@ -415,6 +452,9 @@ impl Search {
             let found = before != self.best;
             if enough || flat || (matches!(self.phase, Phase::Explore) && !found) {
                 self.phase = Phase::Explore;
+                if self.slopes == Slopes::All {
+                    self.slopes = Slopes::Until(count);
+                }
                 return;
             }
         }
@@ -469,6 +509,11 @@ impl Search {
     /// Why the search ended; `None` while it runs.
     pub fn stop(&self) -> Option<Stop> {
         self.stop
+    }
+
+    /// How far the search went along slopes.
+    pub fn slopes(&self) -> Slopes {
+        self.slopes
     }
 
     /// The best design so far and its score.

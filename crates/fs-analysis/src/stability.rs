@@ -42,6 +42,14 @@ use std::fmt::Write as _;
 /// A phase step between neighbouring points above this (degrees, magnitude) makes a notice.
 pub const COARSE_PHASE_DEG: f64 = 90.0;
 
+/// Points this close to `--from` / `--to` (relative) are on them: far above the rounding of the
+/// longest sweep, far below the distance of its points.
+pub const LIMIT_SLACK: f64 = 1e-9;
+
+/// A margin interpolated between points further apart than this (decades; a little more than an
+/// octave) makes a notice: the phase of the points may look harmless there.
+pub const WIDE_DECADES: f64 = 0.302;
+
 /// Default bandwidth drop: half power, `10 log10 2` dB.
 pub const HALF_POWER_DB: f64 = 3.010_299_956_639_812;
 
@@ -311,12 +319,18 @@ pub struct Loop {
     pub dc_phase: f64,
     pub gain_crossings: Vec<GainCrossing>,
     pub phase_crossings: Vec<PhaseCrossing>,
-    /// Index of the headline gain crossover (min PM) / phase crossover (min |GM|).
+    /// Index of the headline gain crossover (min PM) / phase crossover (min GM).
     pub pm_at: Option<usize>,
     pub gm_at: Option<usize>,
     pub q_from_pm: Option<f64>,
     /// The largest `|T|` of the sweep, dB.
     pub max_db: f64,
+    /// Why the phase margin and its crossover are not given although |T| crosses 0 dB, and why
+    /// the gain margin is not: the sweep is too coarse there.
+    pub pm_open: Option<String>,
+    pub gm_open: Option<String>,
+    /// With `gm_open`: the gain margin is not below this.
+    pub gm_low: Option<f64>,
 }
 
 impl Loop {
@@ -448,7 +462,22 @@ fn response_metrics(
     }
 }
 
-fn loop_metrics(lf: &[f64], db: &[f64], ph: &[f64], h0: [f64; 2], notes: &mut Vec<String>) -> Loop {
+/// The interval of the sweep from point `i` on, in words.
+fn between(lf: &[f64], i: usize) -> String {
+    // six digits: the axis is a logarithm here
+    let f = |x: f64| -> f64 { format!("{:.5e}", exp10(x)).parse().unwrap_or(f64::NAN) };
+    format!("between {} and {} Hz", f(lf[i]), f(lf[i + 1]))
+}
+
+/// `coarse[i]`: the phase between the points i and i + 1 is ambiguous.
+fn loop_metrics(
+    lf: &[f64],
+    db: &[f64],
+    ph: &[f64],
+    coarse: &[bool],
+    h0: [f64; 2],
+    notes: &mut Vec<String>,
+) -> Loop {
     let mut l = Loop {
         dc_gain_db: db[0],
         dc_phase: ph[0],
@@ -462,6 +491,17 @@ fn loop_metrics(lf: &[f64], db: &[f64], ph: &[f64], h0: [f64; 2], notes: &mut Ve
         ));
     }
     for (i, xq, dir) in crossings(lf, db, 0.0) {
+        if coarse[i] {
+            l.pm_open.get_or_insert_with(|| {
+                format!(
+                    "|T| crosses 0 dB {}, where the phase steps {:.0} deg from one point to the \
+                     next: the sweep is too coarse to tell the phase margin",
+                    between(lf, i),
+                    (ph[i + 1] - ph[i]).abs()
+                )
+            });
+            continue;
+        }
         let phase = lerp(lf, ph, i, xq);
         l.gain_crossings.push(GainCrossing {
             freq: exp10(xq),
@@ -470,7 +510,17 @@ fn loop_metrics(lf: &[f64], db: &[f64], ph: &[f64], h0: [f64; 2], notes: &mut Ve
             phase_margin: wrap180(phase + 180.0),
         });
     }
+    // the ambiguous interval with the largest gain (dB), which may hold the lowest margin
+    let mut open: Option<(usize, f64)> = None;
     for i in 0..lf.len().saturating_sub(1) {
+        // in an ambiguous interval the phase may cross -180 deg or not
+        if coarse[i] {
+            let hi = if db[i] > db[i + 1] { db[i] } else { db[i + 1] };
+            if open.is_none_or(|o| hi > o.1) {
+                open = Some((i, hi));
+            }
+            continue;
+        }
         let (ka, kb) = (
             ((ph[i] + 180.0) / 360.0).floor(),
             ((ph[i + 1] + 180.0) / 360.0).floor(),
@@ -494,22 +544,54 @@ fn loop_metrics(lf: &[f64], db: &[f64], ph: &[f64], h0: [f64; 2], notes: &mut Ve
             gain_margin: -g,
         });
     }
-    l.pm_at = (0..l.gain_crossings.len()).reduce(|a, b| {
-        if l.gain_crossings[b].phase_margin < l.gain_crossings[a].phase_margin {
-            b
-        } else {
-            a
-        }
-    });
+    l.pm_at = (0..l.gain_crossings.len())
+        .filter(|_| l.pm_open.is_none())
+        .reduce(|a, b| {
+            if l.gain_crossings[b].phase_margin < l.gain_crossings[a].phase_margin {
+                b
+            } else {
+                a
+            }
+        });
     l.gm_at = (0..l.phase_crossings.len()).reduce(|a, b| {
-        if l.phase_crossings[b].gain_margin.abs() < l.phase_crossings[a].gain_margin.abs() {
+        // the lowest, not the one nearest to 0 dB: a crossing far above 0 dB is a loop that
+        // is at best conditionally stable, whatever margin follows
+        if l.phase_crossings[b].gain_margin < l.phase_crossings[a].gain_margin {
             b
         } else {
             a
         }
     });
+    // only an interval that may hold a smaller margin than the one found leaves it open
+    let found = l.gain_margin();
+    if let Some((i, hi)) = open.filter(|o| found.is_none_or(|g| -o.1 < g)) {
+        l.gm_open = Some(format!(
+            "the phase steps {:.0} deg {}: the sweep is too coarse to tell whether it crosses \
+             -180 deg there",
+            (ph[i + 1] - ph[i]).abs(),
+            between(lf, i)
+        ));
+        l.gm_at = None;
+        l.gm_low = Some(-hi);
+    }
+    for f in [l.crossover_freq(), l.phase_crossover_freq()] {
+        let Some(x) = f.map(fs_libm::log10) else {
+            continue;
+        };
+        let wide = |i: &usize| lf[*i] < x && x < lf[*i + 1] && lf[*i + 1] - lf[*i] > WIDE_DECADES;
+        if let Some(i) = (0..lf.len().saturating_sub(1)).find(wide) {
+            let m = format!(
+                "few points: a margin is interpolated {}, more than an octave apart; use a finer \
+                 sweep",
+                between(lf, i)
+            );
+            if !notes.contains(&m) {
+                notes.push(m);
+            }
+        }
+    }
     match l.pm_at {
-        None => notes.push(l.no_crossover()),
+        None => notes.push(l.pm_open.clone().unwrap_or_else(|| l.no_crossover())),
         Some(i) => {
             let c = &l.gain_crossings[i];
             if (c.phase + 180.0).abs() > 180.0 {
@@ -527,7 +609,21 @@ fn loop_metrics(lf: &[f64], db: &[f64], ph: &[f64], h0: [f64; 2], notes: &mut Ve
             }
         }
     }
-    if l.gm_at.is_none() {
+    let of_sign = |s: bool| l.phase_crossings.iter().any(|c| (c.gain_margin < 0.0) == s);
+    if of_sign(true) && of_sign(false) {
+        let all: Vec<String> = (l.phase_crossings.iter())
+            .map(|c| format!("{:.1} dB at {:.4e} Hz", c.gain_margin, c.freq))
+            .collect();
+        notes.push(format!(
+            "the phase crosses -180 deg above and below 0 dB; gain margins {}: the lowest counts. A \
+             loop like this is stable only within a range of gain (conditionally stable) or not \
+             at all: check the Nyquist plot",
+            all.join(", ")
+        ));
+    }
+    if let Some(m) = &l.gm_open {
+        notes.push(m.clone());
+    } else if l.gm_at.is_none() {
         notes.push(
             "the phase never reaches -180 deg (mod 360) in the sweep: no gain margin within it"
                 .into(),
@@ -554,7 +650,12 @@ fn analyze_run(r: &AcRun, o: &StabilityOptions) -> RunStability {
         return fail(out, "trace length differs from the frequency axis".into());
     }
     let idx: Vec<usize> = (0..n)
-        .filter(|&i| o.from.is_none_or(|a| r.f[i] >= a) && o.to.is_none_or(|b| r.f[i] <= b))
+        .filter(|&i| {
+            // the axis is a running sum or product: a point meant to be ON a limit is inside,
+            // whatever its last digits
+            o.from.is_none_or(|a| r.f[i] >= a - LIMIT_SLACK * a.abs())
+                && o.to.is_none_or(|b| r.f[i] <= b + LIMIT_SLACK * b.abs())
+        })
         .collect();
     out.points = idx.len();
     if idx.len() < 2 {
@@ -640,7 +741,10 @@ fn analyze_run(r: &AcRun, o: &StabilityOptions) -> RunStability {
     }
     match o.input {
         InputKind::Loop => {
-            let l = loop_metrics(&lf, &db, &ph, h[0], &mut out.notices);
+            let coarse: Vec<bool> = (ph.windows(2))
+                .map(|w| (w[1] - w[0]).abs() > COARSE_PHASE_DEG)
+                .collect();
+            let l = loop_metrics(&lf, &db, &ph, &coarse, h[0], &mut out.notices);
             // closed loop T / (1 + T)
             let mut cdb = Vec::with_capacity(h.len());
             for (k, &t) in h.iter().enumerate() {
@@ -664,8 +768,9 @@ fn analyze_run(r: &AcRun, o: &StabilityOptions) -> RunStability {
                     &mut out.notices,
                 ));
             }
+            // an undecided margin is not a good one
             out.pass = l.phase_margin().is_some_and(|pm| pm >= o.min_pm)
-                && l.gain_margin().is_none_or(|gm| gm >= o.min_gm);
+                && (l.gain_margin().or(l.gm_low)).is_none_or(|gm| gm >= o.min_gm);
             out.loop_ = Some(l);
         }
         InputKind::Response => {
@@ -854,10 +959,18 @@ impl StabilityReport {
                 continue;
             }
             if let Some(l) = &r.loop_ {
-                line(&mut out, "crossover_freq", l.crossover_freq());
-                line(&mut out, "phase_margin", l.phase_margin());
-                line(&mut out, "phase_crossover_freq", l.phase_crossover_freq());
-                line(&mut out, "gain_margin", l.gain_margin());
+                let or_open = |out: &mut String, name: &str, v, open: &Option<String>| {
+                    if open.is_some() {
+                        let _ = writeln!(out, "{name}({t}): not decided (sweep too coarse)");
+                    } else {
+                        line(out, name, v);
+                    }
+                };
+                or_open(&mut out, "crossover_freq", l.crossover_freq(), &l.pm_open);
+                or_open(&mut out, "phase_margin", l.phase_margin(), &l.pm_open);
+                let (f, g) = (l.phase_crossover_freq(), l.gain_margin());
+                or_open(&mut out, "phase_crossover_freq", f, &l.gm_open);
+                or_open(&mut out, "gain_margin", g, &l.gm_open);
                 line(&mut out, "q_from_pm", l.q_from_pm);
             }
             if let Some(x) = &r.response {

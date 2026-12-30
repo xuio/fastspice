@@ -1000,6 +1000,10 @@ impl Lane {
 }
 
 impl Group for SwGroup {
+    /// The evaluation records and the crossing prediction only spare work.
+    fn memory(&self) -> crate::memory::Memory {
+        crate::memory::Memory::States
+    }
     fn eval_lanes(&self) -> Option<(u32, u32)> {
         Some(self.evald)
     }
@@ -1432,6 +1436,9 @@ impl Group for SwGroup {
                 self.cf[i] = l.fn_fail(&r, cx, x, &mut self.aff[i]);
                 status.convfail += self.cf[i] as u32;
             }
+            if cx.step.hb_load() {
+                status.noncon = 0; // as below
+            }
             return Ok(status);
         }
         // T1: lanes in instance order; a hit (inputs bitwise unchanged under the same step
@@ -1542,6 +1549,9 @@ impl Group for SwGroup {
             status.noncon += self.noncon[i] as u32;
         }
         self.evald = (ne, self.lanes.len() as u32);
+        if cx.step.hb_load() {
+            status.noncon = 0; // no limiting: `.hb` takes only laws without a memory
+        }
         Ok(status)
     }
 }

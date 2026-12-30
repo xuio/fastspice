@@ -1,0 +1,34 @@
+# fastspice link link.toml --html link.html
+deck = "link.cir"
+rate = 16e9
+
+[line.rx]
+source = "V1"
+inverse = "V2"
+at = "V(r1,r2)"
+
+[neighbour.beside]
+source = "V3"
+inverse = "V4"
+
+[transmitter]
+low = 0
+high = 0.8
+edge = "12p"
+taps = [-0.05, 0.8, -0.15]        # one bit before, the bit itself, one after
+jitter = "0.3p"
+
+[receiver]
+ctle = { zero = 1e9, poles = [4e9, 10e9], gain = -3 }
+dfe = ["15m", "8m"]
+sample = "trained"
+level = "trained"
+noise = "6m"
+jitter = "0.4p"
+
+[limit]
+errors = 1e-12
+height = "20m"
+
+[condition]
+crx = ["0.3p", "0.6p"]

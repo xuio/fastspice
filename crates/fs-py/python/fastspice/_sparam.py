@@ -32,6 +32,8 @@ except ImportError:  # pragma: no cover - depends on the environment
 PathLike = Union[str, "os.PathLike[str]"]
 
 _LINE = re.compile(r"\.net (\S+): (\d+) ports?: (.*) ohm")
+_LARGE = re.compile(r"\.net hb (\S+): (\d+) ports?: (.*)")
+_LARGE_PORT = re.compile(r"\d+ (\S+) (\S+) ohm (\S+) dBm available at (\S+) Hz")
 
 
 def _bytes(values: Iterable) -> bytes:
@@ -72,7 +74,7 @@ class SParams:
         names = [str(p) for p in ports]
         if len(z) != n or (names and len(names) != n):
             raise ValueError(f"{n} ports need {n} values in z0 and in ports")
-        self._net = _native._Network(fs, z, names, _bytes(flat), [])
+        self._net = _native._Network(fs, z, names, _bytes(flat), [], [])
         self._noise = None
 
     @classmethod
@@ -84,11 +86,12 @@ class SParams:
         return p
 
     @classmethod
-    def _make(cls, f: list, z0: list, ports: list, raw: bytes, noise=None) -> "SParams":
+    def _make(cls, f: list, z0: list, ports: list, raw: bytes, noise=None,
+              large: Sequence[str] = ()) -> "SParams":
         # the network keeps the parameters only where they exist
-        rows = [(f, m, rn, g.real, g.imag) for f, _, m, rn, g in zip(*(noise or [()] * 5))
+        rows = [(f, m, rn, g.real, g.imag, nf) for f, nf, m, rn, g in zip(*(noise or [()] * 5))
                 if all(map(math.isfinite, (m, rn, g.real, g.imag)))]
-        p = cls._of(_native._Network(f, z0, ports, raw, rows))
+        p = cls._of(_native._Network(f, z0, ports, raw, rows, list(large)))
         p._noise = noise
         return p
 
@@ -107,7 +110,9 @@ class SParams:
         """Write a Touchstone file: `format` "ri" (exact), "ma" or "db". Version 1, or 2 for
         mixed-mode data and ports with different reference impedances (with a Python warning: some
         programs read version 1 only)."""
-        data, version = self._net.write(format)
+        data, version, lost = self._net.write(format)
+        if lost:
+            warnings.warn(f"{os.fspath(path)}: {lost}", stacklevel=2)
         with open(path, "wb") as fh:
             fh.write(data)
         if version == 2:
@@ -128,6 +133,19 @@ class SParams:
     def modes(self) -> Optional[list]:
         """`["d1", "d2", "c1", "c2"]` for mixed-mode data, None for single-ended ports."""
         return self._net.modes()
+
+    @property
+    def large_signal(self) -> list:
+        """`.net ... hb`, or a file of it: which level and frequency every port had. These numbers hold
+        for these levels only and are no linear network: the operations on networks warn. [] for
+        linear data."""
+        return self._net.large()
+
+    def _linear(self) -> None:
+        if self._net.large():
+            warnings.warn("these are large-signal S-parameters: they hold only for the levels and "
+                          "terminations they were computed with; this is the algebra of linear "
+                          "networks and gives wrong results with them", stacklevel=3)
 
     @property
     def n(self) -> int:
@@ -155,16 +173,19 @@ class SParams:
     @property
     def z(self):
         """Z, ohm."""
+        self._linear()
         return self._shaped(self._net.matrix("z"))
 
     @property
     def y(self):
         """Y, 1/ohm."""
+        self._linear()
         return self._shaped(self._net.matrix("y"))
 
     @property
     def h(self):
         """Hybrid parameters (V1, I2 from I1, V2) of a two-port; ValueError otherwise."""
+        self._linear()
         return self._shaped(self._net.matrix("h"))
 
     def _noise_column(self, i: int):
@@ -207,7 +228,10 @@ class SParams:
     # ---- changes: each returns a new SParams ----
 
     def renormalize(self, z0: Union[float, Sequence[float]]) -> "SParams":
-        """The same network for other reference impedances: one value, or one per port."""
+        """The same network for other reference impedances: one value, or one per port. For
+        mixed-mode data they are those of the single-ended lines, one per line: 75 gives a
+        pair 150 ohm (differential) and 37.5 ohm (common)."""
+        self._linear()
         try:
             z = [float(x) for x in z0]  # type: ignore[union-attr]
         except TypeError:
@@ -221,6 +245,7 @@ class SParams:
         Frequencies must agree. A warning tells when errors of the data grow by more than 100
         times; frequencies where the fixture does not transmit are NaN, also with a warning.
         The result has no noise parameters (`nf` etc. are None)."""
+        self._linear()
         net, amp, lost = self._net.deembed(_fixtures(fixtures))
         top = max(amp, default=0.0)
         if lost:
@@ -234,11 +259,13 @@ class SParams:
     def embed(self, fixtures: Mapping) -> "SParams":
         """Put fixtures in front of ports: the exact opposite of `deembed`, same argument.
         The result has no noise parameters (`nf` etc. are None)."""
+        self._linear()
         return self._of(self._net.embed(_fixtures(fixtures)))
 
     def cascade(self, next: "SParams") -> "SParams":
         """A chain of two two-ports: port 2 of this one drives port 1 of `next`.
         The result has no noise parameters (`nf` etc. are None)."""
+        self._linear()
         return self._of(self._net.cascade(next._net))
 
     def flip(self) -> "SParams":
@@ -261,6 +288,7 @@ class SParams:
         """Differential and common mode: `"1-3,2-4"` = logical port 1 is line 1 (+) and 3 (-),
         port 2 is 2 (+) and 4 (-); a single number stays single-ended. The result has all
         differential modes, then all common modes, then single lines (`modes`)."""
+        self._linear()
         return self._of(self._net.mixed(pairs))
 
     def single_ended(self) -> "SParams":
@@ -274,6 +302,7 @@ class SParams:
         `S21_db`, `RL1_db`, `VSWR1`, `GD21_s` (at `GD_f_hz`), for two-ports also `K`, `mu1`,
         `Gmax_db`, `GT_db`, the stability circles `CS_re` ... (user guide 5.7). `gs`, `gl`:
         reflection coefficients of source and load for the gains. NaN = does not exist."""
+        self._linear()
         gs, gl = complex(gs), complex(gl)
         t = self._net.quantities((gs.real, gs.imag), (gl.real, gl.imag))
         return {"f_hz": self.f, **{k: _array(v) for k, v in t}}
@@ -292,6 +321,7 @@ class SParams:
         `value`, `limit`, `f`, `verdict` and `text` of each. `require`: the checks that decide
         `ok`, from passivity, reciprocity, symmetry, causality. `limits`: e.g. `passivity=1e-3`.
         `symmetry`: the ports that change places, `"1-3,2-4"`; two-ports do not need it."""
+        self._linear()
         if isinstance(require, str):
             require = [require]
         return json.loads(self._net.check([(k, float(v)) for k, v in limits.items()],
@@ -350,7 +380,36 @@ def step_sparams(messages: Sequence[str], vectors: dict) -> "dict[str, SParams]"
             noise = (f, nf, nfmin, rn, [complex(x) for x in cols[3]])
         out[source] = SParams._make(f, [float(p[1]) for p in ports], [p[0] for p in ports],
                                     _bytes(flat), noise)
+    for m in filter(None, map(_LARGE.fullmatch, messages)):
+        out[m[1]] = _large(m, vectors)
+        for w in messages:
+            if w.startswith(("WARNING: .hb: ", "WARNING: .net hb: ")):
+                warnings.warn(w[len("WARNING: "):], stacklevel=3)
     return out
+
+
+def _large(m, vectors: dict) -> SParams:
+    """`.net ... hb`: one point, at the frequency of port 1."""
+    source, n = m[1], int(m[2])
+    ports = [_LARGE_PORT.fullmatch(p) for p in m[3].split(", ")]
+    low = {k.lower(): v for k, v in vectors.items()}
+    sep = "" if n < 10 else "_"
+    names = [f"s{i}{sep}{j}({source})" for i in range(1, n + 1) for j in range(1, n + 1)]
+    missing = [x for x in names if x not in low]
+    if missing or len(ports) != n or None in ports:
+        raise ValueError(f"the S-parameters of {source} are not among the vectors: run with "
+                         "vectors=\"all\", and with every S-parameter on .save if the deck has that "
+                         "card")
+    s = [complex(low[x][0]) for x in names]
+    if any(z != z for z in s):
+        raise ValueError(f"the S-parameters of {source} have no value: this point has no solution")
+    lines = ["large-signal S-parameters: not a linear network, valid only for these levels"]
+    lines += [f"port {i} {p[1]}: driven alone with {p[3]} dBm at {p[4]} Hz"
+              for i, p in enumerate(ports, 1)]
+    if any(p[4] != ports[0][4] for p in ports):
+        lines.append("the ports have different frequencies; the frequency column is that of port 1")
+    return SParams._make([float(ports[0][4])], [float(p[2]) for p in ports],
+                         [p[1] for p in ports], _bytes(s), None, lines)
 
 
 def only(nets: "dict[str, SParams]") -> SParams:

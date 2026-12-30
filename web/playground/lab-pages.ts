@@ -37,7 +37,7 @@ const cards = [
   ],
   [
     "Circuit gallery",
-    "40 working examples",
+    "43 working examples",
     "Explore oscillators, converters, filters and more in the netlist editor.",
     "gallery/",
   ],

@@ -403,13 +403,27 @@ fn model_file_instead_of_the_data() {
     d.deck("deck", text);
     d.run(&d.models(), &["deck.net"]);
     let raw = d.raw("deck");
-    // the file of the command is the entry of the run, wherever its model comes from
+    // the file of the command is the entry of the run, wherever its model comes from; only the file knows
+    // whether the data had noise parameters: after the head (8 + 4 + 4 bytes and the length) both have the
+    // same model, then the entry ends with "not known", the file with "known: none", then the check sums
     let entry = std::fs::read(&d.entries()[0]).unwrap();
+    let ends = |b: &[u8], tail: &[u64]| {
+        let tail: Vec<u8> = tail.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let model = b[..b.len() - 32].strip_suffix(&tail[..]);
+        (
+            b[..16].to_vec(),
+            model.expect("the noise at the end")[24..].to_vec(),
+        )
+    };
     for folder in [Path::new("off"), &d.models()] {
         let (code, text) = d.snp(folder, &["part.s2p", "-o", "part.fsmodel"]);
         assert!(code == 0 && !text.contains(CACHED), "{text}");
         let made = std::fs::read(d.0.join("part.fsmodel")).unwrap();
-        assert!(made == entry, "{}", folder.display());
+        assert!(
+            ends(&made, &[1, 0]) == ends(&entry, &[0]),
+            "{}",
+            folder.display()
+        );
     }
     // the same parts from the file and from its model, and no foreign file is replaced
     let parts = |from: &str| {

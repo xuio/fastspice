@@ -7,7 +7,7 @@
 //! change bumps [`VERSION`] and implies a new spec version.
 //!
 //! Entry points: scalar functions at the crate root, [`array`] forms for slices (every target),
-//! [`neon`] 2-lane forms on AArch64, and [`lanes`] (the width-generic SIMD abstraction the device
+//! `neon` 2-lane forms on AArch64 (`wasm`: the same kernels on `v128`), and [`lanes`] (the width-generic SIMD abstraction the device
 //! kernels are written against). For every input they return identical bits.
 //! Range-specialized variants (`exp_lim`, `log_pos`, `pow_pos`, `sin_lim`, `cos_lim`) skip the
 //! special-case checks; inside their stated domain they return exactly the bits of the general
@@ -28,6 +28,11 @@ mod hyp;
 mod log;
 mod misc;
 mod pow;
+#[cfg(any(
+    test,
+    all(target_family = "wasm", not(target_feature = "relaxed-simd"))
+))]
+mod softfma;
 #[rustfmt::skip]
 mod tables;
 mod trig;
@@ -37,6 +42,11 @@ pub mod lanes;
 #[cfg(target_arch = "aarch64")]
 #[allow(unsafe_code)]
 pub mod neon;
+/// The pair kernels of `neon.rs` on `v128` (modules with `relaxed-simd` only).
+#[cfg(all(target_family = "wasm", target_feature = "relaxed-simd"))]
+#[allow(unsafe_code)]
+#[path = "neon.rs"]
+pub mod wasm;
 #[cfg(all(
     target_arch = "x86_64",
     target_feature = "avx2",
@@ -77,7 +87,7 @@ pub const IS_SHIM: bool = false;
 pub use atan::{acos, asin, atan, atan2};
 pub use erf::{erf, erfc};
 pub use exp::{exp, exp_fast, exp_fast_lim, exp_lim, exp2, expm1};
-pub use fma::{fma, fma_impl};
+pub use fma::{fma, fma_impl, fma_ready};
 pub use hyp::{acosh, asinh, atanh, cosh, sinh, tanh};
 pub use log::{log, log_fast, log_pos, log1p, log2, log10};
 pub use misc::{cbrt, fmod, hypot};

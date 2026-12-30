@@ -1,0 +1,22 @@
+V1 N001 0 AC 1
+C0 N001 0 1µ
+C1 N001 0 10µ
+C2 N001 0 1 u
+C3 N001 0 1µF
+C4 N001 0 .5µ V=5
+C5 N001 0 {2*1u}
+C6 N001 0 C
+C7 N001 0
+C8 N001 0 4µ
+.param a=1
+.param b=2
++ c=3
+* star
+;semi
+.lib "my models/x10.lib"
+.param p="c:\new\table"
+* one\ntwo
+.op
+* no marker text
+.backanno
+.end

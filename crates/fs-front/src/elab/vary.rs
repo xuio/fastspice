@@ -15,7 +15,7 @@ fn settable(letter: char) -> &'static [&'static str] {
         'c' => &["rser", "lser", "rpar", "cpar", "temp", "m"],
         'l' => &["rser", "rpar", "cpar", "temp", "m"],
         'v' => &["rser", "cpar"],
-        'd' | 'q' | 'j' => &["area", "temp", "m"],
+        'd' | 'q' | 'j' | 'z' => &["area", "temp", "m"],
         'm' => &["l", "w", "ad", "as", "pd", "ps", "nrd", "nrs", "temp", "m"],
         _ => &[],
     }
@@ -25,7 +25,7 @@ fn settable(letter: char) -> &'static [&'static str] {
 fn has_keys(letter: char) -> bool {
     matches!(
         letter,
-        'r' | 'c' | 'l' | 'v' | 'i' | 'd' | 's' | 'w' | 'm' | 'q' | 'j' | 't'
+        'r' | 'c' | 'l' | 'v' | 'i' | 'd' | 's' | 'w' | 'm' | 'q' | 'j' | 'z' | 't'
     )
 }
 

@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use fs_ir::fx::FxHashMap as HashMap;
 use fs_ir::{InstKind, Param, SnpBlock, SnpCheck, SnpData, SnpDc, SnpNoise, SrcLoc, Value};
+use fs_sparam::NoisePoint;
 use fs_sparam::block::{class, quality};
 use fs_sparam::model::hz;
 use fs_sparam::stored;
@@ -124,14 +125,7 @@ pub fn read(name: &str, bytes: &[u8]) -> Result<Arc<SnpData>, String> {
         f: t.net.f().to_vec(),
         z0: t.net.z0().to_vec(),
         s: t.net.s().iter().map(|x| (x.re, x.im)).collect(),
-        noise: (t.net.noise().iter())
-            .map(|p| SnpNoise {
-                f: p.f,
-                nfmin_db: p.nfmin_db,
-                gopt: (p.gopt.re, p.gopt.im),
-                rn: p.rn,
-            })
-            .collect(),
+        noise: t.net.noise().iter().map(noise_point).collect(),
         notices: lines(false),
         warnings: lines(true),
         check: SnpCheck {
@@ -145,6 +139,15 @@ pub fn read(name: &str, bytes: &[u8]) -> Result<Arc<SnpData>, String> {
         gain: class.text,
         ..SnpData::default()
     }))
+}
+
+fn noise_point(p: &NoisePoint) -> SnpNoise {
+    SnpNoise {
+        f: p.f,
+        nfmin_db: p.nfmin_db,
+        gopt: (p.gopt.re, p.gopt.im),
+        rn: p.rn,
+    }
 }
 
 /// The content of a model file: samples of the model for everything that looks at data, and the
@@ -163,16 +166,27 @@ fn read_model(bytes: &[u8]) -> Result<Arc<SnpData>, fs_sparam::Error> {
         hz(m.band.0),
         hz(m.band.1)
     );
+    let mut notices = vec![about];
+    if m.noise.is_none() {
+        notices.push(
+            "this model file is of a version up to 1.1.0 and does not say whether its S-parameter file had \
+             noise data: .noise and the noise figure do without them. Make it again from that file"
+                .into(),
+        );
+    }
+    let noise = m.noise.iter().flatten();
     Ok(Arc::new(SnpData {
         f: net.f().to_vec(),
         z0: net.z0().to_vec(),
         s: net.s().iter().map(|x| (x.re, x.im)).collect(),
-        notices: vec![about],
+        noise: noise.map(noise_point).collect(),
+        notices,
         check: SnpCheck {
             sigma: q.sigma,
             sigma_f: q.sigma_f,
-            // a model without gain stays below 1 everywhere
-            active: q.sigma > q.gain_limit(net.n()),
+            // a model without gain stays below 1 everywhere; one that was made with active=1 stays active
+            // also where its gain is small
+            active: !m.passive || q.sigma > q.gain_limit(net.n()),
             ..SnpCheck::default()
         },
         model: bytes.to_vec(),

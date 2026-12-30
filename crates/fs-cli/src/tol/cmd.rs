@@ -4,8 +4,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::cli::{Comp, Help, Pos, Section, flag, opt};
+use crate::dist::HostSpec;
 use crate::job::Opts;
 use crate::steppool;
+use crate::study::hosts::{self, Hosts};
 use crate::study::{RUN_WORKER_FLAG, StudyOptions, swap_args};
 use crate::study_file::{StudyFile, exit};
 use crate::study_journal as journal;
@@ -100,6 +102,10 @@ pub static HELP: Help = Help {
             ],
         },
         Section {
+            title: "Several machines",
+            opts: hosts::OPTS,
+        },
+        Section {
             title: "Output",
             opts: &[
                 flag("--json", "Print the report as JSON."),
@@ -142,6 +148,9 @@ pub struct Engine {
     pub mem: u64,
     /// The options as given, for the worker processes.
     pub pass: Vec<String>,
+    /// `--hosts` and `--ssh-cmd`.
+    pub hosts: Vec<HostSpec>,
+    pub ssh: Vec<String>,
 }
 
 /// Reads the options a study does not know, for its deck.
@@ -292,8 +301,13 @@ fn work(
         };
     }
     a.o.journal = Some(path);
+    if !e.hosts.is_empty() {
+        let h = Hosts::open(e.hosts, e.ssh, exe.clone(), e.pass.clone());
+        so.hosts = Some(h.map_err(|m| Failure::new(exit::USAGE, m))?);
+    }
+    let alone = so.hosts.is_none() && e.jobs > 1;
     let workers = |swaps: &fs_front::Swaps| {
-        exe.clone().filter(|_| e.jobs > 1).map(|exe| {
+        exe.clone().filter(|_| alone).map(|exe| {
             Box::new(steppool::Local {
                 exe,
                 args: [e.pass.clone(), swap_args(swaps)].concat(),
@@ -409,7 +423,12 @@ mod tests {
                 _ => " 3",
             };
             let p = parse(&a(&format!("x.toml {f}{v}"))).unwrap();
-            assert!(p.is_none_or(|p| p.engine.is_empty()), "{f}");
+            // those of the machines are read with the options of the deck
+            let engine = match hosts::OPTS.iter().any(|o| o.flags == f) {
+                true => vec![f.to_string(), "3".into()],
+                false => vec![],
+            };
+            assert!(p.is_none_or(|p| p.engine == engine), "{f}");
         }
     }
 }
