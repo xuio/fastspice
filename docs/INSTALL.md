@@ -49,7 +49,8 @@ the installed binary to uninstall it.
 
 For an offline host, download the matching archive and [SHA256SUMS](https://github.com/xuio/fastspice/releases/download/v1.2.0/SHA256SUMS)
 on a connected machine. Compare the archive digest before extracting it. Linux builds
-are statically linked. Copy the executable and bundled notices to the host.
+are statically linked. Copy the executable and bundled notices to the host. On Linux x64, keep
+`fastspice-ami` beside `fastspice` for IBIS-AMI models.
 
 | System | v1.2.0 archive |
 | :--- | :--- |
@@ -71,6 +72,7 @@ Without Scoop, download the [x64 ZIP](https://github.com/xuio/fastspice/releases
 or [arm64 ZIP](https://github.com/xuio/fastspice/releases/download/v1.2.0/fastspice-1.2.0-aarch64-pc-windows-msvc.zip).
 Check the archive with `Get-FileHash` against the release checksums, extract it
 and run `.\fastspice.exe --version` from the directory containing the executable.
+On x64, keep `fastspice-ami.exe` beside `fastspice.exe` for IBIS-AMI models.
 
 ## Python
 
@@ -93,11 +95,11 @@ The Linux CLI image is available for arm64 and x86-64-v3. In a POSIX shell,
 mount the circuit directory with its includes and a writable output directory.
 
 ```sh
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" ghcr.io/xuio/fastspice:1.0.5 -b nominal.net
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" ghcr.io/xuio/fastspice:1.2.0 -b nominal.net
 ```
 
 For reproducible builds, pin the [multi-architecture image](https://github.com/xuio/setup-fastspice#docker)
-to `ghcr.io/xuio/fastspice@sha256:2750a8d24c338f7e3e70399c251adf9cd06d4aac5be105d630cdeec71e58a5e1`.
+to `ghcr.io/xuio/fastspice@sha256:7272b212ce69a1214a204e90976b405ec199820f5312ee6d474084385c885951`.
 The image runs the CLI directly and contains no shell.
 
 ## Continuous integration
@@ -149,24 +151,23 @@ binding, run `python -m pip install ./crates/fs-py` from a checkout.
 
 ## JavaScript and TypeScript
 
-Install the [browser SDK from npm](https://www.npmjs.com/package/@fastspice/browser).
-The simulation runs locally in Web Workers.
+The playground uses the WebAssembly engine from the 1.2.0 GitHub release.
+To use the same build in your app, install the release tarball.
 
 ```sh
-npm install @fastspice/browser@1.2.0
+npm install https://github.com/xuio/fastspice/releases/download/v1.2.0/fastspice-1.2.0.tgz
 ```
 
 ```js
-import { createFastspice } from "@fastspice/browser";
+import { createFastspice } from "fastspice";
 ```
 
-For Vite, set `optimizeDeps: { exclude: ["@fastspice/browser"] }` and
-`worker: { format: "es" }`. The [npm example](https://www.npmjs.com/package/@fastspice/browser#readme)
-runs a complete RC transient and reads the measured voltage.
+See the [browser SDK guide](../web/packages/fastspice/) for a working simulation and Vite settings.
 
-The [GitHub release tarball](https://github.com/xuio/fastspice/releases/download/v1.2.0/fastspice-1.2.0.tgz)
-uses the unscoped name `fastspice`. For that build, follow the
-[tarball guide](../web/packages/fastspice/) for import paths and Vite configuration.
+The [npm registry package](https://www.npmjs.com/package/@fastspice/browser)
+uses the scoped name `@fastspice/browser` for both installation and imports.
+Check `npm view @fastspice/browser version` before pinning a registry version.
+The tarball and registry releases can arrive at different times.
 
 ## Verify a simulation
 

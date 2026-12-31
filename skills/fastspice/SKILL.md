@@ -1,12 +1,14 @@
 ---
 name: fastspice
-description: Run LTspice-compatible netlists with FastSpice, screen batches of circuit variants, and check measurements or waveforms using its CLI or Python API. Use for parameter searches, regression checks, and parallel simulation of .net or .cir decks.
+description: Run LTspice-compatible netlists with FastSpice, screen batches of circuit variants, and check measurements or waveforms using its CLI or Python API. Use for parameter searches, regression checks, and parallel simulation of .net or .cir decks and .asc schematics.
 ---
 
 # FastSpice
 
 Check `fastspice --version` or `python -c "import fastspice; print(fastspice.__version__)"`.
-Use the CLI and Python binding independently. Export schematics to netlists before simulation.
+Use the CLI and Python binding independently. FastSpice 1.2.0 accepts LTspice
+`.asc` schematics directly. Keep custom `.asy` symbols and model files with the schematic.
+Inspect connectivity with `fastspice netlist board.asc`. Older versions need an exported netlist.
 
 ## Choose a run
 

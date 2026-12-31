@@ -88,15 +88,15 @@ export const guides = [
     topic: "Netlist compatibility",
     title: "An LTspice alternative for batch simulation",
     description:
-      "Keep your LTspice schematic workflow and run exported netlists with FastSpice. Check compatibility, compare measurements and automate a batch.",
-    action: "Try a netlist in the browser",
+      "Run LTspice .asc schematics and SPICE netlists directly in your browser. Compare measurements and automate a batch with FastSpice.",
+    action: "Open the simulator",
     target: "",
     media: `<div class="terminal"><small>FastSpice CLI · two RC decks</small><pre><code>fastspice batch nominal.net slow.net --jobs 2</code></pre>
       <div>nominal.net <strong>0.632108 V</strong></div><div>slow.net <strong>0.393463 V</strong></div><small>V(out) at 101 µs · 100 nF</small></div>`,
     sections: [
       [
-        "Start with an exported netlist",
-        `Keep the original <code>.asc</code> schematic in LTspice. Export a <code>.net</code> or <code>.cir</code> file and keep its model files and relative paths together. Use <strong>Open</strong> in the playground for the deck and <strong>Add files</strong> for dependencies. The browser also opens existing <code>.raw</code> waveforms.`,
+        "Run an LTspice schematic directly",
+        `Download <a download href="../step.asc">step.asc</a>, choose <strong>Open</strong> in the simulator and press <strong>Run</strong>. Look for <code>vout</code> near 0.6321 V at 101 µs. FastSpice knows the pins of these basic parts. For your own design, use <strong>Add files</strong> for custom <code>.asy</code> symbols and models. You can also open a <code>.net</code> or <code>.cir</code> file.`,
       ],
       [
         "Compare the same signal",
@@ -184,6 +184,7 @@ export function guideFiles() {
   const files = new Map<string, string>();
   files.set("guides/index.html", page());
   for (const g of guides) files.set("guides/" + g.slug + "/index.html", page(g));
+  files.set("guides/step.asc", asset("../../../examples/compatibility/step.asc"));
   files.set("guides/calculator.js", asset("calculator.js"));
   for (const name of ["nominal.net", "slow.net"])
     files.set("guides/" + name, asset("../../../examples/batch-simulation/" + name));

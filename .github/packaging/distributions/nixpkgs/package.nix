@@ -7,16 +7,16 @@
 }:
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "fastspice";
-  version = "1.0.5";
+  version = "1.2.0";
 
   src = fetchFromGitHub {
     owner = "xuio";
     repo = "fastspice";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-EVGrI+8LoBdwcPPpP9Zccsutb2rgGeKcHEubSYYEo+k=";
+    hash = "sha256-u9R7f2HJ5Kim+0GzOwRF0ZGS/74UW54iPWdcSkoVJhM=";
   };
 
-  cargoHash = "sha256-wMDpljt+hSYQXnHQepCHDfkz48Njh/riHduf8A7q+kY=";
+  cargoHash = "sha256-E9GoGjnWWTYrdRbe04lhuo1Is9pGivhu5Mgv4rl/ufo=";
   # Nix supplies a terminal. Exclude ANSI control bytes from help width checks.
   preCheck = "export NO_COLOR=1";
   cargoBuildFlags = [ "-p" "fs-cli" ];

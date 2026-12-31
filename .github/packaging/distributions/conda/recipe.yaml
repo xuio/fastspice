@@ -1,7 +1,7 @@
 schema_version: 1
 
 context:
-  version: "1.0.5"
+  version: "1.2.0"
 
 package:
   name: fastspice
@@ -9,7 +9,7 @@ package:
 
 source:
   url: https://github.com/xuio/fastspice/archive/refs/tags/v${{ version }}.tar.gz
-  sha256: 45f409fe464411af696c491390f852fb4c768f9e082b40ac2f3cf9f6f26d1647
+  sha256: 5d1469ef4617b2e4625916f85be99af70d9cd6b38dd303f9c0c431999961c1cc
 
 build:
   number: 0

@@ -115,10 +115,10 @@ brew install xuio/tap/fastspice
 python -m pip install fastspice
 ```
 
-**[Browser SDK](https://www.npmjs.com/package/@fastspice/browser)** · JavaScript and TypeScript with WebAssembly
+**[Browser SDK](docs/INSTALL.md#javascript-and-typescript)** · JavaScript and TypeScript with WebAssembly
 
 ```sh
-npm install @fastspice/browser@1.2.0
+npm install https://github.com/xuio/fastspice/releases/download/v1.2.0/fastspice-1.2.0.tgz
 ```
 
 **[Rust CLI](https://crates.io/crates/fastspice)** · Rust 1.93+ on arm64
@@ -267,7 +267,7 @@ Schematics drawn in LTspice (`.asc`) run directly.
 | Area | Support |
 | :--- | :--- |
 | Analyses | Transient, AC, DC sweep, operating point, noise, transfer function, `.meas`, `.four`, `.fra`, `.step`, `.machine` and harmonic balance (`.hb`) |
-| Models | Passives and parasitics, coupled inductors, sources, diodes, BJTs, JFETs, MOSFETs (levels 1–3, BSIM3, BSIM4, VDMOS), IGBTs, switches, transmission lines, behavioral sources, A-devices and Verilog-A. All released builds (programs, Python wheels, npm package, playground) also have coils on a magnetic core with hysteresis and the memory interface test, and the programs also `fastspice link`; a build from source has none of them |
+| Models | Passives and parasitics, coupled inductors, sources, diodes, BJTs, JFETs, MOSFETs (levels 1–3, BSIM3, BSIM4, VDMOS), IGBTs, switches, transmission lines, behavioral sources, A-devices and Verilog-A. The 1.2.0 release binaries, wheels, browser tarball and playground also support magnetic cores with hysteresis and memory interface tests. The release CLI adds `fastspice link`. See [source build limits](docs/INSTALL.md#build-from-source). |
 | Networks and links | S-parameters of a circuit (`.net`), Touchstone files as parts and as SPICE subcircuits, lossy coupled lines, IBIS drivers and receivers, eye diagrams, memory interface test with the real supply network (`fastspice ddr`), eye of a fast data link, also with IBIS-AMI models (`fastspice link`) |
 | Design studies | Optimizer (`fastspice opt`) and tolerance study (`fastspice tol`), from the command line and Python |
 | Signal analysis | Settling, jitter, stability, distortion, noise, power, FFT and short-time spectra |
@@ -282,12 +282,13 @@ model libraries and output formats.
 
 [Setup FastSpice on GitHub Marketplace](https://github.com/marketplace/actions/setup-fastspice-circuit-simulator)
 installs the checksum-verified CLI on Linux and Windows (x64 or arm64) and Apple silicon macOS.
-Set `path` to a file or directory to run simulations, or omit it to install only.
+Set `path` to a single file (including a [schematic](examples/compatibility/step.asc)) or
+a directory of `.net` and `.cir` files. Omit it to install only.
 
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: xuio/setup-fastspice@97f0e7ff8007bb4d51b9aa856daaf5a32f48de33 # FastSpice 1.0.5
+  - uses: xuio/setup-fastspice@4356a5433b1b33862ee3310d87b5528f59119c77 # FastSpice 1.2.0
     with:
       path: circuits
       jobs: auto

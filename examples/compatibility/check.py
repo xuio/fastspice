@@ -1,15 +1,17 @@
-"""Preflight files or a directory of LTspice netlists. No transient solve or output files."""
+"""Preflight files or a directory of LTspice netlists and schematics. No transient solve or output files."""
 import argparse
 import json
 from pathlib import Path
 import sys
 import fastspice
 
+INPUT_SUFFIXES = (".net", ".cir", ".asc")
+
 
 def check(path):
     item = {"deck": str(path), "version": fastspice.__version__}
-    if path.suffix.lower() not in (".net", ".cir"):
-        return dict(item, status="error", hint="Export the LTspice schematic as .net or .cir first")
+    if path.suffix.lower() not in INPUT_SUFFIXES:
+        return dict(item, status="error", hint="Expected a .net, .cir or .asc file")
     try:
         p = fastspice.plan(path)
     except (OSError, ValueError, fastspice.FastspiceError) as error:
@@ -29,11 +31,11 @@ def main():
     for path in args.inputs:
         if path.is_dir():
             files.extend(sorted(f for f in path.iterdir()
-                                if f.is_file() and f.suffix.lower() in (".net", ".cir")))
+                                if f.is_file() and f.suffix.lower() in INPUT_SUFFIXES))
         else:
             files.append(path)
     if not files:
-        parser.error("No .net or .cir files")
+        parser.error("No .net, .cir or .asc files")
     statuses = set()
     for path in files:
         item = check(path)
