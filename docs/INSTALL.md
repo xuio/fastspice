@@ -151,23 +151,25 @@ binding, run `python -m pip install ./crates/fs-py` from a checkout.
 
 ## JavaScript and TypeScript
 
-The playground uses the WebAssembly engine from the 1.2.0 GitHub release.
-To use the same build in your app, install the release tarball.
+Install the [browser SDK from npm](https://www.npmjs.com/package/@fastspice/browser).
+The simulation runs locally in Web Workers.
 
 ```sh
-npm install https://github.com/xuio/fastspice/releases/download/v1.2.0/fastspice-1.2.0.tgz
+npm install @fastspice/browser
 ```
 
 ```js
-import { createFastspice } from "fastspice";
+import { createFastspice } from "@fastspice/browser";
 ```
 
-See the [browser SDK guide](../web/packages/fastspice/) for a working simulation and Vite settings.
+To match the playground’s 1.2.0 engine, pin `@fastspice/browser@1.2.0`.
+For Vite, set `optimizeDeps: { exclude: ["@fastspice/browser"] }` and
+`worker: { format: "es" }`. The [npm example](https://www.npmjs.com/package/@fastspice/browser#readme)
+runs an RC transient and reads the measured voltage.
 
-The [npm registry package](https://www.npmjs.com/package/@fastspice/browser)
-uses the scoped name `@fastspice/browser` for both installation and imports.
-Check `npm view @fastspice/browser version` before pinning a registry version.
-The tarball and registry releases can arrive at different times.
+The [GitHub release tarball](https://github.com/xuio/fastspice/releases/download/v1.2.0/fastspice-1.2.0.tgz)
+uses the unscoped name `fastspice`. For that build, follow the
+[tarball guide](../web/packages/fastspice/) for import paths and Vite configuration.
 
 ## Verify a simulation
 

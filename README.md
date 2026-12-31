@@ -115,10 +115,10 @@ brew install xuio/tap/fastspice
 python -m pip install fastspice
 ```
 
-**[Browser SDK](docs/INSTALL.md#javascript-and-typescript)** · JavaScript and TypeScript with WebAssembly
+**[Browser SDK](https://www.npmjs.com/package/@fastspice/browser)** · JavaScript and TypeScript with WebAssembly
 
 ```sh
-npm install https://github.com/xuio/fastspice/releases/download/v1.2.0/fastspice-1.2.0.tgz
+npm install @fastspice/browser
 ```
 
 **[Rust CLI](https://crates.io/crates/fastspice)** · Rust 1.93+ on arm64
@@ -267,7 +267,7 @@ Schematics drawn in LTspice (`.asc`) run directly.
 | Area | Support |
 | :--- | :--- |
 | Analyses | Transient, AC, DC sweep, operating point, noise, transfer function, `.meas`, `.four`, `.fra`, `.step`, `.machine` and harmonic balance (`.hb`) |
-| Models | Passives and parasitics, coupled inductors, sources, diodes, BJTs, JFETs, MOSFETs (levels 1–3, BSIM3, BSIM4, VDMOS), IGBTs, switches, transmission lines, behavioral sources, A-devices and Verilog-A. The 1.2.0 release binaries, wheels, browser tarball and playground also support magnetic cores with hysteresis and memory interface tests. The release CLI adds `fastspice link`. See [source build limits](docs/INSTALL.md#build-from-source). |
+| Models | Passives and parasitics, coupled inductors, sources, diodes, BJTs, JFETs, MOSFETs (levels 1–3, BSIM3, BSIM4, VDMOS), IGBTs, switches, transmission lines, behavioral sources, A-devices and Verilog-A. The 1.2.0 release binaries, wheels, browser SDK and playground also support magnetic cores with hysteresis and memory interface tests. The release CLI adds `fastspice link`. See [source build limits](docs/INSTALL.md#build-from-source). |
 | Networks and links | S-parameters of a circuit (`.net`), Touchstone files as parts and as SPICE subcircuits, lossy coupled lines, IBIS drivers and receivers, eye diagrams, memory interface test with the real supply network (`fastspice ddr`), eye of a fast data link, also with IBIS-AMI models (`fastspice link`) |
 | Design studies | Optimizer (`fastspice opt`) and tolerance study (`fastspice tol`), from the command line and Python |
 | Signal analysis | Settling, jitter, stability, distortion, noise, power, FFT and short-time spectra |
