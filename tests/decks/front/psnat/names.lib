@@ -1,0 +1,23 @@
+* K, Q, E, PI as ordinary names, own circuit (P5)
+* Simulator: PSPICE
+.SUBCKT OUTER o
+.PARAM K=3 PI=5
+X1 o INNER
+.ENDS
+.SUBCKT INNER o
+E1 o 0 VALUE={K}
+E2 p 0 VALUE={K*PI*V(o)}
+R1 p 0 {PI}
+R2 p 0 {K}
+.ENDS
+.SUBCKT OWN o PARAMS: Q=7
+.PARAM E=11
+E1 o 0 VALUE={Q}
+R1 o 0 {E}
+.ENDS
+.SUBCKT NONE o
+R1 o 0 {PI}
+R2 o 0 {3*GMIN}
+.PARAM TV={VT}
+R3 o 0 {TV}
+.ENDS

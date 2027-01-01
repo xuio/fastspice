@@ -288,8 +288,17 @@ pub(super) fn small(
         rows: Vec::new(),
     };
     let c = Arc::new(c);
-    engine::run_small(&c, Small::Ac, Mode::Run, spec, &mut sink, caches, None)
-        .map_err(|e| job::core_err(e).message())?;
+    engine::run_small(
+        &c,
+        Small::Ac,
+        Mode::Run,
+        spec,
+        &mut sink,
+        None,
+        caches,
+        None,
+    )
+    .map_err(|e| job::core_err(e).message())?;
     match sink.missing {
         Some(n) => Err(format!("{n} is not in the results")),
         None if sink.rows.len() != freqs.len() => Err("the analysis ended early".into()),

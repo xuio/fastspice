@@ -18,7 +18,7 @@ use crate::job::{self, Control, JobError, JobOutput, JobRequest, Opts};
 use crate::points::Points;
 
 /// The deck of a state and what its runs share.
-struct Bench {
+pub(crate) struct Bench {
     deck: PathBuf,
     o: Opts,
     src: Mutex<fs_front::Source>,
@@ -63,7 +63,15 @@ fn usage(m: impl Into<String>) -> JobError {
 impl Bench {
     fn open(deck: &Path, o: &Opts) -> Result<Arc<Bench>, JobError> {
         let o = job::with_spill_dir(deck, o);
-        let mut src = job::open_source(deck, &o)?;
+        Bench::of(job::open_source(deck, &o)?, deck, o)
+    }
+
+    /// The bench of a deck that was read; `o` says where rows spill.
+    pub(crate) fn of(
+        mut src: fs_front::Source,
+        deck: &Path,
+        o: Opts,
+    ) -> Result<Arc<Bench>, JobError> {
         if src.points().len() != 1 {
             return Err(usage(
                 "a saved state needs one circuit: the deck has a .step, phases= or a list of \
@@ -81,7 +89,7 @@ impl Bench {
         }
         Ok(Arc::new(Bench {
             deck: deck.to_path_buf(),
-            catalog: src.catalog(),
+            catalog: job::guarded("the front end (fs-front)", || src.catalog())?,
             src: Mutex::new(src),
             o,
             caches: engine::Caches::default(),
@@ -117,6 +125,7 @@ impl Bench {
         span: Span,
         steady: bool,
         start: Option<&Arc<TranState>>,
+        o: &Opts,
         req: &JobRequest,
         ctl: Control<'_>,
     ) -> Result<JobOutput, JobError> {
@@ -124,7 +133,8 @@ impl Bench {
         let set = (self.catalog.resolve(values)).map_err(|e| usage(e.to_string()))?;
         let (mut d, _) = {
             let mut src = self.src.lock().unwrap_or_else(|e| e.into_inner());
-            job::source_run(&mut src, &set, None, &self.o)?
+            let read = || job::source_run(&mut src, &set, None, o);
+            fs_spec::stack::until(ctl.deadline, read)?
         };
         let c = Arc::make_mut(&mut d.circuits[0]);
         let card = (c.analyses.iter()).find(|a| matches!(a, Analysis::Tran { .. }));
@@ -186,8 +196,8 @@ impl Bench {
         };
         job::run_deck(
             &self.deck,
-            &Points::whole(d, &self.o),
-            &self.o,
+            &Points::whole(d, o),
+            o,
             &req,
             ctl,
             &self.caches,
@@ -226,9 +236,18 @@ impl Settled {
         steady: bool,
         ctl: Control<'_>,
     ) -> Result<(Settled, JobOutput), JobError> {
-        let bench = Bench::open(deck, o)?;
+        Settled::settle_on(Bench::open(deck, o)?, values, span, steady, ctl)
+    }
+
+    pub(crate) fn settle_on(
+        bench: Arc<Bench>,
+        values: Vec<Override>,
+        span: Span,
+        steady: bool,
+        ctl: Control<'_>,
+    ) -> Result<(Settled, JobOutput), JobError> {
         let req = JobRequest::default();
-        let mut out = bench.run(&values, &[], span, steady, None, &req, ctl)?;
+        let mut out = bench.run(&values, &[], span, steady, None, &bench.o, &req, ctl)?;
         Ok((bench.at(&mut out, values, Vec::new())?, out))
     }
 
@@ -240,11 +259,20 @@ impl Settled {
         values: Vec<Override>,
         text: &str,
     ) -> Result<Settled, JobError> {
+        Settled::load_on(Bench::open(deck, o)?, values, text)
+    }
+
+    pub(crate) fn load_on(
+        bench: Arc<Bench>,
+        values: Vec<Override>,
+        text: &str,
+    ) -> Result<Settled, JobError> {
+        (bench.catalog.resolve(&values)).map_err(|e| usage(e.to_string()))?;
         let state =
             TranFile::parse(text, fs_ir::PRODUCT_VERSION).and_then(|f| f.pick(&[]).cloned());
         Ok(Settled {
             state: state.map_err(|e| usage(format!("the file of the state: {e}")))?,
-            bench: Bench::open(deck, o)?,
+            bench,
             values,
             waves: Vec::new(),
             period: None,
@@ -266,6 +294,18 @@ impl Settled {
         req: &JobRequest,
         ctl: Control<'_>,
     ) -> Result<(JobOutput, Settled), JobError> {
+        self.run_with(changes, span, &self.bench.o, req, ctl)
+    }
+
+    /// [`Settled::run`] with other options for its output than those of the state.
+    pub(crate) fn run_with(
+        &self,
+        changes: &Changes,
+        span: Span,
+        o: &Opts,
+        req: &JobRequest,
+        ctl: Control<'_>,
+    ) -> Result<(JobOutput, Settled), JobError> {
         let values = [&self.values[..], &changes.values].concat();
         let mut waves = self.waves.clone();
         for (name, text) in &changes.sources {
@@ -276,7 +316,7 @@ impl Settled {
         let start = Some(&self.state);
         let mut out = self
             .bench
-            .run(&values, &waves, span, false, start, req, ctl)?;
+            .run(&values, &waves, span, false, start, o, req, ctl)?;
         let mut end = self.bench.at(&mut out, values, waves)?;
         end.period =
             (self.period).filter(|_| changes.values.is_empty() && changes.sources.is_empty());

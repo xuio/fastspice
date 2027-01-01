@@ -36,6 +36,33 @@ pub fn fixture(name: &str) -> Option<(Vec<String>, Vec<Vec<f64>>)> {
     Some((names, rows))
 }
 
+/// Takes the row at 0 Hz out of a file written by `--snp`: the tests about files WITHOUT that row need one.
+pub fn drop_zero_hz(file: &std::path::Path) {
+    let text = std::fs::read_to_string(file).unwrap();
+    let mut left = 0;
+    let (mut kept, mut dropped, mut zero) = (Vec::new(), 0, false);
+    for l in text.lines() {
+        let data = l.trim_start().starts_with(|c: char| c.is_ascii_digit());
+        let n = l.split_whitespace().count();
+        // a line with an odd number of values starts a frequency, the others continue it
+        if n % 2 == 1 {
+            zero = data && l.split_whitespace().next().unwrap().parse() == Ok(0.0);
+            dropped += usize::from(zero);
+            left += usize::from(data && !zero);
+        }
+        if !zero {
+            kept.push(l.to_string());
+        }
+    }
+    assert_eq!(dropped, 1, "{}", file.display());
+    for l in &mut kept {
+        if l.starts_with("[Number of Frequencies]") {
+            *l = format!("[Number of Frequencies] {left}");
+        }
+    }
+    std::fs::write(file, kept.join("\n") + "\n").unwrap();
+}
+
 /// Fixture rows: per point, the (re, im) of every column.
 pub type ComplexRows = Vec<Vec<(f64, f64)>>;
 

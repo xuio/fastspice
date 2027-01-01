@@ -348,6 +348,13 @@ pub struct GuardStats {
     /// instance name). Always reported by a WARNING.
     pub fn_unmet: u64,
     pub fn_unmet_first: Option<(f64, String)>,
+    /// (op.rs `op_loose`): operating points accepted with a node voltage known only to its
+    /// attainable precision, and the largest one with its node. Always reported by a WARNING.
+    pub op_loose: u64,
+    pub op_loose_worst: Option<(f64, String)>,
+    /// (op.rs `beyond`): the largest node voltage of an operating point beyond
+    /// `OP_BEYOND_V`, with its node. Reported by a WARNING.
+    pub op_beyond: Option<(f64, String)>,
     pub g15_saturated: u64,
     /// OP envelope check (op.rs `op_checked`): direct Newton OPs beyond the envelope
     /// that got gmin stepping as a second opinion (declined or kept).
@@ -882,6 +889,8 @@ pub enum SimError {
         /// `G12_STOP_HMIN_FACTOR * hmin(t)`.
         step_limit: f64,
     },
+    /// `.heat`: a thermal runaway, or a part far above its limit (heat.rs).
+    Heat(String),
     /// Check mode: T0 and T1 differ.
     Mismatch(Box<DiffReport>),
     Internal(String),
@@ -919,6 +928,7 @@ impl fmt::Display for SimError {
                  {h:.3e} s (round-off scale: at most {step_limit:.3e} s; G12 limit {limit:.3e} V): the \
                  result is round-off garbage, run stopped (G12 stop)"
             ),
+            SimError::Heat(m) => write!(f, ".heat {m}"),
             SimError::Mismatch(d) => write!(f, "{d}"),
             SimError::Internal(m) => write!(f, "internal error: {m}"),
         }
@@ -1007,7 +1017,7 @@ pub(crate) struct Diag {
 
 /// One job on a plan. Engines are sized at the start of each run (S2).
 pub struct Sim<'p> {
-    plan: &'p Plan,
+    pub(crate) plan: &'p Plan,
     diag: Diag,
     lu_tier: LuTier,
     jit_verifier: Option<bool>,
@@ -1020,9 +1030,9 @@ pub struct Sim<'p> {
     /// Statistics of the last run (also a failed one).
     last: Option<RunStats>,
     /// The start vector of the next `.op` ([`Sim::set_op_start`]; taken by the run).
-    op_start: Option<Vec<f64>>,
+    op_start: Option<OpStart>,
     /// The solution of the last successful `.op` ([`Sim::op_solution`]).
-    op_x: Vec<f64>,
+    op_x: OpStart,
     /// Keep the `.op` solution ([`Sim::keep_op_solution`]); off by default, so a plain `.op`
     /// copies nothing.
     op_keep: bool,
@@ -1047,7 +1057,7 @@ impl<'p> Sim<'p> {
             notice: None,
             last: None,
             op_start: None,
-            op_x: Vec::new(),
+            op_x: OpStart::default(),
             op_keep: false,
             state: None,
         })
@@ -1057,10 +1067,10 @@ impl<'p> Sim<'p> {
     /// `.dc temp` level, each from the previous point's solution): the OP first continues
     /// Newton from `x` as a `.dc` sweep point does (INITFLOAT, limit `itl2`; then the direct
     /// Newton, INITJCT, its limit, from the iterate it left; then the full OP sequence, which
-    /// zeroes the unknowns first; a deck that holds by inspection is not inspected). Only the unknowns are given (states and decisions
-    /// start as in a fresh engine). A vector whose length is not the plan's unknown count is
+    /// zeroes the unknowns first; a deck that holds by inspection is not inspected). The unknowns and the switch states are given
+    /// ([`OpStart`]; everything else starts as in a fresh engine). A vector whose length is not the plan's unknown count is
     /// ignored (cold start). Used once: the run takes it.
-    pub fn set_op_start(&mut self, x: Vec<f64>) {
+    pub fn set_op_start(&mut self, x: OpStart) {
         self.op_start = Some(x);
     }
 
@@ -1072,13 +1082,14 @@ impl<'p> Sim<'p> {
 
     /// The unknowns of the last successful [`Sim::run_op`] after [`Sim::keep_op_solution`]
     /// (empty otherwise, before one, or after a failed run).
-    pub fn op_solution(&self) -> &[f64] {
+    pub fn op_solution(&self) -> &OpStart {
         &self.op_x
     }
 
     /// Cancellation hook (library callers: timeouts, Ctrl-C). `stop` is called at the start of
     /// every Newton iteration of every run of this `Sim` (OP and homotopies, every transient
-    /// step including the part before `tstart`, all tiers and check mode). To stop the run it
+    /// step including the part before `tstart`, all tiers and check mode), at every frequency of
+    /// `.ac` and `.noise` and at every sample of `.hb`. To stop the run it
     /// unwinds (`std::panic::resume_unwind` with the caller's payload, caught by the caller's
     /// `catch_unwind`); the engine holds no lock or shared state across the call, so the `Sim`
     /// and its engines are simply dropped. Returning normally changes nothing: results are
@@ -1372,7 +1383,7 @@ impl<'p> Sim<'p> {
         }
     }
 
-    fn stats(&self, tier: &'static str) -> RunStats {
+    pub(crate) fn stats(&self, tier: &'static str) -> RunStats {
         RunStats {
             spec: self.plan.spec.name(),
             tier,
@@ -1407,12 +1418,15 @@ impl<'p> Sim<'p> {
             st.notes = l.notes();
             stats = Some(st);
         }
+        let mut watch: Option<crate::heat::Watch> = None;
         for s in &segs {
             // `steady jump`: what the next part begins with, and where the last jump began
             let mut go_on: Option<tran::GoOn> = None;
             let mut began: Option<(Box<crate::transtate::Loaded>, Box<crate::steady::SteadyRun>)> =
                 None;
             let mut first = s.first;
+            let mut heat = crate::heatround::Rounds::default();
+            let mut before = watch.take();
             let state = loop {
                 let seg = tran::Seg {
                     // (the point itself, as a run from the file has it)
@@ -1424,15 +1438,31 @@ impl<'p> Sim<'p> {
                 let mut carry;
                 // A G6 stop next to a G24 retry replays the run once with G24 off from there on
                 let mut spot = SpotSink::new(&mut *sink);
+                let mut unclocked = None;
                 let r = loop {
                     carry = tran::Carry {
                         go_on: go_on.clone(),
+                        heat: heat.clone(),
+                        watch: before.clone(),
+                        no_clock: unclocked.is_some(),
                         ..tran::Carry::default()
                     };
                     let r = self.run_tran_once(tier, &seg, stats.as_ref(), &mut carry, &mut spot);
                     match &r {
                         Err(SimError::TimestepTooSmall { .. } | SimError::RescueBudget { .. })
                             if spot.replay() => {}
+                        // `.fra` steps limited by the clock: once more without the limit
+                        Err(
+                            e @ (SimError::TimestepTooSmall { .. } | SimError::RescueBudget { .. }),
+                        ) if carry.clocked && seg.first => {
+                            unclocked = Some(format!(
+                                "NOTICE: .fra: with steps of at most 1/{} of the switching period the \
+                                 run stopped ({e}); it was repeated with the normal steps, which \
+                                 measure a small tone less well",
+                                fs_spec::defaults::FRA_STEPS_PER_PERIOD.value
+                            ));
+                            spot = SpotSink::new(&mut *sink);
+                        }
                         _ => {
                             spot.release();
                             break r;
@@ -1441,7 +1471,8 @@ impl<'p> Sim<'p> {
                 };
                 first = false;
                 let failed = match r {
-                    Ok(st) => {
+                    Ok(mut st) => {
+                        st.notes.extend(unclocked);
                         stats = Some(st);
                         false
                     }
@@ -1456,7 +1487,12 @@ impl<'p> Sim<'p> {
                     }
                     Err(e) => return Err(e),
                 };
+                (heat, before) = (carry.heat, None);
                 match carry.hop {
+                    Some(tran::Hop::Heat(to)) if !failed => {
+                        (go_on, began) = (None, None);
+                        from = Some(*to);
+                    }
                     Some(tran::Hop::Jump {
                         to,
                         lead,
@@ -1467,7 +1503,10 @@ impl<'p> Sim<'p> {
                         began = Some((back, rule));
                         from = Some(*to);
                     }
-                    None if !failed => break carry.state,
+                    None if !failed => {
+                        watch = carry.watch;
+                        break carry.state;
+                    }
                     _ => {
                         let Some((back, mut rule)) = began.take() else {
                             return Err(SimError::Internal("no state to go back to".into()));
@@ -1503,7 +1542,7 @@ impl<'p> Sim<'p> {
         self.state.take()
     }
 
-    fn run_tran_once(
+    pub(crate) fn run_tran_once(
         &mut self,
         tier: ExecTier,
         seg: &tran::Seg<'_>,
@@ -1575,10 +1614,10 @@ impl<'p> Sim<'p> {
     /// `.op`: one row (scale 0) with the saved columns.
     pub fn run_op(&mut self, tier: ExecTier, sink: &mut dyn RowSink) -> Result<RunStats, SimError> {
         let p = self.plan;
-        let start = self.op_start.take().filter(|x| x.len() == p.n_unk);
-        let mut xo = Vec::new();
+        let start = self.op_start.take().filter(|x| x.0.len() == p.n_unk);
+        let mut xo = OpStart::default();
         let ws = OpWarm {
-            start: start.as_deref(),
+            start: start.as_ref(),
             out: self.op_keep.then_some(&mut xo),
         };
         let res = match tier {
@@ -1628,7 +1667,7 @@ impl<'p> Sim<'p> {
                 self.keep(finish(&mut e, r), st)
             }
         };
-        self.op_x = if res.is_ok() { xo } else { Vec::new() };
+        self.op_x = if res.is_ok() { xo } else { OpStart::default() };
         res
     }
 }
@@ -1647,6 +1686,7 @@ impl Sim<'_> {
                 let mut e = Rt::<T0>::new(p, &self.caches.dev).map_err(SimError::Internal)?;
                 e.g17_cw = self.diag.g17_cw;
                 e.op_lr = !self.diag.op_lr_off;
+                e.interrupt = self.interrupt;
                 let mut st = self.stats("T0");
                 self.lu_jit = LuJitReport::default();
                 let r = f.run(&mut e, &mut st, self.diag);
@@ -1657,6 +1697,7 @@ impl Sim<'_> {
                 e.jit = self.jit_ctl(false);
                 e.g17_cw = self.diag.g17_cw;
                 e.op_lr = !self.diag.op_lr_off;
+                e.interrupt = self.interrupt;
                 let mut st = self.stats("T1");
                 let r = f.run(&mut e, &mut st, self.diag);
                 self.lu_jit = e.jit.take().map(|j| j.report).unwrap_or_default();
@@ -1667,6 +1708,7 @@ impl Sim<'_> {
                 e.r1.jit = self.jit_ctl(true);
                 (e.r0.g17_cw, e.r1.g17_cw) = (self.diag.g17_cw, self.diag.g17_cw);
                 (e.r0.op_lr, e.r1.op_lr) = (!self.diag.op_lr_off, !self.diag.op_lr_off);
+                e.r0.interrupt = self.interrupt;
                 let mut st = self.stats("check");
                 let r = f.run(&mut e, &mut st, self.diag);
                 self.lu_jit = e.r1.jit.take().map(|j| j.report).unwrap_or_default();
@@ -1681,6 +1723,40 @@ impl Sim<'_> {
         let p = self.plan;
         self.small_signal_lu()?;
         self.with_engine(tier, &mut AnDriver { p, sink, kind: 0 })
+    }
+
+    /// The part of `plan` (that of this `Sim`) that stays as it is when only the elements `names`
+    /// change ([`crate::acfix`]). `None`: nothing to gain, or a circuit it is not made for.
+    pub fn keep_ac(
+        &mut self,
+        plan: &std::sync::Arc<Plan>,
+        names: &[String],
+    ) -> Option<crate::Kept> {
+        self.small_signal_lu().ok()?;
+        let mut d = crate::acfix::KeepDriver {
+            plan,
+            names,
+            kept: None,
+        };
+        self.with_engine(ExecTier::T1, &mut d).ok()?;
+        d.kept
+    }
+
+    /// [`Sim::run_ac`] with what `kept` has of the circuit. `None`: it does not fit; nothing was
+    /// written.
+    pub fn run_ac_kept(
+        &mut self,
+        kept: &crate::Kept,
+        sink: &mut dyn RowSink,
+    ) -> Result<Option<RunStats>, SimError> {
+        let mut d = crate::acfix::KeptDriver {
+            p: self.plan,
+            kept,
+            sink,
+            done: false,
+        };
+        let st = self.with_engine(ExecTier::T1, &mut d)?;
+        Ok(d.done.then_some(st))
     }
 
     /// `.ac`, `.noise` and `.tf` need the complex LU, which the block path does not have; the
@@ -1782,8 +1858,31 @@ fn finish<E: Engine>(e: &mut E, r: Result<(), SimError>) -> Result<(), SimError>
 
 /// The warm start of an `.op` ([`Sim::set_op_start`]) and where its solution goes.
 struct OpWarm<'a> {
-    start: Option<&'a [f64]>,
-    out: Option<&'a mut Vec<f64>>,
+    start: Option<&'a OpStart>,
+    out: Option<&'a mut OpStart>,
+}
+
+/// Where a `.dc temp` point starts: the unknowns of the one before and the states of the parts that
+/// LTspice keeps from temperature to temperature (a switch or SCHMITT inside its band), by
+/// name and number, since the temperature can move the slots.
+pub type OpStart = (Vec<f64>, std::collections::HashMap<(String, u32), f64>);
+
+/// The state slots of [`OpStart`] (of a part with several blocks the first, which has the memory).
+fn op_slots(p: &Plan) -> std::collections::HashMap<(String, u32), usize> {
+    use fs_ir::InstKind::{LtADevice, LtCSwitch, LtSwitch};
+    let mut m = std::collections::HashMap::new();
+    for d in p.groups.iter().flat_map(|g| &g.log) {
+        if let crate::plan::Decl::States(i, n, s) = *d
+            && let inst = &p.circuit.instances[i as usize]
+            && matches!(inst.kind, LtSwitch | LtCSwitch | LtADevice)
+        {
+            for k in 0..n {
+                let key = (inst.name.to_string(), k);
+                m.entry(key).or_insert((s + k) as usize);
+            }
+        }
+    }
+    m
 }
 
 /// The continued Newton of a warm-started `.op` ([`Sim::set_op_start`]): from `x`, INITFLOAT
@@ -1860,7 +1959,14 @@ fn run_op<E: Engine>(
         cyc.src0_max_steps = cyc.src0_max_steps.min(n);
     }
     let warm = match ws.start {
-        Some(x) => op_continue(p, e, &sc, x, stats, &mut cyc)?,
+        Some((x, states)) => {
+            let at = op_slots(p).into_iter();
+            let kept: Vec<_> = at
+                .filter_map(|(k, s)| Some((s, *states.get(&k)?)))
+                .collect();
+            e.dc_memory(&kept);
+            op_continue(p, e, &sc, x, stats, &mut cyc)?
+        }
         None => None,
     };
     let found = if let Some(path) = warm {
@@ -1877,10 +1983,11 @@ fn run_op<E: Engine>(
             (stats.loads, stats.solves, stats.lu_fallbacks) = e.work();
             (stats.lu_branch_moved, stats.lu_branch_risk) = e.lu_branch();
             e.diagnostics(&mut stats.diagnostics);
-            return Err(err);
+            return Err(crate::heat::why(p, err, false));
         }
     };
     crate::bias::at_op(p, e.x(), stats);
+    crate::heat::balance(p, e, &sc, Phase::DcOp, stats, Some(""))?;
     let mut row = vec![0.0; p.saves.len()];
     e.output(&mut row);
     sink.begin("op", &p.columns);
@@ -1896,7 +2003,11 @@ fn run_op<E: Engine>(
     sink.end();
     stats.rows = 1;
     if let Some(out) = ws.out {
-        out.extend_from_slice(e.x());
+        let at = op_slots(p).into_iter();
+        *out = (
+            e.x().to_vec(),
+            at.map(|(k, s)| (k, e.state(0)[s])).collect(),
+        );
     }
     (stats.loads, stats.solves, stats.lu_fallbacks) = e.work();
     (stats.lu_branch_moved, stats.lu_branch_risk) = e.lu_branch();

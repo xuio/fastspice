@@ -8,6 +8,7 @@ use crate::linear::{Capacitor, Controlled, Inductor, Mutual};
 use crate::source::Source;
 
 static KINDS: &[&dyn DeviceKind] = &[
+    &crate::hot::Hot,
     &crate::resistor::Resistor,
     &Capacitor,
     &Inductor,
@@ -44,6 +45,7 @@ static KINDS: &[&dyn DeviceKind] = &[
     &crate::snp::SnpElement,
     &crate::ibis::IbisKind,
     &crate::ltmachine::LtMachine,
+    &crate::sxdig::SxDigital,
     &crate::bjt::BjtKind,
     &crate::jfet::JfetKind,
     &crate::igbt::IgbtKind,
@@ -52,6 +54,7 @@ static KINDS: &[&dyn DeviceKind] = &[
     &crate::bsim3::Bsim3,
     &crate::bsim4::Bsim4,
     &crate::va::VaKind,
+    &crate::sxlogic::SxLogic,
 ];
 
 pub fn registry() -> &'static [&'static dyn DeviceKind] {

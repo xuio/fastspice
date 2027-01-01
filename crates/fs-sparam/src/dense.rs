@@ -71,16 +71,19 @@ pub fn identity(n: usize) -> Vec<C64> {
     m
 }
 
-/// `A B` for `n x n` matrices, sums with `k` ascending.
+/// `y += a x`, entry by entry.
+fn add_scaled(a: C64, x: &[C64], y: &mut [C64]) {
+    for (x, y) in x.iter().zip(y) {
+        *y = fma(a, *x, *y);
+    }
+}
+
+/// `A B` for `n x n` matrices, sums with `k` ascending (a row of them at a time, on vectors).
 pub fn matmul(n: usize, a: &[C64], b: &[C64]) -> Vec<C64> {
     let mut c = vec![ZERO; n * n];
     for i in 0..n {
-        for j in 0..n {
-            let mut s = ZERO;
-            for k in 0..n {
-                s = fma(a[i * n + k], b[k * n + j], s);
-            }
-            c[i * n + j] = s;
+        for k in 0..n {
+            add_scaled(a[i * n + k], &b[k * n..][..n], &mut c[i * n..][..n]);
         }
     }
     c
@@ -193,25 +196,25 @@ impl Lu {
     pub fn solve(&self, b: &[C64]) -> Vec<C64> {
         let n = self.n;
         assert_eq!(b.len(), n * n);
-        let mut x = vec![ZERO; n * n];
-        let mut y = vec![ZERO; n];
-        for c in 0..n {
-            for i in 0..n {
-                let mut s = b[self.perm[i] * n + c];
-                for (k, yk) in y.iter().enumerate().take(i) {
-                    s = fma(neg(self.lu[i * n + k]), *yk, s);
-                }
-                y[i] = s;
+        // all columns at once, a row at a time: on vectors, and each column in its own fixed order
+        let mut x = Vec::with_capacity(n * n);
+        for p in &self.perm {
+            x.extend_from_slice(&b[p * n..][..n]);
+        }
+        for i in 0..n {
+            let (done, rest) = x.split_at_mut(i * n);
+            for (k, row) in done.chunks_exact(n).enumerate() {
+                add_scaled(neg(self.lu[i * n + k]), row, &mut rest[..n]);
             }
-            for i in (0..n).rev() {
-                let mut s = y[i];
-                for (k, yk) in y.iter().enumerate().skip(i + 1) {
-                    s = fma(neg(self.lu[i * n + k]), *yk, s);
-                }
-                y[i] = mul(s, self.dinv[i]);
+        }
+        for i in (0..n).rev() {
+            let (rest, done) = x.split_at_mut((i + 1) * n);
+            let own = &mut rest[i * n..];
+            for (k, row) in done.chunks_exact(n).enumerate() {
+                add_scaled(neg(self.lu[i * n + i + 1 + k]), row, own);
             }
-            for i in 0..n {
-                x[i * n + c] = y[i];
+            for x in own {
+                *x = mul(*x, self.dinv[i]);
             }
         }
         x

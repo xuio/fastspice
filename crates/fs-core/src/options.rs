@@ -326,7 +326,9 @@ pub struct Opts {
     /// a candidate across which a comparison of a B/E/G/F/H expression flipped and
     /// switched the expression retries to end just before the located crossing; a short step
     /// then crosses it. On by default; 0 = off, bit for bit the steps without the rule.
-    pub bloc: bool,
+    /// 2: the input crossings of gates, SCHMITTs and flops without `Td` too, which otherwise
+    /// switch at the end of the step (for the settled state of a switching circuit).
+    pub bloc: u8,
     /// The same for the narrow smooth edges of such sources, `limit((V(c)-V(r))/10m+0.5,0,1)`
     /// (`.options fs_bedge=0|1`). On by default; 0 = off, bit for
     /// bit the steps without the rule. A run that jumped many of them ends with a WARNING.
@@ -476,6 +478,8 @@ pub const OPTIONS: &[&str] = &[
     "fs_hbstable",
     // 1: channel noise in the linear region for `.noise` ([`noise_linear`])
     "fs_noiselin",
+    // 0: the `.ac` runs of a study solve every circuit whole (read by fs-cli; [`crate::acfix`])
+    "fs_acshort",
 ];
 
 /// `.options fs_meassmooth`: `.meas` reads the modified-trap smoothed
@@ -1135,7 +1139,7 @@ impl Opts {
             xhbe: int_opt(c, "fs_xhbe", 0, 1, 1)? == 1,
             swloc: int_opt(c, "fs_swloc", 0, 1, 1)? == 1,
             swlocj: int_opt(c, "fs_swlocj", 1, 9, 1)? as u8,
-            bloc: int_opt(c, "fs_bloc", 0, 1, 1)? == 1,
+            bloc: int_opt(c, "fs_bloc", 0, 2, 1)? as u8,
             bedge: int_opt(c, "fs_bedge", 0, 1, 1)? == 1,
             openv: fs_flag_on(c, "fs_openv"),
             latent_bsim3: latent_bsim3(c)?,

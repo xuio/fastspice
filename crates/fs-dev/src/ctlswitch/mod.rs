@@ -354,7 +354,9 @@ impl Group for CsGroup {
     /// independent of the control current, and which one depends on the neighbouring W
     /// instances (`nz_wmap` against the same models alone), not on the device.
     fn noise_support(&self) -> bool {
-        self.lanes.iter().all(|l| l.gpar || l.law.vh >= 0.0)
+        self.lanes
+            .iter()
+            .all(|l| matches!(l.ctl, Ctl::V(..)) || l.law.vh >= 0.0)
     }
     fn noise_names(&self, sink: &mut dyn FnMut(InstId, &'static str)) {
         for l in self.lanes.iter().filter(|l| !l.noiseless) {
@@ -389,7 +391,8 @@ const PS: Spec = Spec {
     kind: InstKind::PSwitch,
     key: "lt:model:VSWITCH",
     model: "vswitch",
-    known: &["ron", "roff", "von", "voff", "noiseless"],
+    // `#nogmin`: from the front end, for PSpice files
+    known: &["ron", "roff", "von", "voff", "noiseless", "#nogmin"],
     voltage: true,
 };
 const PCS: Spec = Spec {
@@ -535,7 +538,7 @@ fn plan(
             ctl,
             law,
             sm: SmoothConsts::new(law.vt, law.vh, law.ron, law.roff),
-            gpar: spec.voltage,
+            gpar: spec.voltage && params::num(&mp, "#nogmin").is_none(),
             noiseless: spec.voltage && params::get(&mp, "noiseless").is_some(),
             cur_sign: if spec.voltage { -1.0 } else { 1.0 },
             st,

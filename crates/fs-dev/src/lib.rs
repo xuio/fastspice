@@ -18,6 +18,7 @@ pub mod ctlswitch;
 pub mod devlanes; // Lane trait + group driver for BJT/JFET/MOS2/3
 pub mod diode;
 pub mod fluxind;
+pub mod hot;
 pub mod ibis;
 pub mod idealdiode;
 pub mod igbt;
@@ -46,6 +47,8 @@ pub mod snp;
 pub mod snptran;
 pub mod source;
 pub mod switch;
+pub mod sxdig;
+pub mod sxlogic;
 pub mod testkit;
 mod timetable;
 pub mod tline;

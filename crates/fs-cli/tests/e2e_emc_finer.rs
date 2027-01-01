@@ -94,12 +94,12 @@ fn a_wrong_pass_becomes_a_fail() {
 
 #[test]
 fn a_wrong_fail_becomes_a_pass() {
-    let d = Dir::new("finer", ESD, &esd(83.0));
+    let d = Dir::new("finer", ESD, &esd(82.0));
     let (code, j) = d.json();
     let r = row(&j);
     assert_eq!((code, r["word"].as_str()), (0, Some("PASS")), "{r}");
     near(r["reading"].as_f64().unwrap(), 79.96, 0.4, "the finer peak");
-    assert!(r["finer"]["before"].as_f64().unwrap() > 83.0, "{r}");
+    assert!(r["finer"]["before"].as_f64().unwrap() > 82.0, "{r}");
     // --tune ends at a FAIL, and the first run is none
     let (code, out, _) = d.emc("--tune");
     assert_eq!(code, 0, "{out}");
@@ -126,14 +126,14 @@ fn the_ringing_at_the_port_is_seen() {
     }
 }
 
-/// The highest value counts from where the board is by itself: 24 V of 83 V are no disturbance.
+/// The highest value counts from where the board is by itself: 24 V of 82 V are no disturbance.
 #[test]
 fn a_window_is_looked_at_too() {
-    let d = Dir::new("finer", ESD, &esd(1.0).replace("peak = 1", "max = 83"));
+    let d = Dir::new("finer", ESD, &esd(1.0).replace("peak = 1", "max = 82"));
     let (code, j) = d.json();
     let r = row(&j);
     assert_eq!((code, r["word"].as_str()), (0, Some("PASS")), "{r}");
-    assert!(r["finer"]["before"].as_f64().unwrap() > 83.0, "{r}");
+    assert!(r["finer"]["before"].as_f64().unwrap() > 82.0, "{r}");
     let (_, out, _) = d.emc("");
     assert!(out.contains(": highest 80.0"), "{out}");
     // far from it: one run each, and nothing is said

@@ -49,6 +49,7 @@ pub mod files;
 pub mod fx;
 pub mod hash;
 pub mod hbfile;
+pub mod heat;
 pub mod istr;
 pub mod output;
 pub mod pcm;
@@ -63,7 +64,7 @@ pub use istr::IStr;
 /// `CARGO_PKG_VERSION`: a release may bump only the user-facing crates (fs-cli, fs-py) and keep the
 /// engine crates' versions, so the PGO profiles of the previous release still match (v1.0.3). Bump
 /// it with fs-cli and fs-py: neither builds when they disagree.
-pub const PRODUCT_VERSION: &str = "1.2.0";
+pub const PRODUCT_VERSION: &str = "1.3.0";
 
 use serde::{Deserialize, Serialize};
 
@@ -146,6 +147,11 @@ pub enum InstKind {
     TLine,
     /// LTspice A-device: 8 terminals (in1..in5, inverted out, out, common), param `type` = Str.
     LtADevice,
+    /// A logic part with analog pins (SIMPLIS `!D`). Terminals:
+    /// outputs, reference, inputs. Params: `type` = Str (`and`, `clkdff`, ...), `outputs`, `th`,
+    /// `hystwd`, `vol`, `voh`, `rout`, `ic`, `delay`, and when they hold `neg` (negative logic),
+    /// `low` (clock falls, enable is low), `diff` (comparator: one input between two nodes).
+    SxLogic,
     /// LTspice `.machine` state machine. Terminals:
     /// one `(n+, n-)` pair per `.output` in card order (`n-` = ground for a single node). Params
     /// in card order: `tripdt` (Num, only when given); one `state` = `List[Str(name),
@@ -183,6 +189,10 @@ pub enum InstKind {
     /// `model` (type `ltra`) has `n` = 1 and `lo co ro go` (`lo` = 0: RC or RG line). Noiseless and
     /// with the current names of the `T` line, as in LTspice.
     Ltra,
+    /// A digital part of a SIMetrix file with numbered pins.
+    /// Terminals: reference (ground without one), outputs, inputs. Params `type` = Str (`d_and`,
+    /// ..), `outs` (how many outputs), `ref` (1: it has a reference pin) and those of its model.
+    SxDigital,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -266,6 +276,10 @@ pub struct InstFlags {
     pub synthetic: bool,
     /// Its branch current is read by F/H/W, an `I()` in an expression, or a K (G8 rule).
     pub sensed_i: bool,
+    /// SIMPLIS `IDLE_IN_POP=YES`: this source holds its value of t = 0 in a `.pop` and in the
+    /// `.ac` around it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub idle_in_pop: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -351,6 +365,8 @@ pub enum HExpr {
     Neg(Box<HExpr>),
     Bin(HBin, Box<HExpr>, Box<HExpr>),
     Fn(HFn, Box<HExpr>),
+    /// A `FREQ` table: rows of frequency (Hz, rising), size (dB) and phase (degrees).
+    Table(Vec<[f64; 3]>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -383,6 +399,7 @@ impl HExpr {
         match self {
             HExpr::K(x) => f(x),
             HExpr::S => {}
+            HExpr::Table(rows) => rows.iter_mut().flatten().for_each(f),
             HExpr::Neg(a) | HExpr::Fn(_, a) => a.consts_mut(f),
             HExpr::Bin(_, a, b) => {
                 a.consts_mut(f);
@@ -420,6 +437,27 @@ impl SteadyStop {
     pub fn is_off(&self) -> bool {
         *self == SteadyStop::Off
     }
+}
+
+/// `.pop`: the settled state of a switching circuit, from trigger to trigger.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pop {
+    /// The trigger: the voltage of this node passes `level`, upwards or downwards.
+    pub node: String,
+    pub level: f64,
+    pub rise: bool,
+    /// The longest time from one trigger to the next, s.
+    pub maxperiod: f64,
+    /// A state changes by at most this part of itself over a period.
+    pub tol: f64,
+    /// Corrections at most.
+    pub passes: u32,
+    /// Periods to write; 0: the deck has a `.tran`.
+    pub cycles: u32,
+    /// The start of the search is that of `.tran ... uic`.
+    pub uic: bool,
+    /// Without a settled state: 0 stop, -1 run 100 `maxperiod`, else run for this time.
+    pub onfail: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -889,6 +927,9 @@ pub struct Circuit {
     /// `.tran ... start=`: the saved state it goes on from, shared by all variants.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tran_start: Option<std::sync::Arc<transtate::TranState>>,
+    /// `.pop`: the transient (and the `.ac`) starts from the settled state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pop: Option<Pop>,
     /// `.tran ... save`: the states it keeps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tran_save: Option<transtate::TranSave>,
@@ -948,6 +989,9 @@ pub struct Circuit {
     /// their first use. Not serialized when empty, so the IR hashes of other circuits are unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub snps: Vec<SnpBlock>,
+    /// `.heat` cards. Not serialized when empty, so the IR hashes of other circuits are unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heats: Vec<heat::Heat>,
 }
 
 /// One `.snp <name> <file> [dc=..] [active=0|1] [maxerr=..]` card: the data of an [`InstKind::SParam`].
@@ -1017,19 +1061,34 @@ impl SnpFits {
         key: Vec<u64>,
         make: impl FnOnce() -> T,
     ) -> std::sync::Arc<T> {
-        let slot = {
-            let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
-            match all.iter().find(|(k, _)| *k == key) {
-                Some((_, s)) => s.clone(),
-                None => {
-                    all.push((key, FitSlot::default()));
-                    all[all.len() - 1].1.clone()
-                }
-            }
-        };
-        let r = slot.get_or_init(|| std::sync::Arc::new(make())).clone();
+        let r = self
+            .slot(key)
+            .get_or_init(|| std::sync::Arc::new(make()))
+            .clone();
         r.downcast().expect("one type per key")
     }
+
+    fn slot(&self, key: Vec<u64>) -> FitSlot {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match all.iter().find(|(k, _)| *k == key) {
+            Some((_, s)) => s.clone(),
+            None => {
+                all.push((key, FitSlot::default()));
+                all[all.len() - 1].1.clone()
+            }
+        }
+    }
+
+    /// A store that shares the result for [`SnpFits::PREPARED`] with this one, now or later, and
+    /// nothing else: for another deck with the same data, which makes its own models.
+    pub fn prepared(&self) -> SnpFits {
+        let key = SnpFits::PREPARED.to_vec();
+        let slot = self.slot(key.clone());
+        SnpFits(std::sync::Mutex::new(vec![(key, slot)]))
+    }
+
+    /// The key of what the cards of a file share in all analyses.
+    pub const PREPARED: [u64; 1] = [1];
 }
 
 impl Clone for SnpFits {

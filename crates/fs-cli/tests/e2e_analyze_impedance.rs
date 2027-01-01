@@ -280,6 +280,9 @@ fn capacitor_files(d: &Dir) {
         &deck(&format!("Rj a b 1n\n{}", cap("a", "0"))),
         &["--snp"],
     );
+    for f in ["ser.s2p", "shu.s2p"] {
+        common::drop_zero_hz(&d.0.join(f));
+    }
 }
 
 #[test]
@@ -351,7 +354,7 @@ fn capacitor_as_values_and_as_files() {
         d.sim(name, &bench(dut), &["--mode", "check"]);
         let log = d.sim(name, &bench(dut), &["--raw-double"]);
         assert_eq!(
-            log.contains("X1") || log.contains("x1"),
+            log.to_lowercase().contains("x1: the file is a part"),
             !fits,
             "{name}: {log}"
         );

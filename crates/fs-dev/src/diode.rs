@@ -34,7 +34,8 @@
 //!   parity, each with a WARNING from `modelwarn`): FC above 0.95 is limited to 0.95 (as LTspice
 //!   17.2.4; FC >= 1 is ill-posed). N below 0.1 and EG below 0.1 are used as given (LTspice
 //!   limits both to 0.1; N in (0, 0.1) is well-posed and is how PSpice-style models write ideal
-//!   clamps, and LTspice's limit does not make N = 0.1 at T != TNOM sane either).
+//!   clamps, and LTspice's limit does not make N = 0.1 at T != TNOM sane either). IS(T) of such
+//!   a diode: [`n_of_is`].
 //! - Limiting: pnjlim on `vd`, or on `-(vd + tBV)` when `vd < min(0, -tBV + 10*vte)`, the
 //!   latter with `vtb` and the forward `vcrit`.
 //! - Mode rules: INITJCT `vd = vcrit`; INITPRED `vd = (1 + xf)*vd1 - xf*vd2`, `xf = h/h_old`
@@ -81,6 +82,56 @@ pub const BOLTZ: f64 = 1.3806503e-23;
 pub const CHARGE: f64 = 1.602176462e-19;
 pub const CTOK: f64 = 273.15;
 pub const REFTEMP: f64 = 300.15;
+
+/// Up to this emission coefficient IS moves with the temperature as with N = 1.
+pub const SMALL_N: f64 = 0.1;
+
+/// The N in the exponent of `IS(T) = IS*exp((T/TNOM - 1)*EG/(N*vt) + XTI/N*ln(T/TNOM))`. A very
+/// small N is a way to write a diode without a drop, not a property of a junction: taken by the
+/// letter, N = 0.03 makes IS 1e27 times larger at 40 C and N = 0.001 overflows.
+/// N up to [`SMALL_N`] counts as 1 here, and only here: the drop stays
+/// `N*vt*ln(I/IS(T) + 1)`. At T = TNOM nothing changes.
+fn n_of_is(n: f64) -> f64 {
+    if n > 0.0 && n <= SMALL_N { 1.0 } else { n }
+}
+
+/// A diode of area 1 with a larger IS(T), A, is refused ([`floods`]).
+pub const IS_MAX: f64 = 1e9;
+
+/// IS at the temperature `t`, K, for area 1.
+fn is_at(is: f64, n: f64, eg: f64, xti: f64, t: f64, tnom: f64) -> f64 {
+    let (ratio, vt, nis) = (t / tnom, BOLTZ * t / CHARGE, n_of_is(n));
+    is * fs_libm::exp((ratio - 1.0) * eg / (nis * vt) + xti / nis * fs_libm::log(ratio))
+}
+
+/// Why the diode `i` is none at `temp_c`: with N a little above [`SMALL_N`] the law takes IS
+/// to 1e13 A and more, every voltage on the junction is then rounding noise, and so is its current.
+pub fn floods(ir: &fs_ir::Circuit, i: InstId, temp_c: f64, tnom_c: f64) -> Option<String> {
+    let inst = &ir.instances[i as usize];
+    let mp = params::model_params(ir, inst);
+    if inst.kind != InstKind::Diode || mp.iter().any(|p| IDEAL.contains(&p.key.as_str())) {
+        return None;
+    }
+    let g = |k: &str, d: f64| params::num(mp, k).unwrap_or(d);
+    let (n, tnom) = (g("n", 1.0), g("tnom", tnom_c) + CTOK);
+    let is = is_at(
+        g("is", 1e-14),
+        n,
+        g("eg", 1.11),
+        g("xti", 3.0),
+        temp_c + CTOK,
+        tnom,
+    );
+    (is > IS_MAX).then(|| {
+        let model = inst.model.map_or("", |m| &*ir.models[m as usize].name);
+        format!(
+            "diode model {}: with N={n} its IS is {is:.1e} A at {temp_c:.1} C, such a junction blocks \
+             nothing. N up to {SMALL_N} keeps IS small at every temperature, a real junction has N \
+             from 1 to 2",
+            crate::resistor::lt_warn_model(model)
+        )
+    })
+}
 
 pub(crate) const KNOWN: &[&str] = &[
     "is",
@@ -582,7 +633,7 @@ pub fn resolve(
     let vtb = g(&["nbv"], 1.0) * vt * ns;
     // saturation current temperature law
     let ratio = t / tnom;
-    let csat = is * fs_libm::exp((ratio - 1.0) * eg / vte + xti / n * fs_libm::log(ratio)) * area;
+    let csat = is_at(is, n, eg, xti, t, tnom) * area;
     // the stack's junction voltage scale (after the IS(T) law, which uses the single diode's)
     let vte = vte * ns;
     // junction potential and capacitance temperature laws (SPICE2/3 model documentation)
@@ -1344,6 +1395,8 @@ fn chunk<L: Lanes>(
     let mut gd = gdj + gmin;
     let qm = L::mfrom_fn(|k| l[k].has_q);
     let (mut q, mut iq) = (L::splat(0.0), L::splat(0.0));
+    // rounding of the charge current, for CONVFAIL
+    let mut qn = L::splat(0.0);
     if charged && L::any(qm) {
         let hasc = L::mnot(L::eq(r.czero(), L::splat(0.0)));
         let (qv, cap) = charge_l(&r, hasc, vd, cdj, gdj, ch.at::<L>(&sc.sarg));
@@ -1358,6 +1411,7 @@ fn chunk<L: Lanes>(
             }
             let (geq, i0) = lanes::integrate::<L>(cx.step, q, hist, hi0, cap);
             iq = i0;
+            qn = L::sel(qm, lanes::charge_noise::<L>(cx.step, q, geq), qn);
             gd = L::sel(qm, gd + geq, gd);
             cd = L::sel(qm, cd + i0, cd);
         }
@@ -1365,13 +1419,14 @@ fn chunk<L: Lanes>(
     let cdeq = cd - gd * vd;
     let cross = L::arr(vd - r.vcrit());
     let bit = L::marr(L::gt(vd, r.vcrit()));
-    let (vd, cd, gd, cdeq, q, iq) = (
+    let (vd, cd, gd, cdeq, q, iq, qn) = (
         L::arr(vd),
         L::arr(cd),
         L::arr(gd),
         L::arr(cdeq),
         L::arr(q),
         L::arr(iq),
+        L::arr(qn),
     );
     for k in 0..ch.n {
         let lk = l[k];
@@ -1387,7 +1442,7 @@ fn chunk<L: Lanes>(
         let gdk = gd[k];
         sc.cf[ch.j0 + k] = conv.is_some_and(|t| {
             let (vold, cd0, gd0) = (s0[S_VD as usize], s0[S_CD as usize], s0[S_GD as usize]);
-            conv_test(t, vd[k], vold, cd0, gd0, cd[k], gdk)
+            conv_test((t.0, t.1 + qn[k], t.2), vd[k], vold, cd0, gd0, cd[k], gdk)
         });
         s0[S_VD as usize] = vd[k];
         s0[S_CD as usize] = cd[k];
@@ -1744,9 +1799,14 @@ impl DeviceKind for Diode {
         for &i in insts {
             let p = resolve(cx.circuit(), i, run.temp, run.tnom, run.gmin)?;
             let inst = cx.circuit().instances[i as usize].clone();
+            // (the search for the temperature of a heated part may pass such a one: heat.rs looks
+            // at what it found)
+            let t = inst.temp.unwrap_or(run.temp);
+            if let Some(why) = floods(cx.circuit(), i, t, run.tnom).filter(|_| !cx.heated()) {
+                return Err(Decline::new("lt:model:D:value", Some(i), why));
+            }
             {
                 let mp = params::model_params(cx.circuit(), &inst);
-                let t = inst.temp.unwrap_or(run.temp);
                 g.noise.push((
                     [
                         crate::api::noise::thermal(t, p.gspr),

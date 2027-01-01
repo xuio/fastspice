@@ -124,7 +124,7 @@ fn all_exprs(x: &mut Instance, f: &mut dyn FnMut(&mut u32)) {
 }
 
 /// What the expressions of a part read.
-fn leaves(c: &Circuit, x: &Instance) -> Vec<Leaf> {
+pub(crate) fn leaves(c: &Circuit, x: &Instance) -> Vec<Leaf> {
     let (mut open, mut out) = (Vec::new(), Vec::new());
     all_exprs(&mut x.clone(), &mut |e| open.push(*e));
     let mut seen = BTreeSet::new();
@@ -494,7 +494,12 @@ fn parts(c: &Circuit) -> Vec<Part> {
         let branches: BTreeSet<u32> = xs().filter_map(|x| x.branch).collect();
         let mut tied = branches.iter().any(|b| shared(*b));
         let mut reads = BTreeSet::new();
-        let other = xs().any(|x| matches!(x.kind, InstKind::LtMachine | InstKind::Va));
+        let other = xs().any(|x| {
+            matches!(
+                x.kind,
+                InstKind::LtMachine | InstKind::SxLogic | InstKind::SxDigital | InstKind::Va
+            )
+        });
         for l in xs().flat_map(|x| leaves(c, x)) {
             match l {
                 Leaf::V(n) if !drawn.contains(&n) => {

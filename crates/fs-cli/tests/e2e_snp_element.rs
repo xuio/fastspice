@@ -7,7 +7,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{Run, complex, real, tmp_tag, try_run_text};
+use common::{Run, complex, drop_zero_hz, real, tmp_tag, try_run_text};
 use fs_spec::OutputTimeout;
 
 /// 4 k (the simulator's constant).
@@ -66,6 +66,7 @@ fn file_of(dir: &Dir, name: &str, deck: &str) -> String {
         .filter(|p| p.file_stem().is_some_and(|s| s == name) && is_snp(p))
         .collect();
     assert_eq!(made.len(), 1, "{made:?}");
+    drop_zero_hz(&made[0]);
     made[0].display().to_string()
 }
 fn is_snp(p: &Path) -> bool {
@@ -164,6 +165,72 @@ fn a_file_is_the_network() {
             assert!((x / y - 1.0).abs() < 1e-9, "{x:e} {y:e}");
         }
     }
+}
+
+/// A file on the `X` line is the same circuit as with a `.snp` card, bit for bit: by position, by port name, in a
+/// subcircuit and in `.tran`. A subcircuit with the name of the file goes first.
+#[test]
+fn a_file_on_the_line() {
+    let dir = Dir::new();
+    let file = filter_file(&dir);
+    let same = |card: &str, line: &str, analysis: &str| {
+        let (a, b) = (run(&bench(card, analysis)), run(&bench(line, analysis)));
+        for v in ["v(in)", "v(out)"] {
+            match analysis.starts_with(".ac") {
+                true => assert_eq!(complex(&a.plots[0], v), complex(&b.plots[0], v), "{line}"),
+                false => assert_eq!(real(&a.plots[0], v), real(&b.plots[0], v), "{line}"),
+            }
+        }
+        b
+    };
+    let card = |args: &str, x: &str| format!(".snp F \"{file}\" {args}\n{x}");
+    let two = card("dc=thru", "X1 in out F M={2*1}\nX2 in out F");
+    let line = format!("X1 in out \"{file}\" M={{2*1}} dc=thru\nX2 in out {file} dc=thru");
+    let r = same(&two, &line, SWEEP);
+    // one card for both parts
+    assert_eq!(r.log.matches("dc= is").count(), 1, "{}", r.log);
+    same(&two, &line, ".op");
+    same(&two, &line, ".tran 2n");
+    same(
+        &card("", "X1 F 1=in 2=out"),
+        &format!("X1 \"{file}\" 1=in 2=out"),
+        SWEEP,
+    );
+    let sub = |x: &str| format!("Xs in out part d=1\n.subckt part a b d=0\n{x}\n.ends");
+    let dc = "dc=({1-d} {d} {d} {1-d})";
+    same(
+        &sub(&card(dc, "X1 a b F")),
+        &sub(&format!("X1 a b \"{file}\" {dc}")),
+        ".op",
+    );
+    let own = |name: &str| format!("X1 in out {name}\n.subckt {name} a b\nR1 a b 7\n.ends");
+    same(&own("seven"), &own("seven.s2p"), ".op");
+    // the same name in the folder of an included file is another file
+    let r1 = |ohm: f64| {
+        let r = (ohm - 50.0) / (ohm + 50.0);
+        format!("# MHZ S RI R 50\n0 {r} 0\n10 {r} 0\n20 {r} 0\n30 {r} 0\n40 {r} 0\n")
+    };
+    std::fs::create_dir(dir.0.join("sub")).unwrap();
+    dir.write("r.s1p", &r1(100.0));
+    dir.write("sub/r.s1p", &r1(25.0));
+    let inc = dir.write("sub/part.inc", "X2 b r.s1p\n");
+    let r = run(&format!(
+        "* two\nI1 0 a 1\nI2 0 b 1\nX1 a \"{}/r.s1p\"\n.include \"{inc}\"\n.op\n.end\n",
+        dir.0.display()
+    ));
+    let main = dir.write("main.inc", "X1 a r.s1p\n.include sub/part.inc\n");
+    let q = run(&format!(
+        "* two\nI1 0 a 1\nI2 0 b 1\n.include \"{main}\"\n.op\n.end\n"
+    ));
+    for r in [r, q] {
+        let v = |n: &str| real(&r.plots[0], n)[0];
+        assert!((v("v(a)") - 100.0).abs() < 1e-6 && (v("v(b)") - 25.0).abs() < 1e-6);
+    }
+    let bad = |x: &str| fails(&bench(x, ".op"));
+    let e = bad("X1 in out \"none.s2p\"");
+    assert!(e.contains("none.s2p: file not found"), "{e}");
+    let e = bad(&format!("X1 in out \"{file}\" gain=2"));
+    assert!(e.contains("`gain=2`"), "{e}");
 }
 
 /// The file of an element is the file again, also for other reference impedances on the way.
@@ -276,6 +343,215 @@ R2 n g 3k
     assert_eq!(differ(&p, "I3(X1)", &q, "I3(X1)"), 0.0);
 }
 
+/// Ports by name: the bits of the same wiring by position, for a file and for the same board
+/// with its ports in another order; every form of a port, open ports, a second file, `.step`, `.tran`.
+#[test]
+fn ports_by_name() {
+    let dir = Dir::new();
+    let board = "\
+.subckt board a b c d
+L1 a m 4n Rser=0.2
+L2 m c 6n Rser=0.3
+L3 b n 5n Rser=0.2
+L4 n d 3n Rser=0.4
+C1 m 0 1p Rser=0.5
+C2 n 0 2p Rser=0.5
+C3 m n 0.4p Rser=0.5
+R1 m 0 2k
+R2 n 0 3k
+.ends
+";
+    // the board with its ports in this order, and their names in the comments
+    let file = |name: &str, order: [&str; 4]| {
+        let src: String = (order.iter().enumerate())
+            .map(|(k, p)| {
+                format!(
+                    "V{} {p} 0 {} Rser=50\n",
+                    k + 1,
+                    if k == 0 { "AC 1" } else { "0" }
+                )
+            })
+            .collect();
+        let f = file_of(
+            &dir,
+            name,
+            &format!("* f\n{src}XD a b c d board\n{board}.net V1 V2 V3 V4\n{SWEEP}\n.end\n"),
+        );
+        let long = |p: &&str| match *p {
+            "a" => "VIN",
+            "b" => "U1 VDD",
+            "c" => "Vout",
+            _ => "d+",
+        };
+        let names: String = (order.iter().map(long).enumerate())
+            .map(|(k, p)| format!("! Port[{}] = {p}\n", k + 1))
+            .collect();
+        // (`--snp` names the sources there)
+        let text = std::fs::read_to_string(&f).unwrap();
+        let own = |l: &&str| !l.starts_with("! port ");
+        let text: Vec<&str> = text.lines().filter(own).collect();
+        std::fs::write(&f, names + &text.join("\n") + "\n").unwrap();
+        f
+    };
+    let f = file("abcd", ["a", "b", "c", "d"]);
+    let g = file("cadb", ["c", "a", "d", "b"]);
+    let deck = |file: &str, dut: &str, more: &str| {
+        format!(
+            "* t\nV1 s 0 AC 1 PULSE(0 1 0 0.1n 0.1n 2n)\nR1 s a 30\nR2 b 0 90\nR3 c 0 20\nR4 d 0 500\n\
+             Rg g 0 7\n.snp BOARD \"{file}\"{dut}\n{more}\n.end\n"
+        )
+    };
+    let all = ["V(a)", "V(b)", "V(c)", "V(d)"];
+    let equal = |x: &Run, y: &Run, what: &str| {
+        for v in all {
+            assert_eq!(differ(x, v, y, v), 0.0, "{what}: {v}");
+        }
+    };
+    let ac = |file: &str, dut: &str| run(&deck(file, dut, SWEEP));
+    let named = "\nX1 BOARD vout=c \"u1 vdd\"=b\n+ VIN = a 'd+'=(d,0)";
+    let (x, y) = (ac(&f, named), ac(&g, named));
+    equal(&x, &ac(&f, "\nX1 a b c d BOARD"), "first order");
+    equal(&y, &ac(&g, "\nX1 c a d b BOARD"), "other order");
+    for v in all {
+        assert!(differ(&x, v, &y, v) < 1e-9, "{v}");
+    }
+    // by position on the other file is a wrong board
+    let wrong = ac(&g, "\nX1 a b c d BOARD");
+    assert!(differ(&x, "V(c)", &wrong, "V(c)") > 0.1);
+
+    // numbers, pairs, a reference node, parts in parallel, inside a subcircuit
+    let pairs = ac(&g, "\nX1 c g a g d 0 b g BOARD M=2");
+    for dut in [
+        "\nX1 BOARD 1=c 2=a 3=(d,0) 4=b ref=g M=2",
+        "\nX1 BOARD vin=(a,g) 1=(c g) \"d+\"=(d, 0) \"U1 VDD\"=(b,g) M={1+1}",
+        "\nXW a b c d g w\n.subckt w i j k l r\nX1 BOARD VIN=i \"U1 VDD\"=j Vout=k \"d+\"=(l,0) \
+         ref=r M=2\n.ends",
+    ] {
+        equal(&ac(&g, dut), &pairs, dut);
+    }
+    let more = ".param m=1\n.step param m list 1 2\n.tran 0 3n 0 0.05n";
+    let (x, y) = (
+        run(&deck(
+            &g,
+            "\nX1 BOARD Vout=c VIN=a \"d+\"=d \"U1 VDD\"=b M={m}",
+            more,
+        )),
+        run(&deck(&g, "\nX1 c a d b BOARD M={m}", more)),
+    );
+    assert_eq!(x.plots.len(), 2);
+    let wiring = x.log.lines().filter(|l| l.contains("snp:ports"));
+    let wiring: Vec<&str> = wiring.collect();
+    assert!(
+        wiring.len() == 1 && wiring[0].ends_with("4 U1 VDD = b"),
+        "{wiring:?}"
+    );
+    for (p, q) in x.plots.iter().zip(&y.plots) {
+        assert_eq!(real(p, "v(c)"), real(q, "v(c)"));
+    }
+
+    // open ports are named in the log, once
+    let x = ac(&g, "\nX1 BOARD vin=a vout=c rest=open");
+    let y = ac(&g, "\nX1 c a n3 n4 BOARD");
+    assert!(differ(&x, "V(c)", &y, "V(c)") < 1e-12);
+    let line = "cadb.s4p): 1 Vout = c, 2 VIN = a; open: 3 (d+), 4 (U1 VDD)\n";
+    assert_eq!(x.log.matches(line).count(), 1, "{}", x.log);
+    assert!(!x.stderr.contains("Vout"), "{}", x.stderr);
+    // the wiring by position too: here somebody sees the swapped ports
+    let line = "abcd.s4p): 1 VIN = c, 2 U1 VDD = a, 3 Vout = (d, g), 4 d+ = b\n";
+    let x = ac(&f, "\nX1 c 0 a 0 d g b 0 BOARD");
+    assert_eq!(x.log.matches(line).count(), 1, "{}", x.log);
+    let x = ac(
+        &f,
+        &(1..=5)
+            .map(|k| format!("\nX{k} a b c d BOARD"))
+            .collect::<String>(),
+    );
+    assert_eq!(x.log.matches("1 VIN = a, ").count(), 3, "{}", x.log);
+    assert!(x.log.contains("abcd.s4p: and 2 more part(s)"), "{}", x.log);
+    assert!(!x.stderr.contains("VIN"), "{}", x.stderr);
+
+    // names from a second file: for a file without names, and against the names of the file
+    let bare = std::fs::read_to_string(&f).unwrap().replace("! Port", "! ");
+    let bare = dir.write("bare.s4p", &bare);
+    let l = dir.write("l.txt", "* names\n1 = vin\n2,U1 VDD\n3 Vout\n4 = D+\n");
+    let x = ac(&bare, &format!(" ports=\"{l}\"{named}"));
+    equal(&x, &ac(&f, "\nX1 a b c d BOARD"), "second file");
+    // a file without names: no line, but for ports that are left open
+    assert!(!ac(&bare, "\nX1 a b c d BOARD").log.contains("snp:ports"));
+    let x1 = ac(&bare, "\nX1 BOARD 1=a 2=b 3=c rest=open");
+    assert!(
+        x1.log.contains("1 = a, 2 = b, 3 = c; open: 4\n"),
+        "{}",
+        x1.log
+    );
+    // the port maps of ADS beside a file without names; the ending does not matter
+    let cti = "CITIFILE A.01.01\nNAME DATA\n#eesof Port[1] VIN\n#eesof Port[2] U1 VDD\n\
+               #eesof Port[3] Vout\n#eesof Port[4] d+\nVAR freq MAG 1\n";
+    let tag =
+        |(k, n): (usize, &str)| format!("<PortList><Port Name=\"{n}\" Number=\"{k}\"/></PortList>");
+    let tags: String = [(4, "d+"), (1, "VIN"), (2, "U1 VDD"), (3, "Vout")]
+        .map(tag)
+        .concat();
+    let xml = format!("<!DOCTYPE A>\n<A><ActivePorts>{tags}</ActivePorts></A>\n");
+    for text in [cti, &xml] {
+        let l = dir.write("map.txt", text);
+        equal(&ac(&bare, &format!(" ports=\"{l}\"{named}")), &x, text);
+    }
+    let e = |file: &str, dut: &str| fails(&deck(file, dut, SWEEP));
+    let part = "\nX1 BOARD VIN=a rest=open";
+    for (file, dut, words) in [
+        (
+            &g,
+            format!(" ports=\"{l}\"{part}"),
+            "port 1 is vin there, but Vout in the",
+        ),
+        (
+            &g,
+            format!(" ports=\"{l}\"\nX1 c a d b BOARD"),
+            "port 1 is vin there",
+        ),
+        (
+            &g,
+            format!(" ports=no.txt{part}"),
+            "ports=no.txt: file not found",
+        ),
+        (
+            &bare,
+            part.to_string(),
+            "its comments give no port names. Use port numbers",
+        ),
+        (
+            &g,
+            "\nX1 BOARD VIN=a 3=b".into(),
+            "2 of 4 port(s) without a node: 1 (Vout), 4 (U1 VDD)",
+        ),
+        (
+            &g,
+            "\nX1 BOARD vinn=a rest=open".into(),
+            "no port vinn, did you mean VIN?",
+        ),
+        (
+            &g,
+            "\nX1 BOARD vin=a 2=b rest=open".into(),
+            "port 2 (VIN) is wired twice",
+        ),
+        (&g, "\nX1 BOARD 5=a rest=open".into(), "no port 5"),
+        (
+            &g,
+            "\nX1 BOARD vin=a rest=open M=0".into(),
+            "need a number > 0",
+        ),
+    ] {
+        let got = e(file, &dut);
+        assert!(got.contains(words), "{dut}\nwant: {words}\ngot: {got}");
+    }
+    let twins = std::fs::read_to_string(&f)
+        .unwrap()
+        .replace("= Vout", "= VIN");
+    let twins = dir.write("twins.s4p", &twins);
+    assert!(e(&twins, part).contains("ports 1 and 3 are both called VIN"));
+}
+
 /// S(0): the row at 0 Hz, the low end of the data, `dc=`; used by `.op`, `.dc`, `.step`.
 #[test]
 fn value_at_dc() {
@@ -361,6 +637,62 @@ fn value_at_dc() {
         let seen = r.log.contains("continued from the low end");
         assert_eq!(seen, card == c, "{}", r.log);
     }
+}
+
+/// Three capacitor files have their own lines in the log and on the terminal, four have one warning together;
+/// that `dc=open` differs from the first point is then not said of a capacitor in series.
+#[test]
+fn many_files_are_one_line() {
+    let dir = Dir::new();
+    let logs = |n: usize| {
+        let mut deck = String::from("* caps\nV1 a 0 ac 1\n.ac dec 5 1e7 1e9\n");
+        for k in 1..=n {
+            let mut t = String::from("# MHZ S RI R 50\n");
+            for f in 10..=40 {
+                // S21 = 1 / (1 + z), z = 1 / (j w C 100)
+                let x = 1.0 / (std::f64::consts::TAU * f64::from(f) * 1e6 * 1e-9 * 100.0);
+                let d = 1.0 + x * x;
+                let (b, bi, r) = (1.0 / d, x / d, x * x / d);
+                t += &format!(
+                    "{} {r} {} {b} {bi} {b} {bi} {r} {}\n",
+                    f * k as i32,
+                    -bi,
+                    -bi
+                );
+            }
+            dir.write(&format!("c{k}.s2p"), &t);
+            deck += &format!(".snp F{k} c{k}.s2p dc=open\nX{k} a b{k} F{k}\nR{k} b{k} 0 50\n");
+        }
+        let deck = dir.write(&format!("d{n}.cir"), &(deck + ".end\n"));
+        let o = Command::new(fs_spec::bin_exe!("fastspice"))
+            .args(["-b", &deck])
+            .output_timeout()
+            .expect("spawn fastspice");
+        assert!(o.status.success());
+        let log = std::fs::read(Path::new(&deck).with_extension("log")).unwrap();
+        let both = [log, o.stderr].map(|t| String::from_utf8_lossy(&t).replace('\0', ""));
+        both.map(|t| {
+            let of = |l: &&str| l.contains("S-parameter file");
+            t.lines().filter(of).map(String::from).collect::<Vec<_>>()
+        })
+    };
+    let [log, err] = logs(3);
+    let have = |v: &[String], t: &str| v.iter().filter(|l| l.contains(t)).count();
+    assert_eq!(
+        (have(&log, "ends at"), have(&err, "ends at")),
+        (3, 3),
+        "{log:?}"
+    );
+    assert_eq!((have(&log, "dc= is"), have(&log, "files")), (3, 0));
+    let [log, err] = logs(4);
+    let one = "WARNING: S-parameter files c1.s2p, c2.s2p, c3.s2p and 1 more: ends at 40 MHz (c1.s2p) .. \
+               160 MHz (c4.s2p), the analysis goes to 1 GHz";
+    assert_eq!(
+        (have(&log, one), have(&err, one)),
+        (1, 1),
+        "{log:?} {err:?}"
+    );
+    assert_eq!((have(&log, "ends at"), have(&log, "dc= is")), (1, 0));
 }
 
 /// Outside the band of the file: the rule, and that the log says it.
@@ -858,4 +1190,102 @@ fn doubt_below_the_first_point() {
         low.log
     );
     assert!(!r("1meg 10meg").log.contains("uncertain by about"));
+}
+
+/// 16 frequencies are solved at a time, also with parts whose cells change with the
+/// frequency; what is worked out from such cells after the solve (the current into a subcircuit)
+/// takes those of its own frequency. 37 points: two full blocks and a rest. Closed form
+/// `1e6/s + 1m + s 1p`.
+#[test]
+fn currents_of_frequency_dependent_parts() {
+    let r = run(
+        "* t\nV1 a 0 AC 1\nX1 a s\n.subckt s p\nG1 p 0 p 0 Laplace=1e6/s\n\
+         B1 p 0 I=1m*V(p)+1p*ddt(V(p))\n.ends\n.ac dec 12 1meg 1g\n.end\n",
+    );
+    let (f, i) = (
+        complex(&r.plots[0], "frequency"),
+        complex(&r.plots[0], "ix(1:p)"),
+    );
+    assert_eq!((f.len(), i.len()), (37, 37));
+    for ((f, _), i) in f.iter().zip(&i) {
+        let w = 2.0 * std::f64::consts::PI * f;
+        let e = fs_libm::hypot(i.0 - 1e-3, i.1 - (w * 1e-12 - 1e6 / w));
+        assert!(e < 1e-9 * fs_libm::hypot(i.0, i.1), "{f} Hz: {i:?}");
+    }
+}
+
+/// A matrix that is singular at one frequency inside a block of 16 (a one-port with S = 1 as the
+/// only way to ground): the message names that frequency.
+#[test]
+fn singular_at_one_frequency_is_named() {
+    let dir = Dir::new();
+    let mut s = String::from("# MHZ S RI R 50\n");
+    for k in 1..=37 {
+        s += &match k {
+            22 => "21.9 1 0\n22 1 0\n22.1 1 0\n".to_string(),
+            _ => format!("{k} 0.5 -0.2\n"),
+        };
+    }
+    let p = dir.write("one.s1p", &s);
+    for (card, end) in [(".ac", ""), (".noise V(a) I1", " (.noise)")] {
+        let e = fails(&format!(
+            "* t\n.snp O \"{p}\"\nI1 0 a AC 1\nX1 a O\n{card} lin 37 1meg 37meg\n.end\n"
+        ));
+        let want = format!("singular AC matrix at 2.2e7 Hz{end}");
+        assert!(e.contains(&want), "{e}");
+    }
+}
+
+/// `Ix` of a pin at ground: a part from a file took the port terminals of the element before it,
+/// and its way back to ground counted as the pin's. The reference is the current of a 0 V source
+/// between the pin and ground; other elements with a way to ground stand in the table too.
+#[test]
+fn pin_current_at_ground_beside_a_part() {
+    let dir = Dir::new();
+    let row = "0.3333333333333333 0 0.6666666666666667 0";
+    let rows: String = (["0", "1e3", "1e5", "1e7", "1e8", "1e9"].iter())
+        .map(|f| format!("{f} {row} 0.6666666666666667 0 0.3333333333333333 0\n"))
+        .collect();
+    let file = dir.write("r50.s2p", &format!("# Hz S RI R 50\n{rows}"));
+    let parts = [
+        "X5 a b PART".to_string(),
+        "X5 a b 0 PART".into(),
+        "X5 a b c PART".into(),
+        "X5 a c b 0 PART".into(),
+        format!("X5 a b \"{file}\""),
+        format!("X5 a b 0 \"{file}\""),
+        "X7 a b c sub\n.subckt sub p q r\nX5 p q PART\nR2 q r 3k\n.ends".into(),
+        "X7 a b sub\n.subckt sub p q\nR1 p 0 1k\nR2 p q 1k\n.ends".into(),
+        "R1 a 0 1k".into(),
+        "E1 x c a 0 2\nR1 x 0 1k".into(),
+        "G1 a 0 b 0 1m".into(),
+        "B1 a 0 I=V(b)*1m Rpar=1k".into(),
+        "V1 a x 0\nR1 x 0 1k\nF1 b 0 V1 2".into(),
+        "T1 a 0 x 0 Td=1n Z0=50\nR1 x 0 1k".into(),
+        "R1 a x 1k\nL1 x 0 1m Rser=1\nL2 y 0 1m Rser=1\nK1 L1 L2 1\nR3 y c 1k".into(),
+        "A1 a 0 0 0 0 0 x 0 BUF Vhigh=5\nR1 x c 1k".into(),
+        "Q1 a x c 0 QN\nR1 a x 100k".into(),
+    ];
+    for part in &parts {
+        for inner in [format!("R2 b c 2k\n{part}"), format!("{part}\nR2 b c 2k")] {
+            let bench = |x: &str| {
+                run(&format!(
+                    "* t\nV1 1 0 5\nR8 1 9 10\nR9 2 1 100\n{x}\n.op\n.snp PART \"{file}\"\n\
+                     .model QN NPN(Bf=100 Is=1e-15)\n.subckt s a b c\n{inner}\n.ends\n.end\n"
+                ))
+            };
+            let (r, by) = (bench("X1 9 2 0 s"), bench("X1 9 2 3 s\nVc 3 0 0"));
+            for (pin, other, sign) in [
+                ("ix(1:c)", "i(vc)", -1.0),
+                ("ix(1:a)", "ix(1:a)", 1.0),
+                ("ix(1:b)", "ix(1:b)", 1.0),
+            ] {
+                let (i, want) = (
+                    real(&r.plots[0], pin)[0],
+                    sign * real(&by.plots[0], other)[0],
+                );
+                assert!((i - want).abs() < 1e-9, "{pin} {i} {want}\n{inner}");
+            }
+        }
+    }
 }

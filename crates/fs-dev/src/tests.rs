@@ -467,6 +467,44 @@ fn table(fx: &serde_json::Value) -> (Vec<String>, Vec<Vec<f64>>) {
     (names, rows)
 }
 
+/// IS(T) of a diode without a drop: up to N = 0.1 the law of N = 1 from -55 to 200 C, above
+/// it and at TNOM the law as it is written, and the drop follows N everywhere.
+#[test]
+fn a_small_n_keeps_is_small_at_every_temperature() {
+    let at = |n: f64, t: f64| diode_params_at(&[("is", 1e-15), ("n", n)], t, 1.0, 1e-12);
+    for t in [-55.0, -20.0, 27.0, 40.0, 85.0, 125.0, 200.0] {
+        let one = at(1.0, t);
+        for n in [0.1, 0.03, 0.01, 0.001] {
+            let p = at(n, t);
+            assert_eq!(p.csat, one.csat, "N={n} {t} C");
+            assert_eq!(p.vte, n * one.vte, "N={n} {t} C");
+        }
+    }
+    // (T/TNOM)^(XTI/N) e^((T/TNOM - 1) EG/(N vt)), from the constants
+    let (r, vt) = (313.15f64 / 300.15, 8.617342e-5 * 313.15);
+    let is = 1e-15 * fs_libm::exp(((r - 1.0) * 1.11 / vt + 3.0 * fs_libm::log(r)) / 0.11);
+    assert!((at(0.11, 40.0).csat / is - 1.0).abs() < 1e-6);
+    assert_eq!(at(0.001, 27.0).csat, 1e-15);
+    // N = 0.3 at 125 C is the law as it is written, N = 0.11 is refused
+    let mut c = mixed_circuit();
+    c.instances = vec![inst("dx", InstKind::Diode, &[1, 0])];
+    c.instances[0].model = Some(0);
+    for (n, t, stop) in [
+        (0.3, 125.0, false),
+        (0.11, 40.0, false),
+        (0.11, 85.0, true),
+        (0.1, 200.0, false),
+    ] {
+        c.models = vec![model("dx", "d", &[("is", 1e-15), ("n", n)])];
+        assert_eq!(
+            crate::diode::floods(&c, 0, t, 27.0).is_some(),
+            stop,
+            "N={n} {t} C"
+        );
+    }
+    assert!((at(0.3, 125.0).csat / 33.0156 - 1.0).abs() < 1e-3);
+}
+
 /// Resolved diode constants for a model, an instance `area` and the run's `gmin`.
 fn diode_params_at(models: &[(&str, f64)], temp: f64, area: f64, gmin: f64) -> DiodeParams {
     let mut c = mixed_circuit();

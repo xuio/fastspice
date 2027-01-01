@@ -24,10 +24,9 @@ use fs_out::AnalysisKind;
 use fs_out::meas::{MeasEnv, MeasResult, ParamDef, Stop};
 use fs_out::post::{
     AnalysisData, JobSpec, MeasDiag, MeasPrecision, PointPlan, StepOutput, ctime_utc,
-    finish_job_owned, to_plot,
+    finish_job_owned, plot_axis, plot_rows,
 };
 use fs_out::rows::RowStore;
-use fs_out::{Column, Plot};
 use fs_spec::SpecVersion;
 
 use crate::bundle::{fra_outputs_in, is_output_ext};
@@ -49,6 +48,8 @@ pub struct Opts {
     /// `--snp`: the S-parameters as Touchstone files next to the `.raw` ([`crate::snp`]).
     pub snp: Option<fs_sparam::touchstone::Format>,
     pub lib_dirs: Vec<PathBuf>,
+    /// Model libraries that were read before ([`fs_front::Library`]); library callers only.
+    pub library: Option<fs_front::Library>,
     /// `--dialect`: the main deck's dialect (None: detected by the front end).
     pub dialect: Option<fs_front::library::Dialect>,
     /// Print per-step statistics and write `<deck>.stats.json`.
@@ -91,6 +92,7 @@ impl Default for Opts {
             fra_old: None,
             snp: None,
             lib_dirs: Vec::new(),
+            library: None,
             dialect: None,
             stats: false,
             meas_precision: None,
@@ -755,8 +757,9 @@ pub fn render_findings(f: &[Finding]) -> String {
 ///
 /// Checked before loading, before every `.step` point, at every Newton iteration inside the
 /// engine (fs-core `Sim::set_interrupt`: OP and its homotopies, every transient step including
-/// those before `tstart`) and at every 8th output row of a transient; a stop takes effect within
-/// one Newton iteration (one device load and LU solve). Without a deadline or cancel flag no hook
+/// those before `tstart`), at every frequency of `.ac` and `.noise`, every sample of `.hb` and
+/// every 8th output row of a transient; a stop takes effect within one Newton iteration (one
+/// device load and LU solve). Without a deadline or cancel flag no hook
 /// is installed. A stop inside the engine unwinds out of it with [`resume_unwind`] (no panic hook runs) and becomes
 /// [`JobError::Timeout`] / [`JobError::Cancelled`] at the [`guarded`] boundary; the `Sim` and
 /// its plan are dropped; nothing is shared beyond the job (its code caches, fs-core
@@ -825,8 +828,14 @@ impl Control<'_> {
             None
         }
     }
-    fn check(&self) -> Result<(), JobError> {
+    pub(crate) fn check(&self) -> Result<(), JobError> {
         self.stop().map_or(Ok(()), |s| Err(stopped_err(s)))
+    }
+    /// Unwinds out of [`guarded`] if the run is to stop.
+    pub(crate) fn ask(&self) {
+        if let Some(s) = self.stop() {
+            resume_unwind(Box::new(s));
+        }
     }
     fn is_active(&self) -> bool {
         self.deadline.is_some() || self.cancel.is_some() || self.limit.is_some()
@@ -848,6 +857,9 @@ fn stopped_err(s: Stopped) -> JobError {
     }
 }
 
+/// The key of a circuit beyond the limit of [`fs_spec::stack`], which only the Rust API sets.
+pub(crate) const NESTING: &str = "fs:nesting";
+
 /// Run `f`, turning a panic into an error (the CLI boundary catches panics), and a
 /// [`Control`] stop into its error.
 pub(crate) fn guarded<T>(what: &str, f: impl FnOnce() -> T) -> Result<T, JobError> {
@@ -856,6 +868,17 @@ pub(crate) fn guarded<T>(what: &str, f: impl FnOnce() -> T) -> Result<T, JobErro
             Ok(s) => return stopped_err(*s),
             Err(p) => p,
         };
+        if p.is::<fs_spec::stack::TooDeep>() {
+            return decline(
+                NESTING.into(),
+                "the expressions of the circuit are nested too deep".into(),
+            );
+        }
+        if p.is::<fs_spec::stack::TooLate>() {
+            let m = "the deadline passed while the expressions of the circuit were expanded \
+                     (nested .func calls?)";
+            return JobError::Timeout(m.into());
+        }
         let msg = p
             .downcast_ref::<String>()
             .cloned()
@@ -869,6 +892,13 @@ pub(crate) fn guarded<T>(what: &str, f: impl FnOnce() -> T) -> Result<T, JobErro
     })
 }
 
+/// [`guarded`] for a call of the engine: what it does before its first step ends with `ctl` too.
+fn in_time<T>(ctl: Control<'_>, f: impl FnOnce() -> T) -> Result<T, JobError> {
+    guarded("the engine (fs-core)", || {
+        fs_spec::stack::until(ctl.deadline, f)
+    })
+}
+
 /// How often a long fit is asked to stop ([`stoppable`]).
 const FIT_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
@@ -879,6 +909,7 @@ const FIT_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 fn stoppable<T>(c: &Circuit, ctl: Control<'_>, f: impl FnOnce() -> T) -> T {
     use fs_ir::InstKind::{LossyLine, Ltra, SParam};
     let fits = |i: &fs_ir::Instance| matches!(i.kind, LossyLine | Ltra | SParam);
+    let f = || fs_spec::stack::until(ctl.deadline, f);
     if (ctl.deadline.is_none() && ctl.cancel.is_none()) || !c.instances.iter().any(fits) {
         return f();
     }
@@ -937,7 +968,15 @@ pub fn load_with(
     dialect: Option<fs_front::library::Dialect>,
     vfs: Option<std::sync::Arc<fs_front::vfs::Vfs>>,
 ) -> Result<Deck, JobError> {
-    load_front(deck, lib_dirs, dialect, vfs, None, &Default::default())
+    load_front(
+        deck,
+        lib_dirs,
+        None,
+        dialect,
+        vfs,
+        None,
+        &Default::default(),
+    )
 }
 
 /// [`load_with`] plus the command line's `fs_crser` ([`FrontOptions::crser`]): the one
@@ -945,12 +984,13 @@ pub fn load_with(
 fn load_front(
     deck: &Path,
     lib_dirs: &[PathBuf],
+    library: Option<&fs_front::Library>,
     dialect: Option<fs_front::library::Dialect>,
     vfs: Option<std::sync::Arc<fs_front::vfs::Vfs>>,
     crser: Option<bool>,
     swaps: &fs_front::Swaps,
 ) -> Result<Deck, JobError> {
-    let fo = front_options(deck, lib_dirs, dialect, vfs, crser, swaps)?;
+    let fo = front_options(deck, lib_dirs, library, dialect, vfs, crser, swaps)?;
     let d = guarded("the front end (fs-front)", || fs_front::load(deck, &fo))?
         .map_err(|e| JobError::Io(format!("{}: {e}", deck.display())))?;
     check_deck_errors(d)
@@ -960,6 +1000,7 @@ fn load_front(
 fn front_options(
     deck: &Path,
     lib_dirs: &[PathBuf],
+    library: Option<&fs_front::Library>,
     dialect: Option<fs_front::library::Dialect>,
     vfs: Option<std::sync::Arc<fs_front::vfs::Vfs>>,
     crser: Option<bool>,
@@ -976,6 +1017,7 @@ fn front_options(
     #[allow(clippy::needless_update)] // fs-front adds options; keep their defaults
     Ok(FrontOptions {
         lib_dirs: lib_dirs.to_vec(),
+        library: library.cloned(),
         dialect,
         vfs,
         one_shot: one_shot(),
@@ -1014,6 +1056,7 @@ pub fn load_run(deck: &Path, o: &Opts) -> Result<Deck, JobError> {
     let mut d = load_front(
         deck,
         &o.lib_dirs,
+        o.library.as_ref(),
         o.dialect,
         o.remote.as_ref().map(|r| r.vfs.clone()),
         crser_option(o),
@@ -1032,21 +1075,43 @@ fn crser_option(o: &Opts) -> Option<bool> {
 /// A deck read once, its circuits elaborated when needed ([`crate::points`], [`crate::study`]).
 pub(crate) fn open_source(deck: &Path, o: &Opts) -> Result<fs_front::Source, JobError> {
     let vfs = o.remote.as_ref().map(|r| r.vfs.clone());
-    let fo = front_options(deck, &o.lib_dirs, o.dialect, vfs, crser_option(o), &o.swaps)?;
+    let fo = front_options(
+        deck,
+        &o.lib_dirs,
+        o.library.as_ref(),
+        o.dialect,
+        vfs,
+        crser_option(o),
+        &o.swaps,
+    )?;
     guarded("the front end (fs-front)", || {
         fs_front::Source::open(deck, &fo)
     })?
     .map_err(|e| JobError::Io(format!("{}: {e}", deck.display())))
 }
 
-/// The deck of one run of `src` with the values `set`, as [`load_run`] gives it.
+/// The deck of one run of `src` with the values `set`, as [`load_run`] gives it. Under
+/// [`fs_spec::stack::until`] it ends in time.
 pub(crate) fn source_run(
     src: &mut fs_front::Source,
     set: &fs_front::vary::Resolved,
     point: Option<usize>,
     o: &Opts,
 ) -> Result<(Deck, Vec<fs_front::vary::Applied>), JobError> {
-    let (d, applied) = guarded("the front end (fs-front)", || src.run(set, point))?;
+    source_run_in(src, set, point, o, Control::default())
+}
+
+/// [`source_run`], which `ctl` may end before each `.step` point.
+pub(crate) fn source_run_in(
+    src: &mut fs_front::Source,
+    set: &fs_front::vary::Resolved,
+    point: Option<usize>,
+    o: &Opts,
+    ctl: Control<'_>,
+) -> Result<(Deck, Vec<fs_front::vary::Applied>), JobError> {
+    let (d, applied) = guarded("the front end (fs-front)", || {
+        src.run_asking(set, point, || ctl.ask())
+    })?;
     let mut d = check_deck_errors(d)?;
     apply_options(&mut d, o)?;
     Ok((d, applied))
@@ -1094,18 +1159,20 @@ pub fn findings(d: &Deck, min: Severity) -> Vec<Finding> {
     d.diagnostics
         .iter()
         .filter(|g| g.severity >= min)
-        .map(|g| {
-            let loc = loc_of(d, g.loc);
-            let at = loc.as_ref().map_or(String::new(), |l| format!(" at {l}"));
-            Finding {
-                key: g.key.clone(),
-                severity: g.severity,
-                text: format!("  {}{at}: {}", g.key, g.message),
-                loc,
-                message: g.message.clone(),
-            }
-        })
+        .map(|g| finding(loc_of(d, g.loc), g))
         .collect()
+}
+
+/// `g`, whose place is `loc`.
+pub(crate) fn finding(loc: Option<String>, g: &fs_front::Diagnostic) -> Finding {
+    let at = loc.as_ref().map_or(String::new(), |l| format!(" at {l}"));
+    Finding {
+        key: g.key.clone(),
+        severity: g.severity,
+        text: format!("  {}{at}: {}", g.key, g.message),
+        loc,
+        message: g.message.clone(),
+    }
 }
 
 /// Diagnostics at or above `min`, one per line: `<key> at <file>:<line>: <message>`.
@@ -1234,13 +1301,15 @@ fn decline_at(key: String, message: String, loc: Option<String>) -> JobError {
 /// an active [`Control`] it checks for a stop at every 8th row.
 struct FromTstart<'a> {
     inner: &'a mut RowStore,
+    /// The analysis' columns (`inner` may keep fewer, [`OutputPlan::keep`]).
+    columns: Vec<String>,
     tstart: f64,
     /// Indices (into `inner`'s rows) of rows on a breakpoint.
     breakpoint_rows: Vec<usize>,
     meta: Option<RowMeta>,
     ctl: Control<'a>,
     rows: u32,
-    out: OutputPlan,
+    out: OutputPlan<'a>,
     /// The point's circuit (the IR rule for voltage-source nodes without metadata).
     circuit: &'a Circuit,
     /// The store's output mode is set (at the first saved row of the analysis).
@@ -1268,7 +1337,7 @@ impl FromTstart<'_> {
 /// How the job stores a transient's rows (from the first `.step` point's options, like the
 /// output stage, so every point is stored the way [`finish_job_owned`] then treats it).
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct OutputPlan {
+pub(crate) struct OutputPlan<'a> {
     /// Modified trap while streaming (fs-out `smooths`).
     pub(crate) smooth: bool,
     /// [`Opts::smooth_all`].
@@ -1283,9 +1352,12 @@ pub(crate) struct OutputPlan {
     /// `.fra` is the only reader of the rows: a point frees them once it is analysed,
     /// so a stepped run holds the rows of the running points only. Set by [`OutputPlan::fra`].
     pub(crate) fra_only: bool,
+    /// Only these vectors of a transient are read afterwards, so only they are stored (`None`:
+    /// all). Set by [`OutputPlan::only`].
+    pub(crate) vectors: Option<&'a [String]>,
 }
 
-impl OutputPlan {
+impl<'a> OutputPlan<'a> {
     /// The plan of a run whose rows are read afterwards by the `.raw` or vectors
     /// (`rows_read`), besides `.meas`, `.four`, `.loopgain` (its log line) and `.fra`.
     pub(crate) fn fra(self, c0: &Circuit, rows_read: bool) -> Self {
@@ -1297,6 +1369,38 @@ impl OutputPlan {
                 && c0.loopgains.is_empty(),
             ..self
         }
+    }
+
+    /// The plan of a run that reads only `names` of the rows afterwards, besides what the
+    /// `.meas` cards name; other cards of `c0` may read any column.
+    pub(crate) fn only(self, c0: &Circuit, names: Option<&'a [String]>) -> Self {
+        let others = !(c0.fours.is_empty()
+            && c0.fras.is_empty()
+            && c0.parts.is_empty()
+            && c0.loopgains.is_empty());
+        OutputPlan {
+            vectors: names.filter(|_| !others),
+            ..self
+        }
+    }
+
+    /// The columns of a transient of `c` to store ([`OutputPlan::vectors`]); `None`: all.
+    fn keep(&self, c: &Circuit, columns: &[String]) -> Option<Vec<bool>> {
+        let names = self.vectors?;
+        let mut keep = if c.meas.is_empty() {
+            vec![false; columns.len()]
+        } else if !c.step.values.is_empty() && c.meas.iter().any(|m| m.text.contains('{')) {
+            // the cards are read with the last point's parameters, which may make a name
+            return None;
+        } else {
+            fs_out::post::meas_reads(&c.meas, &point_base(c).env, columns)?
+        };
+        for n in names.iter().flat_map(|n| spellings(n)) {
+            for (k, c) in keep.iter_mut().zip(columns) {
+                *k |= c.eq_ignore_ascii_case(&n);
+            }
+        }
+        Some(keep)
     }
 
     pub(crate) fn new(c0: &Circuit, o: &Opts) -> Self {
@@ -1313,13 +1417,22 @@ impl OutputPlan {
                 && meas == MeasPrecision::Float32,
             meas_plain: smooth && !c0.meas.is_empty() && !fs_core::meas_smooth(c0),
             fra_only: false,
+            vectors: None,
         }
     }
+}
+
+/// How a requested vector may be spelled in the columns: the name as written, else LTspice's
+/// spelling of a flattened subcircuit node (`V(xu1.n007)` -> `V(u1:n007)`).
+fn spellings(name: &str) -> [String; 2] {
+    let lt = fs_out::meas::eval::lt_probe(&name.to_lowercase());
+    [name.to_string(), lt]
 }
 
 impl RowSink for FromTstart<'_> {
     fn begin(&mut self, analysis: &str, columns: &[String]) {
         self.inner.begin(analysis, columns);
+        self.columns = columns.to_vec();
         if let Some(p) = &mut self.plain {
             p.begin(analysis, columns);
         }
@@ -1364,6 +1477,12 @@ impl RowSink for FromTstart<'_> {
                 if let Some(p) = &mut self.plain {
                     let _ = p.stream_output(None, self.out.f32);
                 }
+                if let Some(keep) = self.out.keep(self.circuit, &self.columns) {
+                    self.inner.select(&keep);
+                    if let Some(p) = &mut self.plain {
+                        p.select(&keep);
+                    }
+                }
             }
             let k = self.inner.len();
             if flags.flip && k > 0 && self.breakpoint_rows.last() != Some(&(k - 1)) {
@@ -1393,12 +1512,13 @@ impl RowSink for FromTstart<'_> {
     /// `.tran ... steady`: the kept window starts at the next row, as if `tstart` lay there. The
     /// stores start afresh with the columns they have; their spill settings stay.
     fn restart(&mut self) {
-        let columns = self.inner.columns().to_vec();
+        let columns = std::mem::take(&mut self.columns);
         self.inner.begin("tran", &columns);
         if let Some(p) = &mut self.plain {
             p.begin("tran", &columns);
         }
         self.waves.iter_mut().for_each(|w| w.begin(&columns));
+        self.columns = columns;
         self.breakpoint_rows.clear();
         self.configured = false;
         self.tstart = f64::NEG_INFINITY;
@@ -1714,8 +1834,9 @@ pub(crate) struct StreamFeed {
 }
 
 /// Whether a point's rows reach the raw stream as it simulates (they are final when stored):
-/// unless the output stage smooths them in a batch pass.
-pub(crate) fn rows_live(c0: &Circuit, plan: &OutputPlan) -> bool {
+/// unless the output stage smooths them in a batch pass, or a `.fra` run on a circuit with a
+/// PULSE source may have to be repeated.
+pub(crate) fn rows_live(c0: &Circuit, plan: &OutputPlan<'_>) -> bool {
     check_analyses(c0).is_ok_and(|a| {
         let (k, _) = analysis_kind(a);
         let want = fs_out::post::smooths(k, c0.options.method);
@@ -1727,7 +1848,11 @@ pub(crate) fn rows_live(c0: &Circuit, plan: &OutputPlan) -> bool {
                 ..
             }
         );
-        final_rows && (!want || (k == AnalysisKind::Tran && plan.smooth))
+        let repeats = !c0.fras.is_empty()
+            && (c0.instances.iter())
+                .filter_map(|i| i.source.as_ref()?.wave.as_ref())
+                .any(|w| w.kind == fs_ir::WaveKind::Pulse);
+        final_rows && !repeats && (!want || (k == AnalysisKind::Tran && plan.smooth))
     })
 }
 
@@ -1779,7 +1904,7 @@ pub(crate) fn simulate_point_as(
     c: &std::sync::Arc<Circuit>,
     o: &Opts,
     ctl: Control<'_>,
-    plan: OutputPlan,
+    plan: OutputPlan<'_>,
     caches: &engine::Caches,
     feed: Option<(&StreamFeed, usize)>,
 ) -> Result<Point, JobError> {
@@ -2045,7 +2170,7 @@ pub(crate) fn simulate_point_warm(
     c: &std::sync::Arc<Circuit>,
     o: &Opts,
     ctl: Control<'_>,
-    plan: OutputPlan,
+    plan: OutputPlan<'_>,
     caches: &engine::Caches,
     feed: Option<(&StreamFeed, usize)>,
     start: Option<engine::Warm>,
@@ -2070,6 +2195,9 @@ pub(crate) fn simulate_point_warm(
     let stream_hub = feed.map(|(f, _)| std::sync::Arc::clone(&f.hub));
     // the core checks the stop at every Newton iteration (OP, before tstart, between rows)
     let stop = || {
+        // (the tests of the Rust API)
+        #[cfg(test)]
+        assert!(!c.title.contains("panic here"), "a test panics here");
         ctl.count();
         if let Some(s) = ctl.stop() {
             // caught by `guarded` around the engine call
@@ -2107,6 +2235,7 @@ pub(crate) fn simulate_point_warm(
             });
             let mut sink = FromTstart {
                 inner: &mut w,
+                columns: Vec::new(),
                 tstart: t0 + tstart,
                 breakpoint_rows: Vec::new(),
                 meta: None,
@@ -2119,7 +2248,7 @@ pub(crate) fn simulate_point_warm(
                 plain,
                 waves: crate::outfiles::taps(c),
             };
-            let r = guarded("the engine (fs-core)", || {
+            let r = in_time(ctl, || {
                 stoppable(c, ctl, || {
                     engine::run_tran(c, o.mode, o.spec, o.stats, &mut sink, hook, caches)
                 })
@@ -2134,7 +2263,7 @@ pub(crate) fn simulate_point_warm(
                 spill_failed(p)?;
             }
             spill_failed(&w)?;
-            spill_note = spill_notice(&w, bound, tap_keep);
+            spill_note = spill_notice(&w, o, tap_keep);
             blend_alt = w.blend_alt();
             let from = (r.as_ref().ok()).and_then(|r| r.steady.as_ref()?.0);
             out.data.push(AnalysisData {
@@ -2156,7 +2285,7 @@ pub(crate) fn simulate_point_warm(
                 Some(engine::Warm::Op(x)) => Some(x),
                 _ => None,
             };
-            let r = guarded("the engine (fs-core)", || {
+            let r = in_time(ctl, || {
                 engine::run_op(c, o.mode, o.spec, &mut op_rows, hook, caches, (start, true))
             })?;
             spill_failed(&op_rows)?;
@@ -2197,7 +2326,7 @@ pub(crate) fn simulate_point_warm(
                     Some(engine::Warm::Hb(s)) => Some(*s),
                     _ => None,
                 });
-            let r = guarded("the engine (fs-core)", || {
+            let r = in_time(ctl, || {
                 let mut filled;
                 let sink: &mut dyn RowSink = match ctl.noise {
                     Some(all) if kind == AnalysisKind::Noise => {
@@ -2206,7 +2335,7 @@ pub(crate) fn simulate_point_warm(
                     }
                     _ => &mut w,
                 };
-                engine::run_small(c, what, o.mode, o.spec, sink, caches, hb)
+                engine::run_small(c, what, o.mode, o.spec, sink, hook, caches, hb)
             })?;
             spill_failed(&w)?;
             let (axis_log, axis_linear, reverse, axis) = sweep_axis(c, first);
@@ -2239,7 +2368,7 @@ pub(crate) fn simulate_point_warm(
             r
         }
         _ => {
-            let r = guarded("the engine (fs-core)", || {
+            let r = in_time(ctl, || {
                 engine::run_op(c, o.mode, o.spec, &mut w, hook, caches, (None, false))
             })?;
             spill_failed(&w)?;
@@ -2432,6 +2561,13 @@ pub(crate) fn simulate_point_warm(
     }
     // A point a nonlinear source does not agree with is never silent (log and stderr)
     if let Some(w) = run.fn_unmet {
+        crate::notices::eprint(&w);
+        out.messages.push(w);
+    }
+    // On stderr once per run (`notices::one_beyond`)
+    out.messages.extend(run.op_beyond);
+    // An operating point with a node that rounding decides is never silent
+    if let Some(w) = run.op_loose {
         crate::notices::eprint(&w);
         out.messages.push(w);
     }
@@ -3106,21 +3242,36 @@ fn locked_hint(e: &std::io::Error) -> &'static str {
 /// failed, so the rows stayed in memory).
 /// `tap_keep`: the store's rows are only kept for the end-of-run readers of a streamed run
 /// ([`TAP_KEEP_MEM`]): spilling them is routine, so only a failed spill is reported.
-fn spill_notice(w: &RowStore, bound: Option<u64>, tap_keep: bool) -> Option<String> {
-    let mib = bound.unwrap_or(0) >> 20;
+fn spill_notice(w: &RowStore, o: &Opts, tap_keep: bool) -> Option<String> {
+    let mib = rows_bound(o.rows_mem, tap_keep).unwrap_or(0) >> 20;
     if let Some(e) = w.spill_error() {
         return Some(format!(
             "rows past the {mib} MiB memory bound could not spill to disk ({e}); they stayed in \
              memory"
         ));
     }
-    (!tap_keep && w.spilled_blocks() > 0).then(|| {
-        format!(
+    (!tap_keep && w.spilled_blocks() > 0).then(|| match &o.spill_dir {
+        Some(d) if *d == temp_folder() => format!(
+            "{} rows: those past the {mib} MiB memory bound were kept in a temporary file in {}",
+            w.len(),
+            d.display()
+        ),
+        _ => format!(
             "{} rows: those past the {mib} MiB memory bound (--rows-mem) were kept in a \
              temporary file next to the deck",
             w.len()
-        )
+        ),
     })
+}
+
+/// Where the rows of a library call spill (its deck's folder may be read-only): the system's
+/// temporary folder, on Linux without `TMPDIR` `/var/tmp`, as `/tmp` is often memory there.
+fn temp_folder() -> PathBuf {
+    let disk = Path::new("/var/tmp");
+    if cfg!(target_os = "linux") && std::env::var_os("TMPDIR").is_none() && disk.is_dir() {
+        return disk.into();
+    }
+    std::env::temp_dir()
 }
 
 /// The bound of a transient's stored rows in memory when `--rows-mem` is not given
@@ -3220,7 +3371,7 @@ pub fn run_batch_with(
     check_inputs(&[deck], o, &crate::snp::targets(&own))?;
     crate::snp::clear(deck)?;
     let s = run_outputs(deck, o, jobs, err)?;
-    crate::snp::export(deck, format, err)?;
+    crate::snp::export(deck, o, format, err)?;
     Ok(s)
 }
 
@@ -3356,7 +3507,7 @@ fn run_batch_run(
     let keep = if on_workers { 0 } else { points::KEEP };
     let load = || {
         let threads = if jobs.deck_lease { 1 } else { jobs.threads };
-        Points::load(deck, o, threads, keep)
+        Points::load(deck, o, threads, keep, Control::default())
     };
     let (d, pre) = match pre {
         Some(t) => std::thread::scope(|s| {
@@ -3507,10 +3658,20 @@ fn run_batch_run(
     // rows that went out live, or no `.raw` at all: nothing but `.fra` may read them
     // (the waveforms of a `.hb ... wave` go to their own file at the end)
     let rows_read = o.write_raw && (feed.is_none() || hb_wave);
-    let plan = plan.fra(c0, rows_read);
+    let plan = plan
+        .fra(c0, rows_read)
+        .only(c0, (!rows_read).then_some(&[]));
     // each point measured as it ends, its rows freed
     let last = || pts.base(n - 1).env;
-    let post = point_plan(c0, n, last, o, rows_read, feed.as_ref().map(|f| &f.hub));
+    // a step pool with a `.raw` file: each point's rows go there when those before it are in
+    let early = file_pool && dct.is_none() && !again && !jobs.replay && !hb_wave;
+    let kept = rows_read && !early;
+    let mut post = point_plan(c0, n, last, o, kept, feed.as_ref().map(|f| &f.hub));
+    if let Some(p) = &mut post {
+        p.keep_rows = early;
+    }
+    let early = (stream.zip(job0.as_ref())).filter(|_| early && post.is_some());
+    let mut writing = early;
     // live feeds run the points in this process (a step pool's worker cannot reach the hub)
     // (nor can one give its solution to the next point of a group)
     // (nor does it have the state that the points of `then=` start from)
@@ -3576,7 +3737,12 @@ fn run_batch_run(
         };
     let mut unsolved = 0;
     let mut take = |i: usize, r: Result<Point, JobError>| match r {
-        Ok(p) => {
+        Ok(mut p) => {
+            if let Some((hub, job)) = writing
+                && !fs_out::post::raw_point(job, hub, i, &mut p.out)
+            {
+                writing = None;
+            }
             unsolved += usize::from(p.unsolved);
             // a deck of a parallel batch holds one point's estimate: raised (released
             // first, no hold-and-wait) when this point's program grew
@@ -3686,6 +3852,9 @@ fn run_batch_run(
     for w in crate::notices::model_warnings(&later) {
         crate::notices::emit(err, "", w);
     }
+    if let Some(w) = crate::notices::one_beyond(steps.iter_mut().map(|s| &mut s.messages)) {
+        crate::notices::emit(err, "", &w);
+    }
     if let Some(e) = failure {
         // A run that failed after it started writes its `.log` (the lines so far and
         // the failure line); the exit code stays the failure's
@@ -3709,7 +3878,7 @@ fn run_batch_run(
         job.date = j0.date.clone();
         job.raw_stream = Some(fs_out::post::RawStream {
             hub: std::sync::Arc::clone(hub),
-            live,
+            live: live || early.is_some(),
         });
     }
     job.option_lines.extend(fe_lines.iter().cloned());
@@ -3833,6 +4002,9 @@ pub struct JobRequest {
     pub fra_old: Option<std::sync::Arc<FraListing>>,
     /// The times of a run from a saved state (`Circuit::tran_start`) count from the state.
     pub from_state: bool,
+    /// For the Rust API ([`crate::api`]): the axis comes with the vectors that were asked for, and
+    /// the counters that only statistics need are not computed.
+    pub api: bool,
 }
 
 /// A vector as the `.raw` stores it: the axis (column 0) and every column of a double raw as
@@ -3856,6 +4028,8 @@ pub struct StepResult {
     pub meas: Vec<MeasResult>,
     /// Requested vectors: the name as requested (or as in the `.raw` for [`VectorSel::All`]).
     pub vectors: Vec<(String, VecData)>,
+    /// Which of the vectors is the axis; `None`: an operating point, or the axis is not among them.
+    pub axis: Option<usize>,
     /// Requested names that are not columns of the run.
     pub missing: Vec<String>,
     /// Run messages of the point (OP status, Def Con lines), as in the `.log`.
@@ -3931,18 +4105,6 @@ fn log_through_file(write: impl FnOnce(&Path) -> Result<(), JobError>) -> Result
     Ok(fs_out::log::decode_log(&r?))
 }
 
-fn column_data(p: &Plot, i: usize, raw_double: bool, abs_axis: Option<&[f64]>) -> VecData {
-    match &p.cols[i] {
-        Column::Real(v) if i == 0 => VecData::F64(match abs_axis {
-            Some(a) if p.axis == Some(0) => a.to_vec(),
-            _ => v.clone(),
-        }),
-        Column::Real(v) if raw_double => VecData::F64(v.clone()),
-        Column::Real(v) => VecData::F32(v.iter().map(|&x| x as f32).collect()),
-        Column::Complex(v) => VecData::Complex(v.iter().map(|z| (z.re, z.im)).collect()),
-    }
-}
-
 /// The deck-wide lines of a job's notices: the run-level notes, the plan's netlist
 /// warnings (the first point's and [`later_warnings`], as in the log) and what a point only tells stderr (its rows
 /// spill). The device lines of a stepped run follow ([`place_device_lines`]).
@@ -4006,50 +4168,75 @@ fn failed_notices(
     crate::notices::collect(&deck, steps.iter().enumerate().map(|(k, m)| (k, &m[..])))
 }
 
-/// The requested vectors of a step, and the requested names it does not have.
-type StepVectors = (Vec<(String, VecData)>, Vec<String>);
+/// The requested vectors of a step, the requested names it does not have, and which vector is the
+/// axis.
+type StepVectors = (Vec<(String, VecData)>, Vec<String>, Option<usize>);
 
-/// The vectors `want` of step `s`: `to_plot` smooths a copy of its rows exactly as fs-out does for
-/// the `.raw` (no copy without vectors).
+/// The requested vectors of step `s`, the values its `.raw` has.
 fn step_vectors(
     s: &StepOutput,
-    want: &VectorSel,
+    req: &JobRequest,
     method: Option<fs_ir::Method>,
     raw_double: bool,
     from_zero: bool,
 ) -> Result<StepVectors, String> {
-    let (mut vectors, mut missing) = StepVectors::default();
+    let want = &req.vectors;
     let (false, Some(a)) = (*want == VectorSel::None, s.data.first()) else {
-        return Ok((vectors, missing));
+        return Ok(StepVectors::default());
     };
-    let plot = to_plot(a, method)?;
-    // the `.raw` stores `time - tstart`; vectors keep the core's absolute time, but those of a
-    // run from a saved state count from it (`from_zero`)
-    let abs: Option<Vec<f64>> = (a.tstart != 0.0 && !from_zero)
-        .then(|| a.rows.as_ref().map(|r| r.scale().to_vec()))
-        .flatten();
-    let col = |i| column_data(&plot, i, raw_double, abs.as_deref());
+    let rows = plot_rows(a, method)?;
+    let first = plot_axis(a);
+    let names: Vec<&String> = (first.iter().map(|f| &f.0)).chain(rows.columns()).collect();
+    let (mut picks, mut missing) = (Vec::new(), Vec::new());
+    let mut axis = first.as_ref().map(|_| 0);
     match want {
-        VectorSel::None => {}
-        VectorSel::All => {
-            for (i, n) in plot.names.iter().enumerate() {
-                vectors.push((n.clone(), col(i)));
-            }
-        }
-        VectorSel::Names(names) => {
-            for want in names {
-                // the name as written, else LTspice's spelling of a flattened subcircuit node
-                // (`V(xu1.n007)` -> `V(u1:n007)`)
-                let lt = fs_out::meas::eval::lt_probe(&want.to_lowercase());
-                let at = |w: &str| plot.names.iter().position(|n| n.eq_ignore_ascii_case(w));
-                match at(want).or_else(|| at(&lt)) {
-                    Some(i) => vectors.push((want.clone(), col(i))),
+        VectorSel::Names(want) => {
+            axis = axis.filter(|_| req.api);
+            picks.extend(axis.map(|i| (names[i].clone(), i)));
+            for want in want {
+                let at = |w: &String| names.iter().position(|n| n.eq_ignore_ascii_case(w));
+                match spellings(want).iter().find_map(at) {
+                    i if i.is_some() && i == axis => {}
+                    Some(i) => picks.push((want.clone(), i)),
                     None => missing.push(want.clone()),
                 }
             }
         }
+        _ => picks.extend((names.iter().enumerate()).map(|(i, n)| ((*n).clone(), i))),
     }
-    Ok((vectors, missing))
+    // the first column is the axis or an operating point's one, in double; the `.raw` stores
+    // `time - tstart`: vectors keep the core's absolute time, but those of a run from a saved
+    // state count from it (`from_zero`)
+    let lead = usize::from(first.is_some());
+    let cols: Vec<usize> = (picks.iter().filter(|p| p.1 > 0))
+        .map(|p| p.1 - lead)
+        .collect();
+    let mut data = if rows.is_complex() {
+        let v = rows.complex_columns(&cols)?.into_iter();
+        v.map(|v| VecData::Complex(v.into_iter().map(|z| (z.re, z.im)).collect()))
+            .collect()
+    } else if raw_double {
+        let v = rows.columns_mapped(&cols, |x| x)?.into_iter();
+        v.map(VecData::F64).collect::<Vec<_>>()
+    } else {
+        let v = rows.columns_mapped(&cols, |x| x as f32)?.into_iter();
+        v.map(VecData::F32).collect()
+    }
+    .into_iter();
+    let head = || match &first {
+        Some((_, off)) if *off != 0.0 && from_zero => {
+            rows.scale().iter().map(|t| t - off).collect()
+        }
+        Some(_) => rows.scale().to_vec(),
+        None => rows.column(0),
+    };
+    let vectors = (picks.into_iter())
+        .map(|(n, i)| match i {
+            0 => (n, VecData::F64(head())),
+            _ => (n, data.next().expect("one per pick")),
+        })
+        .collect();
+    Ok((vectors, missing, axis))
 }
 
 /// [`run_batch`] in memory for library callers: same load, simulation, smoothing and `.meas`;
@@ -4073,6 +4260,13 @@ pub fn run_job_sized(
 ) -> Result<JobOutput, JobError> {
     let t0 = Instant::now();
     ctl.check()?;
+    let mut o = o.clone();
+    // the bound of the command line
+    if o.rows_mem.is_none() && !cfg!(target_family = "wasm") {
+        o.rows_mem = Some(DEFAULT_ROWS_MEM);
+    }
+    o.spill_dir.get_or_insert_with(temp_folder);
+    let o = &o;
     let env_warnings = engine::diag_env().map_err(JobError::Usage)?;
     for w in &env_warnings {
         crate::notices::eprint(w);
@@ -4085,7 +4279,7 @@ pub fn run_job_sized(
         clear_raw(deck, p, old)?;
     }
     // the circuits of a `.step` deck are kept up to a size, the others made again
-    let mut d = Points::load(deck, o, 1, points::KEEP)?;
+    let mut d = Points::load(deck, o, 1, points::KEEP, ctl)?;
     d.settle(ctl)?;
     if let Some(p) = &req.raw {
         check_fra_targets(deck, p, d.first())?;
@@ -4125,7 +4319,14 @@ pub(crate) fn run_deck(
     // the deck-wide lines before the points' own (`Result.notices`)
     let head = [&fast_note[..], &fe_notes.notices[..]].concat();
     let mut points = Vec::with_capacity(n);
-    let plan = OutputPlan::new(c0, o).fra(c0, req.raw.is_some() || req.vectors != VectorSel::None);
+    let names = match &req.vectors {
+        VectorSel::None => Some(&[][..]),
+        VectorSel::Names(n) => Some(&n[..]),
+        VectorSel::All => None,
+    };
+    let plan = OutputPlan::new(c0, o)
+        .fra(c0, req.raw.is_some() || req.vectors != VectorSel::None)
+        .only(c0, names.filter(|_| req.raw.is_none()));
     // points that start from the solution of the one before
     let chain = Chain::of(c0, n);
     let dct = chain.and_then(Chain::joined);
@@ -4135,7 +4336,7 @@ pub(crate) fn run_deck(
     // (`valt_*`, `blend_alt_*`; off without `--stats`) are computed here as
     // `--stats` computes them. Result-neutral: no step, guard or output decision reads them.
     let counted = Opts {
-        stats: true,
+        stats: !req.api,
         ..o.clone()
     };
     // each point measured as it ends and its rows freed, once the requested vectors are taken
@@ -4147,11 +4348,13 @@ pub(crate) fn run_deck(
     let vectors = |s: &StepOutput| {
         guarded("the output stage (fs-out)", || {
             let from_zero = req.from_state && c0.tran_start.is_some();
-            step_vectors(s, &req.vectors, c0.options.method, raw_double, from_zero)
+            step_vectors(s, req, c0.options.method, raw_double, from_zero)
         })?
         .map_err(io)
     };
-    let noise = crate::noisecols::of_steps(c0, n, |i| pts.circuit(i), o);
+    // (once the run is to stop no point is planned, and the first one below ends it)
+    let planned = |i| ctl.check().and_then(|()| pts.circuit(i));
+    let noise = crate::noisecols::of_steps(c0, n, planned, o);
     let ctl = Control {
         noise: noise.as_deref(),
         ..ctl
@@ -4202,6 +4405,10 @@ pub(crate) fn run_deck(
             }
             points.push(p);
         }
+    }
+    let beyond = points.iter_mut().map(|p| &mut p.out.messages);
+    if let Some(w) = crate::notices::one_beyond(beyond) {
+        say(&w);
     }
     let later = later_warnings(&points);
     // (the notices among them stay in the log)
@@ -4258,7 +4465,7 @@ pub(crate) fn run_deck(
     }
     let mut out = Vec::with_capacity(steps.len());
     let mut ahead = ahead.into_iter();
-    for ((s, (counters, summary)), (vectors, missing)) in steps.iter().zip(runs).zip(taken) {
+    for ((s, (counters, summary)), (vectors, missing, axis)) in steps.iter().zip(runs).zip(taken) {
         let (ahead, state, period) = ahead.next().unwrap_or_default();
         out.push(StepResult {
             values: s.values.clone(),
@@ -4266,6 +4473,7 @@ pub(crate) fn run_deck(
             summary,
             messages: s.messages.clone(),
             vectors,
+            axis,
             missing,
             ahead,
             state,
@@ -4451,6 +4659,7 @@ mod tests {
             write_raw: true,
             raw_stream: None,
             lib_dirs: vec![],
+            library: None,
             dialect: None,
             stats: true,
             meas_precision: None,
@@ -4495,8 +4704,8 @@ mod tests {
         const { assert!(TAP_KEEP_MEM < DEFAULT_ROWS_MEM) };
         // routine tap spills stay silent; nothing spilled: no notice either way
         let w = RowStore::default();
-        assert_eq!(spill_notice(&w, Some(TAP_KEEP_MEM), true), None);
-        assert_eq!(spill_notice(&w, Some(DEFAULT_ROWS_MEM), false), None);
+        assert_eq!(spill_notice(&w, &opts(), true), None);
+        assert_eq!(spill_notice(&w, &opts(), false), None);
     }
 
     #[test]
@@ -4783,6 +4992,149 @@ mod tests {
         assert_eq!(stray(), Vec::<String>::new());
     }
 
+    /// A run that stores only the vectors it is asked for gives those of the run that
+    /// stores all, with the same counters.
+    #[cfg(feature = "fs-core-api")]
+    #[test]
+    fn named_vectors_are_those_of_all() {
+        let dir = std::env::temp_dir().join(format!("fs-cli-named-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let deck = dir.join("v.net");
+        let names = ["V(b)", "nosuch", "v(XU1.m)", "time", "i(r1)", "V(b)"];
+        let body = "* v\nV1 a 0 PULSE(0 1 10u 1u 1u 20u 50u) AC 1\nR1 a b 1k\nD1 b 0 dm\n.model dm D\n\
+                    C1 b 0 10n\nXU1 b s\n.subckt s p\nR1 p m 1k\nR2 m 0 1k\n.ends\n";
+        for cards in [
+            ".tran 200u",
+            ".tran 0 200u 50u\n.meas tran x MAX V(a)",
+            ".options method=gear\n.tran 200u",
+            ".options numdgt=7\n.step param q 1 3 1\n.param q=1\n.tran 200u",
+            ".four 20k V(b)\n.tran 200u",
+            ".ac dec 5 1 1k",
+            ".op",
+        ] {
+            std::fs::write(&deck, format!("{body}{cards}\n.end\n")).unwrap();
+            let run = |vectors| {
+                let req = JobRequest {
+                    vectors,
+                    ..JobRequest::default()
+                };
+                run_job(&deck, &opts(), &req, Control::default()).unwrap()
+            };
+            let all = run(VectorSel::All);
+            let some = run(VectorSel::Names(names.map(String::from).to_vec()));
+            assert_eq!(all.steps.len(), some.steps.len());
+            for (a, s) in all.steps.iter().zip(&some.steps) {
+                assert_eq!(a.counters, s.counters, "{cards}");
+                assert_eq!(format!("{:?}", a.meas), format!("{:?}", s.meas), "{cards}");
+                let find = |n: &str| a.vectors.iter().find(|v| v.0.eq_ignore_ascii_case(n));
+                let bits = |v: &VecData| format!("{v:?}");
+                let (mut got, mut missing) = (s.vectors.iter(), vec![]);
+                for n in names {
+                    match find(n).or_else(|| find(&spellings(n)[1])) {
+                        Some((_, v)) => {
+                            let g = got.next().unwrap();
+                            assert_eq!((g.0.as_str(), bits(&g.1)), (n, bits(v)), "{cards}");
+                        }
+                        None => missing.push(n),
+                    }
+                }
+                assert!(got.next().is_none());
+                assert_eq!(s.missing, missing, "{cards}");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `.meas` on the columns its cards name gives what it gives on all of them.
+    #[cfg(feature = "fs-core-api")]
+    #[test]
+    fn meas_on_the_stored_columns_is_that_on_all() {
+        let dir = std::env::temp_dir().join(format!("fs-cli-measonly-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let deck = dir.join("m.net");
+        for extra in [
+            "",
+            ".step param r 1k 2k 1k\n",
+            ".step param r 1k 2k 1k\n.param w={r/1k}\n.meas tran s MAX V(n{w})\n",
+            ".options numdgt=7 fs_meassmooth=0\n",
+            ".options method=gear\n",
+            ".meas tran no MAX V(nosuch)\n",
+            ".func f(x) {x*V(n2)}\n.meas tran g AVG f(3)\n",
+        ] {
+            let text = format!(
+                "* m\n.param r=1k\nV1 n1 0 PULSE(0 1 10u 1u 1u 20u 50u)\nR1 n1 n2 {{r}}\n\
+                 C1 n2 0 10n\nR2 n2 n3 1k\nC2 n3 0 1n\n.tran 0 200u 20u\n{extra}\
+                 .meas tran a MAX V(n3)\n.meas tran b TRIG V(n1,n2)=0.2 RISE=1 TARG V(n3)=0.5 \
+                 RISE=1\n.meas tran c RMS I(R1) FROM 30u TO 150u\n.meas tran d PARAM a*2\n.end\n"
+            );
+            std::fs::write(&deck, text).unwrap();
+            let run = |vectors| {
+                let req = JobRequest {
+                    vectors,
+                    ..JobRequest::default()
+                };
+                let r = run_job(&deck, &opts(), &req, Control::default()).unwrap();
+                let steps = r.steps.iter();
+                let steps = steps.map(|s| format!("{:?}{:?}{:?}", s.meas, s.messages, s.counters));
+                (
+                    steps.collect::<Vec<_>>(),
+                    format!("{:?}{:?}", r.notices, r.meas_diags),
+                )
+            };
+            assert_eq!(run(VectorSel::None), run(VectorSel::All), "{extra}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The rows of a library call past the bound go to the temporary folder, which is said,
+    /// with the same results; no file is left, nor by a run that fails or is stopped.
+    #[cfg(feature = "fs-core-api")]
+    #[test]
+    fn rows_of_a_job_past_the_bound_spill_to_the_temporary_folder() {
+        let dir = std::env::temp_dir().join(format!("fs-cli-jobspill-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let deck = dir.join("s.net");
+        let left = |d: &Path| {
+            let own = format!(".fsrows-{}", std::process::id());
+            let names = std::fs::read_dir(d).unwrap();
+            let names = names.filter_map(|e| e.ok()?.file_name().into_string().ok());
+            names.filter(|n| n.starts_with(&own)).count()
+        };
+        // a row has 8 columns: 2 blocks of 1 MiB each are 32,768 rows
+        let text = "* s\nV1 a 0 SIN(0 1 1k)\nR1 a b 1k\nC1 b 0 1n\nR2 b c 1k\nC2 c 0 1n\n";
+        let req = JobRequest {
+            vectors: VectorSel::All,
+            ..JobRequest::default()
+        };
+        let bound = |mib: Option<u64>| Opts {
+            rows_mem: mib.map(|m| m << 20),
+            ..opts()
+        };
+        let long = format!("{text}.tran 0 120m 0 1u\n.meas tran m MAX V(c)\n.end\n");
+        std::fs::write(&deck, &long).unwrap();
+        let run = |o: &Opts| run_job(&deck, o, &req, Control::default()).unwrap();
+        let (all, some) = (run(&bound(None)), run(&bound(Some(1))));
+        assert_eq!(all.steps[0].vectors, some.steps[0].vectors);
+        assert_eq!(all.steps[0].meas, some.steps[0].meas);
+        let said = |r: &JobOutput| {
+            let place = temp_folder().display().to_string();
+            let of =
+                |n: &&Notice| n.message.contains("temporary file") && n.message.contains(&place);
+            r.notices.iter().filter(of).count()
+        };
+        assert_eq!((said(&all), said(&some)), (0, 1), "{:?}", some.notices);
+        // stopped after most of its steps, and a failure of its own
+        let limit = StepLimit::new(200_000);
+        let ctl = Control {
+            limit: Some(&limit),
+            ..Control::default()
+        };
+        assert!(run_job(&deck, &bound(Some(1)), &req, ctl).is_err());
+        assert!(limit.exceeded());
+        assert_eq!((left(&temp_folder()), left(&dir)), (0, 0));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A job whose circuits are made when their turn comes gives what it gives with all of
     /// them there: values, waves, notices, `.log`.
     #[cfg(feature = "fs-core-api")]
@@ -4834,7 +5186,10 @@ mod tests {
             )
         };
         let want = run(&Points::whole(load_run(&deck, &o).unwrap(), &o));
-        assert_eq!(run(&Points::load(&deck, &o, 1, 0).unwrap()), want);
+        assert_eq!(
+            run(&Points::load(&deck, &o, 1, 0, Control::default()).unwrap()),
+            want
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -4994,10 +5349,7 @@ mod tests {
         .unwrap();
         let req = JobRequest {
             vectors: VectorSel::All,
-            log: false,
-            raw: None,
-            fra_old: None,
-            from_state: false,
+            ..JobRequest::default()
         };
         let plain = run_job(&short, &o, &req, Control::default()).unwrap();
         let never = AtomicBool::new(false);
@@ -5023,6 +5375,44 @@ mod tests {
         );
         assert!(!plain.steps[0].vectors.is_empty());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A sweep counts its Newton iterations and, where it has none, its frequencies, so a
+    /// limit on steps ends it at the same place on every machine.
+    #[cfg(feature = "fs-core-api")]
+    #[test]
+    fn sweeps_count_their_steps() {
+        let d = fs_spec::tempdir::TempDir::new("fs_cli_steps");
+        let run = |card: &str, max: u64| {
+            let deck = d.path().join("a.net");
+            let t =
+                format!("* t\nV1 a 0 1 AC 1\nR1 a b 1k\nD1 b 0 DX\n.model DX D\n{card}\n.end\n");
+            std::fs::write(&deck, t).unwrap();
+            let limit = StepLimit::new(max);
+            let ctl = Control {
+                limit: Some(&limit),
+                ..Control::default()
+            };
+            let r = run_job(&deck, &opts(), &JobRequest::default(), ctl);
+            (r.map(|_| ()), limit.used())
+        };
+        let steps = |card: &str| {
+            let (r, n) = run(card, u64::MAX);
+            assert!(r.is_ok() && n > 1, "{card}: {r:?}, {n} steps");
+            assert!(run(card, n).0.is_ok(), "{card}");
+            let (r, past) = run(card, n - 1);
+            assert!(matches!(r, Err(JobError::Cancelled)), "{card}: {r:?}");
+            assert_eq!(past, n, "{card}");
+            n
+        };
+        let op = steps(".op");
+        assert_eq!(steps(".tf V(b) V1"), op);
+        for n in [3, 50] {
+            assert_eq!(steps(&format!(".ac lin {n} 1 1g")), op + n);
+            assert_eq!(steps(&format!(".noise V(b) V1 lin {n} 1 1g")), op + n);
+        }
+        assert!(steps(".dc V1 0 1 0.01") > 100);
+        assert!(steps(".hb 1meg") > op);
     }
 
     /// A deadline ends the fit of a lossy line's model, which runs in the planner, before the
@@ -5071,5 +5461,33 @@ mod tests {
         assert!(matches!(r, Err(JobError::Timeout(_))), "{:?}", r.err());
         assert!(t0.elapsed().as_secs_f64() < 5.0, "{:?}", t0.elapsed());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The time limit holds while expressions are expanded. Every level uses the one below it
+    /// for two other values, so 40 levels are 2^40 different expressions.
+    #[test]
+    fn a_deadline_ends_the_expansion_of_functions() {
+        let levels: String = (1..=40)
+            .map(|k| format!(".func h{k}(x) {{h{0}(sin(x))+h{0}(cos(x))}}\n", k - 1))
+            .collect();
+        let text = format!(
+            "* wide\n.func h0(x) {{x}}\n{levels}V1 a 0 1\nB1 b 0 V=h40(V(a))\nR1 b 0 1\n.op\n.end\n"
+        );
+        let mut o = opts();
+        o.swaps.text = Some(text.into_bytes().into());
+        let mut src = open_source(Path::new("wide.net"), &o).unwrap();
+        let t0 = Instant::now();
+        let end = t0 + std::time::Duration::from_millis(200);
+        let r = fs_spec::stack::until(Some(end), || {
+            source_run(&mut src, &Default::default(), None, &o)
+        });
+        let Err(JobError::Timeout(m)) = r else {
+            panic!("no time limit")
+        };
+        assert!(
+            m.contains("expressions of the circuit were expanded"),
+            "{m}"
+        );
+        assert!(t0.elapsed().as_secs_f64() < 5.0, "{:?}", t0.elapsed());
     }
 }

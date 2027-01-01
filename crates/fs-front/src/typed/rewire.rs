@@ -92,15 +92,15 @@ pub struct Rewire {
 /// The analysis cards and what belongs to them: the new deck has its own. A test compares this
 /// list and [`KEEP`] with the cards `elab.rs` knows. Those behind the empty line are cards that
 /// `elab.rs` refuses.
-const DROP: [&str; 26] = [
+const DROP: [&str; 27] = [
     "tran", "ac", "op", "dc", "noise", "tf", "four", "fourier", "fra", "hb", "loopgain", "net",
-    "lin", "sp", "save", "print", "meas", "measure", "savebias", "wave", //
+    "lin", "sp", "save", "print", "meas", "measure", "savebias", "wave", "pop", //
     "fft", "disto", "sens", "pss", "probe", "plot",
 ];
 
 /// The other cards of `elab.rs`: they belong to the board.
 #[cfg(test)]
-const KEEP: [&str; 8] = [
+const KEEP: [&str; 10] = [
     "options",
     "option",
     "opt",
@@ -109,6 +109,8 @@ const KEEP: [&str; 8] = [
     "step",
     "softstart",
     "title",
+    "heat",
+    "scale",
 ];
 
 fn lower(node: &str) -> String {
@@ -387,7 +389,7 @@ mod tests {
         }
         // nothing in the lists that is gone from elab.rs
         cards.sort_unstable();
-        for c in DROP[..20].iter().chain(&KEEP) {
+        for c in DROP[..21].iter().chain(&KEEP) {
             assert!(cards.binary_search(c).is_ok(), "{c}");
         }
     }

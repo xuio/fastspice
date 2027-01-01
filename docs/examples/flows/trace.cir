@@ -1,0 +1,11 @@
+* A 50 ohm trace with a narrow stretch and a via (guide 5.7, "Impedance along a line")
+V1 in 0 AC 1 Rser=50
+T1 in 0 a 0 Z0=50 Td=120p
+T2 a 0 b 0 Z0=62 Td=80p
+T3 b 0 c 0 Z0=50 Td=150p
+Cvia c 0 0.25p
+T4 c 0 out 0 Z0=50 Td=100p
+V2 out 0 Rser=50
+.net V1 V2
+.ac lin 1000 20meg 20g
+.end

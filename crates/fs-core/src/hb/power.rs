@@ -63,7 +63,7 @@ pub(crate) fn elements(c: &Circuit) -> Vec<Element> {
         let currents: Option<Vec<(&str, f64)>> = match inst.kind {
             // no currents of all terminals as columns
             InstKind::Mutual | InstKind::TLine | InstKind::LtADevice | InstKind::Ibis => None,
-            InstKind::Va | InstKind::LtMachine => None,
+            InstKind::Va | InstKind::LtMachine | InstKind::SxLogic | InstKind::SxDigital => None,
             // the reference of each end takes what its conductors bring (below)
             InstKind::LossyLine => (0..inst.terminals.len())
                 .map(|t| {

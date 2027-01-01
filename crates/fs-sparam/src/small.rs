@@ -141,22 +141,24 @@ fn by_size(p: usize, s: &[C64], own: &[Vec<f64>], impedance: bool) -> Vec<Vec<Ve
         };
     }
     let one = if impedance { 1.0 } else { -1.0 };
+    let by_port: Vec<f64> = (0..p).flat_map(|j| own.iter().map(move |b| b[j])).collect();
     // the square of the size: A^2 + B^2 of A + j B = V^T (S + S^T) V / 2 +- 1
     let mut q = vec![C64::new(0.0, 0.0); r * r];
     for part in 0..2 {
         let mut m = vec![0.0; r * r];
         for (a, m) in own.iter().zip(m.chunks_mut(r)) {
-            for (b, m) in own.iter().zip(m) {
-                for i in 0..p {
-                    for j in 0..p {
-                        let (x, y) = (s[i * p + j], s[j * p + i]);
-                        let x = if part == 0 { x.re + y.re } else { x.im + y.im };
-                        let x = if part == 0 && i == j {
-                            x + 2.0 * one
-                        } else {
-                            x
-                        };
-                        *m += 0.5 * a[i] * b[j] * x;
+            for i in 0..p {
+                for j in 0..p {
+                    let (x, y) = (s[i * p + j], s[j * p + i]);
+                    let x = if part == 0 { x.re + y.re } else { x.im + y.im };
+                    let x = if part == 0 && i == j {
+                        x + 2.0 * one
+                    } else {
+                        x
+                    };
+                    // for all b at once, on vectors
+                    for (m, b) in m.iter_mut().zip(&by_port[j * r..]) {
+                        *m += 0.5 * a[i] * b * x;
                     }
                 }
             }

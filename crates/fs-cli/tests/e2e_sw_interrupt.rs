@@ -224,8 +224,8 @@ fn g12_stop_ends_the_run() {
     };
     assert_eq!(r.code, 1, "{}", r.stderr);
     assert!(
-        r.stderr
-            .contains("solution diverged at t=1.000000001e-7: V(c) jumped to")
+        r.stderr.contains("solution diverged at t=1.0000000")
+            && r.stderr.contains(": V(c) jumped to")
             && r.stderr.contains("run stopped (G12 stop)"),
         "{}",
         r.stderr

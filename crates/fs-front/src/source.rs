@@ -16,6 +16,8 @@
 //! - LTspice's encrypted model files (`<Binary File>` header, [`is_lt_binary`]) are not text: the
 //!   loader declines them without splitting.
 //!
+//! - `.file NAME` .. `.endf` (SIMetrix) is one card: its lines are text of another language.
+//!
 //! `.end` is handled by the structure pass (it needs to know which file it is in).
 
 use std::borrow::Cow;
@@ -41,6 +43,8 @@ pub struct SplitFile {
     /// PSpice-dialect reading rules that fired ([`split_ps`]): (line, feature key, message),
     /// reported as notes by the loader.
     pub ps_rules: Vec<(u32, crate::Severity, &'static str, String)>,
+    /// The built-in PSpice parts it names, once looked for (`library.rs`).
+    pub std_names: std::sync::OnceLock<std::collections::BTreeSet<&'static str>>,
 }
 
 /// LTspice's encrypted model format: the file starts (after line breaks) with `<Binary File>`
@@ -156,10 +160,10 @@ pub fn split(text: &str, has_title: bool) -> SplitFile {
 /// - P1: a physical line that starts with `(` directly after a `.MODEL <name> <type>` card that
 ///   has no parameters yet (the previous physical line) continues that card, as if it started
 ///   with `+` (vendor libraries write `.MODEL D_D1 D` / `( IS=1e-15 ... )`). PSpice Reference
-///   Guide, ".MODEL" and "continuation lines" (not checked against PSpice yet). Any other
+///   Guide, ".MODEL" and "continuation lines" (P1). Any other
 ///   `(`-started line stays a card of its own and is declined as before.
-/// - P1b: `name=value` parameters on that line without `+` decline with
-///   `ps:model:params-without-plus` (PSpice's reading unverified).
+/// - P1b: `name=value` parameters on that line without `+` also continue the card, with the
+///   warning `ps:model:params-without-plus`.
 /// - P2: inside a `{...}` expression, inner braces whose nesting crosses parentheses
 ///   (`{ IF(c,0, {2u*(1+x))} }`) are accepted only when both readings (inner braces as
 ///   parentheses, inner braces dropped) parse to the same expression; the card text then gets
@@ -282,10 +286,27 @@ fn split_with(text: &str, has_title: bool, ps: bool) -> SplitFile {
     let mut paren_uses = 0usize;
     // last physical line that contributed to the last card (P1 adjacency)
     let mut last_line = 0u32;
+    let mut in_file = false;
     for (idx, raw) in physical_lines(text).enumerate() {
         let lineno = idx as u32 + 1;
         if idx == 0 && has_title {
             out.title = raw.trim().to_string();
+            continue;
+        }
+        let first = raw.split_whitespace().next().unwrap_or("");
+        let opens = first.eq_ignore_ascii_case(".file");
+        if opens || in_file {
+            in_file = !first.eq_ignore_ascii_case(".endf");
+            match out.cards.last_mut().filter(|_| !opens) {
+                Some(c) => {
+                    c.text.push('\n');
+                    c.text.push_str(raw);
+                }
+                None => out.cards.push(Card {
+                    text: raw.trim().to_string(),
+                    line: lineno,
+                }),
+            }
             continue;
         }
         if in_enc {
@@ -332,9 +353,9 @@ fn split_with(text: &str, has_title: bool, ps: bool) -> SplitFile {
             last_line = lineno;
             continue;
         }
-        // P1b: `name=value` parameters on the line after a bare `.MODEL` card without `+`:
-        // whether PSpice reads them as the model's is unverified, so the
-        // deck is declined with that cause instead of reading the line as an element card
+        // P1b: `name=value` parameters on the line after a bare `.MODEL` card without `+` are the
+        // model's: the file means nothing else. With a warning, because the
+        // '+' is missing
         let kv_cont = ps
             && last_line + 1 == lineno
             && t.split_ascii_whitespace()
@@ -347,12 +368,16 @@ fn split_with(text: &str, has_title: bool, ps: bool) -> SplitFile {
         if kv_cont {
             out.ps_rules.push((
                 lineno,
-                crate::Severity::Unsupported,
+                crate::Severity::Warning,
                 "ps:model:params-without-plus",
-                "model parameters continued on the next line without '+' (PSpice's reading is \
-                 unverified, so it is not guessed)"
+                "the parameters on this line, without '+' after a bare .MODEL card, are read as the \
+                 model's"
                     .to_string(),
             ));
+            if let Some(last) = out.cards.last_mut() {
+                last.text.push(' ');
+                last.text.push_str(strip_comment(t).trim());
+            }
             last_line = lineno;
             continue;
         }

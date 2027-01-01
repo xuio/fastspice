@@ -478,7 +478,7 @@ pub(crate) fn run_noise<E: Engine>(
     let (o1, o2) = (spec.out.0 as usize, spec.out.1 as usize);
     let (mut fre, mut fim) = (vec![0.0; n_slots], vec![0.0; n_slots]);
     // consecutive frequencies are solved in lanes (T1: in lockstep, `Engine::ac_noise_lanes`);
-    // frequency-dependent groups keep one frequency at a time (as in `ac::run_ac`)
+    // frequency-dependent groups keep one frequency at a time (`correlated` reads their state)
     let fold = Fold::new(p, if freq_dep { n_slots } else { 0 });
     let lanes = if freq_dep { 1 } else { fs_lu::AC_LANES };
     // frequency-dependent: the lane matrices are built here; otherwise the engine builds
@@ -559,6 +559,10 @@ pub(crate) fn run_noise<E: Engine>(
         _ => singular(f),
     };
     for chunk in spec.freqs.chunks(lanes) {
+        if let Some(stop) = e.interrupt() {
+            // (it counts them: the same number on every machine)
+            chunk.iter().for_each(|_| stop());
+        }
         // y = G + jwC per lane (frequency-dependent: built here with the G1 check folded in;
         // else G1 by `c_max` and the engine builds it), as in `ac::run_ac`; a failing
         // lane ends the chunk: the lanes before it are solved and written first, as one

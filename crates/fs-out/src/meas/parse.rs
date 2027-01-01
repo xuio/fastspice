@@ -108,7 +108,7 @@ impl MeasSpec {
     }
 
     /// Every expression text of the card.
-    fn texts(&self) -> Vec<&String> {
+    pub fn texts(&self) -> Vec<&String> {
         let conds = [&self.when, &self.trig, &self.targ];
         let mut texts: Vec<&String> = vec![];
         texts.extend(self.expr.iter());

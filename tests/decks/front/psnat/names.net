@@ -1,0 +1,9 @@
+* K, Q, E, PI as ordinary names in a PSpice file; V(a) = 3, V(x1.x1.p) = 3*pi*3, V(b) = 7
+.include names.lib
+X1 a OUTER
+X2 b OWN
+X3 c NONE
+V1 c 0 1
+.options gmin=1e-10
+.op
+.end

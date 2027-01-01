@@ -51,7 +51,7 @@ fn fail(e: JobError) -> i32 {
 
 /// `--step-count`: prints the deck's [`splits`] on stdout.
 pub fn step_count_main(deck: &Path, o: &Opts) -> i32 {
-    match Points::load(deck, o, 1, 0) {
+    match Points::load(deck, o, 1, 0, Control::default()) {
         Ok(d) => {
             println!("{}", splits(d.first(), d.len()));
             0
@@ -73,7 +73,11 @@ fn one_point<'a>(
         let c = (n > 1 && i < n).then(|| r.circuit(i)).transpose()?;
         Ok((r, n, c))
     };
-    get().map_err(|e| Points::load(deck, o, 1, 0).err().unwrap_or(e))
+    get().map_err(|e| {
+        Points::load(deck, o, 1, 0, Control::default())
+            .err()
+            .unwrap_or(e)
+    })
 }
 
 /// `--step-only i`: simulates point `i` and writes its result to [`point_file`] (a failed

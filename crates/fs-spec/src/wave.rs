@@ -206,7 +206,9 @@ pub fn times_lazy(
 }
 
 impl Waveform {
-    /// PULSE(V1 V2 Td Tr Tf Ton Tper [Ncycles]) with coefficients as written.
+    /// PULSE(V1 V2 Td Tr Tf Ton Tper [Ncycles]) with coefficients as written. A ninth one, which
+    /// no netlist can give (front end, SIMPLIS sources), takes a negative Td as it stands: the
+    /// source has been running since then.
     pub fn pulse(a: &[f64], ncycles: Option<f64>) -> Result<Waveform, WaveError> {
         if a.len() < 5 {
             return Err(err(
@@ -214,7 +216,7 @@ impl Waveform {
                 format!("PULSE needs at least 5 coefficients, got {}", a.len()),
             ));
         }
-        if a.len() > 8 {
+        if a.len() > 9 {
             return Err(err(
                 "lt:wave:pulse:args",
                 "PULSE with more than 8 coefficients",
@@ -249,7 +251,11 @@ impl Waveform {
             v1: a[0],
             v2: a[1],
             // a negative delay acts as 0 (probe wave_pulse V7)
-            td: if a[2] > 0.0 { a[2] } else { 0.0 },
+            td: if a[2] > 0.0 || a.len() == 9 {
+                a[2]
+            } else {
+                0.0
+            },
             tr,
             tf,
             ton,
@@ -885,7 +891,8 @@ impl Pwl {
 /// tests/decks/devprobe/src_startup_sub, src_startup_subcap). The single rule for the source
 /// kind (its value) and the OP-by-inspection predicate (its value at t = 0): they must agree.
 pub fn startup_ramps(flat_name: &str, has_wave: bool) -> bool {
-    !has_wave && !flat_name.starts_with('x')
+    // (`#amb`: the ambient temperature of a `.heat` card)
+    !has_wave && !flat_name.starts_with('x') && !flat_name.ends_with("#amb")
 }
 
 /// `.tran ... startup`: DC-only sources ramp from 0 to their value over this time (LTspice;

@@ -1,4 +1,4 @@
-* PSpice VSWITCH in a transient (LTspice reading): smooth transition both ways, no hysteresis, RC load
+* VSWITCH in a transient (LTspice reading): smooth transition both ways, no hysteresis, RC load
 Vc c 0 PWL(0 0 1m 1 2m 0)
 Va a 0 1
 S1 a o1 c 0 SWA

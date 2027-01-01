@@ -658,7 +658,10 @@ fn g7_accepts_roundoff_limited_islands() {
     }
     let on = res[0].as_ref().expect("G7 on completes");
     assert!(on.guards.g7 > 0, "G7 fired");
-    assert_eq!(on.rejected_newton, 0, "no Newton failure with G7");
+    // One failure is the price of the shorter first step after the 1 us corner: it has no
+    // solution on the island, the restart of before has one, and no Def Con is needed.
+    assert!(on.rejected_newton <= 1, "Newton failures with G7");
+    assert_eq!(on.guards.g6_entries, 0, "no Def Con with G7");
     // Without G7 Newton fails on the island. The Newton-fail step ceiling (fs_nfcap) keeps the
     // regrowth out of the failing steps, so the run completes, at the cost of Newton failures
     // that G7 avoids; without the ceiling as well it dies at the falling edge.
@@ -694,10 +697,19 @@ fn g7_accepts_roundoff_limited_islands() {
 
 /// A G6 Def Con raise clears the `fs_nfcap` ceiling. Kept across the
 /// raise, the ceiling (0.3 h of a failure near hmin) pulled each following normal step back
-/// below hmin: fail, raise, an uncontrolled point, until the rescue budget ended the run.
+/// below hmin: fail, raise, an uncontrolled point, until the rescue budget ended the run. Since
+/// the deck (`nfcap_defcon`) needs no forced step any more (it failed on the rounding
+/// of a junction charge); `nfcap_raise` has an edge without a solution.
 #[test]
 fn nfcap_ceiling_cleared_by_defcon_raise() {
     let (_, s) = run(&deck("nfcap_defcon"));
+    assert_eq!((s.newton_failures, s.guards.g6_raises), (0, 0));
+    let p = plan(&deck("nfcap_raise"), &PlanOptions::default()).unwrap_or_else(|d| panic!("{d:?}"));
+    let mut sim = Sim::new(&p).unwrap();
+    sim.set_step_trace(true);
+    let s = sim
+        .run_tran(ExecTier::T1, &mut FlaggedWaveforms::default())
+        .unwrap_or_else(|e| panic!("{e}"));
     assert!(s.newton_failures > 0, "the switch edge fails Newton");
     assert!(s.guards.g6_raises > 0, "and raises Def Con");
     assert!(
@@ -705,4 +717,10 @@ fn nfcap_ceiling_cleared_by_defcon_raise() {
         "uncontrolled points {} (one per raise interval, not one per step)",
         s.guards.g6_uncontrolled
     );
+    // the steps before the raise are near hmin (1e-18 s), with the ceiling those after it too
+    let raise = s.step_trace.iter().position(|r| r.lim & 64 != 0).unwrap();
+    assert!(s.step_trace[raise - 1].h < 1e-15);
+    for r in &s.step_trace[raise + 1..] {
+        assert!(r.h > 1e-12, "step {:e} at {:e} after the raise", r.h, r.t);
+    }
 }

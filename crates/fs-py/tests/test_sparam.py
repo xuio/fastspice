@@ -204,3 +204,21 @@ def test_noise_next_to_a_shunt(tmp_path):
     with pytest.warns(UserWarning, match="left out"):
         sp.write(tmp_path / "s.s2p")
     assert fastspice.SParams.read(tmp_path / "s.s2p").nf is None
+
+
+def test_impedance_along_a_line(tmp_path):
+    """50 ohm, then 75 ohm at the end of a 1 ns line: r = 0.2 from 2 ns on."""
+    p = tmp_path / "line.net"
+    p.write_text("* line\nV1 a 0 AC 1 Rser=50\nT1 a 0 b 0 Z0=50 Td=1n\nR1 b 0 75\n.net V1\n"
+                 ".ac lin 500 10meg 5g\n.end\n")
+    sp = fastspice.run(p, vectors="all").sparam
+    d = sp.tdr(1, tol=0.2, speed=1.5e8)
+    ohm = dict(zip(d["data"]["t_s"], d["data"]["ohm"]))
+    assert abs(min(ohm.items(), key=lambda x: abs(x[0] - 1e-9))[1] - 50) < 0.1
+    assert abs(d["data"]["ohm"][-1] - 75) < 0.1
+    assert not d["ok"] and len(d["places"]) == 1
+    at = d["places"][0]["from_s"]
+    assert abs(at - 2e-9) < d["rise_s"]
+    assert sp.tdr(target=50, tol=0.6)["ok"]
+    with pytest.raises(ValueError, match="shortest edge"):
+        sp.tdr(rise=1e-12)

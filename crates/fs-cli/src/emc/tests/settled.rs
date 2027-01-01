@@ -33,6 +33,17 @@ pub fn find(
     y: &[Vec<f64>],
     period: Option<f64>,
 ) -> Result<Settled, String> {
+    find_to(ABSTOL, t, names, y, period)
+}
+
+/// The same with another change that is none (A).
+pub fn find_to(
+    abstol: f64,
+    t: &[f64],
+    names: &[String],
+    y: &[Vec<f64>],
+    period: Option<f64>,
+) -> Result<Settled, String> {
     let signals = (names.iter().zip(y)).map(|(n, y)| Signal {
         name: n.clone(),
         unit: "A".into(),
@@ -54,7 +65,7 @@ pub fn find(
             },
         },
         tol: TOL,
-        abstol: ABSTOL,
+        abstol,
         min_cycles: 2,
         // mean and rms, as `.tran ... steady`: a peak moves with the time points
         metrics: vec![0, 1],
@@ -97,7 +108,7 @@ pub fn find(
     let cycles = r.cycles.ok_or("no periods")?;
     let mut drift = 0.0;
     for (n, y) in names.iter().zip(y) {
-        let far = TOL * settle::slow_part(t, y, &cycles.bounds, TOL, ABSTOL).unwrap_or(0.0);
+        let far = TOL * settle::slow_part(t, y, &cycles.bounds, TOL, abstol).unwrap_or(0.0);
         if far > DRIFT {
             return Err(format!(
                 "{n} still drifts: it may be {:.0} % away from its settled value; make settle \

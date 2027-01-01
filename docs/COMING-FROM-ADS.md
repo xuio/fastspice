@@ -41,6 +41,7 @@ tables (`--csv`, `--json`) or to Python. The numbers in brackets are sections of
 | the file in a transient simulation | the same part. A model is fitted to the file; the `.log` gives its error, and above 3 % the run is refused (4.6) |
 | `De_Embed` | `fastspice analyze sparam meas.s2p --deembed 1=cable.s2p` (5.7) |
 | `SnP_Diff`, mixed mode | `--mixed 1-3,2-4` (5.7). State the pairs, there is no default |
+| impedance over time (TDR) from S-parameters, `tdr_sp_imped()` | `--mixed 1-3,2-4 --tdr d1,target=100,tol=10%` (5.7) |
 | `stos()`, `stoz()`, `stoy()` | `--renorm 75`; the columns `Z11(v1)`, `Y11(v1)`, ... of a run (4.4) |
 | `stab_fact()`, `mu()`, `mu_prime()`, `max_gain()` | columns `K`, `mu1`, `mu2`, `Gmax_db` of `analyze sparam` (5.7) |
 | `s_stab_circle()`, `l_stab_circle()`, `ns_circle()` | centre and radius as numbers: `CS_...`, `CL_...`, `--noise-circles 1,1.5` (5.7) |

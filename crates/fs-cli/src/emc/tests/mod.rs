@@ -16,8 +16,9 @@ use crate::emcnet::Net;
 
 pub mod burst;
 mod cable;
+pub mod curves;
 mod dips;
-mod emission;
+pub mod emission;
 mod esd;
 mod flicker;
 mod harmonics;
@@ -33,6 +34,7 @@ pub mod rf;
 pub mod scan;
 mod settled;
 mod surge;
+pub mod touch;
 pub mod turn;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,6 +248,10 @@ pub trait OwnReader: Send + Sync + Debug {
     fn read(&self, t: &[f64], y: &[Vec<f64>]) -> Result<Vec<(String, f64)>, String>;
     /// The rows of the report from these numbers.
     fn rows(&self, values: &[(String, f64)]) -> Vec<Row>;
+    /// Only the worst row of every quantity over all the runs is shown.
+    fn worst_only(&self) -> bool {
+        false
+    }
     /// What a variant changes, from the numbers of the run without and with it.
     fn changes(&self, _base: &[(String, f64)], _with: &[(String, f64)]) -> Changes {
         Changes::default()
@@ -341,6 +347,7 @@ pub const ALL: &[&dyn TestType] = &[
     &radiated::Radiated,
     &harmonics::Harmonics,
     &flicker::Flicker,
+    &touch::Touch,
     &rf::ConductedRf,
     &radiated_rf::RadiatedRf,
     &lowfreq::CommonMode,

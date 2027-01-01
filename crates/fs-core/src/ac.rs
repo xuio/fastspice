@@ -497,6 +497,26 @@ fn cap_col(p: &Plan, state: u32) -> AcCol {
     }
 }
 
+/// Whether [`col_value`] of `c` reads cells the last `Engine::ac_freq` wrote.
+fn reads_freq(p: &Plan, c: &AcCol) -> bool {
+    use fs_ir::InstKind::{LossyLine, Ltra, SParam, TLine};
+    // lines and S-parameter parts: only in the rows of their own branches, which no column sums
+    let freq = |i: u32| {
+        !matches!(
+            p.circuit.instances[i as usize].kind,
+            TLine | LossyLine | Ltra | SParam
+        ) && (p.groups.iter())
+            .any(|r| r.ac == fs_dev::api::AcSupport::Frequency && r.insts.contains(&i))
+    };
+    match c {
+        AcCol::Sum { mat, .. } => mat.iter().any(|m| freq(p.contribs[m.0].inst)),
+        AcCol::Row { k, .. } => freq(p.probes.list[*k].0),
+        AcCol::Kcl(v) => v.iter().any(|c| reads_freq(p, c)),
+        AcCol::Mix(v) => v.iter().any(|(c, _)| reads_freq(p, c)),
+        AcCol::Unk(_) | AcCol::Signed(..) | AcCol::Nan => false,
+    }
+}
+
 /// The value of one AC output column at angular frequency `w` (`x`: the solution).
 pub(crate) fn col_value(
     p: &Plan,
@@ -800,15 +820,17 @@ pub(crate) fn run_ac<E: Engine>(
     let sink = &mut crate::net::NetRun::new(p, e, sink)?;
     let cols = ac_columns(p);
     ac_nan_notices(p, &cols, &mut stats.diagnostics);
-    let (mut fre, mut fim) = (vec![0.0; n_slots], vec![0.0; n_slots]);
     let fold = Fold::new(p, if freq_dep { n_slots } else { 0 });
     // consecutive frequencies are solved in lanes (T1: in lockstep, `Engine::ac_solve_lanes`);
-    // frequency-dependent groups keep one frequency at a time (their `ac_freq` state is read
-    // by the output columns)
-    let lanes = if freq_dep { 1 } else { fs_lu::AC_LANES };
+    // one at a time where the state of the last `Engine::ac_freq` is read after the solve
+    let after = freq_dep && (sink.noise() || cols.iter().any(|c| reads_freq(p, c)));
+    let lanes = if after { 1 } else { fs_lu::AC_LANES };
+    // the frequency-dependent part (re, im) per lane; only networks need it after the matrix
+    let kept = if sink.any() { lanes } else { 1 };
+    let mut fs = vec![(vec![0.0; n_slots], vec![0.0; n_slots]); if freq_dep { kept } else { 0 }];
     // frequency-dependent: the lane matrices are built here; otherwise the engine builds
     // `G + j w C` itself (`Engine::ac_solve_gc_lanes`)
-    let mut ys: Vec<Vec<C64>> = (0..if freq_dep { 1 } else { 0 })
+    let mut ys: Vec<Vec<C64>> = (0..if freq_dep { lanes } else { 0 })
         .map(|_| vec![C64::ZERO; n_slots])
         .collect();
     // G1 on `w * c[s]` for every slot without forming it: |w| * |c[s]| <= |w| * max |c| and
@@ -844,6 +866,10 @@ pub(crate) fn run_ac<E: Engine>(
     meta.axis_log = spec.log;
     sink.meta(&meta);
     for chunk in spec.freqs.chunks(lanes) {
+        if let Some(stop) = e.interrupt() {
+            // (it counts them: the same number on every machine)
+            chunk.iter().for_each(|_| stop());
+        }
         // y = G + jwC per lane (frequency-dependent: built here, with the G1 finiteness check
         // folded into the same pass, the same verdict as checking every finished cell; else
         // G1 by `c_max` and the engine builds it); a failing lane ends the chunk: the lanes
@@ -861,8 +887,9 @@ pub(crate) fn run_ac<E: Engine>(
             }
             e.ac_freq(w);
             let a = e.ac_bufs();
-            fold.run([&a.fre[0], &a.fre[1], &a.fre[2]], &mut fre);
-            fold.run([&a.fim[0], &a.fim[1], &a.fim[2]], &mut fim);
+            let (fre, fim) = &mut fs[l % kept];
+            fold.run([&a.fre[0], &a.fre[1], &a.fre[2]], fre);
+            fold.run([&a.fim[0], &a.fim[1], &a.fim[2]], fim);
             let y = &mut ys[l];
             let mut fin = true;
             for s in 0..n_slots {
@@ -899,12 +926,7 @@ pub(crate) fn run_ac<E: Engine>(
             Ok(()) => m,
             Err((l, _)) => *l,
         };
-        let net = sink.solve(
-            p,
-            e,
-            &chunk[..done],
-            freq_dep.then_some((&fre[..], &fim[..])),
-        );
+        let net = sink.solve(p, e, &chunk[..done], freq_dep.then_some(&fs[..]));
         if let Err((l, _)) = &net {
             done = *l;
         }

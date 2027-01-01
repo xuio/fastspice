@@ -1,0 +1,9 @@
+* SX-2: an LTspice deck includes a SIMetrix library that has no marker (fastspice, own content)
+.include sxnomark.sub
+V1 a 0 1
+X1 a 0 COILNM
+X2 a 0 COILNM vars: USEIC=1 IC=2m L=22uH
+X3 a 0 COILNM L=4u7
+R1 a 0 1k
+.tran 1u
+.end

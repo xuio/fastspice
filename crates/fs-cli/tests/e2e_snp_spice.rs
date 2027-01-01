@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::{Run, interp, real, tmp_tag, try_run_text};
+use common::{Run, drop_zero_hz, interp, real, tmp_tag, try_run_text};
 use fs_cli::snp_model::{Poles, model_of};
 use fs_sparam::touchstone::{ReadOptions, read_with};
 use fs_spec::{OutputTimeout, fmax};
@@ -57,7 +57,9 @@ fn touchstone(dir: &Dir, name: &str, body: &str, z0: &[f64], ac: &str) -> PathBu
     std::fs::write(&deck, d).unwrap();
     let (code, _, err) = fastspice(&["-b", deck.to_str().unwrap(), "--snp"]);
     assert_eq!(code, 0, "{name}: {err}");
-    dir.at(&format!("{name}.s{}p", z0.len()))
+    let p = dir.at(&format!("{name}.s{}p", z0.len()));
+    drop_zero_hz(&p);
+    p
 }
 
 /// `n / 2` lossy lines of `sections`, neighbours coupled by capacitors.

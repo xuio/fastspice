@@ -274,11 +274,13 @@ fn classify_inst(cx: &Cx, idx: usize, i: &Instance) -> InstClass {
             reason("dev:sparam", "S-parameter file"),
         ),
         InstKind::Ibis => (Class::Nonlinear, 0, reason("dev:ibis", "IBIS buffer")),
+        InstKind::SxDigital => (Class::Nonlinear, 0, reason("dev:digital", "digital part")),
         InstKind::LtMachine => (
             Class::Nonlinear,
             0,
             reason("dev:machine", ".machine state machine"),
         ),
+        InstKind::SxLogic => (Class::Nonlinear, 0, reason("dev:sxlogic", "logic part")),
         InstKind::Isource => {
             if num(&i.params, "load").is_some() {
                 (

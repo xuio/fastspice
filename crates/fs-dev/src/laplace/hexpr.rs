@@ -84,11 +84,46 @@ fn powc(a: C, b: C) -> C {
     exp(mul(b, ln(a)))
 }
 
+/// A `FREQ` table at `w` = 2 pi f (LTspice 26.2.1, `.ac`): between two rows the size in dB is
+/// linear in log f (in f after a row at 0 Hz) and the phase linear in f; outside, the end row. At
+/// `w` = 0 the size of the first row, with the sign of its phase nearer to 0 or 180 degrees (a
+/// real gain; LTspice's operating point ignores the table, as with LAPLACE).
+fn table(rows: &[[f64; 3]], w: f64) -> C {
+    let polar = |db: f64| fs_libm::exp(db * (core::f64::consts::LN_10 / 20.0));
+    if w == 0.0 {
+        let turn = rows[0][2] / 360.0;
+        let near0 = (turn - (turn + 0.5).floor()).abs() <= 0.25;
+        return (polar(rows[0][1]) * if near0 { 1.0 } else { -1.0 }, 0.0);
+    }
+    if w < 0.0 {
+        let (re, im) = table(rows, -w);
+        return (re, -im);
+    }
+    let f = w / (2.0 * core::f64::consts::PI);
+    let k = rows.partition_point(|r| r[0] <= f);
+    let (db, deg) = if k == 0 || k == rows.len() {
+        let r = rows[k.saturating_sub(1)];
+        (r[1], r[2])
+    } else {
+        let ([f0, d0, p0], [f1, d1, p1]) = (rows[k - 1], rows[k]);
+        let t = (f - f0) / (f1 - f0);
+        let u = if f0 > 0.0 {
+            fs_libm::log(f / f0) / fs_libm::log(f1 / f0)
+        } else {
+            t
+        };
+        (d0 + u * (d1 - d0), p0 + t * (p1 - p0))
+    };
+    let (m, a) = (polar(db), deg * (core::f64::consts::PI / 180.0));
+    (m * fs_libm::cos(a), m * fs_libm::sin(a))
+}
+
 /// H(s) at the complex `s`.
 pub fn eval(h: &HExpr, s: C) -> C {
     match h {
         HExpr::K(x) => (*x, 0.0),
         HExpr::S => s,
+        HExpr::Table(rows) => table(rows, s.1),
         HExpr::Neg(a) => {
             let z = eval(a, s);
             (-z.0, -z.1)

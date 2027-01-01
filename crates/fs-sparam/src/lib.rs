@@ -10,6 +10,7 @@
 //! * [`mixed`]: differential/common mode; [`deembed`]: removal of fixtures;
 //!   [`embed`]: the opposite, and chains of two-ports.
 //! * [`impedance`]: supply impedance against a target, resonance peaks, parts in two-port files.
+//! * [`part`]: value, ESR, ESL and resonance of the part in a file.
 //! * [`check`]: passivity, reciprocity and causality indicators for measured or foreign files.
 //! * [`line`]: the exact network of a uniform line; [`delay`]: its time-domain model, delays taken
 //!   out and the rest rational.
@@ -18,6 +19,7 @@
 //! * [`below`]: S between 0 Hz and the first point.
 //! * [`memo`]: results of fits, shared by the threads of a process.
 //! * [`stored`]: fitted models as bytes (`.fsmodel`), and the hook of the model cache.
+//! * [`tdr`]: the impedance along a line, from the reflection of a step.
 //! * [`touchstone`]: reader and writer for `.sNp` / `.ts` files.
 //! * [`model`]: a passive pole-residue model for time-domain simulation, with a report; built on
 //!   [`rational`] (fit of any functions of frequency with common poles), [`passive`] (check and
@@ -65,6 +67,7 @@ pub mod noise;
 mod nport;
 pub mod ohms;
 pub mod packed;
+pub mod part;
 pub mod passive;
 mod planes;
 mod ports;
@@ -74,6 +77,7 @@ pub mod small;
 pub mod spice;
 mod split;
 pub mod stored;
+pub mod tdr;
 pub mod touchstone;
 pub mod twoport;
 pub mod work;

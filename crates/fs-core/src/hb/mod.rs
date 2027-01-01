@@ -42,7 +42,7 @@ mod source;
 mod start;
 
 pub(crate) use ac::{run_ac_hb, side_option};
-pub(crate) use floquet::stable_option;
+pub(crate) use floquet::{eigenvalues, stable_option};
 pub(crate) use noise::{Difference, input_side, run_noise_hb};
 
 use fs_dev::api::{AcSupport, Class, Decline, Init, IterCx, Mode, Phase, StepCx};
@@ -262,7 +262,7 @@ fn part_of(c: &Circuit, inst: u32, r: &GroupRecipe) -> Result<Part, String> {
                      changes, which .hb does not compute"
                 .into(),
         ),
-        LtMachine => Err("a device with internal states and delays".into()),
+        LtMachine | SxLogic | SxDigital => Err("a device with internal states and delays".into()),
         Laplace => laplace(c, i, r),
         k => Err(format!("{k:?} is not in .hb yet")),
     }

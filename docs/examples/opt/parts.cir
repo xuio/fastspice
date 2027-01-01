@@ -1,0 +1,24 @@
+* Supply of a chip: regulator, a plane in four pieces, eight places for capacitors. 1 A into the supply pin: V(chip) = Z.
+.lib parts.lib
+Vreg r 0 AC 0
+Rreg r r1 2m
+Lreg r1 p1 15n Rser=0.5m
+L12 p1 p2 0.12n Rser=0.3m
+L23 p2 p3 0.12n Rser=0.3m
+L34 p3 p4 0.12n Rser=0.3m
+Cplane p2 0 3n Rser=5m
+Lvia p4 chip 15p Rser=0.2m
+* the eight places; what stands here is the board as it is today
+X1 p1 0 BULK
+X2 p1 0 C10U
+X3 p2 0 C10U
+X4 p2 0 C1U
+X5 p3 0 C1U
+X6 p3 0 C100N
+X7 p4 0 C100N
+X8 p4 0 C100N
+I1 0 chip AC 1
+.ac dec 40 10k 100meg
+* the target: 12 mohm, from 10 MHz on rising with the frequency
+.meas ac worst max mag(V(chip))/max(12m,12m*freq/10meg)
+.end

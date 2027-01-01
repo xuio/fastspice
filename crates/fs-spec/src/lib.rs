@@ -15,6 +15,7 @@ pub mod limit;
 pub mod op;
 pub mod random;
 pub mod sha256;
+pub mod stack;
 pub mod steady;
 pub mod sweep;
 pub mod tempdir;

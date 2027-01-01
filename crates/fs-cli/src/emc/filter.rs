@@ -11,8 +11,8 @@ use std::path::Path;
 use fs_analysis::emifilter::{APART, Bounds, Damping, Filter, Miss, Point, Port, Stray};
 use fs_analysis::json::{self, Obj};
 use fs_analysis::noisepath::{Phasor, Window};
+use fs_emi::limit_at;
 use fs_emi::limits::With;
-use fs_emi::{LimitClass, limit_at};
 use fs_front::typed::rewire::{Rewire, rewire};
 
 use super::cmd::{save_deck, spectra};
@@ -24,8 +24,9 @@ use super::plan::Plan;
 use super::report::{Report, Word, eng};
 use super::run::{self, Prepared, front, waves};
 use super::spectrum::{Spectrum, svg};
+use super::tests::Reader;
 use crate::study::StudyOptions;
-use crate::study_file::{Data, exit, number};
+use crate::study_file::{exit, number};
 use crate::tol::run::Failure;
 
 /// Runs of the whole circuit with a filter.
@@ -265,8 +266,8 @@ fn port(
     let unit = &p.units[c.run.unit];
     let s = &c.spot;
     let keys = &p.plan.tests[unit.test].keys;
-    let limits = match keys.get("limits").map(|n| &n.data) {
-        Some(Data::Text(t)) => LimitClass::parse(t.trim()),
+    let limits = match &unit.setup.reader {
+        Reader::Own(r) => r.as_scan().map(|s| s.limits),
         _ => None,
     };
     let limits = limits.filter(|l| l.with() == With::Lisn);

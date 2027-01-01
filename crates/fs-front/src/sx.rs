@@ -9,11 +9,11 @@
 //! ([`crate::library`]) builds the [`Node`] tree of a body; the elaborator runs it with
 //! [`Run`] for every instance and elaborates the cards it emits.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use fs_ir::SrcLoc;
 
-use crate::library::{Dialect, ElemCard};
+use crate::library::{Dialect, ElemCard, ParamDef};
 
 /// A preprocessor value (Script Reference 2.2.2: real or string; 2.3.4: lists).
 #[derive(Clone, Debug, PartialEq)]
@@ -312,6 +312,8 @@ enum Ex {
     Call(String, Vec<Ex>),
     Un(&'static str, Box<Ex>),
     Bin(&'static str, Box<Ex>, Box<Ex>),
+    /// `list[n]`, the first element is 0.
+    Index(Box<Ex>, Box<Ex>),
 }
 
 /// Precedence climbing over the table of Script Reference 2.3.1 (high to low): `( ) [ ]`,
@@ -354,14 +356,17 @@ impl Parser {
 
     fn expr(&mut self, min: u8) -> R<Ex> {
         let mut lhs = self.unary()?;
+        let mut terms = 0;
         while let Some(op) = self.peek_op() {
             let Some(l) = Self::level(op) else { break };
             if l < min {
                 break;
             }
+            terms += 1;
+            fs_spec::stack::check(terms);
             self.pos += 1;
-            // `^` is right-associative, the others left-associative
-            let rhs = self.expr(if op == "^" { l } else { l + 1 })?;
+            // all are left-associative, `^` too: 2^3^2 = 64
+            let rhs = self.expr(l + 1)?;
             let op = if op == "=" { "==" } else { op };
             let op = if op == "<>" { "!=" } else { op };
             lhs = Ex::Bin(op, Box::new(lhs), Box::new(rhs));
@@ -370,6 +375,7 @@ impl Parser {
     }
 
     fn unary(&mut self) -> R<Ex> {
+        fs_spec::stack::check(0);
         match self.peek_op() {
             Some(op @ ("-" | "+" | "!")) => {
                 self.pos += 1;
@@ -377,7 +383,19 @@ impl Parser {
                 let e = self.unary()?;
                 Ok(Ex::Un(op, Box::new(e)))
             }
-            _ => self.primary(),
+            _ => {
+                let mut e = self.primary()?;
+                let mut terms = 0;
+                while self.peek_op() == Some("[") {
+                    terms += 1;
+                    fs_spec::stack::check(terms);
+                    self.pos += 1;
+                    let i = self.expr(1)?;
+                    self.expect("]")?;
+                    e = Ex::Index(Box::new(e), Box::new(i));
+                }
+                Ok(e)
+            }
         }
     }
 
@@ -447,17 +465,16 @@ fn parse(src: &str) -> R<Ex> {
     Ok(e)
 }
 
-/// The variables an expression sees: the instance's own (`vars:` and its `.VAR`s), then the
-/// global ones (top-level `.VAR`s); option values for `GetOption`.
+/// The variables an expression sees: the instance's own (`vars:` and its `.VAR`s; those of the
+/// top level only on the top level); option values for `GetOption`.
 pub struct Scope<'a> {
     pub local: &'a HashMap<String, Val>,
-    pub global: &'a HashMap<String, Val>,
     pub options: &'a [(String, String)],
 }
 
 impl Scope<'_> {
     fn get(&self, name: &str) -> Option<&Val> {
-        self.local.get(name).or_else(|| self.global.get(name))
+        self.local.get(name)
     }
 }
 
@@ -506,6 +523,7 @@ fn eval(e: &Ex, sc: &Scope) -> R<Val> {
         Ex::Str(s) => Ok(Val::Str(s.clone())),
         Ex::Var(n) => match sc.get(n) {
             Some(v) => Ok(v.clone()),
+            None if n == "pi" => Ok(Val::Num(std::f64::consts::PI)),
             None => Err(Fail::Unknown(format!("unknown name {n}"))),
         },
         Ex::List(items) => {
@@ -527,6 +545,17 @@ fn eval(e: &Ex, sc: &Scope) -> R<Val> {
                 // 2.3.4: all elements of one type
                 bad("a bracketed list mixes reals and strings")
             }
+        }
+        Ex::Index(list, i) => {
+            let (list, i) = (eval(list, sc)?, eval(i, sc)?);
+            let i = to_num(&i, sc)?;
+            let at = Some(i as usize).filter(|n| *n as f64 == i);
+            let v = at.and_then(|n| match &list {
+                Val::NumVec(v) => v.get(n).copied().map(Val::Num),
+                Val::StrVec(v) => v.get(n).cloned().map(Val::Str),
+                one => (n == 0).then(|| one.clone()),
+            });
+            v.ok_or_else(|| Fail::Bad(format!("a list has no element [{}]", num_text(i))))
         }
         Ex::Un(op, x) => {
             let v = eval(x, sc)?;
@@ -809,6 +838,12 @@ pub fn substitute(text: &str, sc: &Scope) -> (String, Vec<String>) {
     (out, errs)
 }
 
+/// The names an expression may read, in small letters.
+pub fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .map(str::to_ascii_lowercase)
+}
+
 /// The expression of a control: `{expr}` (braces optional).
 pub fn control_expr(rest: &str) -> &str {
     let t = rest.trim();
@@ -822,8 +857,7 @@ pub fn control_expr(rest: &str) -> &str {
 
 /// SIMPLIS primitive model types (SIMPLIS Reference, device chapters): piecewise-linear
 /// resistors, switches, comparators, the digital gates and flip-flops and the `Q`
-/// current-controlled switches. Elements using them are declined (fastspice has
-/// no PWL/event engine).
+/// current-controlled switches. Elements using them are declined by name.
 pub fn is_simplis_primitive(ty: &str) -> bool {
     let t = ty.to_ascii_lowercase();
     if matches!(
@@ -840,6 +874,14 @@ pub fn is_simplis_primitive(ty: &str) -> bool {
             | "digital1"
             | "icqpos"
             | "icqneg"
+            | "vcqpos"
+            | "vcqneg"
+            | "xor"
+            | "tff"
+            | "multiplier"
+            | "4quad_multiplier"
+            | "4quad_multiplier_no_limits"
+            | "mult_then_div_by_square"
             | "inv"
             | "buf"
             | "dff"
@@ -850,6 +892,10 @@ pub fn is_simplis_primitive(ty: &str) -> bool {
             | "dlatch"
             | "srlatch"
     ) {
+        return true;
+    }
+    // `clk_dff`, `clk_tff_sr`, ... and `mult2_div1`, ...
+    if t.starts_with("clk_") || t.starts_with("mult") && t.contains("_div") {
         return true;
     }
     // gates with an input count: and2, nor4, xor2, ...
@@ -886,6 +932,10 @@ pub enum Node {
     Error { msg: String, loc: SrcLoc },
     /// A line starting with `{`: preprocessor text output.
     Text { text: String, loc: SrcLoc },
+    /// A `.model` card in a block: its index in the library, its type and parameters.
+    Model { id: usize, text: String },
+    /// One parameter of a `.param` card in a block.
+    Param(ParamDef),
 }
 
 /// An open block while the loader reads a body.
@@ -905,9 +955,8 @@ pub enum Frame {
     },
 }
 
-/// Default and limit of `.WHILE`'s loop count ("Looping": default 100).
-pub const WHILE_DEFAULT: u32 = 100;
-pub const WHILE_LIMIT: u32 = 100_000;
+/// Most passes of all `.WHILE` loops of one run together; one more is an error.
+pub const WHILE_LIMIT: u32 = 1_000_000;
 
 /// A diagnostic of a run: (severity is decided by the caller from the key), key, location, text.
 #[derive(Debug, PartialEq)]
@@ -917,13 +966,71 @@ pub struct Diag {
     pub msg: String,
 }
 
+/// The names that conditions and `.VAR`s of `nodes` read before anything sets them, in order.
+/// Text in quotes and arguments of `ExistVec` are no names.
+fn unset(nodes: &[Node], set: &mut HashSet<String>, out: &mut Vec<String>) {
+    fn names(e: &Ex, f: &mut impl FnMut(&str)) {
+        match e {
+            Ex::Num(_) | Ex::Str(_) => {}
+            Ex::Var(n) => f(n),
+            Ex::List(v) | Ex::Call(_, v) => v.iter().for_each(|x| names(x, f)),
+            Ex::Un(_, x) => names(x, f),
+            Ex::Bin(_, a, b) | Ex::Index(a, b) => {
+                names(a, f);
+                names(b, f);
+            }
+        }
+    }
+    let read = |text: &str, set: &HashSet<String>, out: &mut Vec<String>| {
+        if let Ok(e) = parse(control_expr(text)) {
+            names(&e, &mut |n| {
+                if n != "pi" && !set.contains(n) && !out.iter().any(|o| o == n) {
+                    out.push(n.to_string());
+                }
+            });
+        }
+    };
+    let mut inner: Vec<&[Node]> = Vec::new();
+    for n in nodes {
+        match n {
+            Node::Var { name, expr, .. } => {
+                read(expr, set, out);
+                set.insert(name.clone());
+            }
+            Node::If {
+                cond, then, els, ..
+            } => {
+                read(cond, set, out);
+                inner.extend([&then[..], &els[..]]);
+            }
+            Node::While { cond, body, .. } => {
+                read(cond, set, out);
+                inner.push(body);
+            }
+            _ => {}
+        }
+        for b in inner.drain(..) {
+            unset(b, set, out);
+        }
+    }
+}
+
 /// One run of a body for one instance.
 pub struct Run<'a> {
+    /// The whole program, for messages.
+    prog: &'a [Node],
     pub vars: HashMap<String, Val>,
-    pub global: &'a HashMap<String, Val>,
     pub options: &'a [(String, String)],
     pub cards: Vec<ElemCard>,
+    /// The `.model` cards of the branches taken: index, text, text as it reads at its place.
+    pub models: Vec<(usize, &'a str, String)>,
+    /// The parameters of the branches taken, as they read at their place, and all variables there.
+    pub params: Vec<(ParamDef, HashMap<String, Val>)>,
+    /// Braces of element cards that read a variable and a parameter, and all variables there.
+    pub left: Vec<(String, SrcLoc, HashMap<String, Val>)>,
     pub diags: Vec<Diag>,
+    /// Passes of all `.WHILE` loops so far.
+    passes: u32,
     /// Comment/blank text lines dropped.
     pub texts: u32,
 }
@@ -931,25 +1038,50 @@ pub struct Run<'a> {
 impl<'a> Run<'a> {
     pub fn new(
         vars: HashMap<String, Val>,
-        global: &'a HashMap<String, Val>,
         options: &'a [(String, String)],
+        prog: &'a [Node],
     ) -> Self {
         Run {
+            prog,
             vars,
-            global,
             options,
             cards: Vec::new(),
+            models: Vec::new(),
+            params: Vec::new(),
+            left: Vec::new(),
             diags: Vec::new(),
+            passes: 0,
             texts: 0,
         }
     }
 
-    fn scope(&self) -> Scope<'_> {
+    pub fn scope(&self) -> Scope<'_> {
         Scope {
             local: &self.vars,
-            global: self.global,
             options: self.options,
         }
+    }
+
+    /// The message of a failed expression. Variables that nothing sets (the schematic of the
+    /// original program does) are all named at once, with the way to give them.
+    fn why(&self, f: &Fail) -> String {
+        let mut names = Vec::new();
+        if matches!(f, Fail::Unknown(m) if m.starts_with("unknown name")) {
+            unset(
+                self.prog,
+                &mut self.vars.keys().cloned().collect(),
+                &mut names,
+            );
+        }
+        if names.is_empty() {
+            return f.msg().to_string();
+        }
+        format!(
+            "{}; the model expects its schematic to set {}: give them on the X line, `vars: {}=...`",
+            f.msg(),
+            names.join(", "),
+            names.join("=... ")
+        )
     }
 
     fn cond(&mut self, cond: &str, loc: SrcLoc) -> Option<bool> {
@@ -961,7 +1093,7 @@ impl<'a> Run<'a> {
                 self.diags.push(Diag {
                     key: "sx:pp:expr",
                     loc,
-                    msg: format!("condition {{{cond}}}: {}", f.msg()),
+                    msg: format!("condition {{{cond}}}: {}", self.why(&f)),
                 });
                 None
             }
@@ -969,27 +1101,43 @@ impl<'a> Run<'a> {
     }
 
     /// Run `nodes`; false after a fatal error (stop).
-    pub fn run(&mut self, nodes: &[Node]) -> bool {
+    pub fn run(&mut self, nodes: &'a [Node]) -> bool {
         for n in nodes {
             match n {
                 Node::Card(c) if c.dialect != Dialect::Simetrix => {
                     // a card of another file in this body (an include): not preprocessed
                     self.cards.push(c.clone());
                 }
-                Node::Card(c) => {
-                    let (text, errs) = substitute(&c.text, &self.scope());
+                Node::Card(ElemCard { text, loc, .. })
+                | Node::Param(ParamDef { text, loc, .. }) => {
+                    let (text, errs) = substitute(text, &self.scope());
                     for m in errs {
                         self.diags.push(Diag {
                             key: "sx:pp:expr",
-                            loc: c.loc,
+                            loc: *loc,
                             msg: m,
                         });
                     }
-                    self.cards.push(ElemCard {
-                        text,
-                        loc: c.loc,
-                        dialect: c.dialect,
-                    });
+                    match n {
+                        Node::Param(p) => {
+                            let p = ParamDef { text, ..p.clone() };
+                            self.params.push((p, self.vars.clone()))
+                        }
+                        _ => {
+                            // braces that also read a parameter wait for the elaborator
+                            for (a, b) in brace_groups(&text) {
+                                let left = &text[a..b];
+                                if words(left).any(|w| self.vars.contains_key(&w)) {
+                                    self.left.push((left.to_string(), *loc, self.vars.clone()));
+                                }
+                            }
+                            self.cards.push(ElemCard {
+                                text,
+                                loc: *loc,
+                                dialect: Dialect::Simetrix,
+                            })
+                        }
+                    }
                 }
                 Node::Var { name, expr, loc } => {
                     let r = eval_str(control_expr(expr), &self.scope());
@@ -1001,7 +1149,7 @@ impl<'a> Run<'a> {
                             self.diags.push(Diag {
                                 key: "sx:pp:expr",
                                 loc: *loc,
-                                msg: format!(".VAR {name}: {}", f.msg()),
+                                msg: format!(".VAR {name}: {}", self.why(&f)),
                             });
                             return false;
                         }
@@ -1034,21 +1182,26 @@ impl<'a> Run<'a> {
                         if !b {
                             break;
                         }
-                        if n == *max {
+                        if n == *max || self.passes == WHILE_LIMIT {
                             self.diags.push(Diag {
                                 key: "sx:pp:while-max",
                                 loc: *loc,
                                 msg: format!(
-                                    ".WHILE stopped after its maximum of {max} passes with the condition still true"
+                                    ".WHILE: the condition is still true after {n} passes, the most allowed here"
                                 ),
                             });
-                            break;
+                            return false;
                         }
                         n += 1;
+                        self.passes += 1;
                         if !self.run(body) {
                             return false;
                         }
                     }
+                }
+                Node::Model { id, text } => {
+                    let now = substitute(text, &self.scope()).0;
+                    self.models.push((*id, text, now));
                 }
                 Node::Error { msg, loc } => {
                     let (m, _) = substitute(msg, &self.scope());
@@ -1111,10 +1264,8 @@ mod tests {
             ("type".to_string(), Val::Str("MOS".into())),
             ("level".to_string(), Val::Num(2.0)),
         ]);
-        let g = HashMap::new();
         let sc = Scope {
             local: &l,
-            global: &g,
             options: &[("Opt1".into(), "7".into()), ("Flag".into(), String::new())],
         };
         eval_str(s, &sc).unwrap()
@@ -1133,7 +1284,7 @@ mod tests {
     #[test]
     fn operators_and_precedence() {
         assert_eq!(ev("3+4*5"), Val::Num(23.0));
-        assert_eq!(ev("2^3^2"), Val::Num(512.0));
+        assert_eq!(ev("2^3^2"), Val::Num(64.0));
         assert_eq!(ev("-2^2"), Val::Num(4.0));
         assert_eq!(ev("7 % 3"), Val::Num(1.0));
         assert_eq!(ev("1 < 2 && 2 < 1"), Val::Num(0.0));
@@ -1180,6 +1331,7 @@ mod tests {
         assert_eq!(ev("IFF(level > 1, 'YES', 'NO')"), Val::Str("YES".into()));
         assert_eq!(ev("iff(500p>0,1,0)"), Val::Num(1.0));
         assert_eq!(ev("abs(-3)"), Val::Num(3.0));
+        assert_eq!(ev("2*PI*3G"), Val::Num(2.0 * std::f64::consts::PI * 3e9));
     }
 
     #[test]
@@ -1187,7 +1339,6 @@ mod tests {
         let l = HashMap::new();
         let sc = Scope {
             local: &l,
-            global: &l,
             options: &[],
         };
         assert!(matches!(eval_str("V(16,1)", &sc), Err(Fail::Unknown(_))));
@@ -1207,7 +1358,6 @@ mod tests {
         ]);
         let sc = Scope {
             local: &l,
-            global: &l,
             options: &[],
         };
         let (t, e) = substitute("E1 a b c d {g*2} LOGIC={LOGIC} T {V(a)*g} R{n}", &sc);

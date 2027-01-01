@@ -136,6 +136,16 @@ impl Config {
         Ok(c)
     }
 
+    /// The names in `[tolerance]` and `[group]`: table, line, name.
+    pub fn names(&self) -> Vec<(&'static str, usize, &String)> {
+        let lines = self.lines.iter().map(|l| ("tolerance", l.line, &l.pattern));
+        let mut out: Vec<_> = lines.collect();
+        for g in &self.groups {
+            out.extend(g.parts.iter().map(|n| ("group", g.line, n)));
+        }
+        out
+    }
+
     /// The same without `[alternative]`.
     pub fn tables(t: &Table, p: &mut Problems) -> Config {
         let table = |k: &str| t.0.iter().find(|e| e.key == k);

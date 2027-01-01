@@ -15,13 +15,53 @@ use fs_analysis::json::{Obj, arr, num as jnum};
 use fs_sparam::check::{Limits, PerFrequency, Verdict};
 use fs_sparam::circles::{load_circle, noise_circle, source_circle};
 use fs_sparam::deembed::Fixture;
+use fs_sparam::impedance::PartKind;
 use fs_sparam::mixed::Pairing;
 use fs_sparam::noise::{Noise, db10, noise_factor};
 use fs_sparam::touchstone::{Format, ReadOptions, Version, WriteOptions, ports_from_name};
 use fs_sparam::{C64, NPort, convert, twoport};
 
+use super::tdr::{Spec, Tdr};
 use super::{EXIT_NEGATIVE, is_raw, num, simulate, usage, usage_error};
+use super::{block, parts, spdiff};
 use crate::cli::{Comp, Help, Opt, Pos, Section, flag, opt};
+
+const BLOCK: &[Opt] = &[
+    opt(
+        "--part",
+        "NAME",
+        Comp::Free,
+        "The .subckt of a library to turn into S-parameters. Every pin needs one of --port or --pin; \
+         without them its pins and parameters are listed.",
+    ),
+    opt(
+        "--port",
+        "PIN[,PIN]",
+        Comp::Free,
+        "The next port: a pin against ground, or between two pins.",
+    )
+    .multi(),
+    opt(
+        "--pin",
+        "PIN=VOLTS|open",
+        Comp::Free,
+        "An ideal source at a pin (ground for the signal), or nothing. rest=open: all other pins.",
+    )
+    .multi(),
+    opt(
+        "--param",
+        "NAME=VALUE",
+        Comp::Free,
+        "A parameter of the block.",
+    )
+    .multi(),
+    opt(
+        "--points",
+        "N",
+        Comp::Free,
+        "Points per decade between --from and --to. Default: 100.",
+    ),
+];
 
 const CHANGE: &[Opt] = &[
     opt(
@@ -104,6 +144,59 @@ const QUANTITIES: &[Opt] = &[
     ),
 ];
 
+const TDR: &[Opt] = &[
+    opt(
+        "--tdr",
+        "PORT[,...]",
+        Comp::Free,
+        "The impedance over time seen from this port (1, or d1 after --mixed) and the places outside \
+         target=OHM (default: the reference of the port) by more than tol=P% (10%). rise=S: edge from \
+         10 to 90 % (default: the shortest that the data allows); er=X or speed=M/S: distances too; \
+         end=S: last time.",
+    ),
+    opt(
+        "--html",
+        "FILE",
+        Comp::File,
+        "Write the picture and the places of --tdr as a page.",
+    ),
+];
+
+const COMPARE: &[Opt] = &[opt(
+    "--against",
+    "OLD",
+    Comp::File,
+    "Where does the file differ from this older one? Ports are paired by name if both files name all \
+     of theirs, else by number. The same means |dS| up to 1e-5 (--limit diff=V). Goes with --from, \
+     --to, --json, --csv and --fail (exit 9 if they differ).",
+)];
+
+const PARTS: &[Opt] = &[
+    flag(
+        "--parts",
+        "Table of part files (all files of a folder, or a list of files), a line for each: capacitor, \
+         coil or resistor, value, ESR, ESL, resonance, and what is wrong with the file. Goes with \
+         --json, --csv and --fail (exit 9 if any file has a problem).",
+    ),
+    opt(
+        "--measured",
+        "HOW",
+        Comp::Values(&["series", "shunt"]),
+        "How the parts of --parts were measured: between the ports, or from the line to ground. \
+         Default: found from the data.",
+    ),
+    opt(
+        "--sort",
+        "KEY",
+        Comp::Values(&["name", "value"]),
+        "Order of --parts. Default: name.",
+    ),
+    flag(
+        "--list",
+        "Print the files of --parts as lines for a [parts] list of `fastspice opt`.",
+    ),
+];
+
 const CHECKS: &[Opt] = &[
     opt(
         "--require",
@@ -117,7 +210,7 @@ const CHECKS: &[Opt] = &[
         "NAME=V",
         Comp::Free,
         "Change a limit: passivity=1e-5 (largest singular value - 1), reciprocity=1e-5, \
-         symmetry=1e-5 (differences of S), causality=80 (%).",
+         symmetry=1e-5 (differences of S), causality=80 (%), diff=1e-5 (|dS| of --against).",
     )
     .multi(),
     opt(
@@ -130,6 +223,11 @@ const CHECKS: &[Opt] = &[
 ];
 
 const OUTPUT: &[Opt] = &[
+    flag(
+        "--names",
+        "Print only the ports of the file (number, reference impedance, name from its comments) and \
+         an X line with every port to fill in.",
+    ),
     opt(
         "--export",
         "FILE",
@@ -150,7 +248,7 @@ const OUTPUT: &[Opt] = &[
     flag("--csv", "Print every quantity over frequency as CSV."),
     flag(
         "--fail",
-        "Exit 9 when a required check fails or a frequency is lost.",
+        "Exit 9 when a required check fails, a frequency is lost, or --tdr gives no PASS.",
     ),
     opt(
         "--z0",
@@ -175,7 +273,11 @@ const OUTPUT: &[Opt] = &[
 pub static HELP: Help = Help {
     name: "analyze sparam",
     summary: "S-parameters: gains, stability, checks, de-embedding, mixed mode",
-    usage: &["analyze sparam FILE.sNp|RUN.raw[:NAME]|DECK[:NAME] [OPTIONS]"],
+    usage: &[
+        "analyze sparam FILE.sNp|RUN.raw[:NAME]|DECK[:NAME] [OPTIONS]",
+        "analyze sparam LIB --part NAME --port PIN... [OPTIONS]",
+        "analyze sparam --parts FOLDER|FILE... [OPTIONS]",
+    ],
     about: "RF quantities and checks of S-parameters, from a Touchstone file or a run with .net, \
             .lin or .sp (a deck is simulated first; :NAME picks one of several networks). Prints \
             the checks and the extreme values; --at, --csv and --json give all of them.\n\n\
@@ -185,9 +287,13 @@ pub static HELP: Help = Help {
     positionals: &[Pos {
         name: "source",
         comp: Comp::File,
-        rest: false,
+        rest: true,
     }],
     sections: &[
+        Section {
+            title: "A block of a library",
+            opts: BLOCK,
+        },
         Section {
             title: "Changes",
             opts: CHANGE,
@@ -195,6 +301,18 @@ pub static HELP: Help = Help {
         Section {
             title: "Quantities",
             opts: QUANTITIES,
+        },
+        Section {
+            title: "Impedance along a line",
+            opts: TDR,
+        },
+        Section {
+            title: "Comparison",
+            opts: COMPARE,
+        },
+        Section {
+            title: "Table of part files",
+            opts: PARTS,
         },
         Section {
             title: "Checks",
@@ -207,6 +325,18 @@ pub static HELP: Help = Help {
     ],
     examples: &[
         (
+            "analyze sparam board.s50p --names",
+            "The ports of a board and the X line to wire them by name",
+        ),
+        (
+            "analyze sparam new.s50p --against old.s50p",
+            "What changed between two exports of a board",
+        ),
+        (
+            "analyze sparam --parts capacitors --sort value",
+            "C, ESR and ESL of all files of a folder",
+        ),
+        (
             "analyze sparam lna.s2p --at 2.4g --noise-circles 1,1.5",
             "Gain, stability and noise of an amplifier at 2.4 GHz",
         ),
@@ -215,8 +345,16 @@ pub static HELP: Help = Help {
             "Take a cable off port 1",
         ),
         (
+            "analyze sparam filter.lib --part LCFILT",
+            "The pins of a block, to write it as an S-parameter file",
+        ),
+        (
             "analyze sparam pair.s4p --mixed 1-3,2-4 --ports d1,d2 --csv",
             "The differential two-port of a line pair as CSV",
+        ),
+        (
+            "analyze sparam pair.s4p --mixed 1-3,2-4 --tdr d1,target=100",
+            "Where the pair leaves 100 ohm by more than 10 %",
         ),
     ],
     exit_codes: &[
@@ -233,7 +371,10 @@ pub static HELP: Help = Help {
             "1, 3, ...",
             "a simulated deck failed: the simulation's own exit code",
         ),
-        ("9", "a required check failed, with --fail"),
+        (
+            "9",
+            "a required check failed, --tdr gave no PASS or --against found a difference, with --fail",
+        ),
     ],
     hidden: false,
     extends: None,
@@ -655,13 +796,13 @@ pub fn check(p: &NPort, o: &CheckOptions) -> Result<Vec<CheckResult>, String> {
         required: o.require.iter().any(|r| r == "causality"),
         text: match (c.verdict, c.worst) {
             (Verdict::Undecided, Some(_)) => format!(
-                "not decided: the frequency steps do not resolve the rotation of {} of {} S-parameters; \
-                 the value is the lowest of the others",
+                "not decided: the frequency steps or the noise hide the rotation of {} of {} \
+                 S-parameters; the value is the lowest of the others",
                 c.undecided,
                 p.n() * p.n()
             ),
             (Verdict::Undecided, _) => {
-                "not decided: too few points, or the frequency steps do not resolve the rotation"
+                "not decided: too few points, or the frequency steps or the noise hide the rotation"
                     .into()
             }
             (v, w) => {
@@ -671,9 +812,13 @@ pub fn check(p: &NPort, o: &CheckOptions) -> Result<Vec<CheckResult>, String> {
                     Verdict::Warn => "doubtful",
                     _ => "looks not causal",
                 };
+                let quiet = match c.quiet {
+                    0 => String::new(),
+                    k => format!("; {k} S-parameters below 1e-5 do not count"),
+                };
                 format!(
                     "{says} (share of clockwise rotation in %, lowest for S{}; an indicator, not a \
-                     proof)",
+                     proof{quiet})",
                     p.entry_label(i, j)
                 )
             }
@@ -814,6 +959,7 @@ fn fixture_arg(o: &str, v: &str) -> Result<FixtureArg, Fail> {
 #[derive(Debug)]
 struct Args {
     source: String,
+    block: block::Args,
     z0: Option<Vec<f64>>,
     steps: Option<Vec<usize>>,
     deembed: Vec<FixtureArg>,
@@ -831,8 +977,13 @@ struct Args {
     check: CheckOptions,
     require_set: bool,
     symmetry: Option<String>,
+    against: Option<String>,
+    diff: Option<f64>,
+    tdr: Option<Spec>,
+    html: Option<PathBuf>,
     export: Option<PathBuf>,
     format: Format,
+    names: bool,
     json: bool,
     csv: bool,
     fail: bool,
@@ -868,6 +1019,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, Fail> {
     let zero = C64::new(0.0, 0.0);
     let mut a = Args {
         source: String::new(),
+        block: block::Args::default(),
         z0: None,
         steps: None,
         deembed: vec![],
@@ -885,8 +1037,13 @@ fn parse(args: &[String]) -> Result<Option<Args>, Fail> {
         check: CheckOptions::default(),
         require_set: false,
         symmetry: None,
+        against: None,
+        diff: None,
+        tdr: None,
+        html: None,
         export: None,
         format: Format::Ri,
+        names: false,
         json: false,
         csv: false,
         fail: false,
@@ -922,6 +1079,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, Fail> {
             "--mixed" => {
                 a.mixed = Some(parse_pairs(val()?).map_err(|e| usage(format!("{s} {e}")))?);
             }
+            "--part" | "--port" | "--pin" | "--param" | "--points" => a.block.take(s, val()?)?,
             "--ports" => a.ports = Some(val()?.to_string()),
             "--from" => a.from = num(val()?, s)?,
             "--to" => a.to = num(val()?, s)?,
@@ -939,7 +1097,12 @@ fn parse(args: &[String]) -> Result<Option<Args>, Fail> {
                     let (n, v) = p
                         .split_once('=')
                         .ok_or_else(|| usage(format!("--limit {p}: need NAME=VALUE")))?;
-                    a.check.set(n.trim(), num(v.trim(), s)?).map_err(usage)?;
+                    let v = num(v.trim(), s)?;
+                    if n.trim() == "diff" && v >= 0.0 {
+                        a.diff = Some(v);
+                    } else {
+                        a.check.set(n.trim(), v).map_err(usage)?;
+                    }
                 }
             }
             "--symmetry" => {
@@ -947,6 +1110,9 @@ fn parse(args: &[String]) -> Result<Option<Args>, Fail> {
                 parse_pairs(v).map_err(|e| usage(format!("{s} {e}")))?;
                 a.symmetry = Some(v.to_string());
             }
+            "--against" => a.against = Some(val()?.to_string()),
+            "--tdr" => a.tdr = Some(Spec::parse(val()?).map_err(|e| usage(format!("{s} {e}")))?),
+            "--html" => a.html = Some(PathBuf::from(val()?)),
             "--export" => a.export = Some(PathBuf::from(val()?)),
             "--format" => {
                 let v = val()?;
@@ -963,6 +1129,10 @@ fn parse(args: &[String]) -> Result<Option<Args>, Fail> {
                 a.steps =
                     Some(l.ok_or_else(|| usage(format!("--steps {v}: need 1-based run numbers")))?);
             }
+            "--parts" | "--measured" | "--sort" | "--list" => {
+                return Err(usage(format!("{s} goes with --parts")));
+            }
+            "--names" => a.names = true,
             "--json" => a.json = true,
             "--csv" => a.csv = true,
             "--fail" => a.fail = true,
@@ -979,8 +1149,41 @@ fn parse(args: &[String]) -> Result<Option<Args>, Fail> {
         }
     }
     a.source = source.ok_or_else(|| usage("no Touchstone file, .raw file or deck given"))?;
+    if a.names && args.len() > 2 {
+        return Err(usage("--names takes a file and no other option"));
+    }
     if a.json && a.csv {
         return Err(usage("--json and --csv exclude each other"));
+    }
+    if a.html.is_some() && a.tdr.is_none() {
+        return Err(usage("--html is the page of --tdr, e.g. --tdr 1,target=50"));
+    }
+    if a.csv && a.tdr.is_some() {
+        return Err(usage(
+            "--csv has the quantities over frequency; --tdr goes with --json",
+        ));
+    }
+    if a.against.is_some() {
+        const WITH: [&str; 8] = [
+            "--against",
+            "--from",
+            "--to",
+            "--limit",
+            "--json",
+            "--csv",
+            "--fail",
+            "--no-ltspice-lib",
+        ];
+        let own = args
+            .iter()
+            .find(|s| s.starts_with("--") && !WITH.contains(&s.as_str()));
+        if let Some(o) = own {
+            return Err(usage(format!(
+                "{o} does not go with --against: write the changed network with --export first"
+            )));
+        }
+    } else if a.diff.is_some() {
+        return Err(usage("--limit diff= is the limit of --against"));
     }
     if a.from > a.to {
         return Err(usage("--from is above --to"));
@@ -991,6 +1194,7 @@ fn parse(args: &[String]) -> Result<Option<Args>, Fail> {
 // ---- input ----
 
 /// One network of the input.
+#[derive(Clone)]
 pub(super) struct Input {
     pub net: NPort,
     /// Name in the vectors of a run; `None` for a file.
@@ -1005,7 +1209,7 @@ pub(super) struct Loaded {
     pub is_file: bool,
 }
 
-fn is_touchstone(p: &Path) -> bool {
+pub(super) fn is_touchstone(p: &Path) -> bool {
     ports_from_name(&p.to_string_lossy()).is_some()
         || p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ts"))
 }
@@ -1234,12 +1438,15 @@ struct RunReport {
     fixture: Option<(f64, f64, usize)>,
     table: Vec<Column>,
     noise: Option<(Vec<f64>, Vec<Column>)>,
+    tdr: Option<Tdr>,
     notices: Vec<String>,
 }
 
 impl RunReport {
     fn ok(&self) -> bool {
-        self.checks.iter().all(CheckResult::ok) && self.fixture.is_none_or(|x| x.2 == 0)
+        self.checks.iter().all(CheckResult::ok)
+            && self.fixture.is_none_or(|x| x.2 == 0)
+            && self.tdr.as_ref().is_none_or(Tdr::ok)
     }
 }
 
@@ -1342,6 +1549,10 @@ fn analyze(input: Input, a: &Args, parts: &Parts) -> Result<RunReport, String> {
         co.partner = Some(parse_partner(s, p.n()).map_err(|x| format!("--symmetry {x}"))?);
     }
     let checks = check(&p, &co)?;
+    let tdr = (a.tdr.as_ref())
+        .map(|s| Tdr::new(&p, s).map_err(|x| format!("--tdr {}: {x}", s.port)))
+        .transpose()?;
+    notices.extend(tdr.iter().flat_map(Tdr::notices));
     notices.extend(quantity_notices(&p, &a.noise_circles));
     for f in &a.at {
         let g = p.f()[nearest(p.f(), *f)];
@@ -1359,6 +1570,7 @@ fn analyze(input: Input, a: &Args, parts: &Parts) -> Result<RunReport, String> {
         fixture,
         table: table(&p, a.gs, a.gl),
         noise: noise_table(&p, a.gs, &a.noise_circles),
+        tdr,
         notices,
         net: p,
     })
@@ -1480,6 +1692,15 @@ fn text(r: &RunReport, a: &Args, several: bool, out: &mut String) {
             "fixtures removed: errors grow up to {top:e} times (AT {at:e}), {lost} frequencies lost"
         );
     }
+    if let Some(t) = &r.tdr {
+        for l in t.lines() {
+            let _ = writeln!(out, "{l}");
+        }
+        // the extreme values over frequency are another question
+        if a.at.is_empty() {
+            return;
+        }
+    }
     if two_port(p) {
         let mu = &r.table.iter().find(|c| c.0 == "mu1").expect("mu1").1;
         let c = mu.iter().filter(|m| **m > 1.0).count();
@@ -1581,6 +1802,9 @@ fn run_json(r: &RunReport) -> String {
                 .int("lost_points", lost)
                 .finish(),
         );
+    }
+    if let Some(t) = &r.tdr {
+        o = o.raw("tdr", t.json());
     }
     o.raw("range", range.finish())
         .raw("data", columns_json(f, &r.table))
@@ -1693,7 +1917,52 @@ fn csv(runs: &[RunReport], out: &mut String) -> Result<(), String> {
     Ok(())
 }
 
-fn export(p: &Path, a: &Args, runs: &[RunReport], err: &mut String) -> Result<(), Fail> {
+/// The page of `--tdr`.
+fn tdr_page(source: &str, runs: &[RunReport]) -> String {
+    let mut o = crate::emc::html::start(source);
+    for r in runs {
+        if let Some(l) = r.label.as_ref().or(r.network.as_ref()) {
+            let _ = write!(o, "<h2>{}</h2>", crate::emc::html::esc(l));
+        }
+        r.tdr.iter().for_each(|t| t.html(&mut o));
+    }
+    o + "</body></html>\n"
+}
+
+/// `n`, the result for the deck's network, once more with a row at 0 Hz: for the file of `--export`
+/// alone. `None`: there is none, a notice says why.
+fn with_zero_hz(n: Input, deck: &Path, a: &Args, parts: &Parts, err: &mut String) -> Option<NPort> {
+    let mut run = [crate::snp::RunNet {
+        source: n.network.clone()?,
+        step: n.step - 1,
+        net: n.net.clone(),
+    }];
+    let missing = crate::snp::add_zero_hz(deck, &super::deck_opts(a.ltspice_lib), &mut run);
+    let [run] = run;
+    let done = match missing {
+        Some((_, why)) => Err(why),
+        None => analyze(Input { net: run.net, ..n }, a, parts).map(|r| r.net),
+    };
+    let done = done.and_then(|p| {
+        let there = p.at(0).iter().all(|z| z.re.is_finite() && z.im.is_finite());
+        there
+            .then_some(p)
+            .ok_or("the changed S does not exist there".into())
+    });
+    done.map_err(|why| {
+        let _ = writeln!(err, "NOTICE: --export: no row at 0 Hz: {why}");
+    })
+    .ok()
+}
+
+fn export(
+    p: &Path,
+    a: &Args,
+    runs: &[RunReport],
+    with_zero: Option<NPort>,
+    made: Option<block::Made>,
+    err: &mut String,
+) -> Result<(), Fail> {
     let [r] = runs else {
         return Err(usage(format!(
             "--export writes one network, the source has {}: choose with --steps and SOURCE:NAME",
@@ -1708,16 +1977,19 @@ fn export(p: &Path, a: &Args, runs: &[RunReport], err: &mut String) -> Result<()
             p.display()
         )));
     }
+    let mut comments = vec![format!(
+        "fastspice analyze sparam ({})",
+        env!("CARGO_PKG_VERSION")
+    )];
+    comments.extend(made.into_iter().flat_map(|m| m.comments.clone()));
     let o = WriteOptions {
         format: a.format,
         version: None,
-        comments: vec![format!(
-            "fastspice analyze sparam ({})",
-            env!("CARGO_PKG_VERSION")
-        )],
+        comments,
     };
+    let net = with_zero.as_ref().unwrap_or(&r.net);
     let (net, lost) =
-        (r.net.without_lost_noise()).map_err(|e| (2, format!("--export {}: {e}", p.display())))?;
+        (net.without_lost_noise()).map_err(|e| (2, format!("--export {}: {e}", p.display())))?;
     if lost > 0 {
         let text = crate::snp::lost_noise(lost);
         let _ = writeln!(err, "WARNING: --export {}: {text}", p.display());
@@ -1734,17 +2006,104 @@ fn export(p: &Path, a: &Args, runs: &[RunReport], err: &mut String) -> Result<()
     std::fs::write(p, &w.bytes).map_err(|e| (4, format!("--export {}: {e}", p.display())))
 }
 
+/// `--parts`: `None` if the arguments are not for the table.
+fn part_table(args: &[String], out: &mut String) -> Option<Result<i32, Fail>> {
+    if !args.iter().any(|a| a == "--parts") || args.iter().any(|a| a == "--help" || a == "-h") {
+        return None;
+    }
+    let (mut from, mut how, mut by_value) = (vec![], None, false);
+    let (mut form, mut fail) = ("", false);
+    let mut it = args.iter();
+    while let Some(s) = it.next() {
+        match s.as_str() {
+            "--parts" => {}
+            "--fail" => fail = true,
+            "--json" | "--csv" | "--list" if form.is_empty() => form = &s[2..],
+            "--measured" | "--sort" => match (&s[2..], it.next().map(String::as_str)) {
+                ("measured", Some("series")) => how = Some(PartKind::Series),
+                ("measured", Some("shunt")) => how = Some(PartKind::Shunt),
+                ("sort", Some(k @ ("name" | "value"))) => by_value = k == "value",
+                ("sort", _) => return Some(Err(usage("--sort: need name or value"))),
+                _ => return Some(Err(usage("--measured: need series or shunt"))),
+            },
+            o if o.starts_with("--") => {
+                return Some(Err(usage(format!("{o} does not go with --parts"))));
+            }
+            p => from.push(p.to_string()),
+        }
+    }
+    if from.is_empty() {
+        return Some(Err(usage("--parts: need a folder or files")));
+    }
+    let clean = parts::run(&from, how, by_value, form, out);
+    Some(clean.map(|c| if fail && !c { EXIT_NEGATIVE } else { 0 }))
+}
+
+/// `--against`: a file or run with the port names in its comments.
+fn side(spec: &str, lib: bool, err: &mut String) -> Result<spdiff::Side, Fail> {
+    let net = load_one(spec, lib, err)?;
+    let names = if is_touchstone(Path::new(spec)) {
+        let raw = std::fs::read(spec).map_err(|e| (4, format!("{spec}: {e}")))?;
+        fs_front::elab::snpports::own(&fs_front::elab::snpports::of_file(&raw), net.n())
+    } else {
+        Err("a run has no port names".into())
+    };
+    Ok(spdiff::Side {
+        file: spec.to_string(),
+        net,
+        names,
+    })
+}
+
+fn against(a: &Args, old: &str, out: &mut String, err: &mut String) -> Result<i32, Fail> {
+    let (new, old) = (
+        side(&a.source, a.ltspice_lib, err)?,
+        side(old, a.ltspice_lib, err)?,
+    );
+    let limit = a.diff.unwrap_or(spdiff::LIMIT);
+    let r = spdiff::compare(&new, &old, (a.from, a.to), limit)
+        .map_err(|e| usage(format!("--against: {e}")))?;
+    if a.json {
+        out.push_str(&r.json(&new, &old));
+    } else if a.csv {
+        r.csv(out);
+    } else {
+        r.text(&new, &old, out);
+    }
+    Ok(if a.fail && !r.same() {
+        EXIT_NEGATIVE
+    } else {
+        0
+    })
+}
+
 fn go(a: &mut Args, out: &mut String, err: &mut String) -> Result<i32, Fail> {
+    if let Some(old) = &a.against {
+        return against(a, old, out, err);
+    }
+    if a.names {
+        if !is_touchstone(Path::new(&a.source)) {
+            return Err(usage("--names needs an S-parameter file"));
+        }
+        let net = load_one(&a.source, a.ltspice_lib, err)?;
+        let raw = std::fs::read(&a.source).map_err(|e| (4, format!("{}: {e}", a.source)))?;
+        out.push_str(&fs_front::elab::snpports::listing(
+            &a.source,
+            &raw,
+            net.z0(),
+        ));
+        return Ok(0);
+    }
     let extra = (a.deembed.iter().chain(&a.embed)).map(|x| x.file.as_str());
     let inputs: Vec<&str> = std::iter::once(a.source.as_str())
         .chain(extra)
         .chain(a.cascade.iter().map(|c| c.0.as_str()))
         .collect();
-    if let Some(e) = &a.export {
+    for (flag, e) in [("--export", &a.export), ("--html", &a.html)] {
         for i in &inputs {
             super::is_not_input(
-                "--export",
-                Some(e),
+                flag,
+                e.as_deref(),
                 Path::new(split_name(i).0),
                 a.ltspice_lib,
             )
@@ -1769,7 +2128,33 @@ fn go(a: &mut Args, out: &mut String, err: &mut String) -> Result<i32, Fail> {
         embed,
         cascade,
     };
-    let l = load(&a.source, a.z0.as_deref(), lib, err)?;
+    // a block: its deck takes the place of the source
+    let mut made = None;
+    if a.block.used() {
+        let file = Path::new(&a.source);
+        if is_touchstone(file) || is_raw(file) {
+            return Err(usage(
+                "--part needs a library or a deck with the .subckt, not a result",
+            ));
+        }
+        let range = (a.from, a.to);
+        made = (a.block).make(&a.source, a.z0.take().as_deref(), range, lib, out)?;
+        if made.is_none() {
+            return Ok(0);
+        }
+        (a.from, a.to) = (0.0, f64::INFINITY);
+    }
+    let source = (made.as_ref()).map_or(a.source.clone(), |m| m.deck.display().to_string());
+    let mut l = load(&source, a.z0.as_deref(), lib, err).inspect_err(|_| {
+        if made.is_some() && err.contains("singular AC") {
+            *err += block::HANGS;
+        }
+    })?;
+    if let Some(m) = &made {
+        for n in &mut l.nets {
+            n.net = a.block.finish(m, n.net.clone(), lib, err)?;
+        }
+    }
     if l.is_file && !a.require_set {
         a.check.require = vec!["passivity".into(), "causality".into()];
     }
@@ -1787,6 +2172,12 @@ fn go(a: &mut Args, out: &mut String, err: &mut String) -> Result<i32, Fail> {
         .chain(&parts.cascade))
     .find(|p| !p.large_signal().is_empty())
     .map(|p| p.large_signal().to_vec());
+    // `--export` of a deck: once more, with a row at 0 Hz
+    let deck = !l.is_file && part.is_none() && !is_raw(Path::new(split_name(&source).0));
+    let zero = match &nets[..] {
+        [n] if deck && a.export.is_some() && a.from <= 0.0 => Some(n.clone()),
+        _ => None,
+    };
     let runs = (nets.into_iter())
         .map(|n| {
             let own = Some(n.net.large_signal().to_vec()).filter(|l| !l.is_empty());
@@ -1798,7 +2189,13 @@ fn go(a: &mut Args, out: &mut String, err: &mut String) -> Result<i32, Fail> {
         })
         .collect::<Result<Vec<_>, Fail>>()?;
     if let Some(p) = &a.export {
-        export(p, a, &runs, err)?;
+        let net =
+            zero.and_then(|n| with_zero_hz(n, Path::new(split_name(&source).0), a, &parts, err));
+        export(p, a, &runs, net, made, err)?;
+    }
+    if let Some(p) = &a.html {
+        std::fs::write(p, tdr_page(&a.source, &runs))
+            .map_err(|e| (4, format!("--html {}: {e}", p.display())))?;
     }
     let several = runs.len() > 1;
     if a.json {
@@ -1828,7 +2225,12 @@ fn go(a: &mut Args, out: &mut String, err: &mut String) -> Result<i32, Fail> {
 
 /// `fastspice analyze sparam ARGS` (the arguments after `sparam`), outputs as strings.
 pub fn run(args: &[String], out: &mut String, err: &mut String) -> i32 {
-    let mut a = match parse(args) {
+    let parsed = match part_table(args, out) {
+        Some(Ok(c)) => return c,
+        Some(Err(e)) => Err(e),
+        None => parse(args),
+    };
+    let mut a = match parsed {
         Ok(Some(a)) => a,
         Ok(None) => {
             out.push_str(&HELP.render(crate::cli::help_width()));
@@ -1895,6 +2297,8 @@ mod tests {
             ("a.s2p --require all", "unknown check 'all'"),
             ("a.s2p --mixed 1:2", "1-3,2-4"),
             ("a.s2p --json --csv", "exclude"),
+            ("a.s2p --tdr 1,foo=2", "need rise, target"),
+            ("a.s2p --html x.html", "--tdr"),
             ("a.s2p --from 2 --to 1", "above"),
             ("a.s2p --steps 0", "1-based"),
             ("a.s2p --format x", "ri, ma or db"),

@@ -137,7 +137,7 @@ impl TranState {
                 Ok((o, end)) => (Ok(o), Some(end)),
                 Err(e) => (Err(e), None),
             };
-            out.append(with_state(py, self.inner.deck(), &r, end)?)?;
+            out.append(with_state(py, self.inner.deck(), r, end)?)?;
         }
         Ok(out)
     }
@@ -146,10 +146,10 @@ impl TranState {
 fn with_state<'py>(
     py: Python<'py>,
     deck: &std::path::Path,
-    r: &Result<fs_cli::job::JobOutput, JobError>,
+    mut r: Result<fs_cli::job::JobOutput, JobError>,
     end: Option<Settled>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let d = result_dict(py, deck, r, None)?;
+    let d = result_dict(py, deck, &mut r, None)?;
     let s = end.map(|inner| Py::new(py, TranState { inner }));
     d.set_item("state", s.transpose()?)?;
     Ok(d)
@@ -192,7 +192,7 @@ pub fn _load_state<'py>(
             d.set_item("state", Py::new(py, TranState { inner })?)?;
             Ok(d)
         }
-        Err(e) => with_state(py, &deck, &Err(e), None),
+        Err(e) => with_state(py, &deck, Err(e), None),
     }
 }
 
@@ -231,5 +231,5 @@ pub fn _settle<'py>(
         Some(Err(e)) => (Err(e), None),
         None => (Err(JobError::Internal("no result".into())), None),
     };
-    with_state(py, &deck, &r, end)
+    with_state(py, &deck, r, end)
 }

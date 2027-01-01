@@ -441,11 +441,26 @@ pub trait PlanCx {
     fn locate(&mut self, d: DecisionId) {
         let _ = d;
     }
+    /// Mark input crossing `d` of a part that switches at once (an A-device without `Td`), whose
+    /// output state is decision `out`: `.options fs_bloc=2` locates its flips that switch the
+    /// output. Default: ignored.
+    fn locate_gate(&mut self, d: DecisionId, out: DecisionId) {
+        let _ = (d, out);
+    }
+    /// `.options fs_bloc=2`: the delay (s) of a gate, SCHMITT or flop without `Td`; 0: none, the
+    /// output follows the solution being computed.
+    fn gate_delay(&self) -> f64 {
+        0.0
+    }
     /// Declare the sharp-knee decision of an ideal diode (idealdiode SPEC 3, epsilon = 0):
     /// an ordinary [`PlanCx::decision`] for G4 that the G4 rate rule holds without probation
     /// (`.options fs_g4probek=1` keeps probation; G4).
     fn knee_decision(&mut self, inst: InstId) -> DecisionId {
         self.decision(inst)
+    }
+    /// A part with `.heat`, planned at a temperature that need not be its own in the end.
+    fn heated(&self) -> bool {
+        false
     }
     /// Declare state slot `s`
     /// of `inst` a *latched memory*: its value at the last evaluation, also one of a rejected
@@ -650,6 +665,10 @@ pub trait DeviceKind: Sync {
     /// Instances with equal group keys are planned together (e.g. per expression shape).
     fn group_key(&self, _ir: &Circuit, _inst: InstId) -> u64 {
         0
+    }
+    /// The instances act on each other inside the group: it must hold all of them.
+    fn whole(&self) -> bool {
+        false
     }
     /// S1: plan a group. `Ok(None)` when the kind needs no runtime group (purely declarative,
     /// e.g. linear capacitors).
@@ -1103,6 +1122,10 @@ pub trait Group: Send {
     /// contributions at angular frequency `omega` (rad/s) into matrix cells, added to
     /// `G + jw*C` of the same cells. `out` is zero on entry.
     fn ac_freq(&mut self, _cx: &AcCx, _omega: f64, _out: &mut AcFreq) {}
+    /// [`Group::ac_freq`], needed only for the instances `of` (by number; empty: all).
+    fn ac_freq_of(&mut self, cx: &AcCx, omega: f64, _of: &[bool], out: &mut AcFreq) {
+        self.ac_freq(cx, omega, out);
+    }
     /// `.tf` (after [`Group::ac_load`]): the rows whose DC small-signal gain is undefined
     /// (a behavioral `idt`'s `1/(j0)`, LTspice's NaN). The core reports every `.tf` output that
     /// depends on such a row as NaN, as LTspice. Default none.
@@ -1148,6 +1171,9 @@ pub trait Group: Send {
     /// sweep's last point. For groups with a memory that only accepted points may change
     /// (Verilog-A variables); [`Group::accept`] is not called in a sweep. Default: nothing.
     fn dc_point(&mut self, _cx: &StepCx, _prev: Option<&[f64]>, _last: bool) {}
+    /// A point of a `.dc temp` sweep goes on from the one before, whose states
+    /// are in `hist[0]`: a memory that a `.dc` sweep keeps counts from here. Default: nothing.
+    fn dc_memory(&mut self) {}
 
     // ------------------------------------------------------------ noise
     // (M2;. See the module section "Noise contract".)

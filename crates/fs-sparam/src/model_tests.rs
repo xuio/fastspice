@@ -2300,3 +2300,93 @@ fn a_grid_too_coarse_for_the_part_is_named() {
         "{text}"
     );
 }
+
+/// A supply plane: 5 x 5 nodes of R and L with C to ground, four ports. With `alone` R rises with the frequency
+/// without the inductance that belongs to it.
+fn plane(f: &[f64], alone: bool) -> NPort {
+    let mut rnd = Rnd(7);
+    let mut near = |x: f64| x * (1.0 + 0.2 * rnd.u());
+    // the ports first, then the others
+    let node = |i: usize, j: usize| 1 + (7 * (5 * i + j)) % 25;
+    let mut els = Vec::new();
+    let mut mid = 25;
+    for i in 0..5 {
+        for j in 0..5 {
+            els.push(C(node(i, j), 0, near(120e-12)));
+            for (a, b) in [(i + 1, j), (i, j + 1)] {
+                if a < 5 && b < 5 {
+                    mid += 1;
+                    els.push(R(node(i, j), mid, 6e-3));
+                    els.push(L(mid, node(a, b), near(0.5e-9)));
+                }
+            }
+        }
+    }
+    let at = |f: &f64| {
+        let k = if alone { (1.0 + f / 1e7).sqrt() } else { 4.0 };
+        let own = els.iter().map(|e| match *e {
+            R(a, b, r) => R(a, b, k * r),
+            e => e,
+        });
+        exact(&own.collect::<Vec<E>>(), 4, &[*f])
+    };
+    NPort::new(f.to_vec(), vec![50.0; 4], f.iter().flat_map(at).collect()).unwrap()
+}
+
+/// Its model with the value at 0 Hz given, passive, and the largest error of S between the points.
+fn plane_model(f: &[f64], alone: bool) -> (Report, f64) {
+    let dc = plane(&[0.0], alone).s().iter().map(|x| x.re).collect();
+    let o = Options {
+        allow: 0.03,
+        dc: Dc::Values(dc),
+        ..Options::default()
+    };
+    let o = fit(&plane(f, alone), &o).unwrap();
+    let m = o
+        .model
+        .unwrap_or_else(|| panic!("{alone}: {}", o.report.reason()));
+    passive_on_a_dense_grid(&m, f);
+    let between: Vec<f64> = f.windows(2).map(|f| 0.5 * (f[0] + f[1])).collect();
+    let exact = plane(&between, alone);
+    let mut off = 0.0f64;
+    for (f, s) in between.iter().zip(exact.s().chunks(16)) {
+        for (a, b) in m.s.eval(std::f64::consts::TAU * f).iter().zip(s) {
+            let d = abs(sub(*a, *b));
+            off = if d <= off { off } else { d };
+        }
+    }
+    (o.report, off)
+}
+
+/// No poles meet a file whose R rises alone; above the band the fit ran away, and its correction never came to
+/// an end. Now the model is as near as the file allows, also between the points.
+#[test]
+fn a_supply_plane() {
+    for (alone, most) in [(false, 1e-5), (true, 5e-3)] {
+        let (r, off) = plane_model(&linear(2.5e9, 161), alone);
+        assert!(off < most, "{alone}: {off}");
+        assert!(!has(&r, Verdict::Warning, |c| matches!(
+            c,
+            Cause::Spacing { .. }
+        )));
+    }
+}
+
+/// 81 logarithmic points for the same plane. With as many poles as they allow the model swings between them; it
+/// gets fewer, and a warning from where on the points are too far apart.
+#[test]
+fn a_supply_plane_with_logarithmic_points() {
+    let f: Vec<f64> = (0..81)
+        .map(|k| 1e6 * fs_libm::pow(2500.0, f64::from(k) / 80.0))
+        .collect();
+    let (r, _) = plane_model(&f, true);
+    let from = r.findings.iter().find_map(|f| match f.cause {
+        Cause::Spacing { f } => Some(f),
+        _ => None,
+    });
+    assert!(
+        from.is_some_and(|f| f > 3e8 && f < 1.5e9),
+        "{:?}",
+        r.findings
+    );
+}

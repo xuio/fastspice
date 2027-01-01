@@ -173,6 +173,21 @@ impl NPort {
         Ok(self)
     }
 
+    /// The same network with the matrix `s` at 0 Hz in front, which must be real; noise data gets no
+    /// row there.
+    pub fn with_zero_hz(mut self, s: Vec<C64>) -> Result<NPort, Error> {
+        if self.waves.is_some() || s.len() != self.n() * self.n() {
+            return Err(Error::new("a row at 0 Hz does not fit this network"));
+        }
+        if let Some(z) = s.iter().find(|z| !z.re.is_finite() || z.im != 0.0) {
+            return Err(Error::new(format!("S is {:e} {:+e}j there", z.re, z.im)));
+        }
+        self.f.insert(0, 0.0);
+        self.s
+            .splice(0..0, s.iter().map(|z| C64 { re: z.re, im: 0.0 }));
+        Ok(self)
+    }
+
     /// Number of ports.
     pub fn n(&self) -> usize {
         self.z0.len()

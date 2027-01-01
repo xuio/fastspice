@@ -5,7 +5,7 @@
 //! `None` after a decline, and [`Report::findings`] says why.
 
 use crate::below::{Below, doubt};
-use crate::block::{DOUBT, class, quality};
+use crate::block::{COARSE, DOUBT, class, coarse, quality};
 use crate::check::clockwise_share;
 use crate::dense::{abs, largest_singular_value, sub, svd};
 use crate::joint;
@@ -213,6 +213,10 @@ pub enum Cause {
     /// With other loads than the reference the model of a part with gain grows at `f` (Hz), and
     /// nothing in the file says so.
     Grows {
+        f: f64,
+    },
+    /// From `f` (Hz) on the points do not tell what is between them.
+    Spacing {
         f: f64,
     },
     /// `S_jj` and another entry of the column of this port (from 0) are 1 in every row.
@@ -782,6 +786,10 @@ const LEFT: f64 = 6.0;
 /// Part of the largest single error to which a fit with sharper poles has to bring it to replace the model, and
 /// from which on a resonance that the data do not tell is worth a warning.
 const HELD: f64 = 0.5;
+/// An error of S at the points left out ([`Data::spacing`]) that is said.
+const APART: f64 = 0.03;
+/// A step of the file from this part of one that is too wide counts as too wide.
+const WIDE: f64 = 0.8;
 const DOUBT_FROM: f64 = 0.8;
 
 /// The data in the form the fit needs.
@@ -1241,6 +1249,48 @@ impl Data {
         })
     }
 
+    /// Is an entry of `r` above [`SWINGS`] between two points?
+    fn swings(&self, r: &Rational) -> bool {
+        let above = |w: f64| r.eval(w).iter().any(|x| abs(*x) > SWINGS);
+        let w = &self.w[self.first()..];
+        (w.windows(2)).any(|w| (1..4).any(|i| above(w[0] + 0.25 * i as f64 * (w[1] - w[0]))))
+    }
+
+    /// From which frequency (rad/s) on do the points not tell what is between them? The poles of `r` with the best
+    /// coefficients for every second point miss one of the others by more than [`APART`], and by far more than `r`
+    /// itself does, and so does a line through its neighbours: the first such place shows how wide a step is too
+    /// wide. The answer is where the points themselves are about that far apart ([`WIDE`]).
+    fn spacing(&self, r: &Rational) -> Option<f64> {
+        let (pp, start, w) = (self.p * self.p, self.first(), &self.w);
+        let left = |k: usize| k > start && k + 1 < w.len() && (k - start) % 2 == 1;
+        let (at, f, weight) = self.pick(|k| !left(k), &self.weight);
+        let z = (self.s0.as_ref()).map(|s| self.entries.iter().map(|e| s[*e]).collect::<Vec<_>>());
+        let s = Samples {
+            w: &at,
+            f: &f,
+            weight: &weight,
+            at_zero: z.as_deref(),
+            floor: &[],
+            sums: &[],
+        };
+        let half = rational::solve(&s, r.poles.clone(), 0.0);
+        let missed = |k: &usize| {
+            let (a, b) = (half.eval(w[*k]), r.eval(w[*k]));
+            self.entries.iter().enumerate().any(|(q, e)| {
+                let [s0, s, s1] = [k - 1, *k, k + 1].map(|k| self.s[k * pp + e]);
+                let (other, own) = (abs(sub(a[q], s)), abs(sub(b[*e], s)));
+                // many poles can fail alone, on noise or between points that a line follows
+                let bend = 0.5 * abs(sub(sub(s, s0), sub(s1, s)));
+                other > APART && other > LEFT * own && bend > APART
+            })
+        };
+        let k = (start..w.len()).filter(|k| left(*k)).find(missed)?;
+        let step = WIDE * (w[k + 1] - w[k - 1]);
+        (k..w.len() - 1)
+            .find(|i| w[i + 1] - w[*i] >= step)
+            .map(|i| w[i])
+    }
+
     /// The weighted root mean square of the error of the worst entry, the noise taken out.
     fn excess(&self, weight: &[f64], r: &Rational) -> f64 {
         let (pp, start) = (self.p * self.p, self.first());
@@ -1685,6 +1735,9 @@ fn beyond<T>(f: impl FnOnce() -> T) -> T {
 /// Damping above the band for a model with gain that grows with other loads, as parts of the one with which
 /// `|S| = 1` there costs as much as the target. The weakest that helps is taken.
 const DAMPED: [f64; 4] = [0.1, 1.0, 10.0, 100.0];
+
+/// How the finding about the distance of the points begins.
+pub const TOO_FAR: &str = "the points are too far apart";
 
 /// Orders of the fits that are tried where no model with more poles becomes passive.
 const FEW: [usize; 6] = [4, 8, 12, 16, 24, 32];
@@ -2166,10 +2219,11 @@ fn whole(
     } else {
         opt.max_order
     };
+    let (mut cap, mut detour) = (max_order, true);
     while tries < most_tries || finer {
         let o = rational::Options {
             target: if finer { BELOW_NOISE * target } else { target },
-            max_order: if fewer < max_order { fewer } else { max_order },
+            max_order: if fewer < cap { fewer } else { cap },
             enough: ENOUGH * opt.max_error,
             start_pairs: pairs,
             damping: if damped {
@@ -2232,7 +2286,13 @@ fn whole(
         // beyond the limit a correction only tells what would be enough: not at any price
         let to = |limit: f64| raw_error.weighted <= limit;
         let useful = to(opt.max_error) || to(opt.allow) || to(MOST_ERROR) && 10.0 * test <= PARTS;
-        if gain || !useful || !(raw_error.max <= peak(MOST_ERROR)) {
+        let useful = useful && raw_error.max <= peak(MOST_ERROR);
+        if !useful && cap < max_order {
+            (cap, detour) = (max_order, false);
+            (prolonged, damped) = (None, prolonged.is_none());
+            continue;
+        }
+        if gain || !useful {
             if best.is_none() {
                 best = Some(Try {
                     target,
@@ -2325,7 +2385,9 @@ fn whole(
         let score = known + part * opt.max_error + 1e-5 * states + 10.0 * outside;
         let close = error <= 3.0 * opt.target || end != End::Target;
         // for a large file the first model within the limits is it: a closer one takes hours
-        let done = ended && off <= 1.0 && (!costly && close || large && !too_bad(&e));
+        // and where the points allow no more poles, a smaller target finds no better one
+        let capped = cap < max_order && c.passive && !too_bad(&e);
+        let done = ended && off <= 1.0 && (!costly && close || large && !too_bad(&e)) || capped;
         // a further fit because of the costs has to pay
         let vain = costly
             && best.as_ref().is_some_and(|b| {
@@ -2353,6 +2415,7 @@ fn whole(
             }
         };
         let order = raw.order();
+        let swings = detour && !usable && !finer && order > FEW[2] && data.swings(&raw);
         if best.as_ref().is_none_or(better) {
             best = Some(Try {
                 target,
@@ -2385,6 +2448,16 @@ fn whole(
                 fewer = more;
                 continue;
             }
+        }
+        // too many poles for the points: between two of them the model swings, and no correction takes that away
+        // Fewer poles do not swing. If they give no model either, the search goes on as without them
+        if swings && !work::over() {
+            cap = 2 * order / 3;
+            tries -= 1;
+            continue;
+        }
+        if cap < max_order && !usable {
+            (cap, detour) = (max_order, false);
         }
         let last = finer || done || vain || hopeless || work::over();
         let mut failed = failed;
@@ -3033,6 +3106,18 @@ fn whole(
         gain,
         10.0 * opt.target + 3.0 * noise,
     );
+    // only where the points themselves look too far apart: it costs one more solution
+    if coarse(net).0 > COARSE
+        && let Some(at) = data.spacing(&model)
+    {
+        let f = two_digits(at / std::f64::consts::TAU);
+        let text = format!(
+            "{TOO_FAR} from about {} on: with steps as wide as there a model misses the points between them; take \
+             more points there, best with linear steps, or a file that ends below",
+            hz(f)
+        );
+        rep.find(Verdict::Warning, Cause::Spacing { f }, text);
+    }
     let narrow = |f: &Finding| matches!(f.cause, Cause::NarrowResonance { .. });
     if let Some((at, peak)) = doubt.filter(|_| !rep.findings.iter().any(narrow)) {
         let f = at / std::f64::consts::TAU;

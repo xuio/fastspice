@@ -31,12 +31,12 @@ fastspice --version
 
 Use this on Linux or Apple silicon when you have no administrator access.
 The [installer](../.github/packaging/install.sh) detects your architecture,
-downloads the v1.2.0 release and verifies its SHA-256 digest before extraction.
+downloads the v1.3.0 release and verifies its SHA-256 digest before extraction.
 It runs the executable's version check before replacing an existing binary.
 It leaves shell startup files unchanged.
 
 ```sh
-curl -fsSLo install-fastspice.sh https://raw.githubusercontent.com/xuio/fastspice/v1.2.0/.github/packaging/install.sh
+curl -fsSLo install-fastspice.sh https://raw.githubusercontent.com/xuio/fastspice/v1.3.0/.github/packaging/install.sh
 sh install-fastspice.sh
 export PATH="$HOME/.local/bin:$PATH"
 fastspice --version
@@ -47,16 +47,17 @@ For a project-specific binary, run `FASTSPICE_BIN_DIR="$PWD/bin" sh install-fast
 Use the absolute binary path in jobs that start with a clean environment. Remove
 the installed binary to uninstall it.
 
-For an offline host, download the matching archive and [SHA256SUMS](https://github.com/xuio/fastspice/releases/download/v1.2.0/SHA256SUMS)
+For an offline host, download the matching archive and [SHA256SUMS](https://github.com/xuio/fastspice/releases/download/v1.3.0/SHA256SUMS)
 on a connected machine. Compare the archive digest before extracting it. Linux builds
-are statically linked. Copy the executable and bundled notices to the host. On Linux x64, keep
-`fastspice-ami` beside `fastspice` for IBIS-AMI models.
+are statically linked. Copy the executable and bundled notices to the host. On Linux x64 and
+Apple silicon, keep the other programs of the archive (`fastspice-ami`, `fastspice-ami.exe`) beside
+`fastspice` for IBIS-AMI models.
 
-| System | v1.2.0 archive |
+| System | v1.3.0 archive |
 | :--- | :--- |
-| Linux x86-64-v3 | [x86_64 Linux tar.gz](https://github.com/xuio/fastspice/releases/download/v1.2.0/fastspice-1.2.0-x86_64-unknown-linux-musl.tar.gz) |
-| Linux arm64 | [aarch64 Linux tar.gz](https://github.com/xuio/fastspice/releases/download/v1.2.0/fastspice-1.2.0-aarch64-unknown-linux-musl.tar.gz) |
-| macOS Apple silicon | [aarch64 macOS tar.gz](https://github.com/xuio/fastspice/releases/download/v1.2.0/fastspice-1.2.0-aarch64-apple-darwin.tar.gz) |
+| Linux x86-64-v3 | [x86_64 Linux tar.gz](https://github.com/xuio/fastspice/releases/download/v1.3.0/fastspice-1.3.0-x86_64-unknown-linux-musl.tar.gz) |
+| Linux arm64 | [aarch64 Linux tar.gz](https://github.com/xuio/fastspice/releases/download/v1.3.0/fastspice-1.3.0-aarch64-unknown-linux-musl.tar.gz) |
+| macOS Apple silicon | [aarch64 macOS tar.gz](https://github.com/xuio/fastspice/releases/download/v1.3.0/fastspice-1.3.0-aarch64-apple-darwin.tar.gz) |
 
 ## Windows
 
@@ -68,8 +69,8 @@ scoop install fastspice
 fastspice --version
 ```
 
-Without Scoop, download the [x64 ZIP](https://github.com/xuio/fastspice/releases/download/v1.2.0/fastspice-1.2.0-x86_64-pc-windows-msvc.zip)
-or [arm64 ZIP](https://github.com/xuio/fastspice/releases/download/v1.2.0/fastspice-1.2.0-aarch64-pc-windows-msvc.zip).
+Without Scoop, download the [x64 ZIP](https://github.com/xuio/fastspice/releases/download/v1.3.0/fastspice-1.3.0-x86_64-pc-windows-msvc.zip)
+or [arm64 ZIP](https://github.com/xuio/fastspice/releases/download/v1.3.0/fastspice-1.3.0-aarch64-pc-windows-msvc.zip).
 Check the archive with `Get-FileHash` against the release checksums, extract it
 and run `.\fastspice.exe --version` from the directory containing the executable.
 On x64, keep `fastspice-ami.exe` beside `fastspice.exe` for IBIS-AMI models.
@@ -77,11 +78,11 @@ On x64, keep `fastspice-ami.exe` beside `fastspice.exe` for IBIS-AMI models.
 ## Python
 
 Use a virtual environment with CPython 3.9+ on macOS arm64 or glibc-based Linux
-x86-64-v3 or arm64. The [wheels](https://pypi.org/project/fastspice/1.2.0/#files)
+x86-64-v3 or arm64. The [wheels](https://pypi.org/project/fastspice/1.3.0/#files)
 contain the native simulator. Run this from an activated environment.
 
 ```sh
-python -m pip install fastspice==1.2.0
+python -m pip install fastspice==1.3.0
 python -c "import fastspice; print(fastspice.__file__)"
 ```
 
@@ -122,9 +123,9 @@ coordinator and workers on matching builds. Check the source identity with
 
 Use Rust 1.93 or newer. The prebuilt releases include profile-guided optimizations. They also
 contain the coil on a magnetic core with hysteresis, the memory interface test `fastspice ddr` and the eye of a
-data link `fastspice link`; a build from source refuses all three by name. The archives for Windows x64 and
-Linux x64 have a second program, `fastspice-ami`: `fastspice link` calls the models of chip makers with it, so keep
-both in the same folder.
+data link `fastspice link`; a build from source refuses all three by name. The archives for Windows x64,
+Linux x64 and Apple silicon have helper programs, `fastspice-ami` and `fastspice-ami.exe`: `fastspice link` calls the
+models of chip makers with them, those for Windows on Linux and the Mac through Wine. Keep them in the folder of `fastspice`.
 Install the [published CLI](https://crates.io/crates/fastspice) on arm64 with Cargo.
 
 ```sh
@@ -137,13 +138,13 @@ On x86-64, enable the CPU features the solver requires. In a POSIX shell, run
 RUSTFLAGS="-C target-cpu=x86-64-v3" cargo install --locked fastspice
 ```
 
-To pin the registry version, add `--version '=1.2.0'`. Keep all distributed workers on the same build.
+To pin the registry version, add `--version '=1.3.0'`. Keep all distributed workers on the same build.
 
 To build directly from the release tag, use the workspace package name
 `fs-cli`. Keep the same CPU flag for x86-64 builds outside the checkout.
 
 ```sh
-cargo install --locked --git https://github.com/xuio/fastspice --tag v1.2.0 fs-cli
+cargo install --locked --git https://github.com/xuio/fastspice --tag v1.3.0 fs-cli
 ```
 
 With Nix flakes, try `nix run github:xuio/fastspice -- --version`. For the Python
@@ -162,12 +163,12 @@ npm install @fastspice/browser
 import { createFastspice } from "@fastspice/browser";
 ```
 
-To match the playground’s 1.2.0 engine, pin `@fastspice/browser@1.2.0`.
+To match the playground’s 1.3.0 engine, pin `@fastspice/browser@1.3.0`.
 For Vite, set `optimizeDeps: { exclude: ["@fastspice/browser"] }` and
 `worker: { format: "es" }`. The [npm example](https://www.npmjs.com/package/@fastspice/browser#readme)
 runs an RC transient and reads the measured voltage.
 
-The [GitHub release tarball](https://github.com/xuio/fastspice/releases/download/v1.2.0/fastspice-1.2.0.tgz)
+The [GitHub release tarball](https://github.com/xuio/fastspice/releases/download/v1.3.0/fastspice-1.3.0.tgz)
 uses the unscoped name `fastspice`. For that build, follow the
 [tarball guide](../web/packages/fastspice/) for import paths and Vite configuration.
 

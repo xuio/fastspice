@@ -1,0 +1,17 @@
+* Parameters of the calling subcircuit, own circuit (P7)
+* Simulator: PSPICE
+.SUBCKT TOP a PARAMS: RV=2k
+.PARAM DM=3 IV=4
+X1 a MID
+.ENDS
+.SUBCKT MID a
+.PARAM IV=5
+X1 a LOW
+.ENDS
+* DM from TOP, two levels up; GL only from the deck; IV from MID, the nearest; RV from TOP
+.SUBCKT LOW a PARAMS: DM={DM} GL={GL*2}
+R1 a 0 {DM}
+R2 a 0 {GL}
+R3 a 0 {RV*IV}
+C1 a 0 1u IC={IV}
+.ENDS

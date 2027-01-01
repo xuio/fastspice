@@ -30,7 +30,7 @@ use fs_ir::{InstId, InstKind, UnknownKind, Value};
 
 use crate::api::{CellId, Class, DISCARD, Decline, DeviceKind, Group, Init, Phase, PlanCx};
 use crate::devlanes::group::{KCx, KOut, KState, Kernel, LaneGroup, LaneInfo};
-use crate::devlanes::{F2, Mask, Real, integrate_st, pnjlim};
+use crate::devlanes::{F2, Mask, Real, charge_noise, integrate_st, pnjlim};
 use crate::diode::{BOLTZ, CHARGE, CTOK, JCap, REFTEMP};
 use crate::lane_struct;
 use crate::params;
@@ -1331,6 +1331,8 @@ impl Kernel for Bjt {
         let mut geqbx = zero;
         let mut cqsub = zero;
         let mut cqbx = zero;
+        // rounding of the charge currents, for the convergence test
+        let mut qn = zero;
         let charged = cx.phase != Phase::DcOp || cx.smsig;
         let (mut qbe, mut qbc, mut qbx, mut qsub) = (zero, zero, zero, zero);
         let (mut cqbe, mut cqbc) = (zero, zero);
@@ -1467,6 +1469,10 @@ impl Kernel for Bjt {
                 gcsub = ag0 * capsub;
                 cqbx = integrate_st(cx.step, qbx, st, S_QBX, S_CQBX);
                 geqbx = ag0 * capbx;
+                qn = charge_noise(cx.step, qbe, capbe)
+                    + charge_noise(cx.step, qbc, capbc)
+                    + charge_noise(cx.step, qbx, capbx)
+                    + charge_noise(cx.step, qsub, capsub);
                 if hqs.any() {
                     let c = integrate_st(cx.step, qbcx, st, S_QBCX, S_CQBCX);
                     cbcx = R::sel(hqs, c, zero);
@@ -1549,8 +1555,11 @@ impl Kernel for Bjt {
         let rb_now = gx * vbb;
         let rb_hat = s0(S_GX) * vbb;
         let convfail = if cx.init == Init::Float {
-            let resid =
-                |now: R, pred: R| (now - pred).abs().gt(rt * now.abs().fmax(pred.abs()) + at);
+            let resid = |now: R, pred: R| {
+                (now - pred)
+                    .abs()
+                    .gt(rt * now.abs().fmax(pred.abs()) + at + qn)
+            };
             let mut fail = resid(cc, cchat).or(resid(cb, cbhat));
             let hsub = p.hsub.gt(zero);
             if hsub.any() {

@@ -12,7 +12,7 @@ use super::judge::{Pass, Signal};
 use super::measured::{self, Measured};
 use super::preset::{self, LeftOut};
 use super::sample::Sample;
-use super::tests;
+use super::tests::{self, touch::Limit};
 use crate::study_file::{
     Condition, Data, Entry, Node, Problems, Span, Table, conditions, fields, named, need_number,
     number, number_text, unknown, whole,
@@ -149,6 +149,8 @@ pub struct Plan {
     pub strays: Vec<(String, f64)>,
     pub ports: Vec<Port>,
     pub pass: Vec<Pass>,
+    /// Those with `touch`: only `touch-current` reads them, and it reads no others.
+    pub touch: Vec<Limit>,
     pub tests: Vec<Test>,
     pub variants: Vec<Variant>,
     pub conditions: Vec<Condition>,
@@ -281,6 +283,7 @@ impl Plan {
             strays: Vec::new(),
             ports: Vec::new(),
             pass: Vec::new(),
+            touch: Vec::new(),
             tests: Vec::new(),
             variants: Vec::new(),
             conditions: Vec::new(),
@@ -305,7 +308,7 @@ impl Plan {
                 "time_limit" => f.time_limit = positive(e, "time_limit", false, &mut p),
                 "board" => board(e, &mut f, &mut p),
                 "port" => f.ports = ports(e, &mut p),
-                "pass" => f.pass = passes(e, &mut p),
+                "pass" => (f.pass, f.touch) = passes(e, &mut p),
                 "test" => f.tests = test_list(e, &mut p),
                 "variant" => f.variants = variants(e, dir, &mut p),
                 "condition" => f.conditions = conditions(e, &mut p),
@@ -356,7 +359,11 @@ impl Plan {
         if f.ports.is_empty() && !f.tests.is_empty() && presets.is_empty() {
             let own = |t: &Test| match t.kind.as_str() {
                 "magnetic-field" | "impulse-field" | "esd-plane" => true,
-                "radiated-emission" => t.keys.0.iter().any(|e| e.key == "loops"),
+                "radiated-emission" => t
+                    .keys
+                    .0
+                    .iter()
+                    .any(|e| e.key == "loops" || e.key == "curves"),
                 _ => false,
             };
             if f.tests.iter().all(|t| own(t) && t.ports.is_none()) {
@@ -382,7 +389,7 @@ impl Plan {
             p.at(
                 0,
                 "there is no [port.NAME]; only a plan whose tests all act on the board itself \
-                 (magnetic-field, impulse-field, esd-plane, radiated-emission with loops) needs none",
+                 (magnetic-field, impulse-field, esd-plane, radiated-emission with loops or curves) needs none",
             );
         }
         for w in &self.filters {
@@ -416,9 +423,14 @@ impl Plan {
                     );
                 }
             }
+            // a line with touch is no criterion of another test, and the other way round
+            let names: Vec<&str> = match t.kind.as_str() {
+                "touch-current" => self.touch.iter().map(|x| x.name.as_str()).collect(),
+                _ => self.pass.iter().map(|x| x.name.as_str()).collect(),
+            };
             for n in t.pass.iter().flatten() {
-                if !self.pass.iter().any(|x| x.name == *n) {
-                    let all = self.pass.iter().map(|x| x.name.as_str());
+                if !names.contains(&n.as_str()) {
+                    let all = names.iter().copied();
                     p.at(
                         t.line,
                         format!(
@@ -606,7 +618,7 @@ fn ports(e: &Entry, p: &mut Problems) -> Vec<Port> {
     out
 }
 
-fn passes(e: &Entry, p: &mut Problems) -> Vec<Pass> {
+fn passes(e: &Entry, p: &mut Problems) -> (Vec<Pass>, Vec<Limit>) {
     const KEYS: [&str; 9] = [
         "signal",
         "min",
@@ -618,8 +630,12 @@ fn passes(e: &Entry, p: &mut Problems) -> Vec<Pass> {
         "energy",
         "sample",
     ];
-    let mut out = Vec::new();
+    let (mut out, mut touch) = (Vec::new(), Vec::new());
     for (x, t) in tables(e, p) {
+        if t.get("touch").is_some() {
+            touch.extend(Limit::new(x, t, p));
+            continue;
+        }
         let name = format!("[pass.{}]", x.key);
         let before = p.list.len();
         fields(&name, &x.value, &KEYS, p);
@@ -689,7 +705,7 @@ fn passes(e: &Entry, p: &mut Problems) -> Vec<Pass> {
             (None, Ok(())) => {}
         }
     }
-    out
+    (out, touch)
 }
 
 fn test_list(e: &Entry, p: &mut Problems) -> Vec<Test> {

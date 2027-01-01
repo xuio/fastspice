@@ -1,0 +1,7 @@
+* Parameters of the calling subcircuit: R1 = 3, R2 = 14, R3 = 2k*5 = 10k, IC = 5
+.include callers.lib
+.param GL=7
+X1 a TOP
+V1 a 0 1
+.op
+.end

@@ -266,13 +266,13 @@ Schematics drawn in LTspice (`.asc`) run directly.
 
 | Area | Support |
 | :--- | :--- |
-| Analyses | Transient, AC, DC sweep, operating point, noise, transfer function, `.meas`, `.four`, `.fra`, `.step`, `.machine` and harmonic balance (`.hb`) |
-| Models | Passives and parasitics, coupled inductors, sources, diodes, BJTs, JFETs, MOSFETs (levels 1–3, BSIM3, BSIM4, VDMOS), IGBTs, switches, transmission lines, behavioral sources, A-devices and Verilog-A. The 1.2.0 release binaries, wheels, browser SDK and playground also support magnetic cores with hysteresis and memory interface tests. The release CLI adds `fastspice link`. See [source build limits](docs/INSTALL.md#build-from-source). |
+| Analyses | Transient, AC, DC sweep, operating point, noise, transfer function, `.meas`, `.four`, `.fra`, `.step`, `.machine`, harmonic balance (`.hb`) and the settled state of a converter with its loop gain (`.pop`) |
+| Models | Passives and parasitics, coupled inductors, sources, diodes, BJTs, JFETs, MOSFETs (levels 1–3, BSIM3, BSIM4, VDMOS), IGBTs, switches, transmission lines, behavioral sources, A-devices and Verilog-A. The 1.3.0 release binaries, wheels, browser SDK and playground also support magnetic cores with hysteresis, memory interface tests and the eye test of data links. See [source build limits](docs/INSTALL.md#build-from-source). |
 | Networks and links | S-parameters of a circuit (`.net`), Touchstone files as parts and as SPICE subcircuits, lossy coupled lines, IBIS drivers and receivers, eye diagrams, memory interface test with the real supply network (`fastspice ddr`), eye of a fast data link, also with IBIS-AMI models (`fastspice link`) |
 | Design studies | Optimizer (`fastspice opt`) and tolerance study (`fastspice tol`), from the command line and Python |
 | Signal analysis | Settling, jitter, stability, distortion, noise, power, FFT and short-time spectra |
 | EMC | CISPR 16 receiver, emission limits, immunity test pulses and test plans for a board (`fastspice emc`) |
-| Execution | Native CLI, Python, WebAssembly, SSH and TLS-pinned workers |
+| Execution | Native CLI, Python, WebAssembly, SSH and TLS-pinned workers; [Rust library](docs/USER-GUIDE.md#84-from-a-rust-program) (experimental) |
 
 Unsupported features stop the run with **exit code 3** and a diagnostic key such as
 `lt:elem:U`. The [user guide](docs/USER-GUIDE.md) covers compatibility, exit codes,
@@ -311,7 +311,7 @@ Simulation errors fail the step. Check design limits separately with the
 
 The reference is LTspice 17.2.4 in batch mode. Tests compare measurements and waveforms.
 Cross-platform bitwise equality was verified during 1.0 development on macOS arm64,
-Linux x86-64 and arm64, and Windows x64 and arm64. The v1.2.0 release binaries have
+Linux x86-64 and arm64, and Windows x64 and arm64. The v1.3.0 release binaries have
 not been rechecked for cross-platform bitwise equality.
 
 </details>

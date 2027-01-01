@@ -133,3 +133,89 @@ fn far_op_without_a_second_solution_is_kept_bit_for_bit() {
         "kept OP: same run summary as fs_openv=0"
     );
 }
+
+/// Runs a deck text; what it said on stderr and its log.
+fn said(what: &str, deck: &str) -> (String, String) {
+    let d = fs_spec::tempdir::TempDir::new("openv");
+    std::fs::write(d.path().join("t.net"), format!("* {what}\n{deck}\n.end\n")).unwrap();
+    let out = Command::new(fs_spec::bin_exe!("fastspice"))
+        .current_dir(d.path())
+        .args(["-b", "t.net"])
+        .output_timeout()
+        .expect("spawn fastspice");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(0), "{what}: {err}");
+    let log = std::fs::read(d.path().join("t.log")).unwrap();
+    (err, fs_out::log::decode_log(&log))
+}
+
+const BEYOND: &str = "WARNING: core:op:beyond: ";
+
+/// 1 mA times 1/gmin = 1 GV on a node without a load: one WARNING with the node and its
+/// value, in every analysis that starts from an operating point, and one for a whole `.step`.
+#[test]
+fn a_voltage_no_circuit_has_is_named_once() {
+    let deck = "V1 a 0 1\nR1 a 0 1k\nG1 0 out a 0 1m\nR2 out 0 {r}\n";
+    for card in [
+        ".op",
+        ".tran 1m",
+        ".ac dec 1 1 10",
+        ".noise V(out) V1 dec 1 1 10",
+    ] {
+        let (err, log) = said(card, &format!("{deck}{card}\n.param r=1e12"));
+        assert_eq!(err.matches(BEYOND).count(), 1, "{card}: {err}");
+        assert!(err.contains("V(out) = 1.000e9 V"), "{card}: {err}");
+        assert_eq!(log.matches(BEYOND).count(), 1, "{card}: {log}");
+    }
+    // 1 V, 1 GV and 10 GV
+    let (err, log) = said(
+        "step",
+        &format!("{deck}.op\n.step param r list 1k 1e12 1e13"),
+    );
+    assert_eq!(err.matches(BEYOND).count(), 1, "{err}");
+    assert!(err.contains("(2 of 3 points"), "{err}");
+    assert_eq!(log.matches(BEYOND).count(), 1, "{log}");
+}
+
+/// Large values that are meant: a 200 kV line, a source of 2 MV itself, and a behavioral
+/// source whose voltage is a number (1 GOhm).
+#[test]
+fn a_large_value_that_is_meant_gets_no_warning() {
+    for source in ["V1 a 0 200k", "V1 a 0 2meg", "B1 a 0 V=if(time<1,1e9,2)"] {
+        let (err, log) = said(source, &format!("{source}\nR1 a 0 10k\n.op"));
+        assert!(
+            !err.contains(BEYOND) && !log.contains(BEYOND),
+            "{source}: {err}"
+        );
+    }
+}
+
+/// The direct Newton runs away to 2.75 GV, the second solution of V(x), and gmin stepping
+/// finds nothing (between 0.5 and 1.5 mS on every node V(a) has no solution). Source stepping
+/// finds the point by hand: V(x) = 1.6 V(in)^2 = 1.6 V and V(a) = 2/3 V.
+#[test]
+fn source_stepping_replaces_a_voltage_no_circuit_has() {
+    let deck = "V1 in 0 1\nB1 x 0 I=1m*atan(V(x)-1.6*V(in)**2)*(1-V(x)/1e9)\nR1 x 0 1e12\n\
+                R2 in a 1k\nR3 y a 2k\nB2 y 0 V=V(in)*if(V(a)<0.5*V(in),1,0)\n\
+                .param n=1\n.meas op a PARAM V(a)";
+    let (_, log) = said("kept", &format!("{deck}\n.op\n.options fs_openv=0"));
+    assert!(log.contains(BEYOND), "the direct Newton's point: {log}");
+    for card in [".op", ".ac dec 1 1 10", ".op\n.step param n list 1 2 3"] {
+        let (err, log) = said(card, &format!("{deck}\n{card}"));
+        assert!(!err.contains(BEYOND) && !log.contains(BEYOND), "{err}");
+        assert_eq!(
+            err.matches("NOTICE: core:op:envelope: ").count(),
+            1,
+            "{err}"
+        );
+        assert!(
+            err.contains("source stepping found V(x) = 1.600000e0 V"),
+            "{err}"
+        );
+        assert!(log.contains("Source stepping succeeded"), "{log}");
+        assert!(
+            card == ".ac dec 1 1 10" || log.contains("0.66666"),
+            "V(a): {log}"
+        );
+    }
+}

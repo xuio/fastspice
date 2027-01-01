@@ -9,6 +9,7 @@
 pub mod cispr16_1_1;
 pub mod cispr16_1_2;
 pub mod cispr16_2_3;
+pub mod iec60990;
 pub mod iec61000_3_3;
 pub mod iec61000_4_11;
 pub mod iec61000_4_12;

@@ -1,4 +1,4 @@
-* PSpice VSWITCH / ISWITCH in AC, control derivative with DC across the switch
+* VSWITCH / ISWITCH in AC, control derivative with DC across the switch
 V1 e 0 2
 R1 e e1 100
 S1 e1 0 c1 0 VS1

@@ -8,12 +8,18 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use fs_ir::{Analysis, Circuit, InstKind, NetPort, NetPortKind};
 use fs_out::plot::{Column, Plot};
+use fs_out::post::to_plot;
 use fs_sparam::touchstone::{Format, Version, WriteOptions, write};
 use fs_sparam::{C64, NPort, NoisePoint};
 
-use crate::job::JobError;
+use crate::emc::network::element;
+use crate::engine::{self, Caches};
+use crate::job::{Control, JobError, Opts, OutputPlan, core_err, simulate_point_as};
+use crate::points::Reader;
 
 /// First comment line of every file `--snp` writes: a file without it is never replaced.
 const MARK: &str = "! fastspice --snp";
@@ -363,6 +369,138 @@ pub fn networks(plots: &[Plot], log: &str) -> Result<Vec<RunNet>, String> {
     Ok(out)
 }
 
+/// Resistance of a tie: that of the shunt every floating group has at the operating point, which it
+/// takes the place of. So the operating point stays that of the deck.
+const TIE: f64 = 1.0 / fs_spec::defaults::FLOAT_SHUNT_G.value;
+
+/// Point `step` of an `.ac` deck once more with 0 Hz as its only frequency: the same matrices around
+/// the same operating point. Every node group that only capacitors hold is tied to ground and the tie
+/// is one more port behind the network's own; the nodes tied.
+fn zero_run(
+    pts: &mut Reader,
+    step: usize,
+    o: &Opts,
+    caches: &Caches,
+) -> Result<(Plot, Vec<String>), String> {
+    let text = |e: JobError| e.message();
+    let floating =
+        |c: &Circuit| engine::floating(&Arc::new(c.clone()), o.spec).map_err(|e| text(core_err(e)));
+    let mut c = (*pts.circuit(step).map_err(text)?).clone();
+    only_s(&mut c, vec![0.0]);
+    let ties = floating(&c)?;
+    for name in &ties {
+        let Some(node) = c.unknowns.iter().position(|u| u.name == name.as_str()) else {
+            continue; // inside a device: found again below
+        };
+        let elem = c.instances.len() as u32;
+        let part = element(&format!("tie{elem}"), InstKind::Resistor, &[node, 0], TIE);
+        c.instances.push(part);
+        for n in &mut c.nets {
+            n.ports.push(NetPort {
+                name: name.clone(),
+                kind: NetPortKind::Resistor,
+                plus: node as u32,
+                minus: 0,
+                elem: Some(elem),
+                rser: None,
+                z0: TIE,
+            });
+        }
+    }
+    // a capacitor with `IC=` counts as a connection there, but is none at 0 Hz
+    let mut bare = c.clone();
+    (bare.instances.iter_mut()).for_each(|i| i.params.retain(|p| p.key != "ic"));
+    if let Some(node) = floating(&bare)?.first() {
+        return Err(only_capacitors(node));
+    }
+    Ok((run_plot(c, o, caches)?, ties))
+}
+
+/// Leaves of the outputs of an `.ac` circuit only S, at the frequencies `f`.
+fn only_s(c: &mut Circuit, f: Vec<f64>) {
+    if let Some(Analysis::Ac { sweep, list, .. }) = c.analyses.first_mut() {
+        (*sweep, *list) = (fs_ir::Sweep::List, f);
+    }
+    c.loopgains.clear();
+    c.saves.clear();
+    c.net_saves.clear();
+    (c.nets.iter_mut()).for_each(|n| (n.noise, n.stab) = (false, false));
+}
+
+fn run_plot(c: Circuit, o: &Opts, caches: &Caches) -> Result<Plot, String> {
+    let plan = OutputPlan::new(&c, o);
+    let p = simulate_point_as(&Arc::new(c), o, Control::default(), plan, caches, None);
+    let p = p.map_err(|e| e.message())?;
+    to_plot(p.out.data.first().ok_or("no result")?, None)
+}
+
+/// S of the network of an `.ac` deck at the frequencies `f`, without the messages of a run.
+pub(crate) fn s_at(deck: &Path, o: &Opts, f: &[f64]) -> Result<Vec<C64>, String> {
+    let pts = Reader::open(deck, o).map_err(|e| e.message())?;
+    let mut c = (**pts.first()).clone();
+    only_s(&mut c, f.to_vec());
+    let net = c.nets.first().ok_or("no network")?;
+    let (source, n) = (net.source.clone(), net.ports.len());
+    matrix(&run_plot(c, o, &Caches::default())?, &source, n, f.len())
+}
+
+fn only_capacitors(node: &str) -> String {
+    format!("nothing but capacitors holds node {node}")
+}
+
+/// S at 0 Hz of a network with the reference impedances `z0`, from a [`zero_run`]. The voltage of a
+/// tied node is open at 0 Hz: S is exact if no port sees it, else there is none.
+fn zero_row(plot: &Plot, ties: &[String], source: &str, z0: &[f64]) -> Result<Vec<C64>, String> {
+    let (n, all) = (z0.len(), z0.len() + ties.len());
+    let s = matrix(plot, source, all, 1)?;
+    for (k, node) in ties.iter().enumerate() {
+        let q = n + k;
+        // S_pq = 2 V_p sqrt(TIE / z0_p), S_qq = 2 V_q - 1: the port's voltage over the node's. An
+        // open voltage of 1 V then moves S by about as much. A rounding error of the matrix is
+        // 1e-16 of its largest conductance, 1000 S and more next to small series resistances.
+        let v = |p: usize| s[p * all + q].re.abs() / 2.0 * (z0[p] / TIE).sqrt();
+        let own = (s[q * all + q].re + 1.0).abs() / 2.0;
+        if !(0..n).all(|p| v(p) <= 1e-9 * own) {
+            return Err(only_capacitors(node));
+        }
+    }
+    Ok((0..n).flat_map(|i| s[i * all..][..n].to_vec()).collect())
+}
+
+/// Puts S at 0 Hz in front of the networks of `deck` (in step order), if its sweep leaves 0 Hz out.
+/// The first network without a value there, and why; it stays as it is.
+pub(crate) fn add_zero_hz(deck: &Path, o: &Opts, nets: &mut [RunNet]) -> Option<(usize, String)> {
+    if (nets.iter()).any(|n| !n.net.large_signal().is_empty() || n.net.f().first() == Some(&0.0)) {
+        return None;
+    }
+    let mut pts = match Reader::open(deck, o) {
+        Ok(p) => p,
+        Err(e) => return Some((0, e.message())),
+    };
+    if matches!(
+        pts.first().analyses.first(),
+        Some(Analysis::Ac { hb: true, .. })
+    ) {
+        return Some((0, "the sweep is not around an operating point".into()));
+    }
+    let caches = Caches::default();
+    let (mut last, mut missing) = (None, None);
+    for (k, n) in nets.iter_mut().enumerate() {
+        let (_, plot) = match last.take().filter(|(step, _)| *step == n.step) {
+            Some(l) => last.insert(l),
+            None => last.insert((n.step, zero_run(&mut pts, n.step, o, &caches))),
+        };
+        let row = (plot.as_ref().map_err(String::clone))
+            .and_then(|(p, ties)| zero_row(p, ties, &n.source, n.net.z0()))
+            .and_then(|s| n.net.clone().with_zero_hz(s).map_err(|e| e.to_string()));
+        match row {
+            Ok(net) => n.net = net,
+            Err(e) => missing = missing.or(Some((k, e))),
+        }
+    }
+    missing
+}
+
 /// The value of `--snp=`.
 pub fn format(v: &str) -> Option<Format> {
     Some(match v.to_ascii_lowercase().as_str() {
@@ -432,7 +570,7 @@ pub fn targets(decks: &[PathBuf]) -> Vec<(String, PathBuf)> {
 /// Whether the `--snp` run of one of `decks` removes or replaces the file `p` of [`targets`]:
 /// always when an earlier run wrote it, else when a deck computes the network of that name (the
 /// file is then in the way; [`export`] would refuse it after the simulation).
-pub(crate) fn replaces(p: &Path, decks: &[&Path], o: &crate::job::Opts) -> bool {
+pub(crate) fn replaces(p: &Path, decks: &[&Path], o: &Opts) -> bool {
     if ours(p) {
         return true;
     }
@@ -491,8 +629,14 @@ pub fn impossible_noise(p: &NPort) -> Option<String> {
 }
 
 /// Write the Touchstone files of the finished run of `deck`: `<deck>.s2p`; with several networks
-/// `<deck>.<source>.s2p`; `.step` point k `<deck>.step<k>.s2p`. Messages go to `err`.
-pub fn export(deck: &Path, format: Format, err: &mut dyn Write) -> Result<Vec<PathBuf>, JobError> {
+/// `<deck>.<source>.s2p`; `.step` point k `<deck>.step<k>.s2p`. A sweep without 0 Hz gets a row
+/// there ([`add_zero_hz`]). Messages go to `err`.
+pub fn export(
+    deck: &Path,
+    o: &Opts,
+    format: Format,
+    err: &mut dyn Write,
+) -> Result<Vec<PathBuf>, JobError> {
     let read = |ext: &str| {
         let p = deck.with_extension(ext);
         std::fs::read(&p).map_err(|e| io(&p, &e))
@@ -500,7 +644,7 @@ pub fn export(deck: &Path, format: Format, err: &mut dyn Write) -> Result<Vec<Pa
     let log = fs_out::log::decode_log(&read("log")?);
     let raw = fs_out::raw::read_raw(&read("raw")?)
         .map_err(|e| JobError::Io(format!("--snp {}: {e}", deck.display())))?;
-    let nets = networks(&raw.plots, &log)
+    let mut nets = networks(&raw.plots, &log)
         .map_err(|e| JobError::Io(format!("--snp {}: {e}", deck.display())))?;
     if nets.is_empty() {
         let _ = writeln!(
@@ -511,6 +655,7 @@ pub fn export(deck: &Path, format: Format, err: &mut dyn Write) -> Result<Vec<Pa
         );
         return Ok(Vec::new());
     }
+    let missing = add_zero_hz(deck, o, &mut nets);
     let several = nets.iter().any(|n| n.source != nets[0].source);
     let steps: Vec<&str> = log
         .lines()
@@ -560,6 +705,13 @@ pub fn export(deck: &Path, format: Format, err: &mut dyn Write) -> Result<Vec<Pa
         v2 |= w.version == Version::V2;
         std::fs::write(&p, &w.bytes).map_err(|e| io(&p, &e))?;
         files.push(p);
+    }
+    if let Some((n, why)) = missing {
+        let _ = writeln!(
+            err,
+            "NOTICE: --snp {}: no row at 0 Hz: {why}",
+            files[n].display()
+        );
     }
     if nets.iter().any(|n| !n.net.large_signal().is_empty()) {
         let _ = writeln!(

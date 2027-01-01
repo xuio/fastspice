@@ -990,7 +990,7 @@ fn vector(a: &[f64], n: usize, mu: C64) -> Vec<C64> {
 /// All eigenvalues of the real `n` x `n` matrix `a` (by rows): Householder's reduction to
 /// Hessenberg form, then QR steps with Wilkinson's shift in complex numbers (Golub, Van Loan,
 /// "Matrix Computations", 7.4 and 7.5).
-fn eigenvalues(a: &[f64], n: usize) -> Result<Vec<C64>, String> {
+pub(crate) fn eigenvalues(a: &[f64], n: usize) -> Result<Vec<C64>, String> {
     // squares of numbers above 1e154 are out of range, and below 1e-154
     let big = a.iter().fold(0.0, |m, a| fs_spec::fmax(m, a.abs()));
     if big > 1e100 || big > 0.0 && big < 1e-10 {

@@ -11,9 +11,9 @@
 //! - LTspice does NOT load `lib/cmp/standard.*` implicitly in batch mode (probe `f4_std.net`:
 //!   "Unable to find definition of model 1n4148"); an undefined model is an error.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use fs_ir::SrcLoc;
 
@@ -22,6 +22,11 @@ use crate::lex::{glue_param_list, kv, split_tokens};
 use crate::source::{self, Card, SplitFile};
 use crate::sx;
 use crate::{FrontOptions, Severity, Swap, Swaps};
+
+mod kept;
+mod place;
+pub use kept::{Library, Table};
+pub use place::Place;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {
@@ -133,6 +138,8 @@ pub struct Scope {
     pub elems: Vec<ElemCard>,
     /// `vars:` defaults on a SIMetrix `.subckt` line (name, expression text).
     pub sx_vars: Vec<(String, String)>,
+    /// Default nodes of the last ports: `OPTIONAL: node=default` of a PSpice file.
+    pub optional: Vec<String>,
     /// The preprocessor program of a SIMetrix body: set once the body uses `vars:`,
     /// `.VAR`, `.IF`, `.WHILE`, `.ERROR` or a `{` line; then it holds every element card of
     /// the body (and `elems` stays empty), run per instance by the elaborator.
@@ -163,6 +170,7 @@ impl Scope {
             snps: HashMap::new(),
             elems: Vec::new(),
             sx_vars: Vec::new(),
+            optional: Vec::new(),
             sx: None,
             ics: Vec::new(),
             signature: String::new(),
@@ -186,12 +194,12 @@ pub struct Directive {
     pub dialect: Dialect,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Lib {
     pub title: String,
     pub files: Vec<FileInfo>,
-    pub scopes: Vec<Scope>,
-    pub models: Vec<ModelDef>,
+    pub scopes: Table<Scope>,
+    pub models: Table<ModelDef>,
     pub directives: Vec<Directive>,
     /// `.global` node names (lower case).
     pub globals: Vec<String>,
@@ -210,6 +218,8 @@ pub struct Lib {
     pub hdl: Vec<HdlFile>,
     /// Table files of lossy lines (`W ... N= FILE=`), read with the deck.
     pub line_files: Vec<crate::elab::line::LineFile>,
+    /// The texts between `.file NAME` and `.endf`, by lower-case name; `None`: two that differ.
+    pub texts: HashMap<String, Option<String>>,
     /// The files of `wavefile=` sources.
     pub wave_files: Vec<WaveFile>,
     /// The files that `.hb ... start=` names: file of the card, name as written, content.
@@ -231,6 +241,13 @@ pub struct Lib {
     pub ps_stdlib: Option<usize>,
     /// File id of the built-in library text (not a file of the run: kept out of `Deck::files`).
     pub ps_stdlib_file: Option<u32>,
+    /// PSpice's own model library ([`PS_NOM`]) as a PSpice deck names it, when it is not there
+    pub ps_nom: Option<String>,
+    /// So many scopes (but the global one) and models, those of a [`Library`], are known to have
+    /// no random function ([`has_random`]).
+    pub not_random: (usize, usize),
+    /// Places whose part is chosen per run.
+    pub places: Vec<Place>,
 }
 
 /// Text of the built-in PSpice standard-library parts (clean-room, P3).
@@ -240,8 +257,18 @@ pub const PS_STDLIB_NAMES: [&str; 8] = [
     "dbreak", "qbreakn", "qbreakp", "mbreakn", "mbreakp", "jbreakn", "jbreakp", "zx",
 ];
 
+/// The [`PS_STDLIB_NAMES`] that are a whole token of a card of the file.
+fn std_names(split: &SplitFile) -> &BTreeSet<&'static str> {
+    split.std_names.get_or_init(|| {
+        (split.cards.iter())
+            .flat_map(|c| c.text.split(|ch: char| ch.is_ascii_whitespace()))
+            .filter_map(|t| (PS_STDLIB_NAMES.into_iter()).find(|n| n.eq_ignore_ascii_case(t)))
+            .collect()
+    })
+}
+
 /// One `.hdl` Verilog-A source.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct HdlFile {
     /// resolved path
     pub path: String,
@@ -250,9 +277,10 @@ pub struct HdlFile {
     pub modules: Vec<(String, usize)>,
 }
 
+#[derive(Clone)]
 struct Loaded {
     id: u32,
-    split: Rc<SplitFile>,
+    split: Arc<SplitFile>,
 }
 
 /// A file named by `.tran ... start=`: as [`HbStartFile`].
@@ -303,9 +331,11 @@ pub struct Loader<'a> {
     sx_open: HashMap<usize, Vec<crate::sx::Frame>>,
 }
 
-/// Dot cards of the SIMetrix/SIMPLIS dialect that neither LTspice nor PSpice has (survey of
-/// $FASTSPICE_SIMPLIS_LIB and $FASTSPICE_MINDI_LIB: `.simulator` blocks, `.node_map`, `.var`,
-/// `.if/.while` preprocessing, ...). Any of them declines the deck with `sx:dialect`.
+/// PSpice's own model libraries, which every deck it writes names, needed or not.
+const PS_NOM: [&str; 2] = ["nom.lib", "nom_pspti.lib"];
+
+/// Dot cards of the SIMetrix/SIMPLIS dialect that neither LTspice nor PSpice has
+/// (`.simulator` blocks, `.node_map`, `.var`, `.if/.while` preprocessing, ...). Any of them declines the deck with `sx:dialect`.
 const SIMETRIX_CARDS: [&str; 19] = [
     ".simulator",
     ".node_map",
@@ -349,6 +379,41 @@ fn detect_dialect(text: &str) -> Dialect {
     Dialect::LtSpice
 }
 
+/// A library file written for SIMetrix or SIMPLIS without the marker line (SX-2): it has a
+/// `.node_map` or `.simulator` card or, in a subcircuit, `vars:` on the `.subckt` card, `.var` or
+/// `.if {`. LTspice and PSpice have none of them, so a file with one was refused before.
+fn is_sx_library(text: &str) -> bool {
+    let (mut sub, mut head) = (false, false);
+    for line in text.lines() {
+        let l = line.trim_start().as_bytes();
+        let is = |w: &str| {
+            l.len() >= w.len()
+                && l[..w.len()].eq_ignore_ascii_case(w.as_bytes())
+                && (l.get(w.len())).is_none_or(|c| c.is_ascii_whitespace() || *c == b'{')
+        };
+        let rest = |n: usize| l[n..].trim_ascii();
+        match l.first() {
+            Some(b'.') => {
+                head = is(".subckt");
+                sub = (sub || head) && !is(".ends");
+                if is(".node_map")
+                    || is(".simulator") && !rest(10).eq_ignore_ascii_case(b"default")
+                    || sub && (is(".var") || is(".if") && rest(3).starts_with(b"{"))
+                {
+                    return true;
+                }
+            }
+            Some(b'+' | b'*') | None => {}
+            Some(_) => head = false,
+        }
+        let comment = matches!(l.first(), Some(b'*') | None);
+        if head && !comment && l.windows(5).any(|w| w.eq_ignore_ascii_case(b"vars:")) {
+            return true;
+        }
+    }
+    false
+}
+
 /// ngspice control-language commands that run an analysis themselves (manual ch. 17.5).
 const NG_CONTROL_ANALYSES: [&str; 11] = [
     "op", "tran", "ac", "dc", "noise", "tf", "pz", "sens", "disto", "pss", "sp",
@@ -365,10 +430,27 @@ pub fn detect_deck_dialect(text: &str) -> Dialect {
             && t[8..].chars().next().is_none_or(char::is_whitespace)
     });
     if control {
-        Dialect::Ngspice
-    } else {
-        detect_dialect(text)
+        return Dialect::Ngspice;
     }
+    match detect_dialect(text) {
+        Dialect::LtSpice if is_simplis_deck(text) => Dialect::Simetrix,
+        d => d,
+    }
+}
+
+/// A main file for SIMPLIS without the marker line: it has an `.init` card, a `.pop` card with a
+/// logic part as its trigger, or the option `psp_npt`. LTspice has none of them.
+fn is_simplis_deck(text: &str) -> bool {
+    text.lines().filter(|l| l.starts_with('.')).any(|l| {
+        let l = l.to_ascii_lowercase();
+        let has = |w: &str| l.contains(w);
+        match l.split_whitespace().next() {
+            Some(".init") => true,
+            Some(".pop") => has("trig_gate="),
+            Some(".option" | ".options") => has("psp_npt"),
+            _ => false,
+        }
+    })
 }
 
 /// A file name of a deck with the separators of this system (rule of [`resolve_ci`]).
@@ -764,6 +846,7 @@ impl<'a> Loader<'a> {
     fn read(&mut self, path: &Path, is_deck: bool) -> std::io::Result<Loaded> {
         let canon = match &self.opts.vfs {
             Some(v) => v.canonical(path)?,
+            None if is_deck && self.opts.swaps.name_only => path.to_path_buf(),
             None => canonical(path),
         };
         self.lib.opened.push((path.to_path_buf(), canon.clone()));
@@ -801,7 +884,11 @@ impl<'a> Loader<'a> {
                 (None, true) => self
                     .opts
                     .dialect
-                    .unwrap_or_else(|| detect_deck_dialect(&text)),
+                    .unwrap_or_else(|| match &self.opts.library {
+                        Some(l) => detect_deck_dialect(&(l.cards() + &text)),
+                        None => detect_deck_dialect(&text),
+                    }),
+                (None, false) if is_sx_library(&text) => Dialect::Simetrix,
                 (None, false) => detect_dialect(&text),
             };
             if is_deck && dialect == Dialect::Ngspice {
@@ -814,7 +901,7 @@ impl<'a> Loader<'a> {
             };
             (split, dialect)
         };
-        let split = Rc::new(split);
+        let split = Arc::new(split);
         let id = self.lib.files.len() as u32;
         self.lib.files.push(FileInfo {
             path: canon.clone(),
@@ -907,6 +994,9 @@ impl<'a> Loader<'a> {
             return Ok(());
         }
         self.stack.push(path.to_path_buf());
+        if let Some(l) = &self.opts.library {
+            self.start_from(l);
+        }
         let mut scopes = vec![0usize];
         self.process(
             f.id,
@@ -935,20 +1025,26 @@ impl<'a> Loader<'a> {
             self.include(&f.to_string_lossy(), None, at, &mut vec![0], "lib", true);
         }
         let mut twice: Vec<(SrcLoc, String)> = Vec::new();
-        for s in &self.lib.scopes[scopes..] {
+        for s in self.lib.scopes.iter().skip(scopes) {
             if let Some(n) = s.name.strip_suffix("#dup")
                 && s.parent == Some(0)
                 && let Some(&first) = self.lib.scopes[0].subckts.get(n)
-                && first < scopes
+                && (first < scopes || !swaps.places.is_empty())
                 && self.lib.scopes[first].signature != s.signature
             {
                 twice.push((s.loc, format!("the subcircuit {n}")));
             }
         }
-        for m in self.lib.models[models..].iter().filter(|m| m.scope == 0) {
+        for (i, m) in self.lib.models.iter().enumerate().skip(models) {
+            if m.scope != 0 {
+                continue;
+            }
             let class = model_class(&m.type_name);
-            let old = (self.lib.models[..models].iter())
-                .rfind(|o| o.scope == 0 && o.name == m.name && model_class(&o.type_name) == class);
+            // the files of a list of parts must agree with each other too
+            let before = if swaps.places.is_empty() { models } else { i };
+            let old = (self.lib.models.iter().take(before))
+                .filter(|o| o.scope == 0 && o.name == m.name && model_class(&o.type_name) == class)
+                .last();
             if old
                 .is_some_and(|o| (&o.type_name, &o.ako, &o.body) != (&m.type_name, &m.ako, &m.body))
             {
@@ -986,6 +1082,12 @@ impl<'a> Loader<'a> {
                 self.diags.push(Severity::Error, "fs:swap", None, m);
             }
         }
+        for p in &swaps.places {
+            if let Err(m) = self.place(p) {
+                let m = format!("{}: {m}", p.elem);
+                self.diags.push(Severity::Error, "fs:swap", None, m);
+            }
+        }
     }
 
     fn swap_name(&mut self, s: &Swap) -> Result<(), String> {
@@ -997,18 +1099,7 @@ impl<'a> Loader<'a> {
             ));
         }
         let lib = &self.lib;
-        let first = |t: &str| split_tokens(t).first().map(|t| t.to_lowercase());
-        let at = (lib.scopes[0].elems.iter())
-            .position(|c| first(&c.text).as_ref() == Some(&low))
-            .ok_or(
-                "the deck has no such part at its top level (a part inside a subcircuit \
-                    cannot be exchanged)",
-            )?;
-        let text = &lib.scopes[0].elems[at].text;
-        let mut toks = match crate::elab::expand_node_groups(text, usize::MAX) {
-            Some(t) => split_tokens(&t),
-            None => split_tokens(text),
-        };
+        let (at, mut toks) = place::top_card(lib, &low)?;
         let p = model_at(lib, &low, &toks)?;
         let letter = low.chars().next().unwrap_or(' ');
         if letter == 'x' && !is_subckt(lib, new) {
@@ -1029,7 +1120,7 @@ impl<'a> Loader<'a> {
     }
 
     /// The cards of every file read so far, by file id.
-    pub(crate) fn splits(&self) -> HashMap<u32, Rc<SplitFile>> {
+    pub(crate) fn splits(&self) -> HashMap<u32, Arc<SplitFile>> {
         (self.cache.values())
             .map(|l| (l.id, l.split.clone()))
             .collect()
@@ -1044,21 +1135,10 @@ impl<'a> Loader<'a> {
                 .iter()
                 .any(|s| s.subckts.contains_key(n) || s.models.contains_key(n))
         };
-        let mut wanted = false;
-        'files: for l in self.cache.values() {
-            if self.lib.files[l.id as usize].dialect != Dialect::PSpice {
-                continue;
-            }
-            for c in &l.split.cards {
-                for t in c.text.split(|ch: char| ch.is_ascii_whitespace()) {
-                    let t = t.to_ascii_lowercase();
-                    if PS_STDLIB_NAMES.contains(&t.as_str()) && !defined(&self.lib, &t) {
-                        wanted = true;
-                        break 'files;
-                    }
-                }
-            }
-        }
+        let wanted = (self.cache.values())
+            .filter(|l| self.lib.files[l.id as usize].dialect == Dialect::PSpice)
+            .flat_map(|l| std_names(&l.split))
+            .any(|n| !defined(&self.lib, n));
         if !wanted {
             return;
         }
@@ -1152,6 +1232,15 @@ impl<'a> Loader<'a> {
                 sev = Severity::Note;
                 m += " (LTspice's models; not needed when the schematic has its own)";
             }
+            let file = target.rsplit(['/', '\\']).next().unwrap_or(target);
+            if self.lib.scopes[0].dialect == Dialect::PSpice
+                && PS_NOM.iter().any(|n| file.eq_ignore_ascii_case(n))
+            {
+                sev = Severity::Notice;
+                m += " (PSpice's own models; not needed when the deck's files define every part, \
+                      else name its folder with --lib)";
+                self.lib.ps_nom = Some(file.to_string());
+            }
             self.diags.push(sev, key, Some(card_loc), m);
             return;
         };
@@ -1198,11 +1287,64 @@ impl<'a> Loader<'a> {
                     file: f.id,
                     line: 1,
                 }),
-                ".subckt without .ends at the end of an included file",
+                format!(
+                    ".subckt {} (line {}) without .ends at the end of an included file",
+                    self.lib.scopes[scopes[depth]].name, self.lib.scopes[scopes[depth]].loc.line
+                ),
             );
             scopes.truncate(depth);
         }
         self.stack.pop();
+    }
+
+    /// `.func f(x) {...}`, also written `.param f(x)='...'`.
+    #[cold]
+    fn func_card(&mut self, sc: usize, rest: &str, loc: SrcLoc) {
+        match parse_func(rest) {
+            Some((name, args, body)) => {
+                // LTspice 17.2.4 (probes tests/decks/devprobe/tg_func_dup,
+                // bp_func_*): a second global definition of the name (any arity,
+                // same body or unused included) or a global .param of that name is
+                // the fatal "Duplicate definitions for f"; in a subcircuit the
+                // first definition is used; a local .func shadows a global one
+                let scope = &mut self.lib.scopes[sc];
+                let global = scope.parent.is_none();
+                if global && (scope.funcs.contains_key(&name) || scope.params.contains_key(&name)) {
+                    self.diags.push(
+                                    Severity::Error,
+                                    "lt:func:duplicate",
+                                    Some(loc),
+                                    format!(
+                                        "duplicate definition of {name} (LTspice: \"Fatal Error: Duplicate definitions for {name}\")"
+                                    ),
+                                );
+                } else {
+                    let sub = scope.name.clone();
+                    match scope.funcs.entry(name) {
+                        std::collections::hash_map::Entry::Occupied(o) => {
+                            self.diags.push(
+                                            Severity::Warning,
+                                            "lt:func:duplicate-local",
+                                            Some(loc),
+                                            format!(
+                                                "duplicate .func {} in subcircuit {sub}: the first definition is used",
+                                                o.key()
+                                            ),
+                                        );
+                        }
+                        std::collections::hash_map::Entry::Vacant(v) => {
+                            v.insert(FuncDef { args, body, loc });
+                        }
+                    }
+                }
+            }
+            None => self.diags.push(
+                Severity::Error,
+                "syntax:func",
+                Some(loc),
+                format!("unparsable .func {rest}"),
+            ),
+        }
     }
 
     /// A Cadence-encrypted block at `line`, attributed to the scope open at that point: inside a
@@ -1279,6 +1421,13 @@ impl<'a> Loader<'a> {
         if let Some(name) = crate::files::wavefile_of(&card.text) {
             self.wave_file(card.loc.file, name);
         }
+        if card.text.starts_with(['x', 'X'])
+            && card.text.contains('.')
+            && let Some((c, ..)) = crate::elab::snp::on_line(&split_tokens(&card.text), card.loc)
+            && !self.lib.scopes[sc].snps.contains_key(&c.name)
+        {
+            self.snp_card(sc, c);
+        }
         if self.lib.scopes[sc].sx.is_some() {
             self.sx_push(sc, sx::Node::Card(card));
         } else {
@@ -1289,11 +1438,13 @@ impl<'a> Loader<'a> {
     /// Reads a data file named by a card of file `from`, found like an `.include`: its canonical
     /// path and content, or why there is none.
     fn data_file(&mut self, from: u32, name: &str) -> Result<(String, Vec<u8>), String> {
-        let base = self.lib.files[from as usize].path.clone();
-        let Some(path) = self.resolve_include(name, &base) else {
-            return Err("file not found".to_string());
-        };
+        let path = self.data_path(from, name)?;
         self.open_data(path)
+    }
+
+    fn data_path(&mut self, from: u32, name: &str) -> Result<PathBuf, String> {
+        let base = self.lib.files[from as usize].path.clone();
+        (self.resolve_include(name, &base)).ok_or_else(|| "file not found".to_string())
     }
 
     /// Canonical path and content of a file, recorded as read.
@@ -1398,19 +1549,34 @@ impl<'a> Loader<'a> {
         let same =
             |c: &&crate::elab::snp::SnpCard| c.loc.file == card.loc.file && c.file == card.file;
         card.data = match self.lib.snps.iter().find(same) {
-            Some(c) => c.data.clone(),
-            None => match self.data_file(card.loc.file, &card.file) {
-                Ok((path, raw)) => {
+            Some(c) => {
+                card.own = c.own.clone();
+                c.data.clone()
+            }
+            None => match self.data_path(card.loc.file, &card.file).and_then(|p| {
+                let on_disk = self.opts.vfs.is_none() && !self.opts.one_shot;
+                let stamp = on_disk.then(|| crate::elab::snp::stamp(&p, 3));
+                Ok((stamp.flatten(), self.open_data(p)?))
+            }) {
+                Ok((stamp, (path, raw))) => {
+                    card.own = crate::elab::snpports::of_file(&raw);
                     let known = self.lib.snps.iter().find(|c| c.path == path);
                     card.path = path;
                     match known {
                         Some(c) => c.data.clone(),
-                        None => crate::elab::snp::read(&card.file, &raw),
+                        // a process with one deck has no use for the store
+                        None if self.opts.one_shot => crate::elab::snp::read(&card.file, &raw),
+                        None => crate::elab::snp::read_shared(&card.file, &raw, stamp),
                     }
                 }
                 Err(e) => Err(e),
             },
         };
+        if let Some(name) = card.arg("ports") {
+            let list = self.data_file(card.loc.file, &name);
+            let list = list.and_then(|(_, raw)| crate::elab::snpports::of_list(&raw));
+            card.list = Some(list.map_err(|e| format!("ports={name}: {e}")));
+        }
         let id = self.lib.snps.len();
         self.lib.scopes[sc].snps.insert(card.name.clone(), id);
         self.lib.snps.push(card);
@@ -1496,10 +1662,16 @@ impl<'a> Loader<'a> {
     fn sx_program(&mut self, sc: usize) {
         let scope = &mut self.lib.scopes[sc];
         if scope.sx.is_none() {
-            let nodes = std::mem::take(&mut scope.elems)
+            let mut nodes: Vec<_> = std::mem::take(&mut scope.elems)
                 .into_iter()
                 .map(sx::Node::Card)
                 .collect();
+            let mut ids: Vec<usize> = scope.model_defs.values().flatten().copied().collect();
+            ids.sort_unstable();
+            nodes.extend(
+                ids.into_iter()
+                    .filter_map(|id| model_node(&self.lib.models[id], id)),
+            );
             scope.sx = Some(nodes);
         }
     }
@@ -1537,6 +1709,24 @@ impl<'a> Loader<'a> {
         let in_block = self.sx_open.get(&sc).is_some_and(|f| !f.is_empty());
         match word {
             ".node_map" => self.diags.feature("sx:dot:node_map"),
+            ".file" => {
+                let (name, body) = rest.split_once('\n').unwrap_or((rest, ""));
+                let Some((body, _)) = body.rsplit_once('\n').filter(|(_, end)| {
+                    let end = end.trim_start().to_ascii_lowercase();
+                    end.starts_with(".endf")
+                }) else {
+                    let msg = format!(".file {} without .endf", name.trim());
+                    (self.diags).push(Severity::Error, "sx:dot:file", Some(loc), msg);
+                    return true;
+                };
+                self.diags.feature("sx:dot:file");
+                let name = name.trim().trim_matches('"').to_lowercase();
+                let new = Some(body.to_string());
+                let old = self.lib.texts.entry(name).or_insert(new.clone());
+                if *old != new {
+                    *old = None;
+                }
+            }
             ".graph" | ".print" | ".credit" | ".required_version" | ".post_process" | ".keep" => {
                 self.diags.push(
                     Severity::Note,
@@ -1544,6 +1734,20 @@ impl<'a> Loader<'a> {
                     Some(loc),
                     format!("{word} ignored (no effect on results)"),
                 )
+            }
+            // once a deck, whatever the number of parts that have it: no line is named
+            ".license_feature" => self.diags.push(
+                Severity::Notice,
+                "sx:dot:license_feature",
+                None,
+                ".LICENSE_FEATURE not used: it asks the original program for a licence",
+            ),
+            // start values of SIMPLIS parts, per instance (elab/simplis.rs)
+            ".init" => {
+                self.diags.feature("sx:dot:init");
+                let text = format!(".init {rest}");
+                let dialect = Dialect::Simetrix;
+                self.sx_push(sc, sx::Node::Card(ElemCard { text, loc, dialect }));
             }
             ".var" => {
                 let (name, expr) = match rest.split_once('=') {
@@ -1575,7 +1779,7 @@ impl<'a> Loader<'a> {
                 let (cond, tail) = sx_control(rest);
                 let max = if word == ".while" {
                     match tail.trim() {
-                        "" => Some(sx::WHILE_DEFAULT),
+                        "" => Some(sx::WHILE_LIMIT),
                         t => t
                             .parse::<f64>()
                             .ok()
@@ -1585,7 +1789,7 @@ impl<'a> Loader<'a> {
                                 (if m < lim { m } else { lim }) as u32
                             }),
                     }
-                } else if tail.trim().is_empty() {
+                } else if tail.trim().is_empty() || tail.trim().eq_ignore_ascii_case("then") {
                     Some(0)
                 } else {
                     None
@@ -1616,7 +1820,10 @@ impl<'a> Loader<'a> {
                         items: Vec::new(),
                     }
                 };
-                self.sx_open.entry(sc).or_default().push(frame);
+                let open = self.sx_open.entry(sc).or_default();
+                // (freeing the tree takes stack)
+                fs_spec::stack::check(open.len());
+                open.push(frame);
             }
             ".else" | ".endif" | ".endwhile" => {
                 let frames = self.sx_open.entry(sc).or_default();
@@ -1643,7 +1850,7 @@ impl<'a> Loader<'a> {
                 Severity::Unsupported,
                 "sx:pp:elseif",
                 Some(loc),
-                ".ELSEIF is not a documented preprocessor statement",
+                ".ELSEIF is not supported: write .ELSE and a nested .IF",
             ),
             ".error" => {
                 self.diags.feature("sx:pp:error");
@@ -1672,8 +1879,16 @@ impl<'a> Loader<'a> {
                     },
                 );
             }
-            ".model" | ".subckt" | ".param" | ".params" | ".func" | ".ic" | ".nodeset"
-            | ".include" | ".inc" | ".loadbias" | ".lib" | ".global"
+            // a parameter of the instances that take this branch
+            ".param" | ".params" if in_block && rest.contains('=') && !is_param_func(rest) => {
+                self.diags.feature("sx:pp:param");
+                for (name, text) in split_assignments(rest) {
+                    let name = name.to_ascii_lowercase();
+                    self.sx_push(sc, sx::Node::Param(ParamDef { name, text, loc }));
+                }
+            }
+            ".subckt" | ".param" | ".params" | ".func" | ".ic" | ".nodeset" | ".include"
+            | ".inc" | ".loadbias" | ".lib" | ".global"
                 if in_block =>
             {
                 self.diags.push(
@@ -1736,6 +1951,8 @@ impl<'a> Loader<'a> {
         let mut control: Option<(SrcLoc, Vec<String>)> = None;
         // SIMetrix encrypted-library trailer lines (`?#@...`), counted, never decoded
         let mut sx_trailer = 0u32;
+        // the program that `.simulator` names in this file
+        let mut simulator: Option<String> = None;
         for card in cards {
             // encrypted blocks: attribute to the scope open at that point
             while enc_i < enc_lines.len() && enc_lines[enc_i] < card.line {
@@ -1829,6 +2046,15 @@ impl<'a> Loader<'a> {
                 );
                 continue;
             }
+            if dialect == Dialect::Simetrix && word == ".simulator" && scopes.len() == base {
+                // a file for one program is read whole; one with parts for two is refused (SX-2)
+                let new = rest.to_ascii_lowercase();
+                let known = matches!(new.as_str(), "simplis" | "simetrix" | "default");
+                if known && (new == "default" || *simulator.get_or_insert(new.clone()) == new) {
+                    self.diags.feature("sx:dot:simulator");
+                    continue;
+                }
+            }
             if dialect == Dialect::Simetrix && self.sx_card(sc, &word, &rest, text, loc) {
                 continue;
             }
@@ -1836,7 +2062,10 @@ impl<'a> Loader<'a> {
                 // SIMetrix/SIMPLIS dialect (M2): LTspice reports "Unknown control
                 // card" and runs on without the card (probes parity/sx_*), i.e. a different
                 // circuit; we decline instead (reported at the first such card of a file).
-                if self.sx_files.contains(&file) {
+                // `.simulator default`: the following lines are for every program
+                if self.sx_files.contains(&file)
+                    || word == ".simulator" && rest.eq_ignore_ascii_case("default")
+                {
                     continue;
                 }
                 self.sx_files.push(file);
@@ -1845,7 +2074,7 @@ impl<'a> Loader<'a> {
                     "sx:dialect",
                     Some(loc),
                     format!(
-                        "{word} is a SIMetrix/SIMPLIS card; the SIMetrix dialect is not supported yet (M2)"
+                        "{word} is a SIMetrix/SIMPLIS card: put the model into a file of its own and .include it"
                     ),
                 );
                 continue;
@@ -1860,7 +2089,8 @@ impl<'a> Loader<'a> {
                 self.step_file(file, &rest);
             }
             match word.as_str() {
-                ".end" => {
+                // file 0 is the circuit's own file
+                ".end" if scopes.len() == base || file == 0 => {
                     ended = true;
                     break;
                 }
@@ -1880,7 +2110,7 @@ impl<'a> Loader<'a> {
                     let mut in_params = false;
                     // ports, then the parameter list read the LTspice way; a SIMetrix
                     // body keeps the unglued token list (its own `vars:` reading; the
-                    // glue is an LTspice rule, not probed for SIMetrix)
+                    // glue is an LTspice rule)
                     let p0 = if dialect == Dialect::Simetrix {
                         toks.len()
                     } else {
@@ -1908,7 +2138,9 @@ impl<'a> Loader<'a> {
                         );
                     }
                     let mut in_vars = false;
-                    for t in toks[1..p0].iter().chain(&glued) {
+                    let mut section = "";
+                    let mut list = toks[1..p0].iter().chain(&glued).peekable();
+                    while let Some(t) = list.next() {
                         let tl = t.to_ascii_lowercase();
                         if dialect == Dialect::Simetrix && (in_vars || tl.starts_with("vars:")) {
                             // `vars:` preprocessor variables
@@ -1929,6 +2161,30 @@ impl<'a> Loader<'a> {
                                 ),
                             }
                             continue;
+                        }
+                        if dialect == Dialect::PSpice {
+                            // the sections of a PSpice file (P8)
+                            let m = ["params:", "optional:", "text:"];
+                            let mark = m.iter().find(|m| tl.starts_with(**m));
+                            section = mark.copied().unwrap_or(section);
+                            if section == "optional:" || section == "text:" {
+                                let t2 = &t[mark.map_or(0, |m| m.len())..];
+                                match kv(t2) {
+                                    Some((k, v)) if section == "optional:" => {
+                                        s.ports.push(k.to_ascii_lowercase());
+                                        s.optional.push(v.to_string());
+                                    }
+                                    Some(_) => self.diags.feature("ps:subckt:text"),
+                                    None if t2.is_empty() => {}
+                                    None => self.diags.push(
+                                        Severity::Error,
+                                        "syntax:subckt-param",
+                                        Some(loc),
+                                        format!("unexpected token {t} after {section}"),
+                                    ),
+                                }
+                                continue;
+                            }
                         }
                         if tl == "params:" || tl == "optional:" || tl == "text:" {
                             if tl != "params:" {
@@ -1957,6 +2213,24 @@ impl<'a> Loader<'a> {
                             }
                             s.defaults.push((key, v.to_string()));
                             in_params = true;
+                        } else if in_params
+                            && t.starts_with(|c: char| c.is_ascii_alphabetic())
+                            && let Some(v) = list.next_if(|v| {
+                                v.starts_with(['{', '\'']) || crate::num::si_value(v).is_some()
+                            })
+                        {
+                            // `params: N 10 Ue 899`: the `=` may be left out (SIMetrix's public
+                            // reference, .SUBCKT)
+                            self.diags.push(
+                                Severity::Warning,
+                                "sx:subckt:param-without-equal",
+                                Some(loc),
+                                format!(
+                                    ".subckt {name}: parameters without `=` are read as name=value; \
+                                     LTspice refuses them"
+                                ),
+                            );
+                            s.defaults.push((tl, v.to_string()));
                         } else if in_params {
                             self.diags.push(
                                 Severity::Error,
@@ -1989,8 +2263,23 @@ impl<'a> Loader<'a> {
                     }
                     scopes.push(id);
                 }
-                ".ends" => {
-                    if scopes.len() <= 1 {
+                ".ends" | ".end" => {
+                    // `.end` with a `.subckt` of this included file still open closes that one,
+                    // and reading goes on (LTspice 26; two open ones need two)
+                    if word == ".end" {
+                        let open = &self.lib.scopes[*scopes.last().expect("scope")];
+                        let msg = format!(
+                            ".end closes .subckt {} (line {}) in an included file: read as .ends",
+                            open.name.trim_end_matches("#dup"),
+                            open.loc.line
+                        );
+                        self.diags.push(
+                            Severity::Warning,
+                            "syntax:subckt-closed-by-end",
+                            Some(loc),
+                            msg,
+                        );
+                    } else if scopes.len() <= 1 {
                         self.diags.push(
                             Severity::Warning,
                             "syntax:ends-without-subckt",
@@ -2185,6 +2474,10 @@ impl<'a> Loader<'a> {
                     let sec = toks.get(1).cloned();
                     self.include(&t, sec.as_deref(), loc, scopes, "lib", true);
                 }
+                // `.param f(x)='...'` is a function (IBIS-ISS 1.0, "User-defined")
+                ".param" | ".params" | ".parameter" | ".parameters" if is_param_func(&rest) => {
+                    self.func_card(sc, &rest, loc);
+                }
                 // LTspice matches the card word by its prefix: `.parameter`/`.parameters` are
                 // `.param` (probes p1/p2/p8/q7, also the duplicate fatal p4)
                 ".param" | ".params" | ".parameter" | ".parameters" => {
@@ -2240,53 +2533,7 @@ impl<'a> Loader<'a> {
                 }
                 ".func" => {
                     self.diags.feature(format!("{dprefix}:dot:func"));
-                    match parse_func(&rest) {
-                        Some((name, args, body)) => {
-                            // LTspice 17.2.4 (probes tests/decks/devprobe/tg_func_dup,
-                            // bp_func_*): a second global definition of the name (any arity,
-                            // same body or unused included) or a global .param of that name is
-                            // the fatal "Duplicate definitions for f"; in a subcircuit the
-                            // first definition is used; a local .func shadows a global one
-                            let scope = &mut self.lib.scopes[sc];
-                            let global = scope.parent.is_none();
-                            if global
-                                && (scope.funcs.contains_key(&name) || scope.params.contains_key(&name))
-                            {
-                                self.diags.push(
-                                    Severity::Error,
-                                    "lt:func:duplicate",
-                                    Some(loc),
-                                    format!(
-                                        "duplicate definition of {name} (LTspice: \"Fatal Error: Duplicate definitions for {name}\")"
-                                    ),
-                                );
-                            } else {
-                                let sub = scope.name.clone();
-                                match scope.funcs.entry(name) {
-                                    std::collections::hash_map::Entry::Occupied(o) => {
-                                        self.diags.push(
-                                            Severity::Warning,
-                                            "lt:func:duplicate-local",
-                                            Some(loc),
-                                            format!(
-                                                "duplicate .func {} in subcircuit {sub}: the first definition is used",
-                                                o.key()
-                                            ),
-                                        );
-                                    }
-                                    std::collections::hash_map::Entry::Vacant(v) => {
-                                        v.insert(FuncDef { args, body, loc });
-                                    }
-                                }
-                            }
-                        }
-                        None => self.diags.push(
-                            Severity::Error,
-                            "syntax:func",
-                            Some(loc),
-                            format!("unparsable .func {rest}"),
-                        ),
-                    }
+                    self.func_card(sc, &rest, loc);
                 }
                 ".model" => {
                     self.diags.feature(format!("{dprefix}:dot:model"));
@@ -2297,7 +2544,8 @@ impl<'a> Loader<'a> {
                     });
                     match parsed {
                         Some((name, type_name, ako, body)) => {
-                            if type_name == "lin" {
+                            let in_block = self.sx_open.get(&sc).is_some_and(|f| !f.is_empty());
+                            if type_name == "lin" && !in_block {
                                 match crate::elab::snp::lin_model(&name, &body, loc) {
                                     Ok(card) => self.snp_card(sc, card),
                                     Err(e) => self.diags.push(
@@ -2322,6 +2570,15 @@ impl<'a> Loader<'a> {
                                 loc,
                                 dialect,
                             });
+                            if in_block || self.lib.scopes[sc].sx.is_some() {
+                                // (outside a block: to see that its variables stay as they are)
+                                if let Some(n) = model_node(&self.lib.models[id], id) {
+                                    self.sx_push(sc, n);
+                                }
+                            }
+                            if in_block {
+                                continue; // only the instances that take the branch have it
+                            }
                             let scope = &mut self.lib.scopes[sc];
                             scope.models.insert(name.clone(), id);
                             let defs = scope.model_defs.entry(name.clone()).or_default();
@@ -2358,6 +2615,12 @@ impl<'a> Loader<'a> {
                         }
                     }
                 }
+                ".scale" if file != 0 || sc != 0 => self.diags.push(
+                    Severity::Error,
+                    "fs:scale:place",
+                    Some(loc),
+                    ".scale belongs into the deck itself, not into a library or a subcircuit",
+                ),
                 ".global" => {
                     self.diags.feature(format!("{dprefix}:dot:global"));
                     for t in split_tokens(&rest) {
@@ -2484,6 +2747,11 @@ impl<'a> Loader<'a> {
                         self.subckt_dot_card(&word, dprefix, loc);
                         continue;
                     }
+                    let word = match &*word {
+                        // `/OP` prints the operating point in PSpice's output file
+                        ".tran/op" if self.lib.scopes[0].dialect == Dialect::PSpice => ".tran",
+                        w => w,
+                    };
                     self.lib.directives.push(Directive {
                         word: word[1..].to_string(),
                         rest,
@@ -2559,6 +2827,12 @@ impl<'a> Loader<'a> {
     }
 }
 
+/// The program node of a `.model` card of a SIMetrix file.
+fn model_node(m: &ModelDef, id: usize) -> Option<sx::Node> {
+    let text = format!("{} {}", m.type_name, m.body);
+    (m.dialect == Dialect::Simetrix).then_some(sx::Node::Model { id, text })
+}
+
 /// The program node of a closed block.
 fn frame_node(f: sx::Frame) -> sx::Node {
     match f {
@@ -2620,6 +2894,18 @@ fn sx_control(rest: &str) -> (String, &str) {
         return (String::new(), "");
     }
     (t.to_string(), "")
+}
+
+/// `f(x, y) = ...` after `.param`. Most lines are told by the first character after the name.
+fn is_param_func(rest: &str) -> bool {
+    let name = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let n = rest.bytes().take_while(|&c| name(c)).count();
+    let args = |a: &str| !a.is_empty() && a.bytes().all(name);
+    n > 0
+        && rest.as_bytes().get(n) == Some(&b'(')
+        && rest[n + 1..].split_once(')').is_some_and(|(a, r)| {
+            a.split(',').all(|a| args(a.trim())) && r.trim_start().starts_with('=')
+        })
 }
 
 /// `.func name(args) {body}` / `= body` / `body`.
@@ -3035,7 +3321,8 @@ pub fn has_random_call(text: &str) -> bool {
 /// other than `.param`, and several calls on one card or in one parameter.
 pub fn random_unsupported(lib: &Lib) -> Vec<(&'static str, SrcLoc, String)> {
     let mut out = Vec::new();
-    for (k, sc) in lib.scopes.iter().enumerate() {
+    let known = 1..lib.not_random.0;
+    for (k, sc) in (lib.scopes.iter().enumerate()).filter(|(k, _)| !known.contains(k)) {
         let texts = sc
             .params
             .values()
@@ -3071,7 +3358,7 @@ pub fn random_unsupported(lib: &Lib) -> Vec<(&'static str, SrcLoc, String)> {
             }
         }
     }
-    for m in &lib.models {
+    for m in lib.models.iter().skip(lib.not_random.1) {
         if has_random_call(&m.body) {
             out.push((
                 "lt:func:random:model",
@@ -3099,7 +3386,8 @@ pub fn has_random(lib: &Lib) -> bool {
         g.params.values().any(|p| has_random_call(&p.text))
             || g.elems.iter().any(|e| has_random_call(&e.text))
     });
-    top || lib.scopes.iter().any(|s| s.sx.is_some()) || !random_unsupported(lib).is_empty()
+    top || (lib.scopes.iter().skip(lib.not_random.0)).any(|s| s.sx.is_some())
+        || !random_unsupported(lib).is_empty()
 }
 
 #[cfg(test)]

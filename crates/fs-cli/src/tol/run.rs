@@ -22,7 +22,7 @@ use crate::job;
 use crate::study::{self, RunResult, RunSpec, Status, Study, StudyError, StudyOptions};
 use crate::study_file::{Part, StudyFile, Want, exit};
 use crate::study_journal::{Entry, Header, Journal};
-use crate::tol::alt::Alternative;
+use crate::tol::alt::{Alternative, Variant};
 use crate::tol::{Config, Plan};
 
 /// Runs with every part moved a little, for the numerical noise: pairs that move all parts by the
@@ -392,6 +392,7 @@ pub fn header(
     h.file(name, file_bytes);
     let mut all = so.opts.clone();
     all.swaps.files = c.files();
+    parts(f, &mut all.swaps)?;
     h.deck_inputs(&f.dir, &f.deck_path(), &all)
         .map_err(|e| Failure::new(exit::IO, e))?;
     h.option("seed", o.seed.unwrap_or(f.seed));
@@ -439,6 +440,24 @@ pub fn open(
     Ok(Study::open(&f.deck_path(), so, procs)?)
 }
 
+/// Puts the lists of `[parts]` on their places. The browser build reads no study files.
+fn parts(f: &StudyFile, s: &mut fs_front::Swaps) -> Result<(), Failure> {
+    #[cfg(not(target_family = "wasm"))]
+    crate::opt::parts::Parts::read(f)?.into_swaps(s);
+    #[cfg(target_family = "wasm")]
+    let _ = (f, s);
+    Ok(())
+}
+
+/// Puts the parts of the variant `v` on the board, and the lists of the places whose part the
+/// optimizer chose ([`Options::base`]).
+fn swap(f: &StudyFile, v: Option<&Variant>, s: &mut fs_front::Swaps) -> Result<(), Failure> {
+    let text = s.text.take();
+    *s = v.map(|v| v.swaps.clone()).unwrap_or_default();
+    s.text = text;
+    parts(f, s)
+}
+
 /// The circuit of a run of the journal, and the run.
 fn again(
     f: &StudyFile,
@@ -448,9 +467,7 @@ fn again(
 ) -> Result<(Study, RunSpec), Failure> {
     let name = old.alternative.as_deref().unwrap_or("");
     let v = c.variants.iter().find(|v| v.name == name);
-    let text = so.opts.swaps.text.take();
-    so.opts.swaps = v.map(|v| v.swaps.clone()).unwrap_or_default();
-    so.opts.swaps.text = text;
+    swap(f, v, &mut so.opts.swaps)?;
     let study = open(f, so, None)?;
     let spec = RunSpec {
         index: old.run,
@@ -612,10 +629,7 @@ pub fn boards(
             n => Failure::new(e.code, format!("{n}: {}", e.message)),
         };
         let mut so = so.clone();
-        so.opts.swaps = fs_front::Swaps {
-            text: so.opts.swaps.text.take(),
-            ..v.swaps.clone()
-        };
+        swap(f, Some(v), &mut so.opts.swaps)?;
         // nor may the journal be a file the deck reads
         if let Some(p) = &o.journal {
             job::check_journal(&f.deck_path(), &so.opts, p)
@@ -623,7 +637,8 @@ pub fn boards(
         }
         let parts = fs_front::Swaps {
             values: f.values(),
-            ..v.swaps.clone()
+            text: None,
+            ..so.opts.swaps.clone()
         };
         let study = open(f, so, workers.and_then(|w| w(&parts))).map_err(of)?;
         let config = c.of(v);

@@ -455,6 +455,8 @@ fn g16_discrete(k: fs_ir::InstKind) -> bool {
             | K::PCSwitch
             | K::LtADevice
             | K::LtMachine
+            | K::SxLogic
+            | K::SxDigital
     )
 }
 
@@ -1478,23 +1480,11 @@ impl Guards {
 
     /// `fs_bloc`: the earliest crossing, as a fraction of the step,
     /// of the located decisions `loc` (`PlanCx::locate`) that flipped since the last accepted
-    /// point, their crossing values linear between `c0` (there) and `c1` (the candidate). A
-    /// condition-only comparison counts only when an `if` of the same source changed its branch
-    /// too (else the source's value did not jump). `None` when none flipped, or when the values
-    /// show no crossing.
+    /// point (`last`), their crossing values linear between `c0` (there) and `c1` (the
+    /// candidate). A condition-only comparison counts only when an `if` of the same source
+    /// changed its branch too (else the source's value did not jump). `None` when none flipped,
+    /// or when the values show no crossing.
     pub fn loc_cross(
-        &self,
-        bits: &[bool],
-        loc: &[u32],
-        inst: &[fs_ir::InstId],
-        c0: &[f64],
-        c1: &[f64],
-    ) -> Option<f64> {
-        self.loc_cross_from(&self.last_bits, bits, loc, inst, c0, c1)
-    }
-
-    /// [`Guards::loc_cross`] with the bits `last` of the last accepted point.
-    pub fn loc_cross_from(
         &self,
         last: &[bool],
         bits: &[bool],
@@ -1527,6 +1517,44 @@ impl Guards {
             best = Some(best.map_or(f, |b| fmin(b, f)));
         }
         best
+    }
+
+    /// The jump to locate in a candidate (`fs_bloc`): [`Guards::loc_cross`], and for `gates`
+    /// (`fs_bloc=2`, `Plan::dec_gate`) the earliest input crossing that switched its output.
+    /// `c`: the crossing values one point before the accepted one, there and at the candidate;
+    /// `r`: this step over the last. An input that jumps itself (a gate behind another one)
+    /// shows no place: it counts only when nothing that moves on as before crossed.
+    pub fn loc_jump(
+        &self,
+        p: &crate::plan::Plan,
+        gates: &[[u32; 2]],
+        last: Option<&[bool]>,
+        bits: &[bool],
+        c: [&[f64]; 3],
+        r: f64,
+    ) -> Option<f64> {
+        let last = last.unwrap_or(&self.last_bits);
+        let mut best = self.loc_cross(last, bits, &p.dec_loc, &p.dec_inst, c[1], c[2]);
+        let mut jumped: Option<f64> = None;
+        for &[d, o] in gates {
+            let (d, o) = (d as usize, o as usize);
+            if bits[d] == last[d] || bits[o] == last[o] {
+                continue;
+            }
+            let (c0, c1) = (c[1][d], c[2][d]);
+            let f = c0 / (c0 - c1);
+            if !(0.0..=1.0).contains(&f) {
+                continue;
+            }
+            let (dc, was) = (c1 - c0, (c0 - c[0][d]) * r);
+            let to = if (dc - was).abs() <= 0.5 * dc.abs() {
+                &mut best
+            } else {
+                &mut jumped
+            };
+            *to = Some(to.map_or(f, |b| fmin(b, f)));
+        }
+        best.or(jumped)
     }
 
     /// Diagnostics (`Sim::set_g4_extra`): a flip of an `extra` decision vs the last accepted point.
@@ -2910,7 +2938,8 @@ mod tests {
         g.last_bits = vec![false; 3];
         let (loc, inst) = ([0u32, 2], [7u32, 7, 9]);
         let c0 = [-1.0, -0.5, -3.0];
-        let f = |bits: [bool; 3], c1: [f64; 3]| g.loc_cross(&bits, &loc, &inst, &c0, &c1);
+        let f =
+            |bits: [bool; 3], c1: [f64; 3]| g.loc_cross(&g.last_bits, &bits, &loc, &inst, &c0, &c1);
         assert_eq!(f([false; 3], [1.0, 0.5, 1.0]), None);
         assert_eq!(f([true, true, false], [3.0, 0.5, -1.0]), Some(0.25));
         // the branch did not change: the source did not jump

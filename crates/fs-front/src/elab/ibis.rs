@@ -26,7 +26,7 @@ use crate::Severity;
 use crate::lex::{kv, split_tokens};
 
 /// An `.ibis` card.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct IbisCard {
     /// Lower case.
     pub name: String,

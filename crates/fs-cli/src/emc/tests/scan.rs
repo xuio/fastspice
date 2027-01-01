@@ -11,7 +11,7 @@
 
 use fs_emi::analyze::{Resolution, eng_fmt, resolution};
 use fs_emi::judge::{Judge, points};
-use fs_emi::limits::{FinalRow, Limit, RETUNE_WINDOW_DB, Retuned};
+use fs_emi::limits::{Detector, FinalRow, Limit, RETUNE_WINDOW_DB, Retuned};
 use fs_emi::radiate::Curve;
 use fs_emi::rare::{Unrest, shortest, unrest};
 use fs_emi::rx::{MAX_RECORD, Reading, periodic_record};
@@ -60,7 +60,7 @@ impl Line {
         }
     }
     pub fn add(&self, f: f64) -> Option<f64> {
-        self.factor.as_ref().map_or(Some(0.0), |c| c.at(f))
+        self.factor.as_ref().map_or(Some(0.0), |c| c.near(f))
     }
 }
 
@@ -84,6 +84,8 @@ pub struct Scan {
     /// Highest frequency of interest; what lies above and has limits is open.
     pub top: f64,
     pub rows: usize,
+    /// The first `curves` lines are curves of the user: the sum of their readings is read too.
+    pub curves: usize,
     /// Keeps the highest reading of every range ([`range`]), to compare variants.
     pub ranges: bool,
 }
@@ -159,13 +161,17 @@ enum Gap {
     Factor(usize),
     /// The window of this line cannot be carried on until the next event.
     Rest(usize, Unrest),
+    /// The user has a limit where the receiver does not read.
+    Unread,
 }
 
 /// One reading against its limit.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 struct Hit {
     line: usize,
     average: bool,
+    /// The peak instead of the quasi-peak.
+    peak: bool,
     f: f64,
     reading: f64,
     limit: f64,
@@ -210,7 +216,29 @@ impl Scan {
         if self.period.is_none() {
             rx = rx.found_period();
         }
-        Some(rx.with_qp(QpModel::default()))
+        Some(rx.with_qp(self.model(QpModel::default())))
+    }
+
+    /// `other`, or the peak in its place.
+    fn model(&self, other: QpModel) -> QpModel {
+        match self.limits.first() {
+            Detector::Peak => QpModel::Peak,
+            _ => other,
+        }
+    }
+
+    /// The same for the limits of the peak, if there are any.
+    fn peaks(&self) -> Option<Scan> {
+        let limits = self.limits.peaks()?;
+        Some(Scan {
+            limits,
+            ..self.clone()
+        })
+    }
+
+    /// The names of the two readings of a [`Limit`].
+    fn names(&self) -> [&'static str; 2] {
+        [self.limits.first().name(), "average"]
     }
 
     /// The limits as the receiver sees its readings, before `factor` and `shift`.
@@ -237,12 +265,12 @@ impl Scan {
         if top < hi {
             gaps.push((top, hi, Gap::Top));
         }
+        if self.limits.own().is_some_and(|t| t.unread.is_some()) {
+            gaps.push((lo, hi, Gap::Unread));
+        }
         for (i, l) in self.lines.iter().enumerate() {
-            if let Some(end) = l.factor.as_ref().and_then(|c| c.f.last()) {
-                if *end < top * (1.0 - 1e-9) {
-                    gaps.push((*end, top, Gap::Factor(i)));
-                }
-            }
+            let holes = l.factor.iter().flat_map(|c| c.holes(lo, top));
+            gaps.extend(holes.map(|(a, b)| (a, b, Gap::Factor(i))));
         }
         let mut loudest = vec![f64::NEG_INFINITY; self.lines.len()];
         for b in bands(self.limits, self.top) {
@@ -270,7 +298,9 @@ impl Scan {
             let open = |y: &[f64]| match self.every {
                 Some((every, _)) => {
                     let rec = periodic_record(t, y, t0, t1, b.fmax(), MAX_RECORD);
-                    Receiver::new(&rec.faded(), b)?.every(every)
+                    let rx = Receiver::new(&rec.faded(), b)?.every(every)?;
+                    // it has a quasi-peak of its own
+                    Some(rx.with_qp(self.model(QpModel::Exponential)))
                 }
                 None => self.receiver(t, y, (t0, t1), b, n),
             };
@@ -282,6 +312,7 @@ impl Scan {
                 None => None,
             };
             let mut long = false;
+            let (mut summed, mut grid_sum) = (Vec::new(), BTreeMap::<u64, [f64; 3]>::new());
             for (line, y) in lines.iter().enumerate() {
                 let own = &self.lines[line];
                 let freqs: Vec<f64> = (inside.iter().copied())
@@ -310,6 +341,11 @@ impl Scan {
                 loudest[line] =
                     (s.iter()).fold(loudest[line], |m, r| fs_spec::fmax(m, dbu_of_peak(r.pk)));
                 each(line, &freqs, &qp, &av, (&steps, drift), &mut rx);
+                for (i, f) in freqs.iter().enumerate().filter(|_| line < self.curves) {
+                    let x = grid_sum.entry(f.to_bits()).or_default();
+                    let lin = |db: f64| fs_libm::pow(10.0, db / 20.0);
+                    *x = [x[0] + 1.0, x[1] + lin(qp[i]), x[2] + lin(av[i])];
+                }
                 let mut again = |f: f64| {
                     let r = rx.peak_search(f, true);
                     // a neighbour outside the range is not the peak of a point in it
@@ -395,10 +431,12 @@ impl Scan {
                     });
                     let both = [(false, r.qp, Some(r.qp_limit)), (true, av, r.av_limit)];
                     for (average, reading, limit) in both {
+                        let limit = limit.filter(|l| l.is_finite());
                         if let (Some(reading), Some(limit)) = (reading, limit) {
                             hits.push(Hit {
                                 line,
                                 average,
+                                peak: !average && self.limits.first() == Detector::Peak,
                                 f: r.f,
                                 reading,
                                 limit,
@@ -414,6 +452,31 @@ impl Scan {
                                     let db = |x| dbu_of_peak(of(x)) + add(r.f);
                                     (db(c), db(d))
                                 }),
+                            });
+                        }
+                    }
+                }
+                if line < self.curves {
+                    summed.push(rx);
+                }
+            }
+            if self.curves > 1 && summed.len() == self.curves {
+                for r in self.sum(&mut summed, &grid_sum, (f0, end)) {
+                    for (average, reading, limit) in
+                        [(false, r.qp, Some(r.qp_limit)), (true, r.av, r.av_limit)]
+                    {
+                        let limit = limit.filter(|l| l.is_finite());
+                        if let Some((reading, limit)) = reading.zip(limit) {
+                            hits.push(Hit {
+                                line: self.lines.len(),
+                                average,
+                                peak: !average && self.limits.first() == Detector::Peak,
+                                f: r.f,
+                                reading,
+                                limit,
+                                low: steps.low(r.f),
+                                drift,
+                                ..Hit::default()
                             });
                         }
                     }
@@ -438,8 +501,54 @@ impl Scan {
                 }
             ));
         }
-        // what is over its limit first, then what is in doubt, what a slow beat could hide, and the
-        // smallest margin, counted with what the time step may hide
+        self.sort(&mut hits);
+        Ok((hits, gaps))
+    }
+
+    /// The largest possible sum of the curves, where all of them have a value: that of their
+    /// readings. No detector reads a sum higher than its parts together, whatever their phases are.
+    /// Only the worst place, or it would take the rows of the curves themselves.
+    /// `grid`: sums of the quasi-peak and of the average (not in dB) over the bits of a frequency.
+    fn sum(
+        &self,
+        rx: &mut [Receiver],
+        grid: &BTreeMap<u64, [f64; 3]>,
+        ends: (f64, f64),
+    ) -> Vec<FinalRow> {
+        let all = || grid.iter().filter(|x| x.1[0] == self.curves as f64);
+        let of = |i: usize| -> Vec<f64> { all().map(|x| 20.0 * log10(x.1[i])).collect() };
+        let freqs: Vec<f64> = all().map(|x| f64::from_bits(*x.0)).collect();
+        let mut again = |f: f64| {
+            // each curve can have its peak at another place near f
+            let places: Vec<f64> = rx
+                .iter_mut()
+                .map(|r| r.peak_search(f, false).freq)
+                .collect();
+            let sum = |f: f64| {
+                let (mut qp, mut av) = (0.0, 0.0);
+                for (l, rx) in self.lines.iter().zip(rx.iter_mut()) {
+                    let (part, r) = (fs_libm::pow(10.0, l.add(f)? / 20.0), rx.read(f, true));
+                    (qp, av) = (qp + part * r.qp, av + part * r.av);
+                }
+                let (qp, av) = (Some(dbu_of_peak(qp)), Some(dbu_of_peak(av)));
+                Some(Retuned { f, qp, av })
+            };
+            let inside = places.into_iter().filter(|f| (ends.0..=ends.1).contains(f));
+            (inside.chain([f]).filter_map(sum)).reduce(|a, b| if b.qp > a.qp { b } else { a })
+        };
+        final_table(
+            &freqs,
+            Some(&of(1)),
+            Some(&of(2)),
+            self.limits,
+            1,
+            Some(&mut again),
+        )
+    }
+
+    /// What is over its limit first, then what is in doubt, what a slow beat could hide, and the
+    /// smallest margin, counted with what the time step may hide.
+    fn sort(&self, hits: &mut Vec<Hit>) {
         hits.sort_by(|a, b| {
             let m = |h: &Hit| {
                 let [slow, hint] = h.slow.unwrap_or([h.reading; 2]);
@@ -452,7 +561,6 @@ impl Scan {
             a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
         });
         hits.truncate(self.rows);
-        Ok((hits, gaps))
     }
 }
 
@@ -464,12 +572,20 @@ impl OwnReader for Scan {
         near: Option<f64>,
         line: Option<&str>,
     ) -> Result<Spot, String> {
+        if self.limits.peaks().is_some() {
+            return Err(format!(
+                "not with limits for the peak yet; take the peak rows out of {} for this",
+                self.limits.id()
+            ));
+        }
         let hz = |f: f64| eng_fmt(f, "Hz").trim().to_string();
         let (near, worst) = match near {
             Some(f) => (f, None),
             None => {
                 let (hits, _) = self.scan(t, y, true, &mut |_, _, _, _, _, _| {})?;
-                let h = hits.first().ok_or("the test gives no reading")?;
+                // the sum of curves is no line of the deck
+                let one = hits.iter().find(|h| h.line < self.lines.len());
+                let h = one.ok_or("the test gives no reading")?;
                 (h.f, Some(h.line))
             }
         };
@@ -532,7 +648,10 @@ impl OwnReader for Scan {
                             .map(|(a, b)| [a, b].map(|k| self.lines[k].signal.clone())),
                         freq: r.freq,
                         reading,
-                        limit: limit.qp,
+                        limit: match limit.qp.is_finite() {
+                            true => limit.qp,
+                            false => limit.avg.unwrap_or(limit.qp),
+                        },
                         average_limit: limit.avg,
                         unit: self.unit,
                         period: w.cycles.period,
@@ -561,74 +680,87 @@ impl OwnReader for Scan {
     }
 
     fn read(&self, t: &[f64], y: &[Vec<f64>]) -> Result<Vec<(String, f64)>, String> {
-        let mut most: BTreeMap<(i32, bool), Most> = BTreeMap::new();
-        let (hits, gaps) = self.scan(t, y, true, &mut |line, f, qp, av, (steps, drift), rx| {
-            if !self.ranges {
-                return;
-            }
-            let own = &self.lines[line];
-            let ends = (f[0], f[f.len() - 1]);
-            for (average, level) in [(false, qp), (true, av)] {
-                let limit = |f: f64| {
-                    let l = self.limit(f)?;
-                    if average { l.avg } else { Some(l.qp) }
-                };
-                // the points of a range, the highest first
-                let mut all: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
-                for (i, &f) in f.iter().enumerate().filter(|x| limit(*x.1).is_some()) {
-                    all.entry(range(f)).or_default().push(i);
+        let mut most: BTreeMap<(i32, bool, &str), Most> = BTreeMap::new();
+        let (mut hits, mut gaps) = (Vec::new(), Vec::new());
+        let first = self.limits.has_first() || self.limits.has_avg();
+        let peaks = self.peaks();
+        for s in first.then_some(self).into_iter().chain(&peaks) {
+            let (h, g) = s.scan(t, y, true, &mut |line, f, qp, av, (steps, drift), rx| {
+                if !s.ranges {
+                    return;
                 }
-                for (k, mut l) in all {
-                    l.sort_by(|a, b| level[*b].total_cmp(&level[*a]));
-                    let mut best = (f[l[0]], level[l[0]]);
-                    // a tone between two points is up to RETUNE_WINDOW_DB higher
-                    for &i in &l {
-                        if level[i] + RETUNE_WINDOW_DB <= best.1 {
-                            break;
-                        }
-                        // on the slope of a tone the search from its highest point finds the same
-                        // peak, if that point is in this range
-                        let near = |j: usize| {
-                            f.get(j)
-                                .is_some_and(|&f| range(f) == k && limit(f).is_some())
-                                && level[j] > level[i]
-                        };
-                        if near(i + 1) || (i > 0 && near(i - 1)) {
-                            continue;
-                        }
-                        let r = rx.peak_search(f[i], !average);
-                        if range(r.freq) != k || r.freq < ends.0 || r.freq > ends.1 {
-                            continue;
-                        }
-                        let Some(add) = own.add(r.freq) else { continue };
-                        let x = dbu_of_peak(if average { r.av } else { r.qp }) + add;
-                        if x > best.1 {
-                            best = (r.freq, x);
-                        }
-                    }
-                    let Some(limit) = limit(best.0) else { continue };
-                    let new = Most {
-                        f: best.0,
-                        reading: best.1 + self.shift,
-                        limit: limit + self.shift,
-                        points: 0,
-                        low: steps.low(best.0),
-                        drift,
+                let own = &s.lines[line];
+                let ends = (f[0], f[f.len() - 1]);
+                for (average, level) in [(false, qp), (true, av)] {
+                    let limit = |f: f64| {
+                        let l = s.limit(f)?;
+                        let l = if average { l.avg } else { Some(l.qp) };
+                        l.filter(|l| l.is_finite())
                     };
-                    let m = most.entry((k, average)).or_insert(new);
-                    if new.reading > m.reading {
-                        *m = Most {
-                            points: m.points,
-                            ..new
-                        };
+                    // the points of a range, the highest first
+                    let mut all: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
+                    for (i, &f) in f.iter().enumerate().filter(|x| limit(*x.1).is_some()) {
+                        all.entry(range(f)).or_default().push(i);
                     }
-                    m.points += l.len();
+                    for (k, mut l) in all {
+                        l.sort_by(|a, b| level[*b].total_cmp(&level[*a]));
+                        let mut best = (f[l[0]], level[l[0]]);
+                        // a tone between two points is up to RETUNE_WINDOW_DB higher
+                        for &i in &l {
+                            if level[i] + RETUNE_WINDOW_DB <= best.1 {
+                                break;
+                            }
+                            // on the slope of a tone the search from its highest point finds the same
+                            // peak, if that point is in this range
+                            let near = |j: usize| {
+                                f.get(j)
+                                    .is_some_and(|&f| range(f) == k && limit(f).is_some())
+                                    && level[j] > level[i]
+                            };
+                            if near(i + 1) || (i > 0 && near(i - 1)) {
+                                continue;
+                            }
+                            let r = rx.peak_search(f[i], !average);
+                            if range(r.freq) != k || r.freq < ends.0 || r.freq > ends.1 {
+                                continue;
+                            }
+                            let Some(add) = own.add(r.freq) else { continue };
+                            let x = dbu_of_peak(if average { r.av } else { r.qp }) + add;
+                            if x > best.1 {
+                                best = (r.freq, x);
+                            }
+                        }
+                        let Some(limit) = limit(best.0) else { continue };
+                        let new = Most {
+                            f: best.0,
+                            reading: best.1 + s.shift,
+                            limit: limit + s.shift,
+                            points: 0,
+                            low: steps.low(best.0),
+                            drift,
+                        };
+                        let m = most
+                            .entry((k, average, s.names()[usize::from(average)]))
+                            .or_insert(new);
+                        if new.reading > m.reading {
+                            *m = Most {
+                                points: m.points,
+                                ..new
+                            };
+                        }
+                        m.points += l.len();
+                    }
                 }
-            }
-        })?;
+            })?;
+            hits.extend(h);
+            // the first pass has the range of all limits, so it has the gaps of the peak too
+            let new = |g: &(f64, f64, Gap)| gaps.is_empty() || matches!(g.2, Gap::Rest(..));
+            let g: Vec<_> = g.into_iter().filter(new).collect();
+            gaps.extend(g);
+        }
+        self.sort(&mut hits);
         let mut v = Vec::new();
-        for ((k, average), m) in most {
-            let what = if average { "average" } else { "quasi-peak" };
+        for ((k, _, what), m) in most {
             for (n, x) in [
                 ("frequency", m.f),
                 ("reading", m.reading),
@@ -644,6 +776,9 @@ impl OwnReader for Scan {
             let mut put = |k: &str, x: f64| v.push((format!("row.{i}.{k}"), x));
             put("line", h.line as f64);
             put("average", f64::from(u8::from(h.average)));
+            if h.peak {
+                put("peak", 1.0);
+            }
             put("frequency", h.f);
             put("reading", h.reading + self.shift);
             put("limit", h.limit + self.shift);
@@ -675,6 +810,7 @@ impl OwnReader for Scan {
                 Gap::Top => (3.0, 0.0),
                 Gap::Factor(line) => (4.0, *line as f64),
                 Gap::Rest(line, why) => (5.0 + f64::from(*why as u8), *line as f64),
+                Gap::Unread => (-1.0, 0.0),
             };
             for (k, x) in [("from", *f0), ("to", *f1), ("why", why), ("need", need)] {
                 v.push((format!("gap.{i}.{k}"), x));
@@ -695,13 +831,16 @@ impl OwnReader for Scan {
             };
             let what = if get("average") == Some(1.0) {
                 "average"
+            } else if get("peak").is_some() {
+                "peak"
             } else {
                 "quasi-peak"
             };
             let mut r = Row::in_db(what, reading, limit, self.unit);
             if self.lines.len() > 1 {
                 let name = self.lines.get(line as usize).map(|l| l.name.clone());
-                r.at.push(("line".into(), name.unwrap_or_default()));
+                let sum = || "largest possible sum of the curves".into();
+                r.at.push(("line".into(), name.unwrap_or_else(sum)));
             }
             r.at.push(("frequency".into(), eng_fmt(f, "Hz")));
             if let Some(rate) = get("beside") {
@@ -763,6 +902,13 @@ impl OwnReader for Scan {
             };
             let s = eng_fmt(need, "s");
             let name = || self.lines.get(need as usize).map_or("a line", |l| &l.name);
+            if why < 0.0 {
+                let mut r = Row::new("range");
+                let open = self.limits.own().and_then(|t| t.unread);
+                (r.word, r.reason) = (Word::Incomplete, open.unwrap_or("").into());
+                out.push(r);
+                continue;
+            }
             if let Some(why) = Unrest::ALL.get((why as usize).wrapping_sub(5)) {
                 let mut r = Row::new("rest");
                 r.word = Word::Incomplete;
@@ -783,6 +929,7 @@ impl OwnReader for Scan {
                      has to repeat sooner"
                 ),
                 3 => "left out by the key to".into(),
+                _ if need < self.curves as f64 => format!("{} has no value there", name()),
                 _ => format!(
                     "no estimate for {}: it is longer than a third of the wavelength there",
                     name()
@@ -800,7 +947,7 @@ impl OwnReader for Scan {
         let mut out = Changes::default();
         let (lo, hi) = self.limits.range();
         for k in range(lo)..=range(hi) {
-            for what in ["quasi-peak", "average"] {
+            for what in ["quasi-peak", "average", "peak"] {
                 let get = |v: &[(String, f64)]| {
                     let x = |n: &str| {
                         let n = format!("range.{k}.{what}.{n}");
@@ -858,10 +1005,16 @@ impl OwnReader for Scan {
                 false => f.to_vec(),
             };
             for r in rx.read_many(&at, true, 1) {
-                let (Some(add), Some(limit)) = (own.add(r.freq), self.limit(r.freq)) else {
+                let peak = (self.limits.peaks()).and_then(|p| Some(limit_at(p, r.freq)?.qp));
+                let limit = self.limit(r.freq);
+                let first = limit.map(|l| l.qp).filter(|l| l.is_finite());
+                let limit = [peak.or(first), first, limit.and_then(|l| l.avg)];
+                let Some(add) = own
+                    .add(r.freq)
+                    .filter(|_| limit.iter().any(Option::is_some))
+                else {
                     continue;
                 };
-                let limit = [Some(limit.qp), Some(limit.qp), limit.avg];
                 out.push(Level {
                     line: own.name.clone(),
                     f: r.freq,
@@ -883,8 +1036,8 @@ impl OwnReader for Scan {
                 title: format!("line {}", l.name),
                 unit: self.unit,
                 curves: vec![
-                    ("quasi-peak".into(), Vec::new()),
-                    ("average".into(), Vec::new()),
+                    (self.names()[0].into(), Vec::new()),
+                    (self.names()[1].into(), Vec::new()),
                 ],
                 limits: Vec::new(),
             })
@@ -903,22 +1056,28 @@ impl OwnReader for Scan {
         let mut at = |name: &str, get: &dyn Fn(Limit) -> Option<f64>| {
             let n = 800;
             let ratio = log10(hi / lo) / n as f64;
-            let line: Vec<(f64, f64)> = (0..=n)
+            let line: Vec<Option<(f64, f64)>> = (0..=n)
                 .map(|i| match i {
                     0 => lo,
                     i if i == n => hi,
                     i => lo * fs_libm::pow(10.0, ratio * i as f64),
                 })
-                .filter_map(|f| Some((f, get(self.limit(f)?)? + shift)))
+                .map(|f| Some((f, get(self.limit(f)?)? + shift)).filter(|p| p.1.is_finite()))
                 .collect();
-            if !line.is_empty() {
+            // limits of the user can have holes
+            for part in line.split(Option::is_none).filter(|p| !p.is_empty()) {
+                let part: Vec<(f64, f64)> = part.iter().flatten().copied().collect();
                 for s in &mut out {
-                    s.limits.push((name.into(), line.clone()));
+                    s.limits.push((name.into(), part.clone()));
                 }
             }
         };
-        at("quasi-peak limit", &|l| Some(l.qp));
+        at(&format!("{} limit", self.names()[0]), &|l| Some(l.qp));
         at("average limit", &|l| l.avg);
+        for (s, p) in (out.iter_mut()).zip(self.peaks().iter().flat_map(|p| p.spectra(t, y))) {
+            s.curves.extend(p.curves.into_iter().take(1));
+            s.limits.extend(p.limits);
+        }
         out
     }
 }
@@ -939,6 +1098,7 @@ mod tests {
             shift: 0.0,
             unit: "dBuV",
             top: f64::INFINITY,
+            curves: 0,
             rows,
             ranges,
         }

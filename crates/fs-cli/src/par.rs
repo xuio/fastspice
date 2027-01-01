@@ -159,14 +159,24 @@ pub fn ordered<T: Send>(
     failed: impl Fn(&T) -> bool + Sync,
     consume: impl FnMut(usize, T) -> ControlFlow<()>,
 ) {
-    ordered_each(n, threads, budget, |_| bytes, job, failed, consume);
+    let window = threads.saturating_mul(WINDOW_PER_THREAD);
+    ordered_each(
+        n,
+        (threads, window),
+        budget,
+        |_| bytes,
+        job,
+        failed,
+        consume,
+    );
 }
 
 /// [`ordered`] for jobs that differ in size: `bytes(i)` is the estimate of job `i`. A large job
 /// that waits for memory cannot starve: the reorder window stops the small ones behind it.
+/// `window`: the results that may exist at once.
 pub fn ordered_each<'b, T: Send>(
     n: usize,
-    threads: usize,
+    (threads, window): (usize, usize),
     budget: &MemBudget,
     bytes: impl Fn(usize) -> &'b AtomicU64 + Sync,
     job: impl Fn(usize, Option<&AtomicBool>) -> T + Sync,
@@ -186,7 +196,6 @@ pub fn ordered_each<'b, T: Send>(
     let stop_at = AtomicUsize::new(n);
     let cancel = AtomicBool::new(false);
     // reorder window: the number of results consumed so far, and its wakeup
-    let window = threads.saturating_mul(WINDOW_PER_THREAD);
     let consumed = Mutex::new(0usize);
     let advanced = Condvar::new();
     let mut pending: Reorder<Result<T, Panic>> = Reorder::new(n, window);
@@ -308,7 +317,7 @@ mod tests {
             let mut seen = Vec::new();
             ordered_each(
                 50,
-                8,
+                (8, 16),
                 &budget,
                 |i| &bytes[i],
                 |i, _| {
@@ -328,6 +337,38 @@ mod tests {
             // a job larger than the budget runs alone
             assert!(most.into_inner() <= limit.max(90), "{limit}");
         }
+    }
+
+    /// The first job ends when all others that the window allows are done; no more of them start.
+    #[test]
+    fn a_stuck_job_stops_the_others_only_at_the_window() {
+        let (done, bytes, mut seen) = (AtomicUsize::new(0), AtomicU64::new(0), Vec::new());
+        let nap = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+        let job = |i: usize, _: Option<&AtomicBool>| {
+            while i == 0 && done.load(Ordering::SeqCst) < 39 {
+                nap(1);
+            }
+            if i == 0 {
+                nap(50);
+                assert_eq!(done.load(Ordering::SeqCst), 39);
+            }
+            done.fetch_add(1, Ordering::SeqCst);
+            i
+        };
+        let budget = MemBudget::new(u64::MAX);
+        ordered_each(
+            100,
+            (2, 40),
+            &budget,
+            |_| &bytes,
+            job,
+            |_| false,
+            |_, i| {
+                seen.push(i);
+                ControlFlow::Continue(())
+            },
+        );
+        assert_eq!(seen, (0..100).collect::<Vec<_>>());
     }
 
     fn collect(

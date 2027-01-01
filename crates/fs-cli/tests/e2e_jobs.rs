@@ -328,6 +328,21 @@ fn points_measured_as_they_end_match_the_kept_rows() {
     }
 }
 
+/// The `.raw` of worker processes, written while they run, is that of `--jobs 1`, also when
+/// late steps end long before the first one (its rows are 100 times those of the others).
+#[test]
+fn a_slow_first_step_keeps_the_raw_in_order() {
+    let deck = "* slow first\nV1 a 0 SIN(0 1 1k)\nR1 a b 1k\nC1 b 0 100n\n.param d=1u\n\
+                .step param d list 0.05u 5u 6u 7u 8u 9u 10u 11u 12u 13u 14u 15u\n\
+                .tran 0 10m 0 {d}\n.meas tran m MAX V(b)\n.end\n";
+    let one = run("slow1", &[("s", deck)], &["--jobs", "1"]);
+    assert_eq!(one.code, Some(0), "{}", one.stderr);
+    for jobs in ["2", "8"] {
+        let many = run(&format!("slow{jobs}"), &[("s", deck)], &["--jobs", jobs]);
+        same(&one, &many, jobs);
+    }
+}
+
 /// `--jobs-report` of one `.step` deck proves where its points ran: on worker processes for
 /// `--jobs N > 1` (every point's result from a worker, none in-process), the serial loop for
 /// `--jobs 1`.

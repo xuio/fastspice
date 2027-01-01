@@ -4,7 +4,8 @@
 //! Targets: one containing `dead` fails like an unreachable host (exit 255), one containing `hang` only after 120 s (a dropped SYN); `dropN@...` forwards
 //! the protocol and cuts the first connection after the N-th frame with work (`RUN`, or `TALK` and
 //! `LINE` of a study: a lost host); `goneN@...` is dead from then on. One containing `mute` no longer answers
-//! from the goodbye on, for 120 s. One containing `old` is a worker of another version.
+//! from the goodbye on, for 120 s. `backN@...` is as `goneN@...`, but only for the next two
+//! connections, `stuckN@...` then no longer answers for 120 s; one containing `slow` takes 0.06 s for every frame with work. One containing `old` is a worker of another version.
 
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -109,13 +110,22 @@ fn main() {
     let mut drop_after: Option<u32> = target
         .strip_prefix("drop")
         .or(target.strip_prefix("gone"))
+        .or(target.strip_prefix("back"))
+        .or(target.strip_prefix("stuck"))
         .and_then(|r| r.split('@').next())
         .and_then(|n| n.parse().ok());
     if drop_after.is_some() {
         let cache = argv.iter().skip_while(|a| *a != "--cache").nth(1);
         let marker = format!("{}.dropped", cache.map_or("fs-test-ssh", |c| c.as_str()));
         if std::path::Path::new(&marker).exists() {
-            if target.starts_with("gone") {
+            // (the marker holds a byte per connection refused since)
+            let refused = std::fs::read(&marker).map_or(0, |b| b.len());
+            if target.starts_with("gone") || refused < 2 && !target.starts_with("drop") {
+                let _ = std::fs::write(&marker, vec![b'x'; refused + 1]);
+                std::process::exit(255);
+            }
+            if target.starts_with("stuck") {
+                std::thread::sleep(std::time::Duration::from_secs(120));
                 std::process::exit(255);
             }
             drop_after = None;
@@ -124,9 +134,10 @@ fn main() {
         }
     }
     let mute = target.contains("mute");
+    let slow = target.contains("slow");
     let mut c = Command::new(&argv[0]);
     c.args(&argv[1..]);
-    let Some(n) = drop_after.or(mute.then_some(u32::MAX)) else {
+    let Some(n) = drop_after.or((mute || slow).then_some(u32::MAX)) else {
         let st = c.status().unwrap_or_else(|e| {
             eprintln!("fs-test-ssh: {}: {e}", argv[0]);
             std::process::exit(127)
@@ -157,6 +168,9 @@ fn main() {
             fs_cli::wire::RUN | fs_cli::wire::TALK | fs_cli::wire::LINE
         ) {
             runs += 1;
+            if slow {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            }
             if runs >= n {
                 let _ = child.kill();
                 let _ = child.wait();

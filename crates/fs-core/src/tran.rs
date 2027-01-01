@@ -137,6 +137,8 @@ pub(crate) struct Seg<'a> {
     pub last: bool,
     /// Keep the state at its end.
     pub save: bool,
+    /// It ends at a trigger (`.pop`).
+    pub until: Option<crate::pop::Until>,
 }
 
 /// What goes in and out of a part of the run beside its rows.
@@ -148,6 +150,15 @@ pub(crate) struct Carry {
     pub go_on: Option<GoOn>,
     /// It ended for another one.
     pub hop: Option<Hop>,
+    /// The state at the trigger.
+    pub end: Option<Box<crate::transtate::Loaded>>,
+    /// `.heat` with `steady`: the balances so far.
+    pub heat: crate::heatround::Rounds,
+    /// What it saw of the heated parts, from one save point to the next.
+    pub watch: Option<crate::heat::Watch>,
+    /// `.fra`, in: run without the step limit from the clock. Out: it has that limit.
+    pub no_clock: bool,
+    pub clocked: bool,
 }
 
 #[derive(Clone)]
@@ -167,6 +178,8 @@ pub(crate) enum Hop {
         rule: Box<crate::steady::SteadyRun>,
     },
     Back,
+    /// To the same state with other temperatures (heatround.rs).
+    Heat(Box<crate::transtate::Loaded>),
 }
 
 /// Where the times of the cards count from.
@@ -200,6 +213,7 @@ pub(crate) fn segments(p: &Plan) -> Result<Vec<Seg<'static>>, SimError> {
         first: true,
         last: true,
         save: save.is_some(),
+        until: None,
     };
     let Some(at) = save.and_then(|s| s.at).map(|at| t0 + at) else {
         return Ok(vec![whole]);
@@ -328,6 +342,7 @@ fn run_inner<E: Engine>(
     let ts = p.tran.ok_or(SimError::NoAnalysis("tran"))?;
     let o = p.opts;
     let t0 = seg.from;
+    let mut until = seg.until;
     let mut tstop = seg.to;
     let (failed0, iter0) = (stats.newton_failures, stats.iterations);
     // (an open Def Con interval ends with a part of the run)
@@ -411,8 +426,18 @@ fn run_inner<E: Engine>(
     // first located in); `bl_n`: its locations; `bl_tc`: the crossing the next step ends just
     // past; `bl_end`: the end of the step it was first located in; `bl_hist`: one bit per
     // accepted point of the last 64, a step planned across a located jump.
-    let bloc_on = o.bloc && !p.dec_loc.is_empty();
+    // `bl_gates`: with `fs_bloc=2` the input crossings of the gates too; `bl_cm`: the crossing
+    // values one accepted point before `bl_c0`.
+    let bl_gates: &[[u32; 2]] = if o.bloc == 2 { &p.dec_gate } else { &[] };
+    let bl_rel = if o.bloc == 2 {
+        crate::plan::BLOC_BRACKET_REL_GATES
+    } else {
+        BLOC_BRACKET_REL
+    };
+    let bloc_on = o.bloc > 0 && !(p.dec_loc.is_empty() && bl_gates.is_empty());
     let mut bl_c0 = vec![0.0f64; if bloc_on { p.n_decisions } else { 0 }];
+    let mut bl_cm = bl_c0.clone();
+    let mut rounds = Rounds::default();
     let (mut bl_br, mut bl_n, mut bl_end, mut bl_hist) = (0.0f64, 0u32, 0.0f64, 0u64);
     let mut bl_tc: Option<f64> = None;
     // Narrow smooth edges of behavioral sources, on the same path (`.options fs_bedge`;
@@ -450,6 +475,8 @@ fn run_inner<E: Engine>(
     // crawl bound
     let floor = fmax(2.0 * delmin, 1e-5 * maxstep);
     let floor_eps = floor * 1.000001;
+    // the breakpoint before the current one
+    let mut bk_prev = f64::NEG_INFINITY;
     // G6: LTspice's minimum step, never below G6_HMIN_REL * t (guard: at t = 0.05 a step of
     // 1e-18 s does not advance t at all; 1e-15 * t is ~4.5 ulps of t)
     let hmin_at = |t: f64| fmax(gc::G6_HMIN, gc::G6_HMIN_REL * t);
@@ -551,6 +578,7 @@ fn run_inner<E: Engine>(
             None
         },
         bias: crate::bias::due(p, whole_from(p), t0),
+        heat: crate::heat::Watch::new(p, carry.heat.rounds())?,
     };
     let mut cyc = Cycle::new(p.n_unk, p.n_decisions);
     cyc.g7_off = diag.g7_off;
@@ -708,7 +736,9 @@ fn run_inner<E: Engine>(
                 // G-OPPIN: read-only look at the OP solution
                 stats.oppin = crate::oppin::detect(&p.circuit, e.x(), o.abstol);
                 crate::bias::at_op(p, e.x(), stats);
+                crate::heat::balance(p, e, &sc, Phase::TranOp, stats, None)?;
             }
+            Err(err) if !p.circuit.heats.is_empty() => return Err(crate::heat::why(p, err, true)),
             Err(SimError::OpFailed { reason }) => {
                 skipped = true;
                 stats.op_skipped += 1;
@@ -730,6 +760,9 @@ fn run_inner<E: Engine>(
         e.s2(Phase::Tran).map_err(SimError::Internal)?;
         let mut x_ic = vec![0.0; p.n_unk];
         if ts.uic {
+            for h in &p.circuit.heats {
+                h.cold.iter().for_each(|&n| x_ic[n as usize] = h.amb);
+            }
             // A capacitor's Rser/Lser chain nodes follow its first terminal's `.ic`
             for &(u, v) in p.circuit.ic_implied.iter().chain(&p.circuit.ic) {
                 if u != 0 {
@@ -798,7 +831,12 @@ fn run_inner<E: Engine>(
     let mut ic_retry = !start_uic && seg.start.is_none() && o.uic_first && has_released_ic(p);
     let mut save_delta = (tstop - t0) / 50.0;
     // source step rules (SIN and PWL caps, PULSE corners)
-    let rules = StepRules::new(p, floor);
+    let mut rules = StepRules::new(p, floor);
+    if carry.no_clock {
+        rules.forget_clock();
+    }
+    carry.clocked = rules.clocked();
+    let rules = rules;
     let src_cap = |t: f64| {
         if no_src_rules {
             f64::INFINITY
@@ -847,6 +885,10 @@ fn run_inner<E: Engine>(
     // G6 Newton-work bound: the iterations of this analysis start here (OP excluded)
     let it_an0 = stats.iterations;
     guards.set_bits(e.decisions());
+    if seg.start.is_some_and(|l| !l.moved.is_empty()) {
+        // coils that meet at a node do not fit together after a change of one of them
+        guards.force_be = crate::pop::SETTLE;
+    }
     // An operating point found by inspection loaded no source, so its decisions are not
     // known; the location in the first step needs them (a `uic` start has none: its t = 0 row
     // is no solution of the circuit)
@@ -902,10 +944,25 @@ fn run_inner<E: Engine>(
         stats.rows += 1;
     }
 
+    if let Some(w) = &mut out.heat {
+        match carry.watch.take() {
+            Some(before) => *w = before,
+            None => {
+                w.cold = start_uic;
+                w.point(p, t0, e.x(), true)?;
+            }
+        }
+    }
+
     'outer: loop {
         // 4.2 8 (the accept work of the point at t was done before jumping here)
         if t > bt.first() {
             bt.clear_first();
+        }
+        if let Some(f) = (until.as_mut()).and_then(|u| u.passed(&hist.x_n, points == 0)) {
+            let end = e.tran_between(t, delta_old[0], &hist.x_nm1, f);
+            carry.end = Some(Box::new(end.map_err(state_err)?));
+            break;
         }
         if let Some(s) = out.steady.as_deref_mut()
             && s.lead.is_some()
@@ -938,6 +995,23 @@ fn run_inner<E: Engine>(
                     }
                     break;
                 }
+            }
+        }
+        if let (Some(s), Some(w)) = (&out.steady, &mut out.heat)
+            && (s.stopped() || w.due(s.looking()))
+        {
+            let done = s.stopped();
+            let mut to = e
+                .tran_between(t, delta_old[0], &hist.x_nm1, 1.0)
+                .map_err(state_err)?;
+            if w.round(p, &mut carry.heat, &mut to.x, done)? && t < tstop {
+                crate::transtate::renew(p, &mut to);
+                carry.hop = Some(Hop::Heat(Box::new(to)));
+                break;
+            }
+            if done {
+                w.report(p, &carry.heat, &mut stats.notes);
+                out.heat = None;
             }
         }
         if out.steady.as_ref().is_some_and(|s| s.stopped()) {
@@ -990,9 +1064,14 @@ fn run_inner<E: Engine>(
         // 4.2 16 `fs_bloc`: the crossing values of the accepted point; the step across a located
         // jump ends half a bracket past it
         if bloc_on {
+            std::mem::swap(&mut bl_cm, &mut bl_c0);
             match &bl_start {
                 Some((_, c)) if points == 0 => bl_c0.copy_from_slice(c),
                 _ => bl_c0.copy_from_slice(e.dec_cross()),
+            }
+            if points > 1 && p.gate_delay > 0.0 && rounds.at(p, bl_gates, t, [&bl_cm, &bl_c0])? {
+                h = fmax(fmin(h, p.gate_delay), hmin_at(t));
+                lim = 8;
             }
         }
         if bloc_on || edge_on {
@@ -1009,6 +1088,8 @@ fn run_inner<E: Engine>(
         // restarted nowhere); the step starts at a breakpoint (S2 does not extrapolate across it)
         let bk_tol = bk_tol_at(t);
         let from_bk = aeu(t, bt.first(), 100) || bt.first() - t <= bk_tol;
+        // the restart not made shorter, for one retry after a Newton failure
+        let mut bk_full = None;
         if from_bk {
             // A short step across a vertical PWL edge (in every mode); this step and the
             // next one at order 1, as at the two corners of a ramp: a trapezoidal second step
@@ -1037,15 +1118,28 @@ fn run_inner<E: Engine>(
                     h = fmin(h, uic_h0);
                 }
             } else {
-                // LTspice: no enlargement after a breakpoint; the
-                // restart is never below the floor (guard: a restart from a tiny landing step
-                // must not starve the step, the failure of the wave-3 attempt)
-                let r = fmax(restart, floor);
+                // LTspice: no enlargement after a breakpoint. The
+                // restart is never below the floor: one from a tiny landing step starved the step
+                // (wave 3: three decks ended with "Timestep too small"). The floor follows
+                // tstop, and a ringing the corner starts can be faster, so it is at most
+                // RESTART_GAP of the distance to the corners beside this one (never of a landing
+                // step). After a step more than RESTART_LONG times the restart the error test is
+                // blind (its divided difference spans that step too): the first step is shorter.
+                // A Newton failure of the shorter step goes back to the restart of before, once.
+                let full = fmin(h, fmax(restart, floor));
+                let gap = fmin(span, t - bk_prev);
+                let mut r = fmin(h, fmax(restart, fmin(floor, RESTART_GAP * gap)));
+                if delta_old[0] > RESTART_LONG * r {
+                    r /= RESTART_CUT;
+                }
+                r = fmin(full, fmax(r, hmin_at(t)));
                 if r < h {
                     lim = 4;
                 }
-                h = fmin(h, r);
+                h = r;
+                bk_full = (h < full).then_some(full);
             }
+            bk_prev = t;
             lim |= 16;
         }
         let forced_step = guards.force_be > 0;
@@ -1159,7 +1253,12 @@ fn run_inner<E: Engine>(
                 sl_pending = Some(sl_tc);
             }
             if let Some(tc) = sl_pending {
-                let cap = fmax(tc - t, 0.0) + sl.hj;
+                // (`fs_bloc=2`: a step cut short on the way there still ends `sl.hb` before it)
+                let cap = if o.bloc == 2 && tc - t > 2.0 * sl.hb {
+                    tc - t - sl.hb
+                } else {
+                    fmax(tc - t, 0.0) + sl.hj
+                };
                 if cap < h {
                     h = cap;
                     lim = (lim & !15) | 7;
@@ -1399,8 +1498,12 @@ fn run_inner<E: Engine>(
                         NFail::NonFinite => {
                             Some(format!("non-finite value: {}", e.nonfinite_where()))
                         }
-                        NFail::Eval(_) => {
-                            Some(format!("device evaluation error: {}", f.describe(p)))
+                        NFail::Eval(i) => {
+                            let mut said = Vec::new();
+                            e.diagnostics(&mut said);
+                            let why = said.iter().find(|d| d.inst == i);
+                            let why = why.map_or(String::new(), |d| format!(": {}", d.message));
+                            Some(format!("device evaluation error: {}{why}", f.describe(p)))
                         }
                         _ => None,
                     };
@@ -1632,8 +1735,7 @@ fn run_inner<E: Engine>(
                             false,
                             stats.iterations - it0,
                             &mut out,
-                        )
-                        .map_err(|hit| diverged(p, hit))?;
+                        )?;
                         if let Some(v) = vl.as_mut() {
                             v.push(t, &hist);
                         }
@@ -1666,16 +1768,15 @@ fn run_inner<E: Engine>(
                     let first_jump = if firsttime && !lte_only && bl_first < BLOC_MAX {
                         let bl = bloc_on.then(|| {
                             let (d, c) = (e.decisions(), e.dec_cross());
-                            let (loc, inst) = (&p.dec_loc, &p.dec_inst);
-                            match &bl_start {
-                                Some((b, _)) if points == 0 => {
-                                    guards.loc_cross_from(b, d, loc, inst, &bl_c0, c)
-                                }
-                                _ => guards.loc_cross(d, loc, inst, &bl_c0, c),
-                            }
-                            // at the very end of the step there is nothing to cut; so is the
-                            // comparison by which delay() tells the operating point from the run
-                            .filter(|f| *f < 1.0)
+                            let last = match &bl_start {
+                                Some((b, _)) if points == 0 => Some(&b[..]),
+                                _ => None,
+                            };
+                            guards
+                                .loc_jump(p, bl_gates, last, d, [&bl_cm, &bl_c0, c], 0.0)
+                                // at the very end of the step there is nothing to cut; so is the
+                                // comparison by which delay() tells the operating point from the run
+                                .filter(|f| *f < 1.0)
                         });
                         // the `t = 0` row of a start without an operating point says nothing
                         // about a crossing; 1: no estimate, the step is halved
@@ -1726,8 +1827,7 @@ fn run_inner<E: Engine>(
                             false,
                             stats.iterations - it0,
                             &mut out,
-                        )
-                        .map_err(|hit| diverged(p, hit))?;
+                        )?;
                         if let Some(v) = vl.as_mut() {
                             v.push(t, &hist);
                         }
@@ -1802,7 +1902,12 @@ fn run_inner<E: Engine>(
                         }
                         nf_last = Some(points);
                     }
-                    want = if diag.fast_diag & 4 != 0 || (cyc.ncut_fired && cyc.ncut_on & 8 != 0) {
+                    // A stiff part can have no solution at the shorter first step (round-off
+                    // of a large charge over the step; core/g7_island). Not past the next corner.
+                    let full = bk_full.take().map(|w| fmin(w, bt.first() - t));
+                    want = if let Some(w) = full.filter(|w| *w > h) {
+                        w
+                    } else if diag.fast_diag & 4 != 0 || (cyc.ncut_fired && cyc.ncut_on & 8 != 0) {
                         h / 2.0
                     } else {
                         h / 8.0
@@ -2117,6 +2222,12 @@ fn run_inner<E: Engine>(
                                     sl = SlScale::new(swloc_hj, h);
                                 }
                                 let before = fh > 2.0 * sl.hb && fh - sl.hb >= hmin_at(t - h);
+                                // `fs_bloc=2`: the first retry goes 0.9 of the way, the next step
+                                // locates the crossing again. The chord over the whole step misses it
+                                // by a part that changes with the steps, which the end of a period
+                                // then does not follow smoothly
+                                let far = o.bloc == 2 && sl_n == 0 && before;
+                                let (f, bisect) = if far { (0.9 * f, true) } else { (f, bisect) };
                                 if rh > sl.hj || ord != 1 || fh > 2.0 * sl.hb {
                                     swloc = true;
                                     xcut = true;
@@ -2164,7 +2275,7 @@ fn run_inner<E: Engine>(
                     // before the jump.
                     edges.clear();
                     let br = if bl_n == 0 {
-                        fmax(BLOC_BRACKET_REL * h, floor)
+                        fmax(bl_rel * h, floor)
                     } else {
                         bl_br
                     };
@@ -2173,8 +2284,9 @@ fn run_inner<E: Engine>(
                         let mut found = None;
                         if bloc_on {
                             let (d, c) = (e.decisions(), e.dec_cross());
+                            let r = h / (hist.t_n - hist.t_nm1);
                             found = guards
-                                .loc_cross(d, &p.dec_loc, &p.dec_inst, &bl_c0, c)
+                                .loc_jump(p, bl_gates, None, d, [&bl_cm, &bl_c0, c], r)
                                 .map(|f| (f, f));
                         }
                         if edge_on && found.is_none() {
@@ -2335,7 +2447,7 @@ fn run_inner<E: Engine>(
                             let jump = bloc_on && {
                                 let (d, c) = (e.decisions(), e.dec_cross());
                                 guards
-                                    .loc_cross(d, &p.dec_loc, &p.dec_inst, &bl_c0, c)
+                                    .loc_jump(p, bl_gates, None, d, [&bl_cm, &bl_c0, c], 0.0)
                                     .is_some()
                             };
                             // the output smoothing (4.14) must not blend the rows on the two
@@ -2666,8 +2778,7 @@ fn run_inner<E: Engine>(
                             true,
                             stats.iterations - it0,
                             &mut out,
-                        )
-                        .map_err(|hit| diverged(p, hit))?;
+                        )?;
                         if let Some(v) = vl.as_mut() {
                             v.push(t, &hist);
                         }
@@ -2992,6 +3103,12 @@ fn run_inner<E: Engine>(
         // (a landing may miss the time by its last digits)
         let t = if aeu(t, seg.to, 100) { seg.to } else { t };
         carry.state = Some(e.tran_state(t, delta_old[0]).map_err(state_err)?);
+    }
+    if !seg.last {
+        carry.watch = out.heat.take();
+    }
+    if let Some(w) = &out.heat {
+        w.report(p, &carry.heat, &mut stats.notes);
     }
     stats.steady = (out.steady).map(|s| s.with_checks(p, &s.report(p, t)));
     if seg.last {
@@ -3489,6 +3606,8 @@ fn vgrow_free(p: &Plan) -> (Vec<u8>, u64) {
                 K::LtADevice
                     | K::TLine
                     | K::LtMachine
+                    | K::SxLogic
+                    | K::SxDigital
                     | K::Ibis
                     | K::LtSwitch
                     | K::LtCSwitch
@@ -3630,6 +3749,14 @@ enum VScan {
 /// next step is this fraction of the LTE estimate (diagnostics only, NOT a spec). Frozen:
 /// changing it changes every fsref reference (the store is keyed on the engine's source hash).
 const DIAG_SAFETY: f64 = 0.9;
+
+/// the restart after a breakpoint: its floor is at most this part of
+/// the distance to the breakpoints beside it;
+const RESTART_GAP: f64 = 0.1;
+/// after a step more than this many times longer than the restart
+const RESTART_LONG: f64 = 1e4;
+/// the first step is the restart divided by this.
+const RESTART_CUT: f64 = 8.0;
 
 /// G2 (4.9): the retry step after a firing: order 1, `h/2`, not below the floor.
 fn g2_retry_step(h: f64, floor: f64) -> f64 {
@@ -3776,6 +3903,60 @@ impl SlScale {
 /// as a fraction of the step the jump was found in: the jump's time is then known to 1 % of the
 /// step the control allowed (the margin `SWLOC_BEFORE_REL` of the switches).
 const BLOC_BRACKET_REL: f64 = 1e-2;
+/// Gates without `Td` that switch each other round and round without end (`fs_bloc=2`): each of
+/// them does it after `Plan::gate_delay`, so the run would stand still.
+#[derive(Default)]
+struct Rounds {
+    n: u32,
+    last: f64,
+    parts: Vec<fs_ir::InstId>,
+}
+
+impl Rounds {
+    /// An accepted point with the crossing values `c` one point before and there: whether a gate
+    /// is about to switch.
+    fn at(
+        &mut self,
+        p: &Plan,
+        gates: &[[u32; 2]],
+        t: f64,
+        c: [&[f64]; 2],
+    ) -> Result<bool, SimError> {
+        let mut any = false;
+        for &[_, o] in gates {
+            let i = p.dec_inst[o as usize];
+            if c[0][o as usize] != c[1][o as usize] {
+                any = true;
+                if self.n >= ROUNDS_MAX / 2 && !self.parts.contains(&i) {
+                    self.parts.push(i);
+                }
+            }
+        }
+        if any {
+            let on = t - self.last <= 10.0 * p.gate_delay;
+            (self.n, self.last) = (if on { self.n + 1 } else { 0 }, t);
+            if !on {
+                self.parts.clear();
+            }
+        }
+        if self.n <= ROUNDS_MAX {
+            return Ok(any);
+        }
+        let of = |i: &fs_ir::InstId| p.circuit.instances[*i as usize].name.to_string();
+        let names: Vec<String> = self.parts.iter().take(8).map(of).collect();
+        Err(SimError::RunDeclined {
+            key: "lt:gates:circle",
+            reason: format!(
+                "gates without a delay switch each other without end at t = {t:.6e} s: {}. Give one \
+                 of them a Td",
+                names.join(", ")
+            ),
+        })
+    }
+}
+
+/// Switchings in a row that are no more than the delay apart.
+const ROUNDS_MAX: u32 = 100;
 /// `fs_bloc`: locations per jump. The chord of a control with a constant slope hits at once, a
 /// curved one is located again; the rest is taken as it is.
 const BLOC_MAX: u32 = 4;
@@ -3986,7 +4167,7 @@ fn accept_point<E: Engine>(
     commit_guards: bool,
     loads: u64,
     out: &mut OutCx,
-) -> Result<(), crate::sim::G12Hit> {
+) -> Result<(), SimError> {
     // order: accept (before LTE) -> LTE -> commit -> max_step -> breakpoints -> (rotate at 4.2 12)
     e.commit_point(sc);
     *h_dev = e.max_step(sc);
@@ -4080,7 +4261,7 @@ fn accept_point<E: Engine>(
     if out.g12_stop && stats.guards.g12_points != g12_before && sc.h <= g12_stop_step(sc.t) {
         if let Some(hit) = guards.g12_stop(e.x(), &hist.x_n, sc.t, sc.h) {
             stats.guards.g12_stop = Some(hit);
-            return Err(hit);
+            return Err(diverged(e.plan(), hit));
         }
     }
     // 4.2 16 (`.options fs_xhbe`, default on): a free hard
@@ -4125,6 +4306,20 @@ fn accept_point<E: Engine>(
         out.sw_edge = false;
         return Ok(());
     }
+    if let Some(w) = &mut out.heat {
+        w.case(e.plan(), e.x(), &mut stats.notes);
+        let begins = match &out.steady {
+            Some(s) => s.begins() || w.opens(s.looking()),
+            None => out.started && stats.rows == 0,
+        };
+        w.point(e.plan(), scale, e.x(), begins).inspect_err(|_| {
+            w.report(
+                e.plan(),
+                &crate::heatround::Rounds::default(),
+                &mut stats.notes,
+            )
+        })?;
+    }
     sink.accepted(t);
     // taken on a breakpoint too: the flag must not reach a later (Def Con) point
     let flip = std::mem::take(&mut out.sw_edge);
@@ -4160,6 +4355,8 @@ struct OutCx {
     muted: bool,
     /// `.savebias ... time=`.
     bias: Vec<crate::bias::Due>,
+    /// `.heat`.
+    heat: Option<crate::heat::Watch>,
 }
 
 /// rule data, fixed per run (`OutCx::xhbe`).

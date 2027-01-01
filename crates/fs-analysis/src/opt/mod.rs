@@ -7,9 +7,10 @@
 //!
 //! * [`space`]: parameters, preferred-number grids, the unit box of all points.
 //! * [`score`]: goals and the ranking (limits first, then the objective).
-//! * `slope`, `simplex`, `cma`: the methods. Draws come from [`crate::draw`].
+//! * `slope`, `simplex`, `cma`, `genetic`: the methods. Draws come from [`crate::draw`].
 
 mod cma;
+mod genetic;
 pub mod score;
 mod simplex;
 mod slope;
@@ -17,11 +18,13 @@ pub mod space;
 #[cfg(test)]
 mod tests;
 
-pub use score::{Goal, Goals, Reached, Score, Want};
+pub use score::{Goal, Goals, Reached, Score, Sum, Want};
 pub use space::{Kind, Param, Series, Space};
 
 use crate::draw;
 use cma::Cma;
+use genetic::Genetic;
+use score::Sums;
 use simplex::Simplex;
 use slope::Slope;
 use std::collections::BTreeMap;
@@ -41,7 +44,8 @@ const IDLE: usize = 300;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
     /// Every combination if they fit into the limit; else, with limits only, steps along
-    /// slopes as long as they help; else simplex, from 6 parameters on followed by CMA-ES.
+    /// slopes as long as they help; else simplex, from 6 parameters on followed by CMA-ES. With
+    /// a [`Param::choice`] a genetic search.
     Auto,
     Simplex,
     Cma,
@@ -124,6 +128,9 @@ struct Context<'a> {
     batch: u64,
     /// The best point so far.
     best: &'a [f64],
+    /// Number of designs so far.
+    runs: usize,
+    sums: &'a Sums,
 }
 
 impl Context<'_> {
@@ -149,12 +156,16 @@ enum Engine {
     Both(Simplex, usize),
     Cma(Box<Cma>),
     Random(Option<Vec<f64>>),
+    Genetic(Genetic),
 }
 
 impl Engine {
     fn new(method: Method, start: Vec<f64>, c: &Context) -> Engine {
         let n = start.len();
         match method {
+            Method::Auto if c.space.params().iter().any(Param::is_choice) => {
+                Engine::Genetic(Genetic::new())
+            }
             Method::Auto if n <= 5 => Engine::Simplex(Simplex::new(start)),
             Method::Auto => Engine::Both(Simplex::new(start), 20 * (n + 1)),
             Method::Simplex => Engine::Simplex(Simplex::new(start)),
@@ -183,6 +194,7 @@ impl Engine {
                 pts.extend(c.random_points(RANDOM_BATCH - pts.len()));
                 pts
             }
+            Engine::Genetic(g) => g.ask(c),
         }
     }
 
@@ -192,6 +204,7 @@ impl Engine {
             Engine::Simplex(s) | Engine::Both(s, _) => s.tell(c, scores),
             Engine::Cma(m) => m.tell(scores),
             Engine::Random(_) => {}
+            Engine::Genetic(g) => g.tell(c, scores),
         }
     }
 }
@@ -214,6 +227,7 @@ pub struct Search {
     /// No objective: stop after the first batch with a design that meets all limits.
     limits_only: bool,
     max: usize,
+    sums: Sums,
     phase: Phase,
     slopes: Slopes,
     batch: u64,
@@ -239,14 +253,27 @@ pub struct Search {
 
 impl Search {
     pub fn new(space: Space, options: Options, goals: &Goals) -> Search {
+        Search::with_sums(space, options, goals, vec![])
+    }
+
+    /// A search with goals that are known without a run. A design that misses a limit of one of
+    /// them, or cannot be better than one that meets all limits, is not asked for. The start
+    /// design always is.
+    pub fn with_sums(space: Space, options: Options, goals: &Goals, sums: Vec<Sum>) -> Search {
+        let sums = Sums::new(sums, goals);
+        let choices = space.params().iter().any(Param::is_choice);
         let max = options
             .max_designs
             .unwrap_or_else(|| default_designs(space.params().len()));
         let list = options.method == Method::Auto && space.combinations().is_some_and(|c| c <= max);
         let limits_only = goals.limits_only();
-        let slopes = SLOPES_FIRST && options.method == Method::Auto && limits_only && !list;
+        let slopes =
+            SLOPES_FIRST && options.method == Method::Auto && limits_only && !list && !choices;
         let phase = if list {
             let mut all = space.all();
+            // the first design that meets all limits is then the best one
+            let price = |x: &Vec<f64>| sums.objective(&space.values(x)).unwrap_or(0.0);
+            all[1..].sort_by(|a, b| price(a).total_cmp(&price(b)));
             all.reverse();
             Phase::List(all)
         } else {
@@ -256,6 +283,8 @@ impl Search {
                 seed: options.seed,
                 batch: 0,
                 best: &start,
+                runs: 0,
+                sums: &sums,
             };
             Phase::Method(if slopes {
                 Engine::Slope(Box::new(Slope::new(&c, &start, goals.clone())))
@@ -268,6 +297,7 @@ impl Search {
             options,
             limits_only,
             max,
+            sums,
             phase,
             slopes: if slopes { Slopes::All } else { Slopes::No },
             batch: 0,
@@ -302,7 +332,10 @@ impl Search {
                 seed: self.options.seed,
                 batch: self.batch,
                 best,
+                runs: self.records.len(),
+                sums: &self.sums,
             };
+            let than = self.best.map_or(Score::NONE, |b| self.score(b));
             self.steps.clear();
             let points = match &mut self.phase {
                 Phase::Done => return vec![],
@@ -315,12 +348,19 @@ impl Search {
                 }
                 Phase::Explore => c.random_points((best.len() + 1).max(RANDOM_BATCH)),
                 Phase::List(rest) => {
-                    let k = rest.len().saturating_sub(LIST_BATCH);
-                    let mut part = rest.split_off(k);
-                    part.reverse();
+                    let mut part = vec![];
+                    while part.len() < LIST_BATCH
+                        && let Some(x) = rest.pop()
+                    {
+                        let first = self.records.is_empty() && part.is_empty();
+                        if first || !self.sums.skip(&self.space.values(&x), than) {
+                            part.push(x);
+                        }
+                    }
                     part
                 }
                 Phase::Check(_) => (self.space.neighbours(best).into_iter())
+                    .filter(|(.., x)| !self.sums.skip(&self.space.values(x), than))
                     .map(|(i, up, x)| {
                         self.steps.push((i, up));
                         x
@@ -422,6 +462,8 @@ impl Search {
                 seed: self.options.seed,
                 batch: self.batch,
                 best: &self.records[best].x,
+                runs: self.records.len(),
+                sums: &self.sums,
             };
             if let Phase::Method(e) = &mut self.phase {
                 e.tell(&c, &scores, &measured);
@@ -435,6 +477,14 @@ impl Search {
         if let Phase::List(rest) = &self.phase {
             if rest.is_empty() {
                 self.end(Stop::AllCombinations);
+            }
+            return;
+        }
+        if let Phase::Method(Engine::Genetic(g)) = &self.phase {
+            if class == 2 && count >= 5 * (n + 1) {
+                self.end(Stop::NoResult);
+            } else if g.over {
+                self.end(Stop::NoBetter(count - (best + 1)));
             }
             return;
         }
@@ -465,6 +515,8 @@ impl Search {
                 seed: self.options.seed,
                 batch: self.batch,
                 best: &start,
+                runs: count,
+                sums: &self.sums,
             };
             self.phase = Phase::Method(Engine::new(self.options.method, start.clone(), &c));
         }
@@ -485,7 +537,7 @@ impl Search {
         if better {
             // a neighbour is better: it is the result, and its own neighbours are checked
             let n = self.space.params().len();
-            if round <= n && self.records.len() + 2 * n <= self.max {
+            if round <= n && self.records.len() + self.space.steps() <= self.max {
                 self.phase = Phase::Check(round + 1);
             }
             return;
@@ -556,6 +608,12 @@ impl Search {
             },
             all,
         )
+    }
+
+    /// Designs that were not asked for: over the limit of a sum, and no better than one that
+    /// meets all limits.
+    pub fn skipped(&self) -> [usize; 2] {
+        self.sums.skipped.each_ref().map(std::cell::Cell::get)
     }
 
     /// Points answered from earlier designs.

@@ -64,7 +64,7 @@ def optimize(deck: _circuit.Deck, param: Mapping, goal: Mapping, *,
              max_designs: Optional[int] = None, seed: int = 1, jobs: Optional[int] = None,
              max_steps: Optional[int] = None, mode: str = "run",
              lib_dirs: Iterable[PathLike] = (), hosts=None, ssh_cmd=None,
-             exe=None) -> OptResult:
+             exe=None, parts: Optional[Mapping] = None) -> OptResult:
     """Changes the values in `param` until the `.meas` results of the deck meet `goal`.
 
         r = fastspice.optimize(
@@ -85,6 +85,12 @@ def optimize(deck: _circuit.Deck, param: Mapping, goal: Mapping, *,
                study with its values as nominal values (`r.tolerance`). The result never changes
                the design. `tolerance_runs`: boards, default 1000
     max_designs  default 200 per parameter, at least 400
+    parts      lists of real parts, name -> [{"part": "C100N", "file": "caps.lib", "area": 0.5,
+               "cost": 0.01}, "a.s2p dc=open", "open", ...]. A place is an X line of the deck,
+               param={"X7": {"parts": name}}; `best["X7"]` is then the text of the part. Goals
+               "total.area", "total.cost" and "total.count" are sums over the places.
+               max_designs is then 300 per parameter; `best` is empty if no design meets all
+               limits
     seed, jobs   the result depends on the seed, not on jobs
     hosts      do the runs on several machines, as in `run_many`; the result is the same
 
@@ -100,7 +106,7 @@ def optimize(deck: _circuit.Deck, param: Mapping, goal: Mapping, *,
         "group": dict(group) if group else None,
         "alternative": dict(alternative) if alternative else None,
         "yield": None if min_yield is None else {"min": min_yield},
-        "dist": dist, "runs": tolerance_runs,
+        "dist": dist, "runs": tolerance_runs, "parts": dict(parts) if parts else None,
     }
     options = {"mode": mode, "lib_dirs": [os.fspath(p) for p in lib_dirs], "text": deck_text}
     with _circuit.lines(deck):
@@ -109,7 +115,7 @@ def optimize(deck: _circuit.Deck, param: Mapping, goal: Mapping, *,
         if not doc:
             raise StudyError(text, code)
     r = json.loads(doc)
-    found = r["result"] in ("met", "missed")
+    found = r["result"] in ("met", "missed") and r["best"] is not None
     check = None
     if runs:
         from ._tolerance import _result  # it imports from this module

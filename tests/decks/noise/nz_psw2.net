@@ -1,4 +1,4 @@
-* noise: PSpice VSWITCH with VON<VOFF, and sharp VON=VOFF on
+* noise: VSWITCH with VON<VOFF, and sharp VON=VOFF on
 V1 in 0 AC 1
 R1 in a 10k
 S1 a 0 c 0 SWA

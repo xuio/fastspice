@@ -15,6 +15,8 @@ fn keep(stats: &mut RunStats, card: usize, time: Option<f64>, x: &[f64]) {
 
 /// The operating point is found (`.op`, `.ac`, `.noise`, `.tf`, before a `.tran`).
 pub(crate) fn at_op(p: &Plan, x: &[f64], stats: &mut RunStats) {
+    let far = crate::op::beyond(p, x);
+    stats.guards.op_beyond = far.map(|u| (x[u], p.unknown_names()[u].to_string()));
     for (k, s) in p.circuit.savebias.iter().enumerate() {
         if s.now && s.time.is_none_or(|t| t == 0.0) {
             keep(stats, k, None, x);

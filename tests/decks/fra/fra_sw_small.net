@@ -1,0 +1,23 @@
+* .fra with a small tone: voltage mode buck, 12 V, 500 kHz, type 3 compensator
+VIN 1 0 12
+VRAMP 7 0 PULSE(0 2 0 1.98u 10n 10n 2u)
+S1 1 2 8 7 SWH
+S2 2 0 7 8 SWL
+L1 2 3 4.7u IC=1.4919718990569786
+RL 3 5 20m
+C1 5 6 100u IC=1.799193366768977
+RC 6 0 5m
+RO 5 0 1
+@1 5 11 fstart=4k fend=128k oct=1 nmax=1 pp0=0.2m tsettle=0.3m
+R1 11 12 10k
+R3 11 13 240
+C3 13 12 2.2n IC=-0.0007608632457059296
+R2 12 14 8.2k
+C2 14 8 3.3n IC=1.5121038718752948
+C4 12 8 82p IC=1.4901060398667452
+VREF 15 0 1.8
+E1 8 0 15 12 100k
+.model SWH SW(Ron=10m Roff=1G Vt=0 Vh=0)
+.model SWL SW(Ron=10m Roff=1G Vt=-1u Vh=0)
+.fra uic
+.end

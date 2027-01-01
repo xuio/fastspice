@@ -148,7 +148,7 @@ pub(super) const IGNORED: &[&str] = &[
 ];
 
 const INST_KNOWN: &[&str] = &[
-    "l", "w", "ad", "as", "pd", "ps", "nrd", "nrs", "off", "ic", "nqsmod",
+    "l", "w", "ad", "as", "pd", "ps", "nrd", "nrs", "off", "ic", "nqsmod", "dtemp",
 ];
 
 /// Resolved instance: kernel constants plus the scalars of limiting, stamping and states.
@@ -321,7 +321,7 @@ pub fn resolve(ir: &Circuit, i: InstId, temp_c: f64, tnom_c: f64) -> Result<B3In
             "BSIM3 needs 4 nodes",
         ));
     }
-    if inst.temp.is_some() {
+    if inst.temp.is_some() || params::num(&inst.params, "dtemp").is_some_and(|d| d != 0.0) {
         return Err(Decline::new(
             "lt:inst:BSIM3:temp",
             Some(i),

@@ -1,0 +1,18 @@
+* PSpice: OPTIONAL: nodes and TEXT:, own circuit: V(o1) = 2.5, V(o2) = 0.5, V(o3) = (1+2*0.4)/3 = 0.6, V(o4) = 2.5
+.GLOBAL sup
+VS sup 0 5
+VA a 0 1
+VB b 0 0.4
+X1 o1 HALF
+X2 o2 a HALF
+X3 o3 a b HALF PARAMS: R=2k TEXT: FILE="other.dat"
+X4 o4 IN
+.SUBCKT IN o
+X1 o HALF
+.ENDS
+.SUBCKT HALF o OPTIONAL: vdd=sup vss=0 PARAMS: R=1k TEXT: FILE="none.dat"
+R1 vdd o {R}
+R2 o vss 1k
+.ENDS
+.OP
+.END

@@ -98,6 +98,17 @@ fn what_makes_an_answer_worthless() {
     let a = run(&lines, 2, 200, |u| levels(u, 0.0));
     assert!(!a.carries(), "{a:?}");
 
+    // The lines kept out were nearer from the start; both fit in the end, or only one does
+    let of = |before, after| Answer {
+        before,
+        after,
+        ..a.clone()
+    };
+    assert!(of((7.95, 3.88), (0.26, 0.39)).carries());
+    assert!(of((0.641, 0.546), (0.210, 0.333)).carries());
+    assert!(!of((7.95, 3.88), (0.26, 2.9)).carries());
+    assert!(!of((7.95, 0.3), (0.26, 0.4)).carries());
+
     // one foreign line changes little
     let mut lines = lab(&levels(&[0.8, 0.3], 0.0), -300.0);
     lines[20].db += 30.0;

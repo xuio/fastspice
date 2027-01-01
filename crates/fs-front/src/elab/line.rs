@@ -33,7 +33,7 @@ const MAX_N: usize = fs_ir::MOST_CURRENTS / 2 - 1;
 const UNITS: &str = "unit f Hz R ohm/m L H/m G S/m C F/m";
 
 /// A table file named by a `W` card: read with the deck (`library.rs`).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LineFile {
     /// The file the card is in, and the name as written.
     pub from: u32,

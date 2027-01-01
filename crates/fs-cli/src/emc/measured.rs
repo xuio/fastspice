@@ -25,7 +25,7 @@ use super::report::{columns, db};
 use super::run::Prepared;
 use super::spectrum::Spectrum;
 use super::tests::Reader;
-use crate::study_file::{Entry, Problems, exit, fields, need_number};
+use crate::study_file::{Entry, Problems, Table, exit, fields, need_number};
 use crate::tol::run::Failure;
 
 /// The clock of the laboratory is looked for so far around the one of the deck.
@@ -67,48 +67,69 @@ pub fn from_plan(e: &Entry, dir: &Path, p: &mut Problems) -> Vec<Measured> {
         let what = |k: &str| format!("{name} {k}");
         let get = |k: &str| t.0.iter().find(|e| e.key == k);
         let mut word = |k: &str| get(k).and_then(|f| text(f, &what(k), p));
-        let (file, decimal, detector) = (word("file"), word("decimal"), word("detector"));
         let (test, port, line) = (word("test"), word("port"), word("line"));
-        let mut hints = Hints {
-            unit: word("unit"),
-            detector: detector.as_deref().and_then(|d| Detector::of(d)?.ok()),
-            decimal: decimal.as_deref().and_then(|s| s.chars().next()),
-            column: word("column"),
-            frequency: word("frequency"),
-            ..Hints::default()
-        };
-        let mut number = |k: &str| get(k).and_then(|f| positive(f, &what(k), false, p));
-        hints.trace = number("trace").map(|n| n as usize);
-        hints.impedance = number("impedance");
-        let clock = number("clock");
-        let add = get("add").and_then(|f| need_number(f, &what("add"), p));
-        for (bad, need) in [
-            (file.is_none(), "`file = \"scan.csv\"`"),
-            (
-                detector.is_some() && hints.detector.is_none(),
-                "detector = peak, quasi-peak or average",
-            ),
-            (
-                decimal.is_some_and(|d| d != "," && d != "."),
-                "decimal = \",\" or \".\"",
-            ),
-        ] {
-            if bad {
-                p.at(x.line, format!("{name}: need {need}"));
-            }
-        }
+        let clock = get("clock").and_then(|f| positive(f, &what("clock"), false, p));
+        let (file, hints, add) = scan_keys(&name, x.line, t, p);
         out.push(Measured {
             name: x.key.clone(),
-            file: dir.join(file.unwrap_or_default()),
+            file: dir.join(file),
             test,
             port,
             line,
             hints,
-            add: add.unwrap_or(0.0),
+            add,
             clock,
         });
     }
     out
+}
+
+/// The keys of one file with a table: its name, what the plan says of it, and `add`.
+pub fn scan_keys(name: &str, line: usize, t: &Table, p: &mut Problems) -> (String, Hints, f64) {
+    let what = |k: &str| format!("{name} {k}");
+    let get = |k: &str| t.0.iter().find(|e| e.key == k);
+    let mut word = |k: &str| get(k).and_then(|f| text(f, &what(k), p));
+    let (file, decimal, detector) = (word("file"), word("decimal"), word("detector"));
+    let mut hints = Hints {
+        unit: word("unit"),
+        detector: detector.as_deref().and_then(|d| Detector::of(d)?.ok()),
+        decimal: decimal.as_deref().and_then(|s| s.chars().next()),
+        column: word("column"),
+        frequency: word("frequency"),
+        ..Hints::default()
+    };
+    let mut number = |k: &str| get(k).and_then(|f| positive(f, &what(k), false, p));
+    hints.trace = number("trace").map(|n| n as usize);
+    hints.impedance = number("impedance");
+    let add = get("add").and_then(|f| need_number(f, &what("add"), p));
+    for (bad, need) in [
+        (file.is_none(), "`file = \"scan.csv\"`"),
+        (
+            detector.is_some() && hints.detector.is_none(),
+            "detector = peak, quasi-peak or average",
+        ),
+        (
+            decimal.is_some_and(|d| d != "," && d != "."),
+            "decimal = \",\" or \".\"",
+        ),
+    ] {
+        if bad {
+            p.at(line, format!("{name}: need {need}"));
+        }
+    }
+    (file.unwrap_or_default(), hints, add.unwrap_or(0.0))
+}
+
+/// What the file holds, up to a little more than [`labfile::read`] takes.
+pub fn bytes_of(file: &Path) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .and_then(|f| {
+            f.take(labfile::MOST_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(bytes)
 }
 
 /// A plan without its tables `[measured.NAME]` and `[fit]`, for the journal: they change no run.
@@ -196,13 +217,7 @@ pub fn load(p: &Prepared, some: bool) -> Result<Vec<Lab>, Failure> {
                 l.join("; ")
             )));
         }
-        let mut bytes = Vec::new();
-        std::fs::File::open(&m.file)
-            .and_then(|f| {
-                f.take(labfile::MOST_BYTES as u64 + 1)
-                    .read_to_end(&mut bytes)
-            })
-            .map_err(|e| Failure::new(exit::IO, format!("{}: {e}", m.file.display())))?;
+        let bytes = bytes_of(&m.file).map_err(|e| Failure::new(exit::IO, e))?;
         let name = m.file.file_name().unwrap_or_default().to_string_lossy();
         let mut t = labfile::read(&bytes, &name, &m.hints).map_err(usage)?;
         if let Some(want) = fit.first().and_then(unit).filter(|u| *u != t.unit) {
@@ -232,7 +247,7 @@ pub fn load(p: &Prepared, some: bool) -> Result<Vec<Lab>, Failure> {
 }
 
 /// `q`: 0.5 is the median. `None`: nothing there.
-fn quantile(mut v: Vec<f64>, q: f64) -> Option<f64> {
+pub fn quantile(mut v: Vec<f64>, q: f64) -> Option<f64> {
     v.sort_by(f64::total_cmp);
     let x = q * v.len().checked_sub(1)? as f64;
     let i = x as usize;

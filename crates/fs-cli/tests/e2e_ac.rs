@@ -469,6 +469,171 @@ fn dc_sweeps() {
     }
 }
 
+/// `.dc` with the control going down through both thresholds of a switch with hysteresis:
+/// off below VT-VH, not VT+VH. SW, CSW, a switch that raises its own control, and VSWITCH with
+/// VT and VH (LTspice ignores the two there: its deck had the same card as SW). Expected: V1 and
+/// the voltage at the last point before and the first after the switching in LTspice 26.2.1.
+#[test]
+fn dc_down_keeps_the_hysteresis_state() {
+    let deck = "* hysteresis switch
+V1 c 0 0
+V2 a 0 1
+R1 a b 1
+S1 b 0 c 0 S
+R2 a d 1
+W1 d 0 V3 W
+R3 c e 1k
+V3 e 0 0
+R4 f 0 1
+S2 a f g 0 S
+R5 c g 1k
+R6 f g 3k
+R7 a h 1
+S3 h 0 c 0 P
+.model S SW(RON=1 ROFF=1e6 VT=3 VH=1)
+.model W CSW(RON=1 ROFF=1e6 IT=3m IH=1m)
+.model P VSWITCH(RON=1 ROFF=1e6 VT=3 VH=1)
+.dc V1 6.01 -2 -0.05
+.options plotwinsize=0 numdgt=15
+.end
+";
+    for mode in ["run", "ref", "check"] {
+        let r = common::try_run_text("dc_down_hyst", deck, &["--mode", mode]).unwrap();
+        let p = &r.plots[0];
+        let v1 = common::real(p, "v(c)");
+        for (col, on, off) in [
+            ("v(b)", (2.01, 0.49999999999975), (1.96, 0.999999)),
+            ("v(d)", (2.01, 0.5), (1.96, 0.9999990000010001)),
+            (
+                "v(f)",
+                (2.51, 0.5002512185979252),
+                (2.46, 0.0006158454237980107),
+            ),
+            ("v(h)", (2.01, 0.49999999999975), (1.96, 0.999999)),
+        ] {
+            let y = common::real(p, col);
+            let flips: Vec<usize> = (1..y.len())
+                .filter(|&k| (y[k] - y[k - 1]).abs() > 0.2)
+                .collect();
+            assert_eq!(flips.len(), 1, "{mode} {col}: switches once, {flips:?}");
+            for (k, (x, v)) in [(flips[0] - 1, on), (flips[0], off)] {
+                assert!((v1[k] - x).abs() < 1e-9, "{mode} {col}: at {}", v1[k]);
+                assert!((y[k] - v).abs() < 1e-9, "{mode} {col}: {} {v}", y[k]);
+            }
+        }
+    }
+}
+
+/// A SCHMITT keeps its state from point to point of a `.dc` sweep: the input goes down
+/// through the band and up again (A1), a feedback resistor moves the threshold (A2), `ic=` counts
+/// at the first point only (A3). Expected: V1 at the first point after each change of V(q) in
+/// LTspice 26.2.1 (both thresholds inclusive).
+#[test]
+fn dc_schmitt_keeps_its_state() {
+    let deck = "* schmitt
+V1 t 0 0
+B1 i 0 V=abs(V(t)-10)
+A1 i 0 0 0 0 0 q1 0 SCHMITT vt=3 vh=1
+R1 q1 0 1k
+R3 t j 1k
+R4 j q2 10k
+A2 j 0 0 0 0 0 q2 0 SCHMITT vt=3 vh=1 vhigh=5
+R2 q2 0 1k
+A3 i 0 0 0 0 0 q3 0 SCHMITT vt=3 vh=1 ic=1
+R5 q3 0 1k
+.dc V1 LIST
+.options plotwinsize=0 numdgt=15
+.end
+";
+    for (range, want) in [
+        ("0 20 0.5", [&[8.0, 14.0][..], &[4.5], &[8.0, 14.0]]),
+        ("20 0 -0.5", [&[12.0, 6.0][..], &[1.5], &[12.0, 6.0]]),
+    ] {
+        for mode in ["run", "ref", "check"] {
+            let deck = deck.replace("LIST", range);
+            let r = common::try_run_text("dc_schmitt", &deck, &["--mode", mode]).unwrap();
+            let p = &r.plots[0];
+            let v1 = common::real(p, "v(t)");
+            for (col, want) in ["v(q1)", "v(q2)", "v(q3)"].iter().zip(want) {
+                let y = common::real(p, col);
+                let flips: Vec<f64> = (1..y.len())
+                    .filter(|&k| (y[k] - y[k - 1]).abs() > 0.5)
+                    .map(|k| v1[k])
+                    .collect();
+                assert_eq!(flips, want, "{mode} {range} {col}");
+            }
+        }
+    }
+}
+
+/// A `.dc temp` sweep keeps the states of SW, CSW and SCHMITT from temperature to
+/// temperature; the next value of an outer source and `.step temp` start anew. Expected: the
+/// first temperature after each change in LTspice 26.2.1 (control 0.1 V/C, band 2 to 4 V).
+#[test]
+fn dc_temp_keeps_the_hysteresis_state() {
+    let deck = "* hysteresis switch over temperature
+I1 0 c 1m
+R3 c 0 2.7k tc=0.037037037037037035
+E1 g 0 c 0 1
+R4 g h 1k
+V3 h 0 0
+V2 a 0 1
+R1 a q1 1
+S1 q1 0 c 0 S
+R2 a q2 1
+W1 q2 0 V3 W
+A1 c 0 0 0 0 0 q3 0 SCHMITT vt=3 vh=1
+R5 q3 0 1k
+V4 u 0 0
+R6 u 0 1k
+.model S SW(Ron=1 Roff=1e9 Vt=3 Vh=1)
+.model W CSW(Ron=1 Roff=1e9 It=3m Ih=1m)
+.options plotwinsize=0 numdgt=15
+";
+    let flips = |x: &[f64], y: &[f64]| -> Vec<f64> {
+        (1..y.len())
+            .filter(|&k| (y[k] - y[k - 1]).abs() > 0.2)
+            .map(|k| x[k])
+            .collect()
+    };
+    for (card, want) in [
+        (".dc temp 56 6 -2.5", [18.5; 3]),
+        (".dc temp 6 56 2.5", [41.0; 3]),
+        (".dc temp 56 6 -2.5 V4 0 1 1", [18.5; 3]),
+    ] {
+        let text = format!("{deck}{card}\n.end\n");
+        for args in [
+            ["--mode", "run"],
+            ["--mode", "ref"],
+            ["--mode", "check"],
+            ["--jobs", "4"],
+        ] {
+            let r = common::try_run_text("dc_temp_hyst", &text, &args).unwrap();
+            assert_eq!(r.plots.len(), if card.contains("V4") { 2 } else { 1 });
+            for p in &r.plots {
+                for (col, want) in ["v(q1)", "v(q2)", "v(q3)"].iter().zip(want) {
+                    let got = flips(common::real(p, "temperature"), common::real(p, col));
+                    assert_eq!(got, [want], "{args:?} {card} {col}");
+                }
+            }
+        }
+    }
+    // the control falls with the temperature: a kept state would hold down to 2 V (41 C)
+    let deck = deck.replace(
+        "2.7k tc=0.037037037037037035",
+        "3.3k tc=-0.030303030303030304",
+    );
+    let text = format!("{deck}.op\n.step temp 6 56 2.5\n.end\n");
+    let r = common::try_run_text("st_temp_hyst", &text, &[]).unwrap();
+    let temps: Vec<f64> = (0..21).map(|k| 6.0 + 2.5 * f64::from(k)).collect();
+    for col in ["v(q1)", "v(q2)", "v(q3)"] {
+        let y: Vec<f64> = (r.plots.iter())
+            .flat_map(|p| common::real(p, col).iter().copied())
+            .collect();
+        assert_eq!(flips(&temps, &y), [21.0], ".step temp {col}");
+    }
+}
+
 /// Nested `.dc` (probes dc_nest1..3): the outer levels run as step points setting the source
 /// value (`fs_front::step` docs): the data of every point, LTspice's `.step` lines (the second
 /// level fastest, a descending outer level kept in order, `.dc` levels faster than `.step`

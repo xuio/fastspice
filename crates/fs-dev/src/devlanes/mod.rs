@@ -437,6 +437,12 @@ pub fn integrate<R: Real>(cx: &crate::api::StepCx, q0: R, qh: [R; 3], i1: R) -> 
     }
 }
 
+/// [`crate::lanes::charge_noise`] of the charge `q0` with the capacitance `cap`.
+#[inline(always)]
+pub fn charge_noise<R: Real>(cx: &crate::api::StepCx, q0: R, cap: R) -> R {
+    R::splat(8.0 * f64::EPSILON * cx.ag[0]) * (q0.abs() + cap.abs())
+}
+
 /// [`integrate`] with the history read from the kernel state `st` (charge state `q`, current
 /// state `i`) only as far as the method and order need it (the same values
 /// and operations as `integrate(cx, q0, [h(0, q), h(1, q), h(2, q)], h(0, i))`).

@@ -28,13 +28,15 @@ pub(crate) struct Loaded {
     pub time: f64,
     pub step: f64,
     pub x: Vec<f64>,
-    s0: Vec<f64>,
+    pub s0: Vec<f64>,
     /// Slots whose charge belongs to the saved values of a part that was changed: formed again by a
     /// load at the saved voltages.
     pub renew: Vec<u32>,
     pub bits: Vec<bool>,
     pub cross: Vec<f64>,
     words: Vec<(InstId, Vec<u64>)>,
+    /// Added to the charges and fluxes of linear parts: `(slot, change)` (`pop.rs`).
+    pub moved: Vec<(u32, f64)>,
     /// Parts with other values than the saved ones, unknowns the saved circuit did not have.
     pub changed: Vec<String>,
     pub new_unknowns: Vec<String>,
@@ -293,44 +295,103 @@ fn own_words(p: &Plan, b: &Bufs, w: &Places) -> Result<Vec<Option<Vec<u64>>>, St
 
 /// The state of the accepted point at `t` after a step of the length `step`.
 pub(crate) fn take(p: &Plan, b: &Bufs, t: f64, step: f64) -> Result<TranState, String> {
-    let w = places(p);
-    let name = |i: usize| p.circuit.instances[i].name.to_string();
-    let mut words = own_words(p, b, &w)?;
-    let s0 = &b.st[0];
-    let node = |u: u32| p.unk_name[u as usize].to_string();
-    let parts = (0..w.slots.len())
-        .map(|i| {
-            let words = words[i].take();
-            let slots: Vec<f64> = (w.slots[i].iter())
-                .flat_map(|&(s, n)| s0[s as usize..(s + n) as usize].iter().copied())
-                .collect();
-            PartState {
-                name: name(i),
-                kind: w.kind[i].clone(),
-                nodes: (p.circuit.instances[i].terminals.iter())
-                    .map(|&u| node(u))
-                    .collect(),
-                values: values(p, &w, i),
-                keeps: !slots.is_empty()
-                    || !w.flows[i].is_empty()
-                    || words.as_ref().is_some_and(|w| !w.is_empty()),
-                slots,
-                flows: w.flows[i].iter().map(|&k| s0[k as usize]).collect(),
-                decisions: (w.dec[i].iter())
-                    .map(|&d| (b.dec_bits[d as usize], b.dec_cross[d as usize]))
-                    .collect(),
-                words: words.unwrap_or_default(),
-            }
-        })
-        .collect();
-    let scale = p.circuit.tran_scale().unwrap_or((t, None));
-    Ok(TranState {
-        time: t,
-        step,
-        scale,
-        unknowns: (0..p.n_unk).map(|u| (node(u as u32), b.x[u])).collect(),
-        parts,
-    })
+    Ok(between(p, b, t, step, &b.x, 1.0)?.save(p))
+}
+
+impl Loaded {
+    /// The same with other charges and fluxes added.
+    pub fn with(&self, moved: Vec<(u32, f64)>) -> Loaded {
+        let mut l = self.clone();
+        l.moved = moved;
+        l
+    }
+
+    /// The changes on their way through the DELAY of a logic part, as times from here on: the place of
+    /// each in `words`, the part and the delay.
+    pub fn on_way(&self, p: &Plan) -> Vec<([usize; 2], InstId, f64)> {
+        let of = |(k, (i, w)): (usize, &(InstId, Vec<u64>))| {
+            let inst = &p.circuit.instances[*i as usize];
+            let n = match inst.kind {
+                InstKind::SxLogic => w.len(),
+                _ => 0,
+            };
+            let delay = fs_dev::params::num(&inst.params, "delay").unwrap_or(0.0);
+            // (before them: the output and their number)
+            (2..n).map(|j| ([k, j], *i, delay)).collect::<Vec<_>>()
+        };
+        self.words.iter().enumerate().flat_map(of).collect()
+    }
+
+    /// A time of [`Loaded::on_way`]; `None`: there is no such change.
+    pub fn way(&self, [k, j]: [usize; 2]) -> Option<f64> {
+        self.words.get(k)?.1.get(j).map(|w| f64::from_bits(*w))
+    }
+
+    pub fn move_way(&mut self, [k, j]: [usize; 2], by: f64) {
+        if let Some(w) = self.words.get_mut(k).and_then(|w| w.1.get_mut(j)) {
+            *w = (f64::from_bits(*w) + by).to_bits();
+        }
+    }
+
+    /// What logic parts, counters, state machines and digital parts hold that is no decision.
+    pub fn counts(&self, p: &Plan) -> Vec<f64> {
+        let inst = |i: InstId| &p.circuit.instances[i as usize];
+        let slots = (p.groups.iter().flat_map(|g| &g.log)).flat_map(|d| match *d {
+            Decl::States(i, _, s) => match inst(i).kind {
+                InstKind::SxLogic => s..s + 2,
+                InstKind::LtMachine => s..s + 1,
+                InstKind::LtADevice if crate::steadyjump::counts(inst(i)) => s + 2..s + 3,
+                _ => 0..0,
+            },
+            _ => 0..0,
+        });
+        let own = [InstKind::SxDigital, InstKind::SxLogic];
+        let own = (self.words.iter()).filter(|w| own.contains(&inst(w.0).kind));
+        let own = own.flat_map(|w| w.1.iter().map(|x| f64::from_bits(*x)));
+        slots.map(|k| self.s0[k as usize]).chain(own).collect()
+    }
+
+    /// By the names of the parts and nodes (without what `moved` adds).
+    pub fn save(&self, p: &Plan) -> TranState {
+        let w = places(p);
+        let name = |i: usize| p.circuit.instances[i].name.to_string();
+        let mut words: HashMap<InstId, &Vec<u64>> =
+            self.words.iter().map(|(i, w)| (*i, w)).collect();
+        let s0 = &self.s0;
+        let node = |u: u32| p.unk_name[u as usize].to_string();
+        let parts = (0..w.slots.len())
+            .map(|i| {
+                let words = words.remove(&(i as InstId));
+                let slots: Vec<f64> = (w.slots[i].iter())
+                    .flat_map(|&(s, n)| s0[s as usize..(s + n) as usize].iter().copied())
+                    .collect();
+                PartState {
+                    name: name(i),
+                    kind: w.kind[i].clone(),
+                    nodes: (p.circuit.instances[i].terminals.iter())
+                        .map(|&u| node(u))
+                        .collect(),
+                    values: values(p, &w, i),
+                    keeps: !slots.is_empty()
+                        || !w.flows[i].is_empty()
+                        || words.is_some_and(|w| !w.is_empty()),
+                    slots,
+                    flows: w.flows[i].iter().map(|&k| s0[k as usize]).collect(),
+                    decisions: (w.dec[i].iter())
+                        .map(|&d| (self.bits[d as usize], self.cross[d as usize]))
+                        .collect(),
+                    words: words.cloned().unwrap_or_default(),
+                }
+            })
+            .collect();
+        TranState {
+            time: self.time,
+            step: self.step,
+            scale: p.circuit.tran_scale().unwrap_or((self.time, None)),
+            unknowns: (0..p.n_unk).map(|u| (node(u as u32), self.x[u])).collect(),
+            parts,
+        }
+    }
 }
 
 /// Fits a saved state to the circuit of `p`. A part with memory that only one of them has, or that
@@ -348,6 +409,7 @@ pub(crate) fn resolve(p: &Plan, st: &TranState) -> Result<Loaded, String> {
         bits: vec![false; p.n_decisions],
         cross: vec![0.0; p.n_decisions],
         words: vec![],
+        moved: vec![],
         changed: vec![],
         new_unknowns: vec![],
     };
@@ -487,7 +549,7 @@ pub(crate) fn between(
     let words = own_words(p, b, &places(p))?;
     let on = sums(p);
     let at = |b: f64, a: f64| if f < 1.0 { a + (b - a) * f } else { b };
-    Ok(Loaded {
+    let mut l = Loaded {
         time: if f < 1.0 { t - step * (1.0 - f) } else { t },
         step,
         x: b.x.iter().zip(back).map(|(b, a)| at(*b, *a)).collect(),
@@ -500,9 +562,15 @@ pub(crate) fn between(
         words: (words.into_iter().enumerate())
             .filter_map(|(i, w)| Some((i as InstId, w?)))
             .collect(),
+        moved: vec![],
         changed: vec![],
         new_unknowns: vec![],
-    })
+    };
+    // (the parts count from the point accepted last)
+    for (at, ..) in l.on_way(p) {
+        l.move_way(at, t - l.time);
+    }
+    Ok(l)
 }
 
 /// The weighted sum of states of one plan, at the time of the last one; the weights add up to 1.
@@ -529,16 +597,24 @@ pub(crate) fn sum(p: &Plan, st: &[&Loaded], weights: &[f64]) -> Result<Loaded, S
     let of =
         |v: &dyn Fn(&Loaded) -> f64| (st.iter().zip(weights)).fold(0.0, |s, (q, w)| s + w * v(q));
     let mut l = Loaded::clone(last);
+    let hot = crate::heat::nodes(p);
     for (k, x) in l.x.iter_mut().enumerate() {
-        *x = of(&|q| q.x[k]);
+        if !hot.contains(&(k as u32)) {
+            *x = of(&|q| q.x[k]);
+        }
     }
     for (k, on) in sums(p).into_iter().enumerate() {
         if on {
             l.s0[k] = of(&|q| q.s0[k]);
         }
     }
-    l.renew = places(p).charges.concat();
+    renew(p, &mut l);
     Ok(l)
+}
+
+/// The charges of nonlinear parts are formed again from the solution.
+pub(crate) fn renew(p: &Plan, l: &mut Loaded) {
+    l.renew = places(p).charges.concat();
 }
 
 /// Puts the state into a fresh engine: the phase of the transient has begun, no load has run. The
@@ -558,6 +634,9 @@ pub(crate) fn put(p: &Plan, b: &mut Bufs, l: &Loaded) -> Result<(), String> {
         for (k, s) in phi.enumerate() {
             b.st[0][s] = crate::t0::flux(p, &b.x, k);
         }
+    }
+    for &(k, d) in &l.moved {
+        b.st[0][k as usize] += d;
     }
     let mut words: HashMap<InstId, &[u64]> = l.words.iter().map(|(i, w)| (*i, &w[..])).collect();
     for (_, g) in &mut b.groups {

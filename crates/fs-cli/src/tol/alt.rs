@@ -100,7 +100,7 @@ fn choice(part: &str, e: &Entry, c: &Config, dir: &Path, p: &mut Problems) -> Op
 /// card finds it; else the name as it is, and the search goes on as for the deck's own `.lib` cards.
 /// A file that was found gets its full path: a relative one would be looked up from the folder of
 /// the deck once more.
-fn model_file(dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn model_file(dir: &Path, name: &str) -> PathBuf {
     match fs_front::library::resolve_ci(dir, name) {
         Some(p) => std::path::absolute(&p).unwrap_or(p),
         None => name.into(),

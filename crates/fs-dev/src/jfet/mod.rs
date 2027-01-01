@@ -31,7 +31,7 @@ use fs_ir::{InstId, InstKind, UnknownKind, Value};
 
 use crate::api::{CellId, Class, DISCARD, Decline, DeviceKind, Group, Init, Phase, PlanCx};
 use crate::devlanes::group::{KCx, KOut, KState, Kernel, LaneGroup, LaneInfo};
-use crate::devlanes::{F2, Mask, Real, integrate, pnjlim};
+use crate::devlanes::{F2, Mask, Real, charge_noise, integrate, pnjlim};
 use crate::diode::{BOLTZ, CHARGE, CTOK, REFTEMP};
 use crate::lane_struct;
 use crate::params;
@@ -636,6 +636,7 @@ impl Kernel for Jfet {
 
         // ---- gate charges (TRANOP: charges only; TRAN: integrated)
         let (mut qgs, mut qgd, mut cqgs, mut cqgd) = (zero, zero, zero, zero);
+        let mut qn = zero;
         if cx.phase != Phase::DcOp || cx.smsig {
             let (q1, capgs) = Self::qdep(p, vgs, p.czgs);
             let (q2, capgd) = Self::qdep(p, vgd, p.czgd);
@@ -686,6 +687,7 @@ impl Kernel for Jfet {
                 cg = cg + cqgd;
                 cd = cd - cqgd;
                 cgd = cgd + cqgd;
+                qn = charge_noise(cx.step, qgs, capgs) + charge_noise(cx.step, qgd, capgd);
             }
         }
 
@@ -737,8 +739,9 @@ impl Kernel for Jfet {
                 - st.s0::<R>(S_GGD) * delvgd;
             let rt = f(cx.reltol);
             let at = f(cx.abstol);
-            let tg = rt * cghat.abs().fmax(cg.abs()) + at;
-            let td = rt * cdhat.abs().fmax(cd.abs()) + at;
+            // qn: rounding of the gate charge currents
+            let tg = rt * cghat.abs().fmax(cg.abs()) + at + qn;
+            let td = rt * cdhat.abs().fmax(cd.abs()) + at + qn;
             (cghat - cg).abs().ge(tg).or((cdhat - cd).abs().gt(td))
         } else {
             R::M::splat(false)

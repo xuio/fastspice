@@ -249,10 +249,20 @@ impl StepRules {
         }
         for f in &self.fras {
             if let Some(i) = f.segment_at(t) {
-                h = fmin(h, f.segs[i].cap());
+                h = fmin(h, f.cap(i));
             }
         }
         h
+    }
+
+    /// Whether a FRA stimulus limits the step to a part of the clock period.
+    pub(crate) fn clocked(&self) -> bool {
+        self.fras.iter().any(|f| f.tsw > 0.0)
+    }
+
+    /// Without that limit: a repeated run.
+    pub(crate) fn forget_clock(&mut self) {
+        self.fras.iter_mut().for_each(|f| f.tsw = 0.0);
     }
 
     /// Whether any PULSE source exists (the corner rule is a no-op otherwise).

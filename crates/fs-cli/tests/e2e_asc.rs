@@ -64,6 +64,29 @@ fn data(d: &TempDir, name: &str) -> Vec<u8> {
     b[at..].to_vec()
 }
 
+/// `.scale` as a text on the sheet, with the name of the netlist: the bits of that netlist and of a
+/// model with the value typed in.
+#[test]
+fn a_scale_card_on_the_sheet() {
+    let d = folder(
+        "scale",
+        &format!("{SHEET}TEXT 0 420 Left 2 !.scale XU1 R=2\n"),
+    );
+    ok(&d, "netlist a.asc --no-ltspice-lib -o b.cir");
+    let out = ok(&d, "-b a.asc b.cir --no-ltspice-lib");
+    assert!(out.contains("XU1.D1: diodes"), "{out}");
+    let scaled = data(&d, "a.raw");
+    assert!(scaled == data(&d, "b.raw"));
+    let short = format!("{SHEET}TEXT 0 420 Left 2 !.scale U1 R=2\n");
+    std::fs::write(d.path().join("a.asc"), short).unwrap();
+    let (code, out) = fastspice(&d, "-b a.asc --no-ltspice-lib");
+    assert!(code == 3 && out.contains("on a sheet is XU1"), "{out}");
+    std::fs::write(d.path().join("load.lib"), LIB.replace("10k", "20k")).unwrap();
+    std::fs::write(d.path().join("a.asc"), SHEET).unwrap();
+    ok(&d, "-b a.asc --no-ltspice-lib");
+    assert!(scaled == data(&d, "a.raw"));
+}
+
 #[test]
 fn a_schematic_runs_like_its_netlist() {
     let d = folder("run", SHEET);

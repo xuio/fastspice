@@ -101,6 +101,7 @@ impl TestType for Power {
                 shift: 0.0,
                 unit: limits.unit(),
                 top,
+                curves: 0,
                 rows: k.rows()?,
                 ranges: !c.plan.variants.is_empty(),
             })),

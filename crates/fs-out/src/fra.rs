@@ -11,7 +11,7 @@
 //! first (highest-frequency) point is not reproduced.
 
 use fs_ir::FraDev;
-use fs_spec::fra::{Margins, Schedule, cdiv, dft, margins};
+use fs_spec::fra::{Margins, Schedule, cdiv, dft_avg, margins};
 
 use crate::fmt::g6;
 use crate::plot::{C64, Column, Plot};
@@ -28,7 +28,14 @@ pub struct FraOut {
     pub margins: Option<Margins>,
     /// End of the device's schedule, NaN when it is disabled.
     pub end: f64,
+    /// The points that are not to be trusted: frequency and what the window holds beside
+    /// the tone, relative to the tone, above [`FRA_DOUBT`].
+    pub doubt: Vec<(f64, f64)>,
 }
+
+/// A point gets a WARNING when the input or the output holds more than this share of its
+/// tone at a frequency next to it ([`fs_spec::fra::Segment::beside`]).
+const FRA_DOUBT: f64 = 0.1;
 
 impl Default for FraOut {
     fn default() -> Self {
@@ -36,6 +43,7 @@ impl Default for FraOut {
             points: Vec::new(),
             margins: None,
             end: f64::NAN,
+            doubt: Vec::new(),
         }
     }
 }
@@ -71,6 +79,8 @@ impl FraRun {
                     Some(z) => v.extend([1.0, z.0, z.1]),
                 }
             }
+            v.push(o.doubt.len() as f64);
+            v.extend(o.doubt.iter().flat_map(|d| [d.0, d.1]));
         }
         v
     }
@@ -106,10 +116,14 @@ impl FraRun {
                 };
                 points.push((f, g, pp, gi));
             }
+            let doubt = (0..it.next()? as usize)
+                .map(|_| Some((it.next()?, it.next()?)))
+                .collect::<Option<_>>()?;
             outs.push(FraOut {
                 points,
                 margins,
                 end,
+                doubt,
             });
         }
         it.next().is_none().then_some(FraRun { outs, skipped })
@@ -209,27 +223,47 @@ pub fn analyze(devs: &[FraDev], plot: Option<&Plot>, t0: f64) -> FraRun {
         };
         for seg in &s.segs {
             let (a, b) = seg.window();
+            // Averaged over the switching period where the settling time has room for it
+            let l = if a - s.tsw >= fs_spec::fmax(seg.t0, t[0]) {
+                s.tsw
+            } else {
+                0.0
+            };
+            let ft = |v: &[f64], f: f64| dft_avg(t, v, f, a, b, l);
             for tn in &seg.tones {
                 let f = tn.freq;
+                // the largest part beside the tone, relative to it
+                let beside = |v: &[f64], x: (f64, f64)| {
+                    let of = |z: (f64, f64)| fs_libm::hypot(z.0, z.1);
+                    (seg.beside(tn).into_iter())
+                        .filter_map(|g| ft(v, g))
+                        .fold(0.0, |m, z| fs_spec::fmax(m, of(z) / of(x)))
+                };
                 let est = (|| {
                     let (vo, vi) = (vo.as_ref()?, vi.as_ref()?);
                     if d.zm {
                         let v: Vec<f64> = vo.iter().zip(vi).map(|(x, y)| x - y).collect();
-                        let xv = dft(t, &v, f, a, b)?;
-                        let xi = dft(t, &istim, f, a, b)?;
-                        Some((cdiv(xv, xi), None))
+                        let xv = ft(&v, f)?;
+                        let xi = ft(&istim, f)?;
+                        Some((cdiv(xv, xi), None, beside(&v, xv)))
                     } else {
-                        let xo = dft(t, vo, f, a, b)?;
-                        let xi = dft(t, vi, f, a, b)?;
+                        let xo = ft(vo, f)?;
+                        let xi = ft(vi, f)?;
                         let gi = match vint.as_ref() {
-                            Some(w) => Some(cdiv(dft(t, w, f, a, b)?, xi)),
+                            Some(w) => Some(cdiv(ft(w, f)?, xi)),
                             None => None,
                         };
-                        Some((cdiv(xo, xi), gi))
+                        let q = fs_spec::fmax(beside(vo, xo), beside(vi, xi));
+                        Some((cdiv(xo, xi), gi, q))
                     }
                 })();
                 match est {
-                    Some((g, gi)) if a >= t[0] => o.points.push((f, g, tn.pp, gi)),
+                    Some((g, gi, q)) if a >= t[0] => {
+                        o.points.push((f, g, tn.pp, gi));
+                        if q > FRA_DOUBT {
+                            o.doubt.push((f, q));
+                        }
+                    }
                     _ => skipped.push(format!(
                         "FRA Instance @{}: Insufficient number of time points for {} Hz; \
                          skipping analysis of this frequency.",
@@ -240,6 +274,7 @@ pub fn analyze(devs: &[FraDev], plot: Option<&Plot>, t0: f64) -> FraRun {
             }
         }
         o.points.sort_by(|x, y| x.0.total_cmp(&y.0));
+        o.doubt.sort_by(|x, y| x.0.total_cmp(&y.0));
         if !d.zm {
             let pts: Vec<(f64, (f64, f64))> = o.points.iter().map(|p| (p.0, p.1)).collect();
             o.margins = Some(margins(&pts));
@@ -379,10 +414,23 @@ pub fn step_notices(steps: &[(&[FraDev], &FraRun)]) -> Vec<Vec<String>> {
 
 /// Per `.step` point, what LTspice's margin line and tables do not say: the gain margin of a loop
 /// whose gain does not fall through 0 dB, and a sweep whose phase steps are too large for
-/// any margin.
+/// any margin, and the frequencies whose value is not to be trusted.
 pub fn margin_notices(steps: &[(&[FraDev], &FraRun)]) -> Vec<Vec<String>> {
     let one = |d: &FraDev, o: &FraOut| {
         let mut v = Vec::new();
+        if !o.doubt.is_empty() {
+            let f: Vec<String> = o.doubt.iter().map(|d| freq_text(d.0)).collect();
+            let q = o.doubt.iter().map(|d| d.1).fold(0.0, fs_spec::fmax);
+            v.push(format!(
+                "WARNING: FRA Instance {}: do not trust the result at {}: next to the tone the \
+                 window holds up to {:.0} % of it (switching jitter, a loop that has not settled, or \
+                 one driven too hard to be linear); compare with another pp0, a longer tsettle or a \
+                 larger tavgmin",
+                d.name,
+                f.join(", "),
+                100.0 * q
+            ));
+        }
         let Some(m) = o.margins else { return v };
         let pts: Vec<(f64, (f64, f64))> = o.points.iter().map(|p| (p.0, p.1)).collect();
         if let (Margins::NoCrossover, Some((db, f))) = (m, fs_spec::fra::gain_margin(&pts)) {

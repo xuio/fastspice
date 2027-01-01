@@ -353,6 +353,17 @@ const KINDS: &[Kind] = &[
         RG a g 1k\nRD p d 10\nM1 d g 0 0 VX\n\
         .model VX VDMOS(VTO=3 KP=20 CGS=500p CGDMAX=300p CGDMIN=50p)\n.tran 0 10u 0 5n",
     ),
+    // the same with its own temperature: the wrapped kind keeps its charges too
+    kind(
+        "M1",
+        "V(d)",
+        5e-6,
+        4e-6,
+        2e-3,
+        "V1 a 0 PULSE(0 10 0 10n 10n 4.5u 9u)\nVD p 0 10\n\
+        RG a g 1k\nRD p d 10\nM1 d g 0 0 VX\n.heat M1 foster=2,3u\n\
+        .model VX VDMOS(VTO=3 KP=20 CGS=500p CGDMAX=300p CGDMIN=50p trd1=6m)\n.tran 0 10u 0 5n",
+    ),
     kind(
         "C1",
         "V(b)",
@@ -556,6 +567,69 @@ const KINDS: &[Kind] = &[
         2e-3,
         ".hdl \"m.va\"\n.model MX st\nV1 a 0 PWL(0 0 1m 1 2m 0)\n\
         N1 a q 0 MX\nR1 q 0 1k\n.tran 0 2m 0 2u",
+    ),
+    // five edges are on their way through the DELAY; a part without one is in the same group
+    kind(
+        "D1",
+        "V(q)",
+        3.6e-6,
+        3.1e-6,
+        1e-3,
+        "*?@ Start SIMPLIS\nV1 c 0 PULSE(0 5 0.5u 10n 10n 0.4u 1u)\n\
+        !D1 q 0 c M IC=0\n!D2 z 0 c N IC=0\nR1 q 0 1k\nR2 z 0 1k\nC1 q 0 1n\n\
+        .model M INV VOL=0 VOH=5 RIN=10Meg ROUT=50 HYSTWD=1 TH=2.5 DELAY=2.2u\n\
+        .model N INV VOL=0 VOH=5 RIN=10Meg ROUT=50 HYSTWD=1 TH=2.5 DELAY=0\n.tran 0 7u 0 20n",
+    ),
+    // (a toggle flip-flop one clock edge after the other state)
+    kind(
+        "D1",
+        "V(q)",
+        3.6e-6,
+        2.6e-6,
+        1e-3,
+        "*?@ Start SIMPLIS\nV1 c 0 PULSE(0 5 0.5u 10n 10n 0.4u 1u)\nV2 t 0 5\n\
+        !D1 q z 0 t c M IC=0\nR1 q 0 1k\nR2 z 0 1k\nC1 q 0 1n\n\
+        .MODEL M CLK_TFF TH=2.5 HYSTWD=1 RIN=10MEG ROUT=10 VOL=0 VOH=5 LOGIC=POS \
+        TRIG_COND=0_TO_1\n.tran 0 8u 0 10n",
+    ),
+    // (saved while a change of the output waits, a count after the other state)
+    kind(
+        "A1",
+        "V(q)",
+        3.6e-6,
+        2.6e-6,
+        1e-3,
+        "*?@ Start SIMPLIS\nV1 c 0 PULSE(0 5 0.5u 10n 10n 0.4u 1u)\nV2 e 0 5\n\
+        A1 GND_REF=1 N_INPUT=3 N_OUTPUT=2 0 q z c e 0 MODEL=M\nR1 q 0 1k\nC1 q 0 1n\n\
+        .MODEL M D_UP_COUNTER RIN=10MEG TH=2.5 HYSTWD=1 ROUT=10 VOL=0 VOH=5 MIN_CLK=1n \
+        TRIG_COND=0_TO_1 CLK_TO_OUT_DELAY=0.3u SETUP_TIME=1n HOLD_TIME=1n ENABLE_DELAY=1n \
+        RESET_TYPE=ASYNC RESET_LEVEL=1 RESET_DELAY=1n\n.tran 0 8u 0 10n",
+    ),
+    // (saved while a bridge to an analog node is on its way)
+    kind(
+        "q#0b",
+        "V(q)",
+        3.6e-6,
+        2.8e-6,
+        1e-3,
+        "*?@ Start SIMPLIS\nV1 c 0 PULSE(0 5 0.5u 10n 10n 0.4u 1u)\n\
+        A1 c q M\nR1 q 0 1k\nC1 q 0 1n\n.MODEL M d_inverter rise_delay=20n fall_delay=20n\n\
+        .MODEL univ_adc adc_bridge in_low=2 in_high=3\n\
+        .MODEL univ_dac dac_bridge t_rise=0.2u t_fall=0.2u\n.tran 0 8u 0 10n",
+    ),
+    kind(
+        "A1",
+        "V(q)",
+        3.6e-6,
+        2.8e-6,
+        1e-3,
+        "*?@ Start SIMPLIS\nV1 c 0 PULSE(0 5 0.5u 10n 10n 0.4u 1u)\n\
+        A1 [c] [q] M\nR1 q 0 1k\nC1 q 0 1n\n.MODEL M d_logic_block file=T\n\
+        .file T\nEDGE (CLOCK=in[0], WIDTH=2, DELAY=0.15u) n = 1;\n\
+        LEVEL (CLOCK=in[0], WIDTH=1, DELAY=0.1u, SETUP=0.05u) l;\n\
+        n = n + 1; l = n > 1; out[0] = l;\n.endf\n\
+        .MODEL univ_adc adc_bridge in_low=2 in_high=3\n\
+        .MODEL univ_dac dac_bridge t_rise=0.2u t_fall=0.2u\n.tran 0 8u 0 10n",
     ),
     // ---- lines and models with waves under way
     kind(

@@ -1,4 +1,4 @@
-* e2e: PSpice VSWITCH/ISWITCH and LTspice CSW in transients (smooth, inverted, hysteresis)
+* e2e: VSWITCH/ISWITCH and LTspice CSW in transients (smooth, inverted, hysteresis)
 Vc c 0 PWL(0 0 1m 1 2m 0)
 Va a 0 1
 S1 a o1 c 0 SWA

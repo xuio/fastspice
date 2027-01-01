@@ -58,9 +58,10 @@
 //! every job. Any other value is a usage error (exit 2).
 
 use fs_ir::Circuit;
-use fs_ir::output::RowSink;
+use fs_ir::output::{RowSink, Waveforms};
 use fs_spec::SpecVersion;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `file:line` of instance `i` of `c` (the front end's `file:line` form of a finding), when it
 /// has a source location.
@@ -258,11 +259,14 @@ pub use fs_core::HbStart;
 #[cfg(not(feature = "fs-core-api"))]
 pub type HbStart = ();
 
+/// A `.dc temp` solution (fs-core `OpStart`).
+pub type OpStart = (Vec<f64>, std::collections::HashMap<(String, u32), f64>);
+
 /// A point's solution, from which the next point of a sweep starts: of `.dc temp` points
 /// and of stepped `.hb` runs.
 #[derive(Clone, Debug)]
 pub enum Warm {
-    Op(Vec<f64>),
+    Op(OpStart),
     Hb(Box<HbStart>),
 }
 
@@ -356,6 +360,12 @@ pub struct CoreRun {
     /// The WARNING when points were accepted although a
     /// nonlinear source disagrees with its own function there (key `core:fn-unmet`).
     pub fn_unmet: Option<String>,
+    /// (op.rs `op_loose`): the WARNING when an operating point was accepted with a node
+    /// voltage known only to its attainable precision (key `core:op:uncertain-node`).
+    pub op_loose: Option<String>,
+    /// (op.rs `beyond`): the WARNING about an operating point with a node voltage no
+    /// circuit has (key `core:op:beyond`).
+    pub op_beyond: Option<String>,
     /// (op.rs 10.): the NOTICE line when the pseudo transient with node
     /// pseudo-capacitance found an OP (key `core:op:ptran-pcap`, count).
     pub op_pcap: Option<String>,
@@ -453,6 +463,47 @@ pub struct Caches {
     pub(crate) inner: fs_core::JitCaches,
     #[cfg(feature = "fs-core-api")]
     pub(crate) step: Option<fs_core::StepCache>,
+    /// The next `.ac` is one of many that differ in the same parts.
+    pub(crate) short: Option<Arc<Short>>,
+}
+
+/// The short way through the runs of a study ([`fs_core::Kept`]).
+pub struct Short {
+    #[cfg(feature = "fs-core-api")]
+    kept: fs_core::Kept,
+    /// The whole circuit is solved too, and its result is the one that counts.
+    pub(crate) both: AtomicBool,
+    /// Then the short way was off by more than [`NEAR`].
+    pub(crate) off: AtomicBool,
+}
+
+impl std::fmt::Debug for Short {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Short")
+    }
+}
+
+/// `.options fs_acshort=0`: studies solve every circuit whole. `-1`: after a check that failed.
+pub const AC_SHORT: &str = "fs_acshort";
+
+/// How far the short way may be from the whole circuit: this part of the value itself. A value
+/// below a millionth of the largest one of its output over the sweep is near a zero, where the
+/// digits cancel: there it is this part of that largest value.
+const NEAR: f64 = 1e-9;
+
+/// The rows of two `.ac` runs agree within [`NEAR`].
+fn near(a: &Waveforms, b: &Waveforms) -> bool {
+    let size = |v: &[f64]| fs_libm::hypot(v[0], v[1]);
+    a.scale == b.scale
+        && a.data.len() == b.data.len()
+        && a.data.iter().zip(&b.data).all(|(a, b)| {
+            let most = (a.chunks_exact(2)).fold(0.0, |m, v| fs_spec::fmax(m, size(v)));
+            a.chunks_exact(2).zip(b.chunks_exact(2)).all(|(a, b)| {
+                let v = size(a);
+                let of = if v < 1e-6 * most { most } else { v };
+                (v.is_nan() && size(b).is_nan()) || size(&[a[0] - b[0], a[1] - b[1]]) <= NEAR * of
+            })
+        })
 }
 
 impl Default for Caches {
@@ -466,6 +517,7 @@ impl Default for Caches {
                     std::env::var_os("FS_STEPCACHE_VERIFY").is_some_and(|v| v == "1"),
                 )
             }),
+            short: None,
         }
     }
 }
@@ -535,25 +587,33 @@ mod imp {
         _: &mut dyn RowSink,
         _: Option<&dyn Fn()>,
         _: &Caches,
-        _: (Option<Vec<f64>>, bool),
+        _: (Option<super::OpStart>, bool),
     ) -> Result<CoreRun, CoreError> {
         Err(unavailable())
     }
     pub fn check_plan(_: &Arc<Circuit>, _: SpecVersion) -> Result<(), CoreError> {
         Err(unavailable())
     }
+    pub fn short(_: &Arc<Circuit>, _: &[String], _: SpecVersion, _: &Caches) -> Option<Arc<Short>> {
+        None
+    }
     pub fn noise_names(_: &Arc<Circuit>, _: SpecVersion) -> Result<Vec<String>, CoreError> {
+        Err(unavailable())
+    }
+    pub fn floating(_: &Arc<Circuit>, _: SpecVersion) -> Result<Vec<String>, CoreError> {
         Err(unavailable())
     }
     pub fn work_bytes(_: &Arc<Circuit>, _: SpecVersion, _: &Caches) -> WorkEst {
         WorkEst::default()
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn run_small(
         _: &Arc<Circuit>,
         _: Small,
         _: Mode,
         _: SpecVersion,
         _: &mut dyn RowSink,
+        _: Option<&dyn Fn()>,
         _: &Caches,
         _: Option<Option<HbStart>>,
     ) -> Result<CoreRun, CoreError> {
@@ -1020,7 +1080,7 @@ mod imp {
         let op_message = op_line(s.op_path);
         // LTspice logs the OP method of every `.dc` point its continuation did not solve
         // (probe tests/decks/core/itl2/t3_5, one line per such point)
-        let point_messages = s
+        let mut point_messages: Vec<String> = s
             .dc_point_paths
             .iter()
             .filter_map(|&p| op_line(p))
@@ -1359,6 +1419,9 @@ mod imp {
             }
         }
 
+        // what `.heat` found belongs to its `.step` point
+        let (told, notes) = (s.notes.iter().cloned()).partition(|n| n.starts_with(".heat"));
+        point_messages.extend::<Vec<String>>(told);
         CoreRun {
             counters,
             end: None,
@@ -1367,7 +1430,7 @@ mod imp {
             hb_saved: s.hb_saved.iter().map(|h| h.text()).collect(),
             bias: s.bias.clone(),
             lu_peak: lu.program_peak,
-            warnings: s.notes.clone(),
+            warnings: notes,
             lu_notice: None,
             oppin: s.oppin.clone(),
             op_message,
@@ -1499,6 +1562,16 @@ mod imp {
                      more than its tolerance, and no solution method found a point where both \
                      agree; the source's output and what it drives may be wrong",
                     s.guards.fn_unmet
+                )
+            }),
+            op_beyond: beyond_warning(&s),
+            op_loose: s.guards.op_loose_worst.as_ref().map(|(e, name)| {
+                format!(
+                    "WARNING: core:op:uncertain-node: {} or more operating point(s) with a node voltage \
+                     that rounding decides, the largest: V({name}) is known only to +-{e:.1e} V. \
+                     Only leakage holds such a node, next to a very small resistance; every \
+                     current is settled",
+                    s.guards.op_loose
                 )
             }),
             stall: (s.guards.g15 + s.guards.g15_saturated > 0).then(|| {
@@ -1704,6 +1777,17 @@ mod imp {
             )
         })
     }
+    /// Also on a failed run, whose cause it often is. The job says it once per run
+    /// (`notices::one_beyond`).
+    fn beyond_warning(s: &RunStats) -> Option<String> {
+        s.guards.op_beyond.as_ref().map(|(v, name)| {
+            format!(
+                "WARNING: core:op:beyond: V({name}) = {v:.3e} V in the operating point: this \
+                 point cannot be trusted, nor what starts from it. Usual causes: a source or a \
+                 gain without a limit, a node without a load"
+            )
+        })
+    }
     /// G21's notice: more than `G21_NOTICE_MIN` order-1 retries in this run.
     /// Also on a failed run (the partial stats of `Sim::last_stats`).
     fn g21_lines(sim: &Sim) -> Vec<String> {
@@ -1825,10 +1909,11 @@ mod imp {
                             .iter()
                             .map(|&(a, b)| fs_out::log::defcon_line(a, b)),
                     );
+                    let notes = [op_skip_warning(s), run.op_beyond];
                     Partial {
                         counters: run.counters,
                         time: s.final_time,
-                        notes: op_skip_warning(s).into_iter().collect(),
+                        notes: notes.into_iter().flatten().collect(),
                         log: Box::new(PartialLog {
                             lines: log,
                             fatal: String::new(),
@@ -1921,6 +2006,12 @@ mod imp {
             items: items as u64,
         }
     }
+    /// Per node group that only capacitors, current outputs and sense inputs hold, the node that gets
+    /// the shunt.
+    pub fn floating(c: &Arc<Circuit>, spec: SpecVersion) -> Result<Vec<String>, CoreError> {
+        let p = plan(c, spec, None)?;
+        Ok(p.floating_nodes().iter().map(|n| n.to_string()).collect())
+    }
     /// S1 only (`fastspice.plan()` in fs-py): the planner's decline, if any.
     pub fn check_plan(c: &Arc<Circuit>, spec: SpecVersion) -> Result<(), CoreError> {
         plan(c, spec, None).map(|_| ())
@@ -1951,6 +2042,203 @@ mod imp {
         }
     }
 
+    /// Rows on a time axis that starts at the trigger of `.pop`.
+    struct FromTrigger<'a>(&'a mut dyn RowSink, f64);
+
+    impl RowSink for FromTrigger<'_> {
+        fn begin(&mut self, analysis: &str, columns: &[String]) {
+            self.0.begin(analysis, columns);
+        }
+        fn meta(&mut self, meta: &fs_ir::output::RowMeta) {
+            self.0.meta(meta);
+        }
+        fn row(&mut self, t: f64, values: &[f64]) {
+            self.0.row(t - self.1, values);
+        }
+        fn row_flags(&mut self, t: f64, values: &[f64], flags: fs_ir::output::RowFlags) {
+            self.0.row_flags(t - self.1, values, flags);
+        }
+        fn restart(&mut self) {
+            self.0.restart();
+        }
+        fn end(&mut self) {
+            self.0.end();
+        }
+    }
+
+    fn no_pop(d: fs_core::Decline) -> CoreError {
+        CoreError::Decline {
+            key: d.key,
+            message: d.message,
+            loc: None,
+        }
+    }
+
+    type PopArgs<'a> = (Mode, SpecVersion, Option<&'a dyn Fn()>, &'a Caches);
+
+    fn pop_sim<'p>(
+        p: &'p fs_core::Plan,
+        (_, _, stop, caches): PopArgs<'p>,
+    ) -> Result<Sim<'p>, CoreError> {
+        let mut sim = Sim::new(p).map_err(err)?;
+        sim.set_jit_caches(&caches.inner);
+        sim.set_lu_tier(lu_tier());
+        if let Some(stop) = stop {
+            sim.set_interrupt(stop);
+        }
+        Ok(sim)
+    }
+
+    /// The settled state of `.pop`, the circuit it was found with, its lines in the log.
+    fn settle(
+        c: &Arc<Circuit>,
+        pop: &fs_ir::Pop,
+        a: PopArgs<'_>,
+    ) -> Result<(fs_core::pop::Settled, Circuit, Vec<String>), CoreError> {
+        // (a `.tran` first: only for one are sources held)
+        let mut run = Circuit::clone(c);
+        if !matches!(run.analyses.first(), Some(fs_ir::Analysis::Tran { .. })) {
+            run.analyses = vec![fs_ir::Analysis::Tran {
+                tstep: 0.0,
+                tstop: pop.maxperiod,
+                tstart: 0.0,
+                tmax: None,
+                uic: pop.uic,
+                startup: false,
+                steady: fs_ir::SteadyStop::Off,
+            }];
+        }
+        let mut held = fs_core::pop::circuit(&run, None).map_err(no_pop)?;
+        let p = plan(&Arc::new(held.clone()), a.1, None)?;
+        let s = pop_sim(&p, a)?.find_pop(tier(a.0)).map_err(err)?;
+        let what = format!(
+            "{} periods run, {} corrections ({} taken back), period {:.9e} s, largest change of a \
+             state over it {:.1e} ({}){}",
+            s.periods,
+            s.passes,
+            s.taken_back,
+            s.period,
+            s.change,
+            s.worst,
+            match &s.left {
+                Some((x, whose)) => format!(", left to the settled state {x:.1e} ({whose})"),
+                None => ", a latch, switch or comparator is not the same after it".into(),
+            }
+        );
+        let line = if !s.settled {
+            if pop.onfail == 0.0 || !matches!(c.analyses[0], fs_ir::Analysis::Tran { .. }) {
+                let text = format!(".pop: no settled state found: {what}");
+                return Err(CoreError::Failed("failed", text, Partial::default()));
+            }
+            format!("WARNING: .pop: no settled state found, the run is an ordinary one: {what}")
+        } else if s.change > pop.tol {
+            format!(
+                "NOTICE: settled state found: {what}, above tol = {:.1e}: the noise of the time \
+                 steps",
+                pop.tol
+            )
+        } else {
+            format!("pop: settled state found: {what}")
+        };
+        let mut lines = vec![line];
+        if !s.slow.is_empty() {
+            for i in &mut run.instances {
+                i.flags.idle_in_pop |= s.slow.iter().any(|o| *o.0 == *i.name);
+            }
+            held = fs_core::pop::circuit(&run, None).map_err(no_pop)?;
+            let each: Vec<&str> = s.slow.iter().map(|o| &*o.1).collect();
+            lines.push(format!(
+                "NOTICE: .pop: sources that do not move during the search are held, for an .ac too: {}",
+                each.join(", ")
+            ));
+        }
+        if s.grows > 1.0 + fs_core::pop::GROWS {
+            lines.push(format!(
+                "WARNING: .pop: this periodic state is unstable: a small change of it is {:.4} times as \
+                 large one period later, and a real circuit does not stay in it",
+                s.grows
+            ));
+        }
+        Ok((s, held, lines))
+    }
+
+    /// `.pop`: the settled state first, then the run from there.
+    fn run_pop(
+        c: &Arc<Circuit>,
+        pop: &fs_ir::Pop,
+        a: PopArgs<'_>,
+        stats: bool,
+        sink: &mut dyn RowSink,
+    ) -> Result<CoreRun, CoreError> {
+        let (s, _, lines) = settle(c, pop, a)?;
+        let span = match (s.settled, pop.onfail < 0.0) {
+            (true, _) => s.period * f64::from(pop.cycles),
+            (false, true) => 100.0 * pop.maxperiod,
+            (false, false) => pop.onfail,
+        };
+        let mut on = fs_core::pop::circuit(c, Some(&s)).map_err(no_pop)?;
+        let most = s.period / 500.0;
+        if let Some(fs_ir::Analysis::Tran { tstop, tmax, .. }) = on.analyses.first_mut() {
+            if pop.cycles > 0 || !s.settled {
+                *tstop = span;
+            }
+            *tmax = Some(tmax.filter(|t| *t > 0.0 && *t < most).unwrap_or(most));
+        }
+        let t0 = s.state.time;
+        let mut sink = FromTrigger(sink, t0);
+        let mut r = run_tran(&Arc::new(on), a.0, a.1, stats, &mut sink, a.2, a.3)?;
+        r.warnings
+            .retain(|w| !w.starts_with("NOTICE: goes on from a saved state"));
+        r.warnings.splice(0..0, lines);
+        r.final_time -= t0;
+        Ok(r)
+    }
+
+    /// `.ac` with `.pop`: the answer of the settled circuit to small tones.
+    fn run_pop_ac(
+        c: &Arc<Circuit>,
+        pop: &fs_ir::Pop,
+        a: PopArgs<'_>,
+        sink: &mut dyn RowSink,
+    ) -> Result<CoreRun, CoreError> {
+        let (s, held, mut warnings) = settle(c, pop, a)?;
+        let mut pass = |c: &Arc<Circuit>, s: &_, moved: &[_], freqs: &[f64], steps| {
+            let p = plan(c, a.1, None)?;
+            pop_sim(&p, a)?
+                .pop_period(tier(a.0), s, moved, freqs, steps)
+                .map_err(err)
+        };
+        let (r, like) = fs_core::pop::response(c, &held, &s, &mut pass, &no_pop)?;
+        sink.begin("ac", &like.columns);
+        sink.meta(&fs_ir::output::RowMeta {
+            axis_log: r.log,
+            tstart: 0.0,
+            ..like.meta.clone()
+        });
+        for (f, row) in r.freqs.iter().zip(&r.rows) {
+            let v: Vec<f64> = row.iter().flat_map(|v| [v.re, v.im]).collect();
+            sink.row_flags(*f, &v, fs_ir::output::RowFlags::default());
+        }
+        sink.end();
+        for (k, name) in like.columns.iter().enumerate() {
+            let at: Vec<_> = r.off.iter().filter(|o| o.0 == k).collect();
+            if let (Some(a), Some(z)) = (at.first(), at.last()) {
+                let (n, all, from, to) = (at.len(), r.freqs.len(), a.1, z.1);
+                let by = 100.0 * at.iter().fold(0.0, |m, o| fs_spec::fmax(m, o.2));
+                warnings.push(format!(
+                    "WARNING: .ac with .pop: {name} is not settled at {n} of {all} frequencies \
+                     ({from:.4e} to {to:.4e} Hz), two sizes of the tone give answers up to {by:.1} % \
+                     apart. Do not read a crossover or a margin from it there"
+                ));
+            }
+        }
+        warnings.push(format!("pop: {} periods run for the .ac", r.periods));
+        Ok(CoreRun {
+            warnings,
+            ..CoreRun::default()
+        })
+    }
+
     pub fn run_tran(
         c: &Arc<Circuit>,
         m: Mode,
@@ -1960,6 +2248,10 @@ mod imp {
         stop: Option<&dyn Fn()>,
         caches: &Caches,
     ) -> Result<CoreRun, CoreError> {
+        // (with a start state it is the run from the settled one)
+        if let (Some(pop), None) = (&c.pop, &c.tran_start) {
+            return run_pop(c, pop, (m, spec, stop, caches), stats, sink);
+        }
         let t0 = std::time::Instant::now();
         let p = plan(c, spec, caches.step.as_ref())?;
         let t1 = std::time::Instant::now();
@@ -2051,7 +2343,7 @@ mod imp {
         sink: &mut dyn RowSink,
         stop: Option<&dyn Fn()>,
         caches: &Caches,
-        warm: (Option<Vec<f64>>, bool),
+        warm: (Option<super::OpStart>, bool),
     ) -> Result<CoreRun, CoreError> {
         let p = plan(c, spec, caches.step.as_ref())?;
         #[cfg(all(target_family = "wasm", not(target_feature = "atomics")))]
@@ -2076,24 +2368,70 @@ mod imp {
         let r = sim.run_op(tier(m), sink);
         let mut run = traced(r, m, &sim)?;
         if warm.1 {
-            run.end = Some(Warm::Op(sim.op_solution().to_vec()));
+            run.end = Some(Warm::Op(sim.op_solution().clone()));
         }
-        run.warnings = p.floating_warnings().to_vec();
+        (run.warnings).splice(0..0, p.floating_warnings().iter().cloned());
         run.warnings.extend_from_slice(p.line_notices());
         lu_annotate(&mut run, &p);
         Ok(run)
     }
+    /// The rows go to both.
+    struct Tee<'a>(&'a mut dyn RowSink, &'a mut Waveforms);
+
+    impl RowSink for Tee<'_> {
+        fn begin(&mut self, analysis: &str, columns: &[String]) {
+            self.0.begin(analysis, columns);
+            self.1.begin(analysis, columns);
+        }
+        fn meta(&mut self, meta: &fs_ir::output::RowMeta) {
+            self.0.meta(meta);
+        }
+        fn row(&mut self, scale: f64, values: &[f64]) {
+            self.0.row(scale, values);
+            self.1.row(scale, values);
+        }
+        fn row_flags(&mut self, scale: f64, values: &[f64], flags: fs_ir::output::RowFlags) {
+            self.0.row_flags(scale, values, flags);
+            self.1.row(scale, values);
+        }
+        fn end(&mut self) {
+            self.0.end();
+        }
+    }
+
+    /// The short way for circuits that differ from `c` in the elements `names` only; `None`: there
+    /// is none.
+    pub fn short(
+        c: &Arc<Circuit>,
+        names: &[String],
+        spec: SpecVersion,
+        caches: &Caches,
+    ) -> Option<Arc<Short>> {
+        let p = Arc::new(plan(c, spec, caches.step.as_ref()).ok()?);
+        let kept = Sim::new(&p).ok()?.keep_ac(&p, names)?;
+        Some(Arc::new(Short {
+            kept,
+            both: AtomicBool::new(false),
+            off: AtomicBool::new(false),
+        }))
+    }
+
     /// `.ac`, `.dc`, `.tf`; `hb`: a point of a `.hb` sweep and its start
     /// (fs-core `Sim::run_hb_point`).
+    #[allow(clippy::too_many_arguments)]
     pub fn run_small(
         c: &Arc<Circuit>,
         what: Small,
         m: Mode,
         spec: SpecVersion,
         sink: &mut dyn RowSink,
+        stop: Option<&dyn Fn()>,
         caches: &Caches,
         mut hb: Option<Option<HbStart>>,
     ) -> Result<CoreRun, CoreError> {
+        if let (Some(pop), Small::Ac) = (&c.pop, what) {
+            return run_pop_ac(c, pop, (m, spec, stop, caches), sink);
+        }
         let t0 = std::time::Instant::now();
         let p = plan(c, spec, caches.step.as_ref())?;
         #[cfg(all(target_family = "wasm", not(target_feature = "atomics")))]
@@ -2108,8 +2446,25 @@ mod imp {
         sim.set_jit_verifier(jit_verifier());
         sim.set_fs2_ablation(fs2_ablation());
         sim.set_fast_diag(fast_diag());
+        if let Some(stop) = stop {
+            sim.set_interrupt(stop);
+        }
+        // what is found here stands next to the whole run below, or is the result itself
+        let short = (caches.short.as_deref()).filter(|_| what == Small::Ac && m == Mode::Run);
+        let (mut found, mut own) = (None, None);
+        if let Some(s) = short {
+            let mut rows = Waveforms::default();
+            if s.both.load(Ordering::Relaxed) {
+                own = matches!(sim.run_ac_kept(&s.kept, &mut rows), Ok(Some(_))).then_some(rows);
+            } else {
+                found = sim.run_ac_kept(&s.kept, sink).transpose();
+            }
+        }
+        let mut seen = Waveforms::default();
         let mut end = None;
         let mut go = |sink: &mut dyn RowSink| match what {
+            Small::Ac if found.is_some() => found.take().expect("asked"),
+            Small::Ac if own.is_some() => sim.run_ac(tier(m), &mut Tee(sink, &mut seen)),
             Small::Ac => sim.run_ac(tier(m), sink),
             Small::Dc => sim.run_dc(tier(m), sink),
             Small::Tf => sim.run_tf(tier(m), sink),
@@ -2133,6 +2488,10 @@ mod imp {
         } else {
             go(sink)
         };
+        if let (Some(s), Some(own)) = (short, &own) {
+            s.off
+                .fetch_or(r.is_ok() && !near(&seen, own), Ordering::Relaxed);
+        }
         let mut run = traced(r, m, &sim)?;
         run.end = end;
         // the node and model warnings first, as in `.op` and `.tran`
@@ -2167,7 +2526,7 @@ pub enum Small {
     Hb,
 }
 
-pub use imp::{check_plan, noise_names, run_op, run_small, run_tran, work_bytes};
+pub use imp::{check_plan, floating, noise_names, run_op, run_small, run_tran, short, work_bytes};
 
 /// G6: the warning (log and stderr) when more than `G6_UNCONTROLLED_WARN` (2 %) of
 /// the simulated time `final_time` was accepted without error control (`time` in `points` Def

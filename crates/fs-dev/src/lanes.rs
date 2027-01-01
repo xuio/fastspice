@@ -210,6 +210,15 @@ pub fn integrate<L: Lanes>(
     (L::splat(ag[0]) * cap, i0)
 }
 
+/// Rounding error of a charge current from [`integrate`]: a few ulps of the charge `q0`, and
+/// of the capacitance `geq / ag0` at 1 V (a depletion charge near 0 V is a difference of such
+/// terms), over the step. It grows as the step falls, so a convergence test of a current that
+/// contains it must allow it: a shorter step after a failure only makes it larger.
+#[inline(always)]
+pub fn charge_noise<L: Lanes>(cx: &StepCx, q0: L::F, geq: L::F) -> L::F {
+    L::splat(8.0 * f64::EPSILON) * (L::abs(L::splat(cx.ag[0]) * q0) + L::abs(geq))
+}
+
 /// True if every value is finite, as a branch-free fold (no early exit): a fixed-length slice
 /// becomes straight-line (vector) code instead of a compare-and-branch per value. The same verdict
 /// as `v.iter().all(|x| x.is_finite())` (MOS1 adders_l1 -2.3 % cycles).

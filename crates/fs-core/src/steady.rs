@@ -541,6 +541,9 @@ impl SteadyRun {
         let mut idx: Vec<u32> = (0..p.venv0.len() as u32)
             .filter(|&u| p.venv0[u as usize] > 0.0)
             .collect();
+        // (temperatures settle by rounds, heatround.rs)
+        let hot = crate::heat::nodes(p);
+        idx.retain(|u| !hot.contains(u));
         let nv = idx.len();
         idx.extend(&p.inds.br);
         let mut floor = vec![p.opts.vntol; nv];
@@ -678,6 +681,18 @@ impl SteadyRun {
             Some(Ok(l)) => format!("; only waited, nothing computed: {}", l.why),
             Some(Err(why)) => format!("; only waited, nothing computed: {why}"),
         }
+    }
+
+    /// Finished periods, while the rule looks whether they are steady.
+    pub(crate) fn looking(&self) -> Option<u64> {
+        let test = matches!(&self.lead, Some(Ok(l)) if l.testing());
+        (self.window == Window::None && !self.probe && !test)
+            .then(|| self.det.as_ref().map_or(0, Detector::periods))
+    }
+
+    /// The kept periods begin at the point just made.
+    pub(crate) fn begins(&self) -> bool {
+        matches!(self.window, Window::Open { start, .. } if start == self.t)
     }
 
     pub(crate) fn stopped(&self) -> bool {

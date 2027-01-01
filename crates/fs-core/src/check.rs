@@ -870,6 +870,16 @@ impl<'p> Engine for Lockstep<'p> {
         self.r0.defcon_gmin_vmax()
     }
 
+    fn g7_loose(&mut self, on: bool) {
+        self.r0.g7_loose(on);
+        self.r1.g7_loose(on);
+    }
+
+    fn g7_beyond(&mut self) -> Option<(usize, f64)> {
+        self.r1.g7_beyond();
+        self.r0.g7_beyond()
+    }
+
     fn solve_unresolved(&mut self) -> bool {
         let a = self.r0.solve_unresolved();
         let b = self.r1.solve_unresolved();
@@ -1099,6 +1109,11 @@ impl<'p> Engine for Lockstep<'p> {
     fn dc_mode(&mut self, on: bool) {
         self.r0.dc_mode(on);
         self.r1.dc_mode(on);
+    }
+
+    fn dc_memory(&mut self, kept: &[(usize, f64)]) {
+        self.r0.dc_memory(kept);
+        self.r1.dc_memory(kept);
     }
 
     fn dc_point(&mut self, sc: &StepCx, first: bool, last: bool) {

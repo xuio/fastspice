@@ -39,6 +39,7 @@ pub(crate) fn holds(c: &Circuit, tran: bool) -> bool {
     c.instances.iter().all(|i| match i.kind {
         // a Verilog-A module may contribute at x = 0 (its own sources)
         InstKind::LtADevice | InstKind::LtMachine | InstKind::Va | InstKind::Ibis => false,
+        InstKind::SxLogic | InstKind::SxDigital => false,
         // an initial condition (C, L, also C `Q=` / L `Flux=`; other kinds' `ic=` unprobed)
         _ if param(i, "ic").is_some_and(|v| const_value(c, v) != Some(0.0)) => false,
         InstKind::Vsource | InstKind::Isource => source_t0(i, tran, startup) == Some(0.0),
@@ -127,6 +128,7 @@ fn source_t0(i: &fs_ir::Instance, tran: bool, startup: bool) -> Option<f64> {
 ///   argument depends on a node (`min(V+1,0.5)` = 0, `delay(V+1,1u)` = 0), else exact;
 /// - `sdt`/`idt(x, ic, rst)` = K(ic), its OP value (0 without `ic`), whatever `x` and `rst`.
 pub(crate) fn k(c: &Circuit, e: ExprId) -> Option<(f64, bool)> {
+    fs_spec::stack::check(0);
     match &c.exprs.nodes[e as usize] {
         ExprNode::Const(_) | ExprNode::Leaf(_) => exact(c, e),
         ExprNode::Op(op, a) => {
@@ -236,6 +238,7 @@ fn zero_class(op: Op) -> bool {
 
 /// Does `e` depend on a node voltage? None for leaves without a rule (`S`, `X`).
 fn depends(c: &Circuit, e: ExprId) -> Option<bool> {
+    fs_spec::stack::check(0);
     match &c.exprs.nodes[e as usize] {
         ExprNode::Const(_) => Some(false),
         ExprNode::Leaf(Leaf::V(_)) => Some(true),
@@ -258,6 +261,7 @@ fn depends(c: &Circuit, e: ExprId) -> Option<bool> {
 /// Is `e` a constant (no node, `time`, `I(...)` or `temp` leaf, a literal 0 factor making a
 /// product constant)? None for leaves without a rule (`S`, `X`).
 fn constant(c: &Circuit, e: ExprId) -> Option<bool> {
+    fs_spec::stack::check(0);
     match &c.exprs.nodes[e as usize] {
         ExprNode::Const(_) => Some(true),
         ExprNode::Leaf(Leaf::S | Leaf::X) => None,
@@ -277,6 +281,7 @@ fn constant(c: &Circuit, e: ExprId) -> Option<bool> {
 /// The exact value of `e` at the zero vector, t = 0, with the run-time function rules, and its
 /// node dependence. None for stateful ops (outside the zero class) and leaves without a rule.
 fn exact(c: &Circuit, e: ExprId) -> Option<(f64, bool)> {
+    fs_spec::stack::check(0);
     match &c.exprs.nodes[e as usize] {
         ExprNode::Const(v) => Some((*v, false)),
         ExprNode::Leaf(l) => match l {

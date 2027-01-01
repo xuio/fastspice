@@ -139,6 +139,7 @@ const LINE_STEMS: &[(&str, &str)] = &[
     ("lossy line ", "line:data"),
     // fs-dev `snp.rs`
     ("S-parameter file ", "snp:file"),
+    ("S-parameter files ", "snp:file"),
 ];
 
 /// What directly follows the count of events in a text (first match; one unit test per row).
@@ -229,6 +230,11 @@ fn count_of(body: &str) -> Option<u64> {
     if let Some(rest) = body.strip_prefix("device ") {
         let (_, n) = rest.split_once(": ")?;
         return n.split(' ').next()?.parse().ok();
+    }
+    // three are named
+    if let Some(rest) = body.strip_prefix("S-parameter files ") {
+        let (names, _) = rest.split_once(" more: ")?;
+        return Some(names.rsplit(' ').next()?.parse::<u64>().ok()? + 3);
     }
     COUNT_STEMS.iter().find_map(|stem| {
         let head = &body[..body.find(stem)?];
@@ -394,6 +400,22 @@ impl<'a> OncePerCard<'a> {
     }
 }
 
+/// The WARNING about an operating point with a voltage no circuit has once per run: of the points' `messages` only the first keeps it, with the number
+/// of such points; returned for stderr.
+pub fn one_beyond<'a>(messages: impl Iterator<Item = &'a mut Vec<String>>) -> Option<String> {
+    let is = |w: &String| w.starts_with("WARNING: core:op:beyond:");
+    let mut all: Vec<_> = messages.collect();
+    let points = all.len();
+    all.retain(|m| m.iter().any(is));
+    let n = all.len();
+    (all.iter_mut().skip(1)).for_each(|m| m.retain(|w| !is(w)));
+    let w = all.into_iter().next()?.iter_mut().find(|w| is(w))?;
+    if points > 1 {
+        *w += &format!(" ({n} of {points} points, this is the first)");
+    }
+    Some(w.clone())
+}
+
 /// Lines shown while the run was going on ([`live`]).
 static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -411,8 +433,12 @@ pub fn live(msg: &str) {
 /// point's netlist warnings: they go to stderr too, once per deck. The others (a floating node,
 /// LTspice's own lines) stay in the log, as in LTspice, and so do the NOTICE lines.
 pub fn model_warnings(lines: &[String]) -> impl Iterator<Item = &String> {
-    const HEADS: [&str; 8] = [
+    const HEADS: [&str; 13] = [
+        "WARNING: .heat",
+        "WARNING: .pop: ",
+        "WARNING: .ac with .pop: ",
         "WARNING: S-parameter file ",
+        "WARNING: S-parameter files ",
         "WARNING: lossy line ",
         "WARNING: .hb: ",
         "WARNING: .ac hb: ",
@@ -421,6 +447,8 @@ pub fn model_warnings(lines: &[String]) -> impl Iterator<Item = &String> {
         // a result that misses its accuracy
         "NOTICE: .noise hb: too few harmonics",
         "NOTICE: .noise hb: could not check",
+        // another operating point than the first one found
+        "NOTICE: core:op:envelope: ",
     ];
     (lines.iter()).filter(|l| HEADS.iter().any(|h| l.starts_with(h)) || l.contains(MORE_WARNINGS))
 }
@@ -1298,6 +1326,7 @@ mod tests {
         assert_eq!(fs_out::log::swloc_off_notice(4), cases[cases.len() - 1].0);
         // deck-wide lines are taken whatever they say
         let deck = [
+            "S-parameter files a.s2p, b.s2p, c.s2p and 297 more: ends".to_string(),
             fs_core::FAST_MODE_REMOVED.to_string(),
             "900 rows: those past the 1 MiB memory bound (--rows-mem) were kept".to_string(),
             "a new note".to_string(),
@@ -1309,7 +1338,12 @@ mod tests {
         let row = |k: &str| (k.to_string(), None, false, 1);
         assert_eq!(
             kinds,
-            [row("fs:fast-mode"), row("fs:rows-spill"), row("other")]
+            [
+                ("snp:file".to_string(), None, false, 300),
+                row("fs:fast-mode"),
+                row("fs:rows-spill"),
+                row("other")
+            ]
         );
         // every stem row is exercised above
         let texts = || cases.iter().map(|c| c.0).chain(deck.iter().map(|m| &**m));

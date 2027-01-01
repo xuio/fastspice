@@ -1,0 +1,24 @@
+* .fra: boost converter without any capacitance at the switch node
+VIN in 0 6
+VCK ck 0 PULSE(0 1 0.199u 2n 2n 40n 2u)
+VSL sl 0 PULSE(0 0.15 0.2u 1.9u 10n 10n 2u)
+L1 in sw 10u Rser=20m IC=2.26049875293697
+S1 sw 0 q 0 SWQ
+D1 sw o DI
+C1 o c 47u IC=12.00192516650666
+RC c 0 5m
+RO o 0 10
+@1 o fbi fstart=4k fend=128k oct=1 nmax=1 pp0=100m tsettle=0.3m
+E1 fb 0 fbi 0 0.1
+VREF ref 0 1.2
+G1 0 ct ref fb 200u
+RG ct 0 5Meg
+RZ cz 0 20k
+CZ ct cz 4.7n IC=0.6271364076323848
+CP ct 0 100p IC=0.6269953062954372
+BR rst 0 V=0.5+I(L1)*0.2+V(sl)-V(ct)
+AQ ck rst 0 0 0 0 q 0 SRFLOP Vhigh=1 Vlow=0 Ref=0.5
+.model SWQ SW(Ron=20m Roff=1G Vt=0.5 Vh=0)
+.model DI D(Ron=20m Roff=1G Vfwd=0)
+.fra uic
+.end

@@ -1757,17 +1757,9 @@ fn has_net_column(expr: &str, plot: &Plot) -> bool {
     if !words.any(|w| fs_ir::output::net_type(w).is_some()) {
         return false;
     }
-    fn any(n: &Node, f: &dyn Fn(&str) -> bool) -> bool {
-        match n {
-            Node::Probe(t) => f(t),
-            Node::Num(_) | Node::Name(_) => false,
-            Node::Un(_, a) => any(a, f),
-            Node::Bin(_, a, b) => any(a, f) || any(b, f),
-            Node::Tern(a, b, c) => any(a, f) || any(b, f) || any(c, f),
-            Node::Call(_, v) => v.iter().any(|a| any(a, f)),
-        }
-    }
-    parse(expr).is_ok_and(|n| any(&n, &|t| plot.column(&t.to_lowercase()).is_some()))
+    parse(expr).is_ok_and(|n| {
+        super::expr::any_probe(&n, &mut |t| plot.column(&t.to_lowercase()).is_some())
+    })
 }
 
 /// meas.py's `re.search(r"\b[vi]\s*\(", expr, re.I)`.

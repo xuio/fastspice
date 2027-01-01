@@ -1,4 +1,4 @@
-"""A Circuit in Study, tolerance, optimize, emc, ddr, settle, load_state and with hosts=: the results of its
+"""A Circuit in Study, tolerance, optimize, emc, ddr, link, settle, load_state and with hosts=: the results of its
 file, without the file, and those of the time of the call when the Circuit changes later."""
 import dataclasses
 

@@ -181,15 +181,27 @@ impl Settled {
 }
 
 impl<'a> Points<'a> {
-    /// [`job::load_run`], with circuits kept up to `keep` bytes. `threads` share the check.
+    /// [`job::load_run`], with circuits kept up to `keep` bytes. `threads` share the check, which
+    /// `ctl` may end before each point.
     pub fn load(
         deck: &Path,
         o: &'a Opts,
         threads: usize,
         keep: u64,
+        ctl: Control<'_>,
     ) -> Result<Points<'a>, JobError> {
-        let mut src = job::open_source(deck, o)?;
-        let (d, mut slots) = guarded(FRONT, || check(&mut src, threads, keep))??;
+        Points::of(job::open_source(deck, o)?, o, threads, keep, ctl)
+    }
+
+    /// [`Points::load`] of a deck that was read.
+    pub fn of(
+        mut src: Source,
+        o: &'a Opts,
+        threads: usize,
+        keep: u64,
+        ctl: Control<'_>,
+    ) -> Result<Points<'a>, JobError> {
+        let (d, mut slots) = guarded(FRONT, || check(&mut src, threads, keep, ctl))??;
         let mut deck = job::check_deck_errors(d)?;
         for c in &mut deck.circuits {
             job::set_options(Arc::make_mut(c), o)?;
@@ -273,8 +285,14 @@ impl<'a> Points<'a> {
             let state = state.ok_or_else(|| JobError::Internal("the run kept no state".into()))?;
             Ok::<_, JobError>((state, p))
         };
-        let (state, p) = run(c.clone())?;
+        let (state, mut p) = run(c.clone())?;
         let mut say = p.notes;
+        // (the temperatures it settled at; the curves come with the points)
+        let heat = |m: &&String| m.trim_start_matches("WARNING: ").starts_with(".heat");
+        let told = p.warnings.iter().chain(&p.out.messages).filter(heat);
+        say.extend(told.filter(|m| !m.contains(": Zth ")).cloned());
+        let beyond = crate::notices::one_beyond(std::iter::once(&mut p.out.messages));
+        say.extend(beyond);
         let mut states = vec![Arc::clone(&state)];
         for k in 1..phases {
             let period = p.period.ok_or_else(|| {
@@ -398,7 +416,12 @@ impl Drop for Points<'_> {
 
 /// Elaborates every point: the messages in point order, the first circuit, and the slots of the
 /// others.
-fn check(src: &mut Source, threads: usize, keep: u64) -> Result<(Deck, Vec<Slot>), JobError> {
+fn check(
+    src: &mut Source,
+    threads: usize,
+    keep: u64,
+    ctl: Control<'_>,
+) -> Result<(Deck, Vec<Slot>), JobError> {
     let n = src.points().len();
     let mut diags = src.diagnostics().clone();
     let c0 = src.circuit_with(0, &mut diags);
@@ -406,6 +429,7 @@ fn check(src: &mut Source, threads: usize, keep: u64) -> Result<(Deck, Vec<Slot>
     let part = |src: &mut Source, points: Range<usize>, diags: &mut Diags| -> Vec<Slot> {
         points
             .map(|i| {
+                ctl.ask();
                 let c = src.circuit_with(i, diags);
                 let b = circuit_bytes(&c);
                 if keep > 0 && kept.fetch_add(b, Ordering::Relaxed) + b <= keep {
@@ -510,7 +534,10 @@ C1 b 0 {par*1n} Rser={LATE}
         let mut n = 0;
         for (threads, keep) in [(1, KEEP), (1, 0), (3, 0), (3, 40_000), (3, KEEP)] {
             let what = format!("{name}: {threads} thread(s), {keep} bytes kept");
-            let (want, got) = match (&want, Points::load(&deck, o, threads, keep)) {
+            let (want, got) = match (
+                &want,
+                Points::load(&deck, o, threads, keep, Control::default()),
+            ) {
                 (Ok(w), Ok(g)) => (w, g),
                 (Err(w), Err(g)) => {
                     assert_eq!(w.message(), g.message(), "{what}");
@@ -560,6 +587,37 @@ C1 b 0 {par*1n} Rser={LATE}
         assert_eq!(all_ways("nested", &nested, &o), Ok(120));
         let single = deck.replace(".step param k 1 100 1\n", "");
         assert_eq!(all_ways("single", &single, &o), Ok(1));
+    }
+
+    /// A run makes every point again: its time limit and its cancel cover that too.
+    #[test]
+    fn a_run_that_is_to_stop_makes_no_more_points() {
+        let dir = std::env::temp_dir().join(format!("fs-points-stop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.net");
+        std::fs::write(&path, DECK.replace("{LATE}", "1")).unwrap();
+        let o = Opts::default();
+        let flag = std::sync::atomic::AtomicBool::new(true);
+        let past = Control {
+            deadline: Some(std::time::Instant::now()),
+            ..Control::default()
+        };
+        let cancelled = Control {
+            cancel: Some(&flag),
+            ..Control::default()
+        };
+        for (threads, keep) in [(1, KEEP), (1, 0), (3, 0)] {
+            let r = |ctl| Points::load(&path, &o, threads, keep, ctl).map(|p| p.len());
+            assert!(r(Control::default()).is_ok_and(|n| n > PARALLEL_FROM));
+            assert!(matches!(r(past), Err(JobError::Timeout(_))), "{threads}");
+            assert!(matches!(r(cancelled), Err(JobError::Cancelled)));
+        }
+        let mut src = job::open_source(&path, &o).unwrap();
+        let mut r = |ctl| job::source_run_in(&mut src, &Default::default(), None, &o, ctl);
+        assert!(matches!(r(past), Err(JobError::Timeout(_))));
+        assert!(matches!(r(cancelled), Err(JobError::Cancelled)));
+        assert!(r(Control::default()).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -83,7 +83,7 @@ for deck, result in zip(decks, results):
     print(deck.name, round(result.meas["vout"], 6))
 \`\`\`
 
-Expected vout in volts with FastSpice 1.2.0
+Expected vout in volts with FastSpice 1.3.0
 
 | Deck | R1 | V(out) |
 | --- | --- | --- |

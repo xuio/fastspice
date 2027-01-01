@@ -32,6 +32,8 @@ pub const IND_IC_HOLD_GL: f64 = 1e-12;
 /// 1e-12/L)*v_L` to the last digit at R = 100 / 1k, L = 1m / 10m / 1, m = 2, coupled or not,
 /// `.op` and transient OP alike; not added for any `Rser > 0`, even 1e-30).
 pub const IND_IC_HOLD_G_RSER0: f64 = 1e-5;
+/// The parallel conductance of the hold of an ideal coil (the mark `ideal`; P10).
+const IND_IC_HOLD_G_IDEAL: f64 = 1e-12;
 
 /// The parallel conductance of the inductor `ic=` hold: the default damping `1e-12/L`
 /// ([`IND_IC_HOLD_GL`]) unless an explicit `Rpar` replaces it (its resistor comes from the front
@@ -42,6 +44,10 @@ pub const IND_IC_HOLD_G_RSER0: f64 = 1e-5;
 /// `ic + damp*v_L`, without the `Rser = 0` part; fixtures l_ic_rser0, tg_ic_l_op), `None` when
 /// the whole hold is state current (`Rser != 0`).
 fn ind_ic_hold_g(inst: &fs_ir::Instance, l: f64, rser: f64) -> (f64, Option<f64>) {
+    if params::get(&inst.params, "ideal").is_some() {
+        // a PSpice file's coil carries `ic` itself; gmin keeps an open end defined
+        return (IND_IC_HOLD_G_IDEAL, None);
+    }
     let damp = if params::get(&inst.params, "rpar").is_some() {
         0.0
     } else {
@@ -305,6 +311,7 @@ pub fn inductor_values(
             "rser",
             // marker from the front end: an explicit Rpar (its resistor is synthesized there)
             "rpar",
+            "ideal",
             "tc",
             "tc1",
             "tc2",
@@ -321,7 +328,8 @@ pub fn inductor_values(
         .instances
         .iter()
         .any(|k| k.kind == InstKind::Mutual && k.controls.contains(&i));
-    let dflt = if coupled {
+    // `.options Thev_Induc=1` (LTspice's own): no default Rser
+    let dflt = if coupled || option_on(ir, "thev_induc", false) {
         0.0
     } else {
         fs_spec::defaults::INDUCTOR_RSER.value
@@ -346,23 +354,24 @@ pub const LRPAR_PER_HENRY: f64 = 1e12;
 /// `.options fs_lrpar=0` turns the default inductor damping off (default 1 = on, as LTspice's
 /// Control Panel default "Supply a min. inductor damping if no Rpar is specified"). The CLI
 /// flag `--no-lrpar` sets it.
-pub const OPTIONS: &[&str] = &["fs_lrpar"];
+pub const OPTIONS: &[&str] = &["fs_lrpar", "thev_induc"];
+
+/// Is the option `key` other than 0? Its last setting wins.
+fn option_on(ir: &fs_ir::Circuit, key: &str, default: bool) -> bool {
+    let mut set = ir.options.other.iter().rev().filter(|p| p.key == key);
+    set.next()
+        .map_or(default, |p| !matches!(p.value, Value::Num(v) if v == 0.0))
+}
 
 /// Whether the default inductor damping applies to this circuit: a `.tran` is present and
 /// `fs_lrpar` is not 0 (the last setting wins). Never in `.op`/`.dc`/`.ac`/`.noise`-only decks,
 /// so their matrix pattern is unchanged.
 pub fn lrpar_default(ir: &fs_ir::Circuit) -> bool {
-    let on = ir
-        .options
-        .other
-        .iter()
-        .rev()
-        .find(|p| p.key == "fs_lrpar")
-        .is_none_or(|p| !matches!(p.value, Value::Num(v) if v == 0.0));
-    on && ir
-        .analyses
-        .iter()
-        .any(|a| matches!(a, fs_ir::Analysis::Tran { .. }))
+    option_on(ir, "fs_lrpar", true)
+        && ir
+            .analyses
+            .iter()
+            .any(|a| matches!(a, fs_ir::Analysis::Tran { .. }))
 }
 
 /// The default damping ([`LRPAR_PER_HENRY`]) of one inductor.

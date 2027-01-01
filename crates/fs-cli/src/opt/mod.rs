@@ -9,9 +9,10 @@
 //! runs from it and goes on.
 
 pub mod input;
+pub mod parts;
 mod report;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -24,17 +25,23 @@ use fs_out::meas::eval::Num;
 
 use crate::cli::{Comp, Help, Pos, Section, flag, opt as copt, usage_error};
 use crate::dist::HostSpec;
+use crate::engine;
 use crate::job::{self, JobError, Opts};
 use crate::pool::JobsSpec;
 use crate::study::hosts::{self, Hosts};
-use crate::study::{Goal, RunResult, RunSpec, Status, Study, StudyError, StudyOptions, Value};
-use crate::study_file::{StudyFile, exit};
+use crate::study::{
+    Goal, RunResult, RunSpec, SHORT_OFF, SHORT_WARNING, Status, Study, StudyError, StudyOptions,
+    Value, Way, whole_only,
+};
+use crate::study_file::{Data, Problems, StudyFile, exit};
 use crate::study_journal::{self as journal, Entry, Header, Journal, JournalError, Point};
 use crate::tol::Config;
 use crate::tol::run::{self as tol, Failure, Report};
 use input::Input;
+use parts::Parts;
 
 /// What to do.
+#[derive(Clone)]
 pub struct Request {
     pub file: StudyFile,
     /// The study file on disk: the journal and the outputs of the best design go next to it.
@@ -120,8 +127,13 @@ pub struct Outcome {
     /// Runs taken from the journal.
     pub from_journal: usize,
     pub repeats: usize,
+    /// Designs of `[parts]` that got no run: over the limit of a total, and no better in a total
+    /// than one that meets all limits.
+    pub not_run: [usize; 2],
     /// Number of the best design.
     pub best: Option<usize>,
+    /// The best design as the search saw it, if its values now come from another run.
+    pub searched_best: Option<Done>,
     /// Parameters of the best design at an end of their range: (index, upper end).
     pub edges: Vec<(usize, bool)>,
     pub neighbours: Option<Vec<Neighbour>>,
@@ -148,6 +160,56 @@ impl Outcome {
         self.best.map(|n| &self.designs[n - 1])
     }
 
+    /// A study that chooses parts, and no design meets all limits: the least bad one is no answer.
+    pub fn none_meets(&self) -> bool {
+        !self.input.places.places.is_empty() && self.best().is_some_and(|b| b.score.class == 1)
+    }
+
+    /// The designs beside the best one that the report rests on: of its neighbours the first that
+    /// misses a limit, else the closest; without a design that meets all limits the best one and the
+    /// closest to each limit.
+    fn decide(&self) -> BTreeSet<usize> {
+        let Some(best) = self.best() else {
+            return BTreeSet::new();
+        };
+        if self.none_meets() {
+            let margin = |i: usize, g: usize| {
+                let m = self.designs[i].reached[g].margin;
+                m.unwrap_or(f64::NEG_INFINITY)
+            };
+            let all = 0..self.designs.len();
+            let closest = |g| (all.clone()).max_by(|a, b| margin(*a, g).total_cmp(&margin(*b, g)));
+            let goals = (0..best.reached.len()).filter_map(closest);
+            return goals.chain(self.best.map(|n| n - 1)).collect();
+        }
+        let near = || self.neighbours.iter().flatten();
+        let missed = near().find(|n| n.score.class > best.score.class);
+        (missed.or_else(|| near().min_by_key(|n| n.score)).iter())
+            .map(|n| n.design - 1)
+            .collect()
+    }
+
+    /// Design `i` (from 0) gets the values of `runs` of the whole circuit. [`SHORT_OFF`] if they do
+    /// not agree with those of the search.
+    fn take_whole(&mut self, i: usize, runs: &[Ran]) -> Result<(), Error> {
+        let (new, ..) = judge(&self.input, self.designs[i].values.clone(), runs);
+        if new.score.class != self.designs[i].score.class || runs.iter().any(|r| r.off) {
+            return Err(Error::new(exit::INTERNAL, SHORT_OFF));
+        }
+        let old = std::mem::replace(&mut self.designs[i], new);
+        if self.best == Some(i + 1) {
+            self.searched_best = Some(old);
+        }
+        Ok(())
+    }
+
+    /// Nothing better exists: every combination was run, or its totals rule it out.
+    pub fn proven(&self) -> bool {
+        !self.input.places.places.is_empty()
+            && self.stop == Some(Stop::AllCombinations)
+            && self.designs.iter().all(|d| d.score.class < 2)
+    }
+
     pub fn exit_code(&self) -> i32 {
         match (self.stop, self.best().map(|b| b.score.class)) {
             (None, _) => exit::CANCELLED,
@@ -172,23 +234,39 @@ impl Outcome {
     }
 }
 
-/// The engine options with the values the goals name themselves.
+/// The engine options with the values the goals name themselves and the parts of `[parts]`.
 fn opts(r: &Request) -> Opts {
     let mut o = r.opts.clone();
     o.swaps.values = r.file.values();
+    // what is wrong with the lists is reported where they are read for the search
+    if let Ok(p) = Parts::read(&r.file) {
+        p.into_swaps(&mut o.swaps);
+    }
     o
 }
 
-/// The deck and its `.meas` cards.
-fn look(deck: &Path, o: &Opts) -> Result<(fs_front::Source, input::Cards), Error> {
+/// The deck and the study for it.
+fn look(r: &Request, deck: &Path) -> Result<(fs_front::Source, Input), Error> {
+    let usage = |p: Problems| Error::new(exit::USAGE, p.to_string());
+    let places = Parts::read(&r.file).map_err(usage)?;
+    let o = &opts(r);
     let mut src = job::open_source(deck, o)?;
-    let (d, _) = job::source_run(&mut src, &Resolved::default(), None, o)?;
+    let first = job::source_run(&mut src, &Resolved::default(), None, o);
+    let (d, _) = first.map_err(|e| match e {
+        // what is wrong with a place is wrong in the study file, not in the deck
+        JobError::Declined(f) if f.iter().any(|x| x.key.starts_with("fs:swap")) => {
+            let all: Vec<_> = f.into_iter().map(|x| x.message).collect();
+            Error::new(exit::USAGE, format!("{}: {}", r.file.name, all.join("\n")))
+        }
+        e => e.into(),
+    })?;
     let c = &d.circuits[0];
     let cards = input::Cards {
         meas: c.meas.iter().map(|m| m.text.clone()).collect(),
         funcs: c.funcs.clone(),
     };
-    Ok((src, cards))
+    let input = input::read(&r.file, &mut src, &cards, places).map_err(usage)?;
+    Ok((src, input))
 }
 
 /// The journal header: everything that decides the runs.
@@ -197,7 +275,7 @@ fn header(r: &Request, input: &Input, max: usize) -> Result<Header, Error> {
     if let Some(p) = &r.path {
         h.file(&r.file.name, &read_study(p)?);
     }
-    h.deck_inputs(&r.file.dir, &r.file.deck_path(), &r.opts)
+    h.deck_inputs(&r.file.dir, &r.file.deck_path(), &opts(r))
         .map_err(|m| Error::new(exit::IO, m))?;
     h.option("seed", r.file.seed);
     h.option("max_designs", max);
@@ -215,6 +293,8 @@ fn read_study(p: &Path) -> Result<Vec<u8>, Error> {
 /// The values of one run, from the run layer or from the journal.
 struct Ran {
     ok: bool,
+    /// [`SHORT_OFF`].
+    off: bool,
     reason: String,
     points: Vec<Point>,
 }
@@ -245,6 +325,7 @@ fn ran(e: &Entry) -> Ran {
     Ran {
         // a missed limit or a missing value is judged here, over all conditions
         ok: !["failed", "stopped"].contains(&e.status.as_str()),
+        off: e.notices.iter().any(|n| n == SHORT_OFF),
         reason: e.reason.clone(),
         points: e.points.clone(),
     }
@@ -264,12 +345,15 @@ fn judge(
     runs: &[Ran],
 ) -> (Done, Vec<Option<f64>>, Option<String>) {
     let goals = input.goals.goals();
+    let totals: Vec<_> = (input.sums.iter())
+        .map(|s| Some(s.total(&values)))
+        .collect();
     let mut rows: Vec<Vec<Option<f64>>> = vec![];
     let mut places: Vec<String> = vec![];
     let mut why: Option<String> = None;
     for (r, c) in runs.iter().zip(&input.conditions) {
         if !r.ok {
-            rows.push(vec![None; goals.len()]);
+            rows.push([&vec![None; input.parts.len()][..], &totals].concat());
             places.push(pairs(c));
             why.get_or_insert_with(|| r.reason.clone());
             continue;
@@ -293,14 +377,14 @@ fn judge(
                 }
                 x
             });
-            rows.push(row.collect());
+            rows.push(row.chain(totals.iter().copied()).collect());
             places.push([pairs(c), pairs(&p.step)].join(" ").trim().to_string());
         }
     }
     let (score, reached) = input.goals.judge(&rows);
-    let at = (reached.iter())
-        .map(|r| match r.value {
-            Some(_) if rows.len() > 1 => places[r.condition].clone(),
+    let at = (reached.iter().enumerate())
+        .map(|(i, r)| match r.value {
+            Some(_) if rows.len() > 1 && i < input.parts.len() => places[r.condition].clone(),
             _ => String::new(),
         })
         .collect();
@@ -413,7 +497,7 @@ fn check_waveforms(
         .map(|(n, p)| (n.to_string(), p))
         .collect();
     job::check_paths(deck, &outs)?;
-    job::check_inputs(&[deck], &r.opts, &outs)
+    job::check_inputs(&[deck], &opts(r), &outs)
 }
 
 /// Runs the study. `cancel` ends it with the best design so far; `progress` is told after every
@@ -423,19 +507,50 @@ pub fn optimize(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(&str),
 ) -> Result<Outcome, Error> {
+    let mut whole = Request {
+        opts: whole_only(&r.opts),
+        ..r.clone()
+    };
+    // a study that gave the short way up goes on without it
+    let gave_up = match &r.path {
+        Some(p) if !r.restart => journal::has_option(&journal::path_for(p), engine::AC_SHORT, "-1"),
+        _ => false,
+    };
+    if !gave_up {
+        match optimize_by(r, cancel, progress) {
+            Err(e) if e.message == SHORT_OFF => whole.restart = true,
+            x => return x,
+        }
+    }
+    let mut out = optimize_by(&whole, cancel, progress)?;
+    out.warnings.push(SHORT_WARNING.into());
+    Ok(out)
+}
+
+fn optimize_by(
+    r: &Request,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(&str),
+) -> Result<Outcome, Error> {
     let deck = r.file.deck_path();
-    let (mut src, cards) = look(&deck, &opts(r))?;
-    let mut input = input::read(&r.file, &mut src, &cards)
-        .map_err(|p| Error::new(exit::USAGE, p.to_string()))?;
+    let (mut src, mut input) = look(r, &deck)?;
+    (input.places.check(r, &mut src)).map_err(|p| Error::new(exit::USAGE, p.to_string()))?;
     if let Some(m) = r.max_designs {
         input.max_designs = Some(m);
     }
     let n = input.space.params().len();
-    let max = (input.max_designs).unwrap_or_else(|| fs_analysis::opt::default_designs(n));
+    let max = (input.max_designs).unwrap_or_else(|| match input.places.places.is_empty() {
+        true => fs_analysis::opt::default_designs(n),
+        false => 300 * n,
+    });
     check_waveforms(r, &deck, "best", input.conditions.len())?;
-    let study = open(r, &input, &deck)?;
+    let mut study = open(r, &input, &deck)?;
+    let start: Vec<f64> = (input.space.params().iter())
+        .map(|p| p.start_value())
+        .collect();
+    study.shorten(&plan(&input, &start, 0), max * input.conditions.len())?;
     if let Some(p) = &r.path {
-        job::check_journal(&deck, &r.opts, &journal::path_for(p))?;
+        job::check_journal(&deck, &opts(r), &journal::path_for(p))?;
     }
     // what is wrong with the tolerance tables is said before the search
     if checks_tolerance(&r.file) {
@@ -456,7 +571,7 @@ pub fn optimize(
         None => None,
     };
 
-    let mut search = Search::new(
+    let mut search = Search::with_sums(
         input.space.clone(),
         Options {
             method: input.method,
@@ -464,6 +579,7 @@ pub fn optimize(
             max_designs: Some(max),
         },
         &input.goals,
+        input.sums.clone(),
     );
     let conditions = input.conditions.len();
     let mut designs: Vec<Done> = vec![];
@@ -472,6 +588,7 @@ pub fn optimize(
     let (mut runs, mut from_journal) = (0u64, 0);
     // the runs of the best design, to compare its repetition with
     let mut best_runs: (usize, Vec<Vec<Point>>) = (0, vec![]);
+    let mut second = None;
     let mut cancelled = false;
     loop {
         let batch = search.next_batch();
@@ -524,7 +641,15 @@ pub fn optimize(
             })
             .collect();
         let mut fatal: Option<Error> = None;
-        let done = study.run_batch(&specs, Some(cancel), |x| {
+        // the search goes the short way, checked by the start design, by the first one that is
+        // another one, and by the best one below
+        let other = |d: &&fs_analysis::opt::Design| d.values != start;
+        second = second.or(batch.iter().find(other).map(|d| d.number));
+        let how = |i: usize| match Some(of(specs[i].index).0.number) {
+            n if n == Some(1) || n == second => Way::Both,
+            _ => Way::Short,
+        };
+        let done = study.run_batch_by(&specs, how, Some(cancel), |x| {
             let run = x.index;
             if x.status == Status::Internal {
                 let m = format!("run {run}: {}", x.reason);
@@ -552,6 +677,9 @@ pub fn optimize(
                 break;
             }
             Err(e) => return Err(e.into()),
+        }
+        if got.iter().any(|r| r.off) {
+            return Err(Error::new(exit::INTERNAL, SHORT_OFF));
         }
         let mut scores = vec![];
         for (d, r) in batch.iter().zip(got.chunks(conditions)) {
@@ -589,7 +717,9 @@ pub fn optimize(
         runs: runs as usize,
         from_journal,
         repeats: search.repeats(),
+        not_run: search.skipped(),
         best,
+        searched_best: None,
         edges: search.at_edge(),
         neighbours: search.neighbours().map(<[_]>::to_vec),
         failures: vec![],
@@ -603,7 +733,8 @@ pub fn optimize(
     f.sort_by_key(|(first, _, n)| (std::cmp::Reverse(*n), *first));
     out.failures = f.into_iter().map(|(_, m, n)| (m, n)).collect();
 
-    if let Some(b) = best.filter(|_| out.best().is_some_and(|b| b.score.class < 2)) {
+    let shown = out.best().is_some_and(|b| b.score.class < 2) && !out.none_meets();
+    if let Some(b) = best.filter(|_| shown) {
         let of = warned.of(b as u64).iter();
         out.warnings
             .extend(of.map(|w| format!("the best design: {w}")));
@@ -611,8 +742,9 @@ pub fn optimize(
     out.warnings.extend(warned.summary());
 
     // the best design again as a run of its own, with its outputs
-    if let Some(b) = out.best().filter(|b| b.score.class < 2 && !cancelled) {
+    if let Some(b) = out.best().filter(|_| shown && !cancelled) {
         let (mut files, mut stopped) = (vec![], false);
+        let mut whole = vec![];
         for (c, old) in best_runs.1.iter().enumerate() {
             let raw = (r.path.as_deref()).map(|p| raw_name(p, "best", c, conditions));
             let set = plan(&out.input, &b.values, c);
@@ -624,7 +756,9 @@ pub fn optimize(
                 }
                 Err(e) => return Err(e),
             };
-            if !same_values(old, &new.points) {
+            if study.is_short() {
+                whole.push(ran(&new));
+            } else if !same_values(old, &new.points) {
                 return Err(Error::new(
                     exit::INTERNAL,
                     format!(
@@ -635,10 +769,32 @@ pub fn optimize(
             }
             files.extend(raw);
         }
+        // what is reported of it comes from the whole circuit
+        if whole.len() == conditions {
+            out.take_whole(best_runs.0 - 1, &whole)?;
+        }
         out.files = files;
         if stopped {
             out.stop = None;
         }
+    }
+    // and so does what the report says beside it
+    let also = match study.is_short() && out.stop.is_some() {
+        true => out.decide(),
+        false => BTreeSet::new(),
+    };
+    for i in also {
+        let run = |c| {
+            again(
+                &study,
+                plan(&out.input, &out.designs[i].values, c),
+                None,
+                None,
+            )
+        };
+        let runs = (0..conditions).map(|c| Ok(ran(&entry(run(c)?, 0, "check", i + 1, None))));
+        let runs = runs.collect::<Result<Vec<_>, Error>>()?;
+        out.take_whole(i, &runs)?;
     }
     if checks_tolerance(&r.file) {
         progress(&format!(
@@ -692,11 +848,30 @@ fn prepare_tolerance(r: &Request, input: &Input) -> Result<(), Error> {
     let base = params.map(|p| (p.name.clone(), p.start_value())).collect();
     let (so, o) = tolerance_options(r, base);
     let c = Config::read(&r.file).map_err(Failure::from)?;
+    chosen_later(&r.file, &c, &input.places)?;
     tol::boards(&r.file, &c, &so, None, &o)?;
     if let Some(p) = &o.journal {
         journal::belongs(p, &tol::header(&r.file, &study_bytes(r)?, &c, &so, &o)?)?;
     }
     Ok(())
+}
+
+/// The part on a place is known after the search only: no table of the tolerance check may name
+/// it or something inside it.
+fn chosen_later(f: &StudyFile, c: &Config, places: &Parts) -> Result<(), Error> {
+    let other = match f.table("alternative").map(|e| &e.value.data) {
+        Some(Data::Table(t)) => &t.0[..],
+        _ => &[],
+    };
+    let other = other.iter().map(|e| ("alternative", e.line, &e.key));
+    let mut p = Problems::new(&f.name);
+    for (table, line, name) in c.names().into_iter().chain(other) {
+        if let Some(x) = places.holds(name) {
+            let m = format!("[{table}] {name}: the search chooses the part on {x}");
+            p.at(line, m);
+        }
+    }
+    (p.check()).map_err(|p| Error::new(exit::USAGE, p.to_string()))
 }
 
 /// The tolerance study with the values of the best design as nominal values. It reports and
@@ -784,9 +959,7 @@ fn repeat(r: &Request, design: u64, out: &mut String) -> Result<i32, Error> {
     };
     let deck = r.file.deck_path();
     let book = journal::path_for(path);
-    let (mut src, cards) = look(&deck, &opts(r))?;
-    let input = input::read(&r.file, &mut src, &cards)
-        .map_err(|p| Error::new(exit::USAGE, p.to_string()))?;
+    let (_, input) = look(r, &deck)?;
     if !book.exists() {
         return Err(Error::new(
             exit::USAGE,
@@ -802,14 +975,15 @@ fn repeat(r: &Request, design: u64, out: &mut String) -> Result<i32, Error> {
             format!("the journal has no design {design}"),
         ));
     }
-    let study = open(r, &input, &deck)?;
+    let mut study = open(r, &input, &deck)?;
     for e in &runs {
         let c = e.condition.unwrap_or(0) as usize;
         let raw = raw_name(path, &format!("run{design}"), c, input.conditions.len());
         let _ = writeln!(out, "design {design}, run {}: {}", e.run, pairs(&e.set));
-        let x = again(&study, overrides(&e.set), Some(&raw), None)?;
-        let x = entry(x, e.run, &e.kind, design as usize, e.condition);
-        if x.status != e.status || !same_values(&e.points, &x.points) {
+        let as_old = |x| entry(x, e.run, &e.kind, design as usize, e.condition);
+        let same = |x: &Entry| x.status == e.status && same_values(&e.points, &x.points);
+        let x = as_old(again(&study, overrides(&e.set), Some(&raw), None)?);
+        if !same(&x) && !same(&as_old(study.short_again(&overrides(&e.set))?)) {
             return Err(Error::new(
                 exit::INTERNAL,
                 format!("run {}: the values differ from the journal", e.run),
@@ -866,7 +1040,7 @@ pub static HELP: Help = Help {
                     "N",
                     Comp::Free,
                     "Try at most N designs (default: max_designs of the study file, else 200 per \
-                 parameter and at least 400).",
+                 parameter and at least 400; 300 per parameter with [parts]).",
                 ),
                 copt(
                     "-j, --jobs",

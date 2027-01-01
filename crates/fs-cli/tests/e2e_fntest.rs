@@ -238,6 +238,8 @@ fn a_jump_without_a_solution_is_accepted_with_a_warning() {
     let d = TempDir::new("fntest-jump");
     for (name, i1, an) in [
         ("jop", "10k", ".op"),
+        // the DC value, not the pulse's
+        ("jpulse", "10k PULSE(7k 8k 1 1u 1u 1 2)", ".op"),
         ("jtr", "PWL(0 9.998k 1m 10.002k)", ".tran 1m"),
     ] {
         let deck = format!(

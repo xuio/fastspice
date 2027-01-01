@@ -45,29 +45,33 @@ pub fn sigma(r: &Rational, w: f64) -> f64 {
 /// The largest singular value of `m` if it is at least `level`, else `None`. Below the level,
 /// `level^2 I - M^H M` is positive definite, and a Cholesky factorization shows that much faster.
 pub(crate) fn sigma_from(p: usize, m: &[C64], level: f64) -> Option<f64> {
+    // the conjugate of the factor, column by column, with the reciprocals of its diagonal; a row at a time on
+    // vectors, each entry with the terms in the order of `k`
     let mut l = vec![ZERO; p * p];
+    let mut row = vec![ZERO; p];
     for i in 0..p {
-        for j in 0..=i {
-            let mut s = if i == j {
-                C64::new(level * level, 0.0)
-            } else {
-                ZERO
-            };
-            for k in 0..p {
-                s = fma(neg(conj(m[k * p + i])), m[k * p + j], s);
-            }
-            for k in 0..j {
-                s = fma(neg(l[i * p + k]), conj(l[j * p + k]), s);
-            }
-            if i > j {
-                l[i * p + j] = scale(s, l[j * p + j].re);
-            } else if s.re > 0.0 {
-                // the diagonal holds the reciprocal
-                l[i * p + i] = C64::new(1.0 / s.re.sqrt(), 0.0);
-            } else {
-                return Some(norm(p, m));
+        let row = &mut row[..=i];
+        row.fill(ZERO);
+        row[i] = C64::new(level * level, 0.0);
+        for m in m.chunks_exact(p) {
+            let a = neg(conj(m[i]));
+            for (s, m) in row.iter_mut().zip(m) {
+                *s = fma(a, *m, *s);
             }
         }
+        for k in 0..i {
+            let x = scale(row[k], l[k * p + k].re);
+            let a = neg(x);
+            for (s, l) in row[k + 1..i].iter_mut().zip(&l[k * p + k + 1..]) {
+                *s = fma(a, *l, *s);
+            }
+            l[k * p + i] = conj(x);
+            row[i] = fma(a, conj(x), row[i]);
+        }
+        if !(row[i].re > 0.0) {
+            return Some(norm(p, m));
+        }
+        l[i * p + i] = C64::new(1.0 / row[i].re.sqrt(), 0.0);
     }
     None
 }
@@ -515,6 +519,9 @@ const NOTICED: f64 = 0.1;
 /// Work of a fit from which on every correction goes on by splitting: 5 minutes on one core. No fit was allowed to
 /// take longer before there was that correction.
 const LONG: f64 = 300.0 * work::PER_SECOND;
+/// Active conditions from which on a correction goes on by splitting: 1000 of them take 30 s a round, the splitting
+/// takes 1 to 4 s (12 ports).
+const MANY: usize = 600;
 /// The correction by splitting comes close to its aims only slowly: so far above the band it aims lower.
 const LOWER: f64 = 1e-4;
 /// Beyond the band it aims lower by up to this.
@@ -841,8 +848,10 @@ fn correct_to(
         _ => f64::INFINITY,
     };
     let mut most = end(start);
-    while rounds < MAX_ROUNDS && !work::over() {
+    let mut many = false;
+    'rounds: while rounds < MAX_ROUNDS && !work::over() {
         let from = points.len();
+        let was = now.sigma;
         for x in &now.bad {
             let same = |y: &f64| x == y || (x - y).abs() <= 1e-9 * y.abs() && y.is_finite();
             if !points.iter().any(same) {
@@ -947,6 +956,10 @@ fn correct_to(
             planes.add(g, &h);
             let on = planes.solve();
             retain(&mut rows, &on);
+            if rows.len() > MANY {
+                (split, many) = (true, true);
+                continue 'rounds;
+            }
 
             cur = changed(&metric.change(&known, &rows, planes.multipliers()));
         }
@@ -979,8 +992,10 @@ fn correct_to(
         }
         // the splitting ends slowly
         let stuck = full && excess[k - 1] > SLOW * excess[k - 2] || split;
+        // no new point and the same model: every further round is this one again
+        let same = !split && points.len() == from && now.sigma == was;
         // written so that NaN gives up
-        let vain = k > 8 && !(excess[k - 1] <= 0.5 * excess[k - 9]);
+        let vain = same || k > 8 && !(excess[k - 1] <= 0.5 * excess[k - 9]);
         if (stuck || vain)
             && let Some((model, after)) = mixed(&cur, &now, t, zero, margin)
         {
@@ -988,6 +1003,25 @@ fn correct_to(
         }
         if vain {
             break;
+        }
+        // the splitting ends slowly; from its model on few conditions do the rest, its own places are below their aims
+        let near = excess[k - 1] < NEAR && excess[k - 1] > SLOW * excess[k - 2];
+        if many && near && depth > 0.0 {
+            let t = &Target {
+                enough: f64::INFINITY,
+                ..*t
+            };
+            let end = correct_to(
+                &cur,
+                &now,
+                t,
+                zero,
+                [margin, 0.0],
+                f64::INFINITY,
+                price,
+                false,
+            )?;
+            return Ok(end.map(|(m, c, more, lost)| (m, c, rounds + more, lost)));
         }
     }
     Ok(Some((cur, now, rounds, false)))

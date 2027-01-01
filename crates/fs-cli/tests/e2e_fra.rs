@@ -65,8 +65,16 @@ fn fra_raws(dir: &Path, stem: &str) -> Vec<PathBuf> {
 
 /// Run `fastspice -b --mode <mode>` on a copy of the deck: (log text, FRA raws).
 fn run(name: &str, mode: &str) -> Option<(String, Vec<Fra>)> {
+    run_with(name, mode, "", "")
+}
+
+/// [`run`] of the deck with `from` replaced by `to`.
+fn run_with(name: &str, mode: &str, from: &str, to: &str) -> Option<(String, Vec<Fra>)> {
     let src = root().join(format!("tests/decks/fra/{name}.net"));
-    let text = fs_spec::read_test_input(&src)?;
+    let mut text = fs_spec::read_test_input(&src)?;
+    if !from.is_empty() {
+        text = text.replace(from, to);
+    }
     let dir = std::env::temp_dir().join(format!("fs-e2e-fra-{name}-{mode}-{}", common::tmp_tag()));
     std::fs::create_dir_all(&dir).unwrap();
     let deck = dir.join(format!("{name}.net"));
@@ -230,6 +238,70 @@ fn fra_matches_ltspice() {
     }
     if ran == 0 {
         eprintln!("e2e_fra: decks not present, skipped");
+    }
+}
+
+/// A switching converter and a tone of 0.2 mV. Expected: the exact solution of the switched
+/// linear circuit (matrix exponentials, crossings by bisection; a program that shares nothing with
+/// the engine). Up to 1.2.0 this deck was 17 to 20 dB off at 4 and 8 kHz without a word. With a
+/// clock the run does not know (a pulse count) nothing averages the ripple: that must be said.
+#[test]
+fn fra_small_tone_on_a_switching_converter() {
+    const EXACT: [(f64, f64, f64); 5] = [
+        (4e3, 22.111, 136.8),
+        (8e3, 25.964, 78.96),
+        (16e3, 10.273, 54.52),
+        (32e3, 1.765, 64.33),
+        (64e3, -5.071, 65.06),
+    ];
+    let Some((log, raws)) = run("fra_sw_small", "run") else {
+        return;
+    };
+    let (_, f, c) = &raws[0];
+    for (j, &(hz, g, ph)) in EXACT.iter().enumerate() {
+        assert_eq!(f[j], hz);
+        let (s, co) = fs_libm::sincos(ph.to_radians());
+        let (dg, dp) = (db(c[1][j]) - g, ddeg(c[1][j], (co, s)));
+        assert!(
+            dg.abs() < 0.25 && dp.abs() < 2.5,
+            "{hz} Hz: {dg:.3} dB {dp:.2} deg"
+        );
+    }
+    assert!(!log.contains("do not trust"), "{log}");
+    let (log, _) = run_with("fra_sw_small", "run", "10n 10n 2u)", "10n 10n 2u 100000)").unwrap();
+    assert!(
+        log.contains("WARNING: FRA Instance 1: do not trust"),
+        "{log}"
+    );
+}
+
+/// Without any capacitance at the switch node this circuit stops at steps of 1/100 of the
+/// clock. The run is then repeated at the normal steps, says so, and ends as it did in 1.2.0. The
+/// exact values come from the same independent solver (out over in, as LTspice: minus the loop gain).
+#[test]
+fn fra_clocked_run_that_stops_is_repeated() {
+    const EXACT: [(f64, f64, f64); 4] = [
+        (4e3, -1.356, 68.64),
+        (8e3, -7.671, 64.90),
+        (16e3, -13.392, 50.41),
+        (32e3, -18.232, 22.05),
+    ];
+    let Some((log, raws)) = run("fra_sw_bare", "run") else {
+        return;
+    };
+    let notice =
+        "NOTICE: .fra: with steps of at most 1/100 of the switching period the run stopped";
+    assert_eq!(log.matches(notice).count(), 1, "{log}");
+    let (_, f, c) = &raws[0];
+    assert_eq!(f.len(), 6);
+    for (j, &(hz, g, ph)) in EXACT.iter().enumerate() {
+        assert_eq!(f[j], hz);
+        let (s, co) = fs_libm::sincos(ph.to_radians());
+        let (dg, dp) = (db(c[1][j]) - g, ddeg(c[1][j], (co, s)));
+        assert!(
+            dg.abs() < 0.25 && dp.abs() < 2.5,
+            "{hz} Hz: {dg:.3} dB {dp:.2} deg"
+        );
     }
 }
 

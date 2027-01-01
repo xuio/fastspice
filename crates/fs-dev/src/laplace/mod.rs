@@ -22,12 +22,14 @@
 
 mod delayed;
 pub mod hexpr;
+pub mod polesum;
 pub mod split;
 
 use fs_expr::{Canon, EvalOut, T0};
 use fs_ir::{ExprNode, ExprPool, InstId, InstKind, Leaf, Op, UnknownId, UnknownKind, Value};
 
 use self::delayed::{Block, DelayLane};
+use self::split::Part;
 use crate::api::{
     CellId, Class, Decisions, Decline, DeviceKind, Diagnostic, EvalError, Group, Init, IterCx,
     IterStatus, Phase, PhaseCx, PlanCx, States, StepCx, Tier,
@@ -44,6 +46,18 @@ pub struct Realization {
     pub beta: Vec<f64>,
     /// Direct feedthrough.
     pub d: f64,
+}
+
+impl Realization {
+    /// `tau x' + alpha x = u` with the output x.
+    fn own(tau: f64, alpha: f64) -> Realization {
+        Realization {
+            tau,
+            alpha: vec![alpha],
+            beta: vec![1.0],
+            d: 0.0,
+        }
+    }
 }
 
 /// Build the realization of `num/den` (ascending powers of s, `num.len() <= den.len()`).
@@ -173,6 +187,7 @@ pub fn linear_input(pool: &ExprPool, id: u32) -> bool {
 /// contributes nothing (the frequency-domain lanes).
 fn linear_form_with(pool: &ExprPool, id: u32, zero_const: bool) -> Option<Vec<(UnknownId, f64)>> {
     fn go(pool: &ExprPool, id: u32, k: f64, z: bool, out: &mut Vec<(UnknownId, f64)>) -> bool {
+        fs_spec::stack::check(0);
         match pool.get(id) {
             ExprNode::Const(c) if z && *c == 0.0 => true,
             ExprNode::Leaf(Leaf::V(u) | Leaf::Branch(u)) => {
@@ -260,6 +275,9 @@ struct Lane {
     /// A non-rational H whose H(0) is not finite: DC/OP contribution set to 0 as
     /// LTspice 17.2.4 does, reported as a WARNING (`lt:laplace:dc-trouble`), never silent.
     dc_trouble: bool,
+    /// H(0) is infinite and H(1e-11) stands for it ([`near_dc`]): the output cells, for `.ac` to
+    /// take them out.
+    short: Option<Vec<CellId>>,
     /// H(s) has a pole in the right half plane: reported as a NOTICE.
     unstable: bool,
 }
@@ -440,6 +458,28 @@ impl Group for LapGroup {
                           Laplacian at DC.\")",
             });
         }
+        let short = self.lanes.iter().map(|l| (l.inst, l.short.is_some()));
+        let run = (self.delayed.iter()).map(|l| (l.inst, l.summed == Some(true)));
+        for (inst, _) in short.chain(run).filter(|l| l.1) {
+            sink(&Diagnostic {
+                inst,
+                key: "sx:laplace:dc",
+                count: 1,
+                message: "NOTICE: Laplace H(0) is infinite: the operating point takes H(s) at \
+                          s = 1e-11 rad/s, almost a short",
+            });
+        }
+        for l in &self.delayed {
+            if l.summed.is_some() {
+                sink(&Diagnostic {
+                    inst: l.inst,
+                    key: "lt:laplace:pole-sum",
+                    count: 1,
+                    message: "NOTICE: .tran runs the Laplace H(s) as a sum of first-order terms, \
+                              checked to be within 0.1 % of H(s) from 1 Hz to 10 GHz",
+                });
+            }
+        }
         let plain = self.lanes.iter().filter(|l| l.unstable).map(|l| l.inst);
         let delayed = self.delayed.iter().filter(|l| l.unstable).map(|l| l.inst);
         for inst in plain.chain(delayed) {
@@ -472,6 +512,20 @@ impl Group for LapGroup {
     /// A controlled source without noise of its own (LTspice probe `tests/decks/noise/nz_lap`).
     fn noise_support(&self) -> bool {
         true
+    }
+    /// H(jw) stands alone where H(1e-11) was the operating point: next to it nothing would be left of
+    /// it.
+    fn ac_load(
+        &mut self,
+        _cx: &crate::api::AcCx,
+        _x: &[f64],
+        _st: &mut States,
+        ac: &mut crate::api::AcStamp,
+    ) -> Result<(), crate::api::EvalError> {
+        for &c in self.lanes.iter().filter_map(|l| l.short.as_ref()).flatten() {
+            ac.g[crate::api::class_index(Class::Const)][c as usize] = 0.0;
+        }
+        Ok(())
     }
     fn ac_freq(&mut self, _cx: &crate::api::AcCx, omega: f64, out: &mut crate::api::AcFreq) {
         let k = crate::api::class_index(Class::Const);
@@ -722,7 +776,13 @@ fn output_of(i: InstId, inst: &fs_ir::Instance) -> Result<Output, Decline> {
     }
 }
 
-/// A lane whose H(s) is a sum of fractions with delays, for `.tran`.
+/// An infinite H(0) of this source counts as H(1e-11) (the `U` element of SIMetrix files) and not as 0.
+fn near_dc(inst: &fs_ir::Instance) -> bool {
+    crate::params::get(&inst.params, "near_dc").is_some()
+}
+
+/// A lane whose H(s) is a sum of fractions with delays, for `.tran`, or one of first-order
+/// terms.
 fn delay_lane(
     i: InstId,
     inst: &fs_ir::Instance,
@@ -730,17 +790,55 @@ fn delay_lane(
     lin: Vec<(UnknownId, f64)>,
     cx: &mut dyn PlanCx,
 ) -> Result<DelayLane, Decline> {
-    let refused = |r: split::Refusal| decline(i, r.0, format!("{}: {}", inst.name, r.1));
-    let parts = split::split(h)
-        .and_then(|t| split::parts(&t))
-        .map_err(refused)?;
+    let mut spaces = Vec::new();
+    let mut summed = None;
+    match split::split(h).and_then(|t| split::parts(&t)) {
+        Ok(parts) => {
+            for part in parts {
+                let r = realize(&part.num, &part.den).map_err(|why| {
+                    let msg = format!("{}: Laplace H(s) {why}", inst.name);
+                    decline(i, "lt:laplace:value", msg)
+                })?;
+                spaces.push((part, r));
+            }
+        }
+        // No such form; as a sum of first-order terms, if it is one
+        Err(r) => {
+            let finite = hexpr::eval(h, (0.0, 0.0)).0.is_finite();
+            let known = matches!(r.0, "lt:laplace:non-rational" | "lt:laplace:singular-dc");
+            if !known || !(finite || near_dc(inst)) {
+                return Err(decline(i, r.0, format!("{}: {}", inst.name, r.1)));
+            }
+            let sum = polesum::pole_sum(h).map_err(|s| {
+                let msg = format!(
+                    "{}: {} (nor is it a sum of first-order terms with positive weights: {:.2} % \
+                     off at {:.1e} Hz; a lossy line exp(-sqrt(..)) is an O element with an LTRA \
+                     model)",
+                    inst.name,
+                    r.1,
+                    100.0 * s.worst.0,
+                    s.worst.1
+                );
+                decline(i, r.0, msg)
+            })?;
+            summed = Some(!finite);
+            let part = Part {
+                num: vec![],
+                den: vec![],
+                taps: vec![(0.0, 1.0)],
+                window: None,
+            };
+            // `x' / r + (p / r) x = u`: the state is the output of the term, so its error test is the
+            // one of a coil `1/r` with the resistance `p/r`
+            for (r, p) in sum.terms {
+                spaces.push((part.clone(), Realization::own(1.0 / r, p / r)));
+            }
+            spaces.push((part, realize(&[sum.g], &[1.0]).expect("a constant")));
+        }
+    }
     let mut blocks = Vec::new();
     let mut n = 0;
-    for part in parts {
-        let r = realize(&part.num, &part.den).map_err(|why| {
-            let msg = format!("{}: Laplace H(s) {why}", inst.name);
-            decline(i, "lt:laplace:value", msg)
-        })?;
+    for (part, r) in spaces {
         let w = (n..n + r.alpha.len())
             .map(|k| cx.internal(i, &format!("w{k}"), UnknownKind::Internal))
             .collect();
@@ -748,6 +846,7 @@ fn delay_lane(
         blocks.push(Block::new(part, r, w));
     }
     let mut l = DelayLane::new(i, output_of(i, inst)?, blocks);
+    l.summed = summed;
     let (p, n) = (inst.terminals[0], inst.terminals[1]);
     let (mut ccells, mut cvals) = (Vec::new(), Vec::new());
     let mut put = |cx: &mut dyn PlanCx, row, col, v: f64| {
@@ -818,7 +917,7 @@ impl DeviceKind for Laplace {
         let mut delayed = Vec::new();
         for &i in insts {
             let inst = cx.circuit().instances[i as usize].clone();
-            crate::params::check_known(&inst, i, &["output"], "lt:elem:laplace")?;
+            crate::params::check_known(&inst, i, &["output", "near_dc"], "lt:elem:laplace")?;
             if inst.m != 1.0 {
                 return Err(decline(i, "lt:elem:laplace:m", "m on a Laplace source"));
             }
@@ -840,6 +939,7 @@ impl DeviceKind for Laplace {
             // fractions with delays (`DelayLane`)
             let mut tree = None;
             let mut dc_trouble = false;
+            let mut short = None;
             if let Some(h) = &lp.h {
                 if lin0.is_none() {
                     return Err(decline(
@@ -865,8 +965,10 @@ impl DeviceKind for Laplace {
                 // above (LTspice: "Trouble evaluating Laplacian at DC.", inf.net),
                 // with a WARNING (`Group::diagnostics`)
                 if !h0.is_finite() || !h0i.is_finite() {
+                    let near = near_dc(&inst).then(|| hexpr::eval(h, (polesum::SLOWEST, 0.0)).0);
+                    short = near.filter(|h| h.is_normal());
+                    dc_trouble = short.is_none();
                     h0 = 0.0;
-                    dc_trouble = true;
                 } else if h0i != 0.0 {
                     return Err(decline(
                         i,
@@ -884,6 +986,8 @@ impl DeviceKind for Laplace {
                 None => (lp.num.clone(), lp.den.clone()),
             };
             let (r, singular) = match realize(&num, &den) {
+                // a huge conductance: its current is an unknown, `x / H(1e-11) = u`
+                _ if short.is_some() => (Realization::own(0.0, 1.0 / short.unwrap_or(1.0)), false),
                 Ok(r) => (r, false),
                 // a pole at s = 0 without a transient: frequency-domain lane (see `Direct`)
                 Err("singular at DC") if !has_tran && lin0.is_some() => (
@@ -915,7 +1019,7 @@ impl DeviceKind for Laplace {
             let w: Vec<UnknownId> = (0..ns)
                 .map(|k| cx.internal(i, &format!("w{k}"), UnknownKind::Internal))
                 .collect();
-            let lin = linear_form(&cx.circuit().exprs, lp.input);
+            let lin = linear_form_with(&cx.circuit().exprs, lp.input, short.is_some());
             let mut ccells = Vec::new();
             let mut cvals = Vec::new();
             let mut push = |cx: &mut dyn PlanCx, row, col, v: f64| {
@@ -1071,6 +1175,9 @@ impl DeviceKind for Laplace {
                     d0: Vec::with_capacity(nv),
                 })
             };
+            // (behind the cells of its one state row)
+            let row = 1 + lin.as_ref().map_or(0, Vec::len);
+            let short = short.map(|_| ccells[row..row + 2].to_vec());
             lanes.push(Lane {
                 inst: i,
                 out,
@@ -1082,6 +1189,7 @@ impl DeviceKind for Laplace {
                 cvals,
                 direct,
                 dc_trouble,
+                short,
                 unstable,
             });
         }

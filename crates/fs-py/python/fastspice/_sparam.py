@@ -315,6 +315,25 @@ class SParams:
         t = self._net.noise((gs.real, gs.imag), [float(c) for c in circles])
         return t and {"f_hz": _array(t[0]), **{k: _array(v) for k, v in t[1]}}
 
+    def tdr(self, port: Union[int, str] = 1, *, target: Optional[float] = None, tol: float = 0.1,
+            rise: Optional[float] = None, er: Optional[float] = None,
+            speed: Optional[float] = None, end: Optional[float] = None) -> dict:
+        """The impedance along a line seen from `port` (`"d1"` for mixed-mode data), as
+        `fastspice analyze sparam --tdr` gives it (user guide 5.7): `ok`, `places` outside
+        `target` ohm (default: the reference of the port) by more than the part `tol`, and `data`
+        with `t_s` (there and back) and `ohm` (None: open). `rise`: edge from 10 to 90 % in s,
+        default: the shortest that the data allows. `er` (dielectric constant) or `speed` in m/s
+        adds distances in m. `end`: last time in s. Doubts about the data are
+        warnings; `verdict` is then "UNDECIDED" instead of "PASS", and `ok` False."""
+        self._linear()
+        parts = {"target": target, "rise": rise, "er": er, "speed": speed, "end": end}
+        spec = [str(port), f"tol={100 * float(tol)!r}%"]
+        spec += [f"{k}={float(v)!r}" for k, v in parts.items() if v is not None]
+        d = json.loads(self._net.tdr(",".join(spec)))
+        for n in d["notices"]:
+            warnings.warn(n.removeprefix("WARNING: "), stacklevel=2)
+        return d
+
     def check(self, require: Sequence[str] = ("passivity", "causality"),
               symmetry: Optional[str] = None, **limits: float) -> dict:
         """The quality checks at the points of the data (not between them): `ok`, and `list` with

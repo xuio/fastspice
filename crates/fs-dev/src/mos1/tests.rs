@@ -842,6 +842,21 @@ fn t0_equals_t1(kappa: f64, fill: bool) {
         i3.params = vec![num("l", 2e-6), num("w", 30e-6)];
         c.instances.push(i3);
     }
+    // level 17: the gate-drain charge
+    c.models.push(Model {
+        name: "l17".into(),
+        type_name: "pmos".into(),
+        params: L17
+            .iter()
+            .chain(&[("vto", -0.7), ("kp", 2e-3), ("rd", 2.0), ("cbd", 1e-12)])
+            .map(|(k, v)| num(k, *v))
+            .collect(),
+        loc: None,
+    });
+    let mut i5 = i2.clone();
+    i5.name = "m5".into();
+    i5.model = Some(c.models.len() as u32 - 1);
+    c.instances.push(i5);
     if fill {
         let base = c.instances.clone();
         let mut k = 0;
@@ -1049,6 +1064,83 @@ fn mos1_rds_conductance() {
     assert_eq!(g(Some(1e3), 2.0, 27.0), 2e-3);
     assert_eq!(g(Some(-1e3), 1.0, 27.0), -1e-3);
     assert_eq!(g(Some(1e3), 1.0, 100.0), 1e-3);
+}
+
+/// Gate-drain values of the level 17 tests.
+const L17: &[(&str, f64)] = &[
+    ("level", 17.0),
+    ("cgdmax", 1.5e-9),
+    ("cgdmin", 40e-12),
+    ("xg1cgd", 0.1),
+    ("xg2cgd", 0.45),
+    ("vtcgd", 1.2),
+];
+
+/// Level 17: charge from VTCGD and capacitance at `v` against a numerical integral of the published
+/// formula (Gauss, 20000 intervals, Python).
+#[test]
+fn mos17_gate_drain_charge() {
+    let p = resolve(&circuit("nmos", L17, &[], 1.0, 27.0), 0, 27.0, 27.0).unwrap();
+    let gd = p.gd.unwrap();
+    for (v, q, c) in [
+        (-60.0, -6.668727488987795e-09, 5.5267293884876436e-11),
+        (-25.0, -4.475213712775642e-09, 7.575833922631268e-11),
+        (-10.0, -3.0763485740116664e-09, 1.2424041731117408e-10),
+        (-3.0, -1.877208562215662e-09, 2.5742392866606425e-10),
+        (0.0, -7.76973571742352e-10, 5.351118972032632e-10),
+        (1.2, 0.0, 7.7e-10),
+        (2.0, 6.829348646181275e-10, 9.339742093410631e-10),
+        (10.0, 1.0799309234484628e-08, 1.3927087908945241e-09),
+        (20.0, 2.5084084163652475e-08, 1.4500470072726675e-09),
+    ] {
+        let (gq, gc) = gd.charge(v);
+        assert!((gq - q).abs() <= 1e-12 * q.abs(), "{v}: {gq} {q}");
+        assert!((gc - c).abs() <= 1e-13 * c, "{v}: {gc} {c}");
+    }
+    // the node charges: g and d' only, their sum 0; pinned to the capacitance matrix
+    let (q, c) = intrinsic_charges(&p, 1.0, 3.0, 13.0, 0.5, -12.5);
+    assert_eq!(q[G] + q[DP], 0.0);
+    assert_eq!((q[SP], q[B]), (0.0, 0.0));
+    assert!(c.iter().all(|r| r.iter().sum::<f64>() == 0.0));
+}
+
+/// Level 17: values are absolute (no W/L), M scales them, RD follows TC1RD and TC2RD; words of the
+/// geometry are refused.
+#[test]
+fn mos17_values_and_declines() {
+    let mut mp = L17.to_vec();
+    mp.extend([
+        ("kp", 12.0),
+        ("cgso", 6e-10),
+        ("cj", 3e-10),
+        ("rd", 0.05),
+        ("tc1rd", 0.008),
+        ("tc2rd", 2e-5),
+    ]);
+    let p = resolve(&circuit("nmos", &mp, &[], 2.0, 27.0), 0, 27.0, 27.0).unwrap();
+    assert_eq!((p.beta, p.cgso, p.gdrain), (24.0, 12e-10, 2.0 / 0.05));
+    assert!((p.cbd - 6e-10).abs() < 1e-22 && (p.cbs - 6e-10).abs() < 1e-22);
+    assert_eq!(p.gd.unwrap().cmax, 3e-9);
+    let p = resolve(&circuit("nmos", &mp, &[], 1.0, 127.0), 0, 127.0, 27.0).unwrap();
+    // 0.05 (1 + 0.8 + 0.2)
+    assert!((1.0 / p.gdrain - 0.1).abs() < 1e-14);
+    let key = |mp: &[(&str, f64)], ip: &[(&str, f64)]| {
+        let c = circuit("nmos", mp, ip, 1.0, 27.0);
+        plan_all(c, default_run()).err().unwrap().key
+    };
+    assert_eq!(key(L17, &[("w", 1e-3)]), "lt:inst:MOS17:w");
+    assert_eq!(
+        key(&[("level", 17.0), ("tox", 1e-7)], &[]),
+        "lt:model:MOS17:param:tox"
+    );
+    assert_eq!(
+        key(&[("level", 17.0), ("cgdmin", -1e-12)], &[]),
+        "lt:model:MOS17:value:cgdmin"
+    );
+    assert_eq!(
+        key(&[("level", 1.0), ("cgdmax", 1e-9)], &[]),
+        "lt:model:MOS1:param:cgdmax"
+    );
 }
 
 #[test]

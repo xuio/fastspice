@@ -33,7 +33,7 @@ chapter 10 go from the deck to the answer. Coming from an RF tool: [COMING-FROM-
 | [5 Outputs and tools](#5-outputs) | 5.1 to 5.5 files and `.meas`; 5.6 and 5.7 analyses of a finished run (EMI, eye, stability, S-parameters, ...); 5.8 and 5.9 pulses and IBIS files; 5.10 optimizer; 5.11 tolerance study; 5.12 EMC tests; 5.13 memory interface |
 | [6 Messages](#6-messages) | what warnings and notices mean |
 | [7 Multi-machine batch](#7-multi-machine-batch) | decks on several machines |
-| [8 Many runs, determinism, environment](#8-parallelism-determinism-environment) | sweeps, parallel runs, memory |
+| [8 Many runs, determinism, environment](#8-parallelism-determinism-environment) | sweeps, parallel runs, memory; 8.4 from a Rust program |
 | [9 LTspice compatibility](#9-ltspice-compatibility) | what is the same and what is not |
 | [10 Four workflows](#10-four-workflows-from-start-to-end) | converter with measured leads, coupled traces, IBIS link, tolerances |
 
@@ -52,7 +52,7 @@ chapter 10 go from the deck to the answer. Coming from an RF tool: [COMING-FROM-
   [crates/fs-py/README.md](../crates/fs-py/README.md).
 - Cross-platform bit identity was verified on the test decks during 1.0 development on macOS
   arm64 (the reference), Linux x86-64 and arm64, and Windows x64 and arm64 (MSVC); it has not
-  been re-checked on the 1.2.0 release builds. x86-64 builds need an x86-64-v3 CPU (AVX2 and FMA).
+  been re-checked on the 1.3.0 release builds. x86-64 builds need an x86-64-v3 CPU (AVX2 and FMA).
 - Browser: the same CLI builds for `wasm32-wasip1` and runs in a web page, single-threaded and
   without the JIT. Try it at [xuio.github.io/fastspice](https://xuio.github.io/fastspice/);
   the package and playground sources are in `web/` (build: `web/scripts/build-wasm.sh`, then
@@ -91,6 +91,7 @@ the `.raw` in the LTspice waveform viewer or any tool that reads LTspice binary 
 | sweep a value, several cores | `.step` in the deck, `fastspice -b deck.net --jobs auto` | 3, 8.1 |
 | run many decks, on this or several machines | `fastspice batch *.net --jobs auto`, `--hosts ...` | 7 |
 | run one deck with thousands of value sets | Python: `fastspice.Study` | 8.1 |
+| let a maker's capacitor or coil model lose capacitance or inductance without editing it | `.scale X1 C=0.6` in the deck | 4.15 |
 | find part values that meet my limits | `fastspice opt study.toml` | 5.10 |
 | find the level at which a result crosses a limit (compression, RF immunity) | `fastspice level deck.cir --param lvl ...` | 4.8 |
 | know how many boards will be good, and which part matters | `fastspice tol study.toml` | 5.11, 10.4 |
@@ -98,6 +99,9 @@ the `.raw` in the LTspice waveform viewer or any tool that reads LTspice binary 
 | get S-parameters, impedances or a noise figure of a circuit | `.net V1 V2` with `.ac` | 4.4 |
 | write them to a Touchstone file | `fastspice -b deck.net --snp` | 4.4 |
 | look at a Touchstone file, de-embed it, make it differential | `fastspice analyze sparam file.s4p` | 5.7 |
+| see what changed between two exports of a board | `fastspice analyze sparam new.s50p --against old.s50p` | 5.7 |
+| get C, ESR and ESL of a folder of capacitor files | `fastspice analyze sparam --parts caps` | 5.7 |
+| see where a trace, via or connector leaves 50 or 100 ohm | `fastspice analyze sparam file.s4p --tdr 1` | 5.7 |
 | use a measured or extracted file as a part, also in `.tran` | `.snp` card and an `X` part | 4.6, 10.1 |
 | simulate lossy coupled traces or a cable | `W` part with `N=` | 4.5, 10.2 |
 | use an S-parameter file in LTspice or ngspice | `fastspice snp part.s4p -o part.lib` | 4.6 |
@@ -107,6 +111,7 @@ the `.raw` in the LTspice waveform viewer or any tool that reads LTspice binary 
 | know the loop gain and phase margin of an amplifier or regulator | `.loopgain Vname` with `.ac` | 5.7 |
 | the same for a switching converter | `.fra` with an `@` part, `fastspice analyze stability` | 5.7 |
 | let a converter settle once, then try many load steps or disturbances | Python: `fastspice.settle` | 8.2 |
+| run circuits from a Rust program | the crate `fs-cli`: `Circuit`, `Run` | 8.4 |
 | check the supply impedance of a board | `fastspice analyze impedance` | 5.7 |
 | measure conducted EMI | `fastspice emi run.raw TRACE` | 5.6 |
 | find the settled part of a run, jitter, distortion, noise, power | `fastspice analyze settle`, `jitter`, ... | 5.7 |
@@ -178,7 +183,7 @@ Simulation options:
 
 | Option | Default | Meaning and example |
 |---|---|---|
-| `--jobs N\|auto\|max`, `-j` | 1 | `.step` points of one deck on N threads, or several decks on N worker processes. Outputs are identical to `--jobs 1`. `auto`: one per performance/physical core; `max`: every CPU; both stay within the CPU allocation (affinity, cgroup quota, `FASTSPICE_CPUS`). `fastspice -b sweep.net --jobs 4` |
+| `--jobs N\|auto\|max`, `-j` | 1 | `.step` points of one deck on N threads, or several decks on N worker processes. Outputs are identical to `--jobs 1`. `auto`: one per physical core, on an Apple chip without the efficiency cores; `max`: every CPU; both stay within the CPU allocation (affinity, cgroup quota, `FASTSPICE_CPUS`). `fastspice -b sweep.net --jobs 4` |
 | `--jobs-mem MIB` | 8192 | Working-memory budget of the jobs in flight; fewer points/decks run at once when it is reached (stderr says so). |
 | `--jobs-report FILE` | off | One JSON line per deck of a multi-deck batch (start, admission and end time, estimate, exit code; with `--hosts`: `{i, deck, host, wall, code}`). |
 | `--mode run\|ref\|check` | `run` | `run`: the fast engine. `ref`: the plain reference implementation (slow; same results). `check`: both in lockstep, exit 5 on any difference. |
@@ -196,7 +201,7 @@ Simulation options:
 | `--meas-f64` (`--meas-double`), `--meas-f32` | as LTspice | `.meas` evaluated on double or float32 values (default: the stored precision, float32 unless `numdgt>=7`). |
 | `--no-lrpar` | off | No default inductor damping `Rpar = L*1e12` in `.tran` (same as `--option fs_lrpar=0`). |
 | `--option KEY=NUM` | none | Append `.options KEY=NUM` after the deck's own, repeatable. `--option maxstep=1e-7` |
-| `--rows-mem MIB` | 1024 | Memory for a transient's stored rows; beyond it they spill to a temporary file next to the deck. |
+| `--rows-mem MIB` | 1024 | Memory for a transient's stored rows; beyond it they spill to a temporary file next to the deck. Python: always 1024, and the file is in the temporary folder (`TMPDIR`). |
 
 Multi-machine options (section 7): `--hosts HOST,...`, `--hosts-file FILE`,
 `--ssh-cmd CMD`, `--remote-raw fetch|keep|drop`. Worker options: `--listen`, `--allow`,
@@ -231,6 +236,7 @@ schematics (`.asc`) themselves (section 4.12).
 |---|---|
 | `.tran` `.op` `.ac` `.dc` `.noise` `.tf` | one analysis per deck, as LTspice (a second is declined `lt:analysis:multiple`; `.op` beside another one is ignored with a notice) |
 | `.tran ... steady`, `.options sstol` | ends the run at its periodic steady state (4.7) |
+| `.pop V(node)=level maxperiod=t` | the settled state of a switching circuit, computed (4.14); not in LTspice |
 | `.tran ... save`, `start=`, `then=`, `phases=`, `inject` on a source | many runs from one settled state (4.11); not in LTspice |
 | `.hb f1 [f2 ...]` | harmonic balance: the settled state under one or several tones, as a spectrum (4.8); not in LTspice |
 | `.hb f osc=V(node)` | the frequency, amplitude and spectrum of an oscillator (4.8); not in LTspice |
@@ -248,10 +254,13 @@ schematics (`.asc`) themselves (section 4.12).
 | `.savebias FILE` | writes the node voltages of the operating point to a text file, as LTspice does ("A saved bias point" below) |
 | `.wave FILE BITS RATE TRACE ...` | writes traces of a `.tran` as a sound file ("Sound files" below) |
 | `.loadbias FILE` | reads such a file as `.include` does, which is what LTspice does: its `.nodeset`/`.ic` lines (and any other card) act |
+| `.heat PART foster=...` | the part heats itself: its junction temperature follows from its loss and its cooling (4.13); not in LTspice |
+| `.scale PART... C= R= L=` | factors on the C, R and L inside a subcircuit part (4.15); not in LTspice |
 | `.model` `.subckt`/`.ends` `.global` | |
-| `.snp` | names an S-parameter file for X parts (4.6); not in LTspice |
+| `.snp` | names an S-parameter file for X parts, wired by position or by port name (4.6); not in LTspice |
 | `.ibis` | names an IBIS file for X parts (5.9); not in LTspice |
 | `.options` (`.option`, `.opt`) | LTspice option keys and fastspice's own, which begin with `fs_`; an unknown key or an invalid value is declined (`lt:option:<key>`). `baudrate` (the eye display of LTspice's waveform window) is ignored with a `NOTICE`; the eye diagram is `fastspice analyze eye` (5.7) |
+| PSpice decks: `.AUTOCONVERGE`, `.EXTERNAL`, `.TRAN/OP`, `.TRAN ... SKIPBP`, `nom.lib` | only in a deck read as PSpice (its first lines name PSpice, or `--dialect pspice`). `.AUTOCONVERGE`, `.EXTERNAL`, the `/OP` of `.TRAN` and the options `ADVCONV` `STEPGMIN` `PREORDER` `THREADS` `EXPAND` `LIBRARY` `LIST` `NODE` `OPTS` `NOMOD` `NOPAGE` steer only PSpice's own solver or its reports: they are not used, and one `NOTICE` names them. `RELTOL`, `ABSTOL`, `VNTOL`, `GMIN`, `ITL1`, `ITL2`, `ITL4`, `TNOM` count as in every deck; every other option is declined by its name. `SKIPBP` is `uic`. A `nom.lib` (`nom_pspti.lib`) that is not there, PSpice's own models, is a `NOTICE`; a part that no file defines is an error (`--lib DIR` names the folder of the library) |
 | `.ic` `.nodeset` `.temp` `.save` `.print` | without `uic`, `.ic` holds its nodes in the operating point and the first transient step releases them. A fast release is resolved. `.print` items follow LTspice's rules (some patterns declined `lt:print:item`) |
 | `.softstart s` | scale of `softstart(a, b)` in `.param` and in the value of a V or I source: `a` when it exceeds `s`, else `b`, at most `s` (without the card `s = 1`); a plain number, the first card counts |
 | `.machine` `.state` `.rule` `.output` | LTspice state machines |
@@ -323,13 +332,13 @@ V1 in 0 wavefile="speech.wav" chan=0
 | D | diode, LTspice ideal diode |
 | Q | BJT (`NPN`, `PNP`, `LPNP`) |
 | J | JFET (`NJF`, `PJF`) |
-| M | MOSFET: level 1, 2, 3; BSIM3 (level 7, 8, 49); BSIM4 4.6.1 (level 14, 54); VDMOS |
+| M | MOSFET: level 1, 2, 3; level 17 of SIMetrix files (below); BSIM3 (level 7, 8, 49); BSIM4 4.6.1 (level 14, 54); VDMOS |
 | Z | IGBT (`NIGBT`, `PIGBT`), as LTspice 26 (below); all analyses but `.hb` |
 | S W | voltage/current-controlled switch (LTspice `SW`/`CSW`, PSpice `VSWITCH`/`ISWITCH`) |
 | T | lossless transmission line |
 | O | LTspice's lossy line (`.model ... LTRA`), also as an RC line without L (4.5); all analyses |
 | W with `N=` | lossy coupled lines from R, L, G, C per metre (4.5); all analyses |
-| X with a `.snp` card | an S-parameter file as a part (4.6); all analyses |
+| X with a `.snp` card or an `.sNp` file | an S-parameter file as a part (4.6); all analyses |
 | P | port `P1 a 0 port=1 z0=50`: a voltage source with `z0` in series (4.4); with a `CPL` model a coupled lossy line (4.5) |
 | X | subcircuit; driver or receiver of an IBIS file (5.9) |
 | A | LTspice A-devices (below) |
@@ -414,10 +423,21 @@ model) `lt:model:nmf` or `lt:model:pmf`.
   (zero-order hold, moving average); it has the gain 1 at 0 Hz and does not drift. Powers of it up
   to 4 run too (the filters of a delta-sigma converter). Before the start of the run the input counts as constant.
   With a delay the input must be a sum of voltages and currents, for a B source with `laplace=` too; put a product or a constant offset into a B source of its own before it.
-  Refused in `.tran`, with the reason: `sqrt(s)`, `tanh(s)` and the like; `exp()` of anything but `-s*T`;
+  Refused in `.tran`, with the reason: `sqrt(s)`, `tanh(s)` and the like (some run as a sum, next point); `exp()` of anything but `-s*T`;
   a delay below 0; a pole at s = 0 that does not cancel; a delay in the denominator. For the last one close the loop in the
   circuit: `y = u/(1+k*exp(-s*T))` is `E1 y 0 VALUE={V(u)-k*V(x)}` with `E2 x 0 y 0 Laplace=exp(-s*T)`.
   `.ac` and `.op` take all of these.
+- **Skin effect and other functions of `sqrt(s)` or `ln(s)` in `.tran`.** `Laplace=1/(1+sqrt(s*1u))` and the
+  like run as a sum of about 60 first-order terms with weights >= 0, so the part stays stable. The log
+  says so (`lt:laplace:pole-sum`). The sum is within 0.1 % of H(s) at three frequencies per decade from 1 Hz to
+  10 GHz, else the function is refused. `E` and `G` need a finite value at s = 0, as in LTspice.
+- **`U` with a LAPLACE model (SIMetrix files).** `U1 p n cp cn M VOLTAGE_MODE=0` with
+  `.model M LAPLACE EXPR="1/(k*sqrt(S/(2*PI)))"` is the current `H(s)*V(cp,cn)` from p to n, for coils
+  whose resistance or inductance depends on the frequency. `.ac` is exact, `.tran` runs as above. An infinite
+  value at s = 0 (a coil) counts as the one at s = 1e-11 in the operating point, almost a short. `LOG` is
+  read as the natural logarithm, with a warning; `LN` and `LOG10` are clear. Voltage output and other
+  words in the model than `EXPR`, `CONV_N` and `IMPULSE_*` are refused, also `exp(-sqrt(..))` of a lossy
+  line in `.tran` (use `O` with an LTRA model).
 - **Model name of a resistor or capacitor.** It stands before the value (`R1 a b RMOD 100`). The
   model's `R` (`C`) multiplies the value, and its `TC1`/`TC2` apply. After the value
   (`R1 a b 100 RMOD`), LTspice ignores the model name and the rest of the line. fastspice does the
@@ -434,8 +454,79 @@ model) `lt:model:nmf` or `lt:model:pmf`.
     (`lt:model:<D|Q|M>:t_abs`).
   - ngspice decks: declined on every D, Q and M model.
   - `T_REL_GLOBAL`/`T_REL_LOCAL` are declined.
-- **`FREQ` tables** on E and G sources are declined in every analysis (`ps:abm:freq`,
-  `lt:abm:freq`).
+- A diode model with `N` of 0.1 or less is a diode almost without a drop, as chip models use it. Its
+  drop follows `N`; its `IS` changes with the temperature as with `N=1`, so that it also blocks at
+  125 °C. A WARNING names the model. With `N` a little above 0.1 the formula takes `IS` to senseless
+  values when hot: above 1e9 A the run stops with an error, also inside a part with `.heat`.
+- `T_MEASURED` in an R, D, Q, J or level 1 to 3 M model (vendor files) is the temperature its values
+  were measured at, the same as `TNOM` on that card. A card with both declines, as does an ngspice deck.
+- Level-3 MOSFET models of vendors: `N` (slope of the bulk junctions), `RDS` (drain-source shunt),
+  `RG` and `RB` (resistances at the gate and the bulk pin) are used. `CAPOP` is ignored with the
+  warning `lt:model:MOS3:capop-ignored`: it selects a gate capacitance model of other simulators.
+  `IS=0` (levels 1 and 3) is a bulk junction without current. LTspice 26 accepts `N` at level 3 but does not
+  use it: the forward current of the body diode of such a model differs from LTspice's.
+  `PBSW` in a PSpice file is the potential of the sidewall capacitance; in other files it is ignored, as in LTspice.
+- `.options Thev_Induc=1` takes away the 1 mOhm that an inductor without `Rser=` has, as in LTspice.
+- Ignored as in LTspice, with the warning `lt:model:param-ignored`: `TCV`, `TLEV` and `TLEVC` on D models,
+  `DIOMOD`, `TEMP` and `XQC` (no warning for `XQC=1`) on level 1 and 3 and `LETA`, `WETA`, `VDD` and `XPART` on
+  level 3 MOSFET models. `TCV` moves the breakdown voltage with the temperature in other programs: at the
+  model's own temperature nothing changes.
+- A `VSWITCH` model with `RON`, `ROFF`, `VT` and `VH` and nothing else is a switch with hysteresis, on above
+  VT + VH and off below VT - VH, like `SW` (warning `lt:model:VSWITCH:hysteresis`). LTspice ignores VT and VH.
+  In a PSpice file `VT` alone makes this kind (RON 1 Ohm, ROFF 1e12 Ohm, VH 0 when left out); a negative `VH` means
+  `VON` = VT + |VH| and `VOFF` = VT - |VH|. Without `VT` the switch works between `VON` (1 V) and `VOFF` (0 V) with ROFF 1e6 Ohm, and
+  a `VH` is ignored with a warning. `ISWITCH` with `IT` and `IH` works alike. No `gmin` lies across these switches. A `TD` other than 0 declines with `VT`; without it, it is ignored with a warning.
+- `.model M NMOS (LEVEL=7 TNOM=27)` with more parameters after the bracket is read as if the brackets were
+  blanks. LTspice 26 refuses it.
+- `N` (slope of the bulk junctions), `RG` and `RB` are used on level-1 MOSFET models too, as in LTspice 26.
+- `TREF` on a D model card is its `TNOM`, like `T_MEASURED`.
+- `LEVEL=17` on an `NMOS` or `PMOS` card (also `LEVEL=7` with `CGDMAX`, `CGDMIN`, `XG1CGD`, `XG2CGD` or `VTCGD`)
+  is SIMetrix's power MOSFET: level 1 with absolute values (no `L`, `W`), `TC1RD` and `TC2RD` for `RD`, and a
+  gate-drain capacitance that goes from `CGDMIN` (off) to `CGDMAX` (on). It follows the public manual.
+  LTspice does not know this level.
+- `LIMIT(VDS)=(*, 55)` on a model card, a limit for SIMetrix to watch, has no effect here (notice `sx:model:limit`).
+- `R1 a b 0.55 -2e-3 1e-5`, exactly three plain numbers without `R=` or `TC=`, is the value, TC1 and TC2,
+  with the warning `lt:elem:R:value-tc1-tc2` (LTspice 26 refuses the line). Clear is `R1 a b 0.55 TC=-2e-3,1e-5`.
+  Of exactly two numbers the second one is TC1 when it is at most 0.1 in size and smaller than the first
+  (`R1 a b 1183 3.569e-3`, the same warning); else the last one is the value, as in LTspice 17 (warning
+  `lt:elem:R:value-replaced`).
+- Library files written for SIMetrix or SIMPLIS are read when a deck includes them: `vars:`, `.var`, `.if {...}`,
+  `.while`, `.node_map`, and files that begin with `.SIMULATOR SIMPLIS`. Set the variables of a part on its X line:
+  `X1 a b PART vars: USEIC=0`. A `.model` or `.param` inside `.if` belongs to the instances that take the branch. Many coils have `USEIC=1 IC=0` by default: a `.tran` then starts with no current in
+  them, `USEIC=0` starts from the operating point; `.op`, `.ac` and `.dc` do not use it. A variable that only the maker's schematic sets is refused, and the message names
+  all of them. Cards of this kind in the deck itself are refused: put the model into its own file. For
+  the parts of SIMPLIS files see *Circuits written for SIMPLIS* below.
+- `.LICENSE_FEATURE` in such a file is not used (one `NOTICE`): it asks the original program for a licence.
+- `IFF(c, x, y)` is `IF(c, x, y)`, with `&&` and `||` (and, or) in its arguments: files written for SIMetrix use it.
+- `ICMODE=` on C and L (files written for SIMetrix) is accepted when its value is 0 in every analysis:
+  `IC=` then acts only with `uic`. Any other value declines (`lt:elem:<C|L>:icmode`).
+- `G1 a b Q={expr}` and `B1 a b Q=expr` are a charge between a and b, like `C1 a b Q=expr`: the current from
+  a to b is the derivative of the expression, and an operating point has none.
+- Sources written as `G1 a b cur='expr'`, `E1 a b vol='expr'`, `G1 a b chg='expr'` (a charge) and functions
+  written as `.param f(x)='expr'` are read. Inside `cur=`, `vol=` and `chg=`, `pwr(x,y)` keeps the sign of x;
+  every other function is LTspice's, so `sqrt` or `log` of a negative number may differ from the program
+  the file was written for. Next to such sources a bare name as the value of an R, C or L is a parameter
+  (`C1 a b cgs0`, warning `lt:elem:RCL:bare-name-value`).
+- LTspice 26 refuses `ICMODE=`, `Q=` on G and B, `cur=`, `vol=`, `chg=` and `.param f(x)=`: a deck with them runs
+  here but not there.
+- `E1 a b FREQ {V(in)} = (1k,0,0) (1Meg,-40,-90)` (also on G) is a table of frequency, size and phase, in dB and
+  degrees unless `MAG`, `RAD` or `R_I` stands before the rows. As in LTspice, the size in dB is linear in
+  log f between two rows, the phase linear in f, and the first and last row hold outside the table.
+  A warning (`lt:abm:freq:range`) says when an analysis uses that. Three things differ from LTspice:
+  - `.op`, `.dc` and the operating point of `.ac` use the size of the first row as a real gain, with the sign of
+    its phase nearer to 0 or 180 degrees. LTspice ignores the table there (gain 1).
+  - Phases that all lie within +-180 degrees are read without the jumps from 180 to -180.
+  - `.tran` declines (`lt:abm:freq:tran`), and so does `DELAY=`, which LTspice ignores. For S-parameters in
+    `.tran` use the file itself (4.6).
+- `.subckt L1 a b params: N 10 Ue {899}`: after `params:` the `=` may be missing, as SIMetrix allows (warning
+  `sx:subckt:param-without-equal`; LTspice 26 refuses it).
+- `table[x1, y1, x2, y2](x)`, SIMetrix's way of writing it, is `table(x, x1, y1, x2, y2)`: outside the table the
+  value of its end holds.
+- `.end` in an included file closes a `.subckt` that is still open there, with the warning
+  `syntax:subckt-closed-by-end`, and reading goes on after it, as in LTspice 26.
+- `OFF` on a D line is accepted and not used (a note says so): it is a hint for the first iteration only.
+- `Rpar=0` on a C is no `Rpar`, as in LTspice. An L of 0 H is its `Rser` alone (1 mOhm by default), with the
+  warning `lt:elem:L:zero`; LTspice 26 does that in `.ac` and fails in `.op` and `.tran`.
 - **Coupled inductors that cannot exist** are declined:
   - a pair coupled by two K lines (`lt:elem:K:multiply-defined`; also an error in LTspice);
   - three or more inductors whose k are too large for each other, for example 0.8 and 0.8 without
@@ -458,12 +549,27 @@ model) `lt:model:nmf` or `lt:model:pmf`.
   evaluated, an assertion inside a larger expression, one whose value is read
   (`ps:expr:assert-*`), and any assertion in an ngspice deck (`ng:expr:assert`). Strings elsewhere
   in expressions are a syntax error.
+- In a PSpice file `^` is the power in every expression (`{2^3}` = 8; in an LTspice file only in `VALUE=` and `LAPLACE`, elsewhere the
+  exclusive or). `^` and `**` go from left to right after the sign (`{-2^2}` = 4, `{2^3^2}` = 64), and
+  a negative base counts with its size, as in `PWR` (`{(-2)**3}` = 8; `PWRS` keeps the sign). Between two conditions `^` is the exclusive or. `STP(0)` is 1, and `TABLE(x, ...)` sorts its points.
+- In a PSpice file `K`, `Q` and `E` are ordinary parameter names without a value of their own: write the number. `PI`, `TEMP`, `GMIN` and `VT`
+  (kT/q) have one when no `.PARAM` gives it.
+- In a PSpice file a coil without `Rser` and `Rpar` is ideal; LTspice's 1 mOhm holds in LTspice files. This goes file by file: a
+  vendor library written for PSpice has ideal coils in an LTspice deck too, and a notice counts them. LTspice adds 1 mOhm to each lead of
+  such a power MOSFET, 2 mOhm in all: a part of 4 mOhm then looks like 6 mOhm.
+- A name that a subcircuit of a PSpice file does not define is the `.PARAM` of the deck, also in `PARAMS: DM={DM}` (warning
+  `ps:param:caller-or-global` when the calling subcircuit has another value). If only the calling subcircuit has it, that
+  value is used with the warning `ps:param:caller-scope`: better pass it on the X line.
+- `OPTIONAL: node=default` in a `.SUBCKT` line of a PSpice file: an X line may leave these last nodes out. The default node must
+  be 0, a `.GLOBAL` node or a `$G_` node. `TEXT:` parameters are read over; the digital parts that use them are refused.
 
 LTspice A-devices: gates (`BUF`, `AND`, `OR`, `XOR`), `SCHMITT` triggers, flip-flops (`DFLOP`,
 `SRFLOP`), `COUNTER`, `PHASEDET`, `PWMLATCH`, timers and oscillators (`TIMER`, `EXTOSC`) as used
 in LTspice's controller models, `OTA`, `VARISTOR`, `SAMPLEHOLD`, `MODULATOR` and `DAC5`. A type
 or parameter fastspice does not cover (e.g. `INV`, `MODULATE`, `MODULATE2`, `OTA2`) is declined
 with `lt:adev:<DEV>` or `lt:adev:param:<param>`.
+In a `.dc` sweep a `SCHMITT` keeps its state from point to point. Flip-flops, `PHASEDET` and `SAMPLEHOLD` stay at their start
+state there (0 or `ic=`); LTspice lets their outputs follow the inputs. Use a slow ramp in `.tran` for them.
 
 Behavioural expressions (`B` sources, `{...}` parameters, `.func`): `abs sqrt exp ln log log10
 sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh hypot min max limit pwr pwrs
@@ -511,6 +617,55 @@ inductive half bridge has the switching energies of LTspice 26 to 0.4 %.
   refused.
 - The model has no diode from emitter to collector: add one, as in LTspice.
 - `.hb` and what builds on it (`.ac ... hb`, `.noise ... hb`) refuse an IGBT: use `.tran ... steady` (4.7). `emc` does so by itself.
+
+**Circuits written for SIMPLIS.** A file with the line `*?@ Start SIMPLIS` near its top (the vendor libraries carry it) may use
+the basic parts of SIMPLIS. They run in the ordinary engine, with `.tran` as for any other deck. Read are: `L` and `C`, here without
+LTspice's hidden 1 mOhm; `R`, `C`, `L` of straight lines (`VPWLR`, `IPWLR`, `PWLC`, `PWLL`); `S` switches (`VCSW`, `ICSW`) and `Q`
+switches (`VCQPOS`, `VCQNEG`, `ICQPOS`, `ICQNEG`); multipliers and dividers (`MULTIPLIER`, `MULTx_DIVy`, `MULT_THEN_DIV_BY_SQUARE`);
+sources with named parameters (`SAW TRI SQU PUL SIN COS EXP PWL`); the logic parts `!D` (`INV COMP XOR ANDk NANDk ORk NORk SRFF
+CLK_SRFF CLK_JKFF CLK_DFF CLK_TFF LATCH`); `.INIT`.
+
+- A parameter that is missing or not known is refused by name, never skipped.
+- `EXP` falls from the value it has reached, not from its end value as LTspice's `EXP` does.
+- `IC=` of a switch is a suggestion: it counts only while the control lies inside the hysteresis at the start.
+- A flip-flop with S = R = 1 keeps its state (LTspice's `SRFLOP` resets). Flip-flops in a row on one clock shift by one place per
+  edge. `DELAY=` moves every pulse, also one shorter than the delay; without it a part switches at once.
+- A ring of logic parts with a delay starts from its `IC=` values: a warning says that there is no operating point. A ring without
+  any delay and without a stable state stops with an error: give one part a `DELAY=`.
+- `PUL` takes `DRATIO=`, or `T_RISE= T_FALL= PWIDTH=`, where `PWIDTH` is the time at `V2` without the edges.
+- Finished netlists are read as well: `X1 a b SUBCKT=name`, `S1 cntl_var_type=N num_cntl_items=2 a b c d MODEL=name`. A `DELAY=`
+  of a switch other than 0 is refused.
+- `F` and `H` may name any element for their current, also a resistor or a switch (`F1 a b !R1 2`).
+- Vertical edges take 1 ps. A square wave with `DELAY=0` starts at `V2`: its first edge counts as done.
+- `.TRAN 10m 2m`, the larger time first, runs to 10 ms and keeps the result from 2 ms on (`tstop tsave`).
+- `.POP TRIG_GATE=X1.!D1 TRIG_COND=0_TO_1 MAX_PERIOD=10u` finds the settled state as `.pop` does (4.14), from one edge of that logic
+  part to the next; `POP_ITRMAX`, `POP_OUTPUT_CYCLES` and `POP_CONVERGENCE` are its `passes`, `cycles` and `tol`. Options that
+  only say what is printed or kept are named in one `NOTICE`.
+- `.AC DEC 25 100 200k` beside `.POP` gives the answer of the settled circuit (4.14, `.ac` with `.pop`), from sources like
+  `VAC 11 5 AC 1 0`. Give a `.TRAN` a file of its own.
+- A main file needs no marker line when it has a `.POP TRIG_GATE=`, an `.INIT` or the option `PSP_NPT`.
+- A `Q` switch of `LEVEL=2` conducts `GAIN` times the control above its opening threshold, at most what `RSAT` and `VSAT` allow,
+  and blocks backwards. `IFLOW=` is read only where it says the same as the level: `BIDIR` with `LEVEL=1` and `VSAT=0`, `UNIDIR`
+  with `LEVEL=2`.
+- Refused: `COS` with `OFF_UNTIL_DELAY=YES` and a delay, `!T`, `M-L1-L2`, another `LEVEL` or `IFLOW`, four-quadrant multipliers.
+
+**Digital parts of these files.** Read are gates (`d_and d_or d_xor d_buffer`), flip-flops (`d_dff d_tff d_srff d_jkff`),
+latches (`d_srlatch d_srlatch_en d_dlatch`), counters (`d_up_counter d_down_counter d_updown_counter`), constants (`d_constant`),
+pulses (`d_pulse`) and comparators of two numbers (`d_d_comparator`). A net between digital pins only is a logic state: `V(net)`
+shows 0 or 1, not a voltage. At any other node an input has a resistance and a threshold with hysteresis (an open one is unknown;
+an open set or reset is off), an output is `VOL` or `VOH` behind `ROUT`; an output changes at once, without a rise time. A pulse
+shorter than the delay of a part does not come through. A clock edge counts only when the data stand for `SETUP_TIME` before and
+`HOLD_TIME` after it, the enable for `ENABLE_DELAY` before it, and the clock pulse lasts `MIN_CLK`; otherwise the state stays as
+it was.
+
+Digital parts with plain cards (`A1 [a b] y model`) also run: gates, `d_buffer d_inverter`, `d_dff d_tff`, `d_pullup d_pulldown` and
+the bridges `adc_bridge adc_schmitt dac_bridge` (an `adc` also between two nodes, `%gd a b`). Where such a part meets an analog
+node, a bridge is put in: the models `<family>_adc` and `<family>_dac`, so include the library that has them. An input between its
+two thresholds is unknown (`V(net)` 0.5).
+A `d_logic_block` works by the text between `.file name` and `.endf` that its model names: registers, tables and assignments. In
+it, outputs that are switched off (`.EN`), `DEVICE[]`, `BITWISE=` and tables that can be written are refused by name, and so is a text whose
+registers feed each other without end.
+Open collector, tristate and `STORED_DELAY` are refused by name.
 
 ### 4.3 Declines
 
@@ -598,6 +753,11 @@ ngspice's `donoise` flag) adds the noise of a two-port. Port 1 is the source, po
 ports, and so on) for other RF tools. The numbers are exactly those of the `.raw`: real and
 imaginary part, or with `--snp=ma` / `--snp=db` magnitude or dB and the angle in degrees.
 
+- **0 Hz.** A sweep that leaves out 0 Hz, as every `.ac dec` does, gets one more row there, computed around the same
+  operating point. Who uses the file in `.op` or `.tran` (4.6) then need not guess that value. The row is only in the
+  file: `.raw`, `.log` and `.meas` keep the points of the sweep, and the noise parameters have no row at 0 Hz. Where S has
+  no value at 0 Hz the row is left out and a notice says why. That is so when a port depends on the voltage of a node that
+  only capacitors hold, for example a MOSFET gate behind a coupling capacitor without a bias resistor.
 - Return loss, stability, gains, de-embedding and mixed mode: `fastspice analyze sparam` (5.7).
 - `.net V1 V2 hb` on a `.hb` solution: large-signal S-parameters, see 4.8.
 - Several `.net` cards give one file each, `filter.v1.s2p`; a `.step` run `filter.step1.s2p`, ...
@@ -609,7 +769,7 @@ imaginary part, or with `--snp=ma` / `--snp=db` magnitude or dB and the angle in
   run is refused before it starts. It needs the `.raw`, so it does not go with `--no-raw`
   or `--raw-stream`, and with a `.save` card all S-parameters must be on it.
 - Python: `fastspice.run("filter.net", vectors="all").sparam` has `.f`, `.s`, `.z`, `.y`, `.h`, `.z0` and
-  `.write("filter.s2p")`, with noise also `.nf`, `.nfmin`, `.rn`, `.gopt`; `fastspice.SParams.read(path)` reads such a file. In the browser the file is among the
+  `.write("filter.s2p")` (the points of the sweep, without a row at 0 Hz), with noise also `.nf`, `.nfmin`, `.rn`, `.gopt`; `fastspice.SParams.read(path)` reads such a file. In the browser the file is among the
   downloads of the run.
 
 Notes:
@@ -724,6 +884,12 @@ A Touchstone file (`.s1p`, `.s2p`, ..., version 1 or 2) can stand in the circuit
 use a symbol with the prefix `X`; LTspice draws such a deck but cannot run it.
 
 ```
+X1 vdd 0 "cap.s2p" dc=open M=4     the file on the line of the part
+```
+
+What stands on several parts, or needs a shorter line, gets a name with a `.snp` card:
+
+```
 .snp CONN "connector.s4p" dc=thru
 X1 a1 a2 b1 b2 CONN                every port against ground (N nodes)
 X2 a1 a2 b1 b2 gnd2 CONN           common reference node last (N+1 nodes)
@@ -731,19 +897,85 @@ X3 p1 n1 p2 n2 p3 n3 p4 n4 CONN    a pair of nodes per port (2N nodes)
 X4 vdd 0 CAP M=4                   four equal parts in parallel, port by port
 ```
 
-| On the `.snp` card | |
+| On the `.snp` card, or after the file on the `X` line | |
 |---|---|
 | `dc=` | S at 0 Hz: `open`, `short`, `thru` (each port wired to its partner), or `(S11, S12, S21, S22)`, real values row by row, which may use parameters. Without it the file decides (below) |
 | `active=1`, `active=0` | the part has gain, or it has none. Without it the data decides |
 | `maxerr=0.05` | largest error of the `.tran` model, 0.01 to 0.1. Without it 0.03 |
+| `ports="names.txt"` | names of the ports, for wiring by name (below) |
 
+- A file on the `X` line works in all forms of this section, also with ports by name and in a subcircuit. Its name ends in
+  `.s1p`, `.s2p`, ... or `.fsmodel`; quotes are needed when it has spaces. A subcircuit or `.snp` card of exactly this name goes first.
 - All analyses work: `.op`, `.dc`, `.tf`, `.ac`, `.noise` and `.tran`. `.ac` and `.noise` use the data of the file,
   `.tran` a model that is fitted to it.
 - **Read the `.log` after the first run.** Everything fastspice has to say about a file is there, as `NOTICE` and `WARNING`
-  lines that begin with `S-parameter file`. The terminal shows only the warnings, once per deck.
+  lines that begin with `S-parameter file`. The terminal shows only the warnings, once per deck. What is said of more
+  than three files in the same words is one line, `S-parameter files a.s2p, b.s2p, c.s2p and 297 more: ...`; a number
+  that differs between them is there as a range, in a warning with the two files at its ends.
 - The reference impedances come from the file and may differ per port. `M=` may be an expression.
 - `I1(X1)`, `I2(X1)`, ... are the currents into the ports (with `M=` of all parts together).
 - The form of Xyce is read too: `YLIN name p1 n1 p2 n2 MODEL` with `.model MODEL LIN TSTONEFILE=file`.
+
+#### Ports by name
+
+A board with many ports is safer to wire by name. When a new export has its ports in another order, the wiring stays right:
+
+```
+.snp BOARD "board.s50p"
+X1 BOARD VIN=(in,0) VOUT=out "U1 VDD"=(a,b) 7=c rest=open
+```
+
+- `fastspice analyze sparam board.s50p --names` lists the ports and prints this `X` line with every port, to fill in.
+- `PORT=(p,n)` gives both nodes of a port, `PORT=p` only one: the other is ground, or the node of `ref=gnd2`. **For a port
+  between two pads write both nodes.** S-parameter files do not say which of their ports are of this kind.
+- `PORT` is a name (upper or lower case; in quotes when it has spaces or signs) or the number of the port. In quotes it
+  is always a name. Ports called `M`, `ref` or `rest` need quotes or their number, because `M=`, `ref=` and `rest=` have a meaning here;
+  beside a file on the `X` line also `dc`, `active`, `maxerr`, `fmax` and `ports`.
+- An unknown name, a port wired twice and a name that two ports share are errors. So is a port that is left out, unless
+  `rest=open` is there: then the others stay open.
+- When the ports have names, the `.log` lists the node at each of them, also for a part wired by position:
+  `x1 (board.s50p): 1 VIN = in, 2 VOUT = out, ...`. Read it once to see that nothing is swapped. (At most three parts per file.)
+- The names come from comment lines before the data: `! Port[1] = VIN`, `! Port 1: VIN` or `! Ports: 1=VIN, 2=VOUT`.
+- `.snp BOARD "board.s50p" ports="names.txt"` takes them from a second file with one line per port, `1 = VIN`, and
+  lines of comment that begin with `*`, `;`, `#` or `!`. It must name every port. Names that contradict those in the
+  S-parameter file are an error.
+- `ports=` also takes the port map that ADS writes beside its results: `design_dfs.cti` or `metadata.xml`.
+
+#### A board with its capacitors as one smaller file
+
+A study of a load often needs only a few ports of a board, and its capacitors stay as they are. Then save the board with the
+capacitors fitted, once, and use that file. Here a board with six ports and three capacitors (files measured from the
+line to ground: port 1 at the board, port 2 open) becomes a file with three ports:
+
+```
+* fitted.cir
+.snp BOARD "board.s6p"
+.snp C10U "c10u.s2p" dc=thru
+.snp C1U "c1u.s2p" dc=thru
+.snp C100N "c100n.s2p" dc=thru
+XB BOARD VIN=in "U1 VDD"=u1 C1=a C2=b C3=c "U2 VDD"=u2
+X1 a nc1 C10U
+X2 b nc2 C1U
+X3 c nc3 C100N
+VIN in 0 AC 1 Rser=50
+VU1 u1 0 Rser=50
+VU2 u2 0 Rser=50
+.net VIN VU1 VU2
+.ac lin 201 1meg 1g
+.end
+```
+
+`fastspice -b fitted.cir --snp` writes `fitted.s3p`; its ports are named after the sources: `XB BOARD vin=in vu1=u1 vu2=u2`.
+
+- Sweep the frequencies of the board's file (here 201 points from 1 MHz to 1 GHz), so that nothing is interpolated.
+- Check it once: `.ac` with a current source at `u1`, with the whole board and with the small file. Here the voltages at
+  all three ports agree within 2e-12.
+- The small file has a row at 0 Hz (4.4), so `.op` and the start of `.tran` need no `dc=`. That row is as good as the values that go
+  into it: the run above warns that `board.s6p` has none at 0 Hz and names the resistances it takes instead.
+- Between 0 Hz and its first point the small file knows nothing. Here 1 A into `u1` gives 6.98 mV at 1 kHz with both, and at 300 kHz
+  6.87 mV instead of 6.89 mV; other capacitors can be further off. `.ac` warns: `it has no points between 0 Hz and 1 MHz, and its low
+  end does not fix S there`, and `.tran` asks to `check that row`. If that range matters, take a board file that starts lower, or keep the
+  capacitors as parts of their own.
 
 #### What the file does not say
 
@@ -769,12 +1001,18 @@ X4 vdd 0 CAP M=4                   four equal parts in parallel, port by port
   resistance reads `512.000 kohm (the noise allows all above 250 kohm)`. If more than 20 % of a small one is uncertain, a warning says
   `the noise of the data hides how large a small resistance is at 0 Hz`: set it with `dc=` if it matters. A file with fewer than 20 points
   does not show its noise.
+  The loss of a capacitor at its resonance is limited in the same way, and no warning says so: with noise of 1e-4, 5 mohm can come out
+  as 3.5 mohm. Measure such parts with the shunt method, or take the maker's file without noise.
 - A row at 0 Hz that the other points do not lead to is used, with a warning (`check that row`).
 - **Between two points** S follows a smooth curve through the points around, for a line with its delay taken out before. A
   line needs about 6 to 10 points per turn of the phase, a filter 3 to 5 points in its passband. With fewer a warning
-  names the frequency and the error: `the points are too far apart near ...`.
+  names the frequency and the error: `the points are too far apart near ...`. With `.tran` it says from which frequency on
+  (`the points are too far apart from about 1.2 GHz on`): take more points there, best with linear steps, or a file that ends
+  below. A supply plane has a resonance every few tens of MHz at 2 to 3 GHz; 200 logarithmic points do not show them, 200
+  linear ones do.
 - **Below the first point** S goes to the value at 0 Hz as a real part does: a capacitor stays that capacitor. If the lowest
-  points do not fix this curve, a warning says how uncertain S is; use a file that starts lower.
+  points do not fix this curve, a warning says how uncertain S is; use a file that starts lower. The file cannot show a value that
+  changes down there: a ceramic capacitor of 100 nF measured from 1 MHz on can have 5 to 7 % more at 1 kHz.
 - **Above the last point** `.ac` keeps the last value, with a warning.
 - **Noise**: a passive part has the thermal noise of its losses at the temperature of the deck, a two-port file with a noise
   block has that noise. An active part without one has no noise of its own, so the result is a lower bound, and a warning
@@ -784,6 +1022,8 @@ X4 vdd 0 CAP M=4                   four equal parts in parallel, port by port
 - **Gain.** A file with gain that transmits differently in the two directions (an amplifier, a transistor) counts as an
   active part. One that transmits alike in both counts as a passive part with a measurement error, unless most of
   the band has more than 10 % gain. A warning says what was taken.
+- **Large boards.** A file is read and prepared once, however many parts, `.step` points or decks of one process use it. A
+  board with 100 ports, 201 points and 300 capacitor files takes about 2 s before the first frequency.
 - **Format errors.** `*` instead of `!` before the data, comments in quotation marks (`"! ..."`), and a typographic minus sign
   are read, with a notice. Anything else that breaks the format stops with the line number.
 - **No option line.** If exactly one comment before the data holds a complete one (`!# Hz S RI R 50`), it is used, else the
@@ -882,11 +1122,8 @@ NOTICE: S-parameter file cable.s2p: model for .tran: order 8/18/4, error against
 Such a `.s2p` file was measured in one of two ways, and each needs its own connection:
 
 ```
-.snp CSER "cap_series.s2p" dc=open     part between port 1 and port 2
-X1 vdd 0 CSER M=4                      port 1 at the rail, port 2 at ground
-
-.snp CSHU "cap_shunt.s2p" dc=thru      part from the line to ground (shunt-through)
-X2 vdd nc2 CSHU M=6                    port 1 at the rail, port 2 left open
+X1 vdd 0 "cap_series.s2p" dc=open M=4      part between port 1 (at the rail) and port 2 (at ground)
+X2 vdd nc2 "cap_shunt.s2p" dc=thru M=6     part from the line to ground (shunt-through): port 2 left open
 ```
 
 - Which one is it? The notes of the file say so, and `fastspice analyze impedance cap.s2p` tells it from the data (in series
@@ -1340,7 +1577,7 @@ value of the power into it, of its voltage and of its current. It works with `.h
   braces, because braces are evaluated before the run. `.noise ... hb` gives the phase noise (4.10).
 - Refused by name for now: further tones and sources that repeat, `.ac ... hb`, `.net ... hb`, `save` and `start=`.
 - `docs/examples/hb/osc_colpitts.cir` is a Colpitts oscillator with three values of a capacitor: 19.79, 19.14 and 18.59 MHz.
-- An inductor has 1 mohm in series unless it has `Rser=0`, as in LTspice: with a high Q this is seen in the amplitude.
+- An inductor has 1 mohm in series unless it has `Rser=0`, as in LTspice (none in a model file written for SIMetrix): with a high Q this is seen in the amplitude.
 
 **The lines by name.** For every `.step` point the `.log` says what the solution used, and which product of
 the tones every line is:
@@ -1974,6 +2211,198 @@ wire of a bus tap needs a label (`D[2]`), else it is not joined to the bus. All 
 in all of them the same pins are connected. About 290 netlists differ in a chip's line, because its symbol file changed between LTspice versions: use the
 symbols and the models of the same version. Blocks, buses and odd names were checked with 36 sheets drawn for that.
 
+### 4.13 Self-heating of a power part (`.heat`)
+
+RDS(on), threshold voltage and diode voltage depend on the junction temperature Tj, and Tj depends on the loss. With one card per
+part both are solved together:
+
+```spice
+M1 sw g 0 0 MYFET
+.heat M1 foster=0.02,30u,0.15,1m,0.33,20m sink=1.5 csink=80 amb=40
+```
+
+| Word | Meaning |
+|---|---|
+| `foster=R1,tau1,R2,tau2,...` | the table of the data sheet, junction to case: K/W and seconds, up to 12 pairs |
+| `cauer=R1,C1,R2,C2,...` | the ladder from the junction to the case: K/W and J/K |
+| `rth=R` | only the final value is known: enough for `.op`, `.dc` and `.tran ... steady` |
+| `sink=R` `csink=C` | case to ambient: pad or insulator plus heat sink, K/W and J/K. Without `sink=` the case stays at `amb` |
+| `amb=T` | ambient temperature in °C, default the temperature of the deck |
+| `case=NODE` | instead of `sink=`: the case is a node of the circuit where 1 V is 1 °C, 1 A is 1 W and 1 F is 1 J/K |
+| `tjmax=T` | the limit, default 175 |
+
+Values may be expressions in `{}`. The part can be R, D, Q, J, M, Z or a subcircuit X, also one inside a subcircuit (`.heat x1.m1 ...`). `V(m1:tj)` and `V(m1:tc)` are
+junction and case in °C: columns of the `.raw`, for `.meas` and for expressions. The log says for every part
+
+```
+.heat M1: Tj mean 109.60 C, peak 110.98 C at 20.0000 s, end 110.98 C; mean loss 46.7839 W
+.heat M1: Zth junction to case, one pulse, K/W: 1us 0.0010, 10us 0.0095, 100us 0.0637, ..., settled 1.0000
+```
+
+**Several parts on one heat sink:** give each `case=hs` and write the sink as ordinary parts:
+
+```spice
+.heat M1 foster=0.02,30u,0.4,10m case=hs
+.heat D1 foster=0.05,40u,0.9,12m case=hs
+Rsink hs air 0.8
+Csink hs 0 150
+Vair air 0 40
+```
+
+With `uic` this sink starts at the `IC=` of its capacitor, 0 °C without one, and the parts at their `amb=`: for a cold start at 40 °C write
+`Csink hs 0 150 IC=40` and `amb=40` on both cards (a WARNING says when they differ by more than 1 K). With `startup` a DC source such as `Vair` rises from 0:
+write `Vair air 0 PWL(0 40)`.
+
+A part with `m=3` is three equal parts: each has the network of the card, all sit on the one sink.
+
+**A part that is a subcircuit** (`.heat X1 ...`), as most models of power transistors are: everything inside has the one
+temperature Tj. Its transistors, diodes and resistors with `tc=` follow it, and so does `temp` in the expressions of its B, E, G and R parts. The loss is what comes in over the pins, V times I, with
+what the capacitances store for a moment. Refused with the reason: a value that is computed from `temp` before the run (a `.param`, the value of a C or L), Verilog-A, IBIS and A-devices inside, a model in which nothing
+knows the temperature, and one with thermal pins of its own (`Tj`, `Tcase`): connect those to R, C and V. A value handed in from outside
+that was computed from `temp` there stays as it is.
+
+**Check the table with the curve.** Many data sheets print a table "Ri, τi" beside the drawing of a *ladder* in which `Ci = τi/Ri`. Read as `foster=` such
+a table gives far too much for short pulses (2.5 times in one example). Therefore the log prints Zth for one pulse: compare two or
+three values with the curve of the data sheet. If they do not fit, write the same table as a ladder:
+`cauer=0.02,{30u/0.02},0.4,{10m/0.4}`.
+
+**What you get**
+
+- `.op`, `.dc`: the temperature at which loss and cooling balance. `.op` also gives the loop gain in the log: the part of a small rise of Tj that comes back as
+  additional heat. At 0.5 every kelvin from outside becomes 2 K, at 1 there is no balance.
+- `.tran`: the true Tj at every time of the simulated time. It starts at the balance of the operating point, with `uic` at ambient temperature (for a
+  short circuit or a start from cold). Between two points `.meas` reads a straight line: with long steps give a maximum time step.
+- `.tran ... steady`: the settled temperature of a circuit that switches in microseconds and heats for minutes, with the ripple of Tj in the
+  kept periods. When the circuit is steady, the temperatures at which the mean losses balance with the cooling are put in and the run goes on from there, until
+  they fit within 0.1 K; usually three to seven rounds. The log gives the loss at the first temperature beside the final one, and the loop gain. Take
+  tstop long enough for all rounds (it is only an upper limit); a WARNING says when it was too short. The cooling may then have only
+  R, C, V and I with constant values. With `rth=` the ripple is not known, the mean is.
+- There is no heating curve over minutes for a circuit that switches in microseconds.
+
+**Warnings and stops**
+
+- Tj above `tjmax`: a WARNING with the part, the temperature, and in `.tran` the time. The result is there.
+- More than 100 K above `tjmax`, or thermal runaway (the loss rises faster with Tj than the cooling takes away): the run stops with an error. What was calculated until then is kept.
+- A model that does not know the temperature: Tj may come out **too low**. Most VDMOS models have a constant RDS(on), because `trd1=` is
+  missing on the `.model` card (typical 5m to 8m, per K). A WARNING says so when RDS(on) at 10 V gate rises by less than 10 % from ambient to Tj, 25 K apart or more: compare RDS(on)
+  at Tj with the data sheet. An R without `tc=` gets the same warning (`tc=0` if it really is constant), and every Z, because the turn-off of the
+  IGBT model is as fast hot as cold: give `tau=` for the hot part. For a subcircuit the loss itself is
+  looked at, in `.op` and with `steady`: a WARNING when it changes by less than 10 % from ambient to Tj.
+
+**Limits.** Not with `.ac`, `.noise`, `.tf`, `.hb`, `.fra` and `.pop`. A part with `.heat` cannot have
+`temp=` on its line. The package has one temperature for the whole chip. A `.tran` with `.heat` needs an operating point: for a circuit that has none (a free-running oscillator, a latch that reads its own output) the run stops with a message about the balance of the temperatures; write `uic` on the `.tran` line then. A heated transistor costs about two to three times the time of the same one without.
+
+### 4.14 The settled state of a switching circuit (`.pop`)
+
+```
+.pop V(clk)=0.5 rise maxperiod=3u              ; alone: writes 5 settled periods
+.pop V(clk)=0.5 rise maxperiod=3u cycles=2     ; 2 periods
+.tran 0 200u                                   ; with a .tran: this run starts settled
+```
+
+A converter with a large output capacitor and a slow loop needs thousands of periods until it
+repeats. `.pop` computes the state it ends in: it runs one period, looks how the voltages of the
+capacitors and the currents of the coils at its end follow those at its start, corrects the start
+and repeats this until both are the same. Tens of periods are enough for a circuit with a few
+capacitors and coils; each of them costs one more period for the first correction.
+
+A period goes from one trigger to the next: the time at which `V(node)` passes `level`, `rise` (the
+default) or `fall`. A clock, a ramp or the output of a comparator is a good trigger. The period
+need not be known, so a circuit that sets its own frequency works too. Time 0 of the result is the
+trigger.
+
+| Key | Meaning |
+|---|---|
+| `maxperiod=` | the longest time from one trigger to the next (needed); the first pulses of the run may be up to 20 times longer |
+| `tol=1e-9` | settled when no state changes by more than this part of itself over a period |
+| `passes=20` | corrections at most |
+| `cycles=5` | periods written when the deck has no `.tran` |
+| `onfail=0` | no settled state found: 0 stops with an error, `-1` runs 100 `maxperiod`, a time runs that long, both from where the search ended and with a WARNING |
+| `uic` | the search starts as `.tran ... uic` does, from the `IC=` values |
+
+What the `.log` says:
+
+- `pop: settled state found: ...` with the periods run, the period, the largest change of a state over
+  it, and which. `left to the settled state`: how far a voltage or current still moves when
+  everything that keeps something is corrected once more, as a part of itself.
+- `NOTICE: settled state found: ..., above tol`: the change does not fall any more, it is the noise of
+  the time steps (below 1e-6).
+- `WARNING: .pop: this periodic state is unstable`: a small change of it is larger one period later,
+  by the factor given. The state exists, but a real circuit leaves it. A `.tran` from it leaves
+  it too.
+- `.pop: no settled state found: ...` (an error, or a WARNING with `onfail=`) names the state that did
+  not repeat. A circuit that oscillates at half its clock frequency has none for one period: put the trigger on a signal of
+  half the frequency.
+
+Sources must repeat with the period (`PULSE` with a period, `SINE`, `EXP` and `PWL` that end). What
+happens once, for example a load step, is held at its first value until the settled state is found
+and starts with the run. A `PULSE` with a longer period that has no edge and no ramp during the whole search is held
+too, for the `.ac` as well; one NOTICE names it with its period and value. `.pop` sets `.options fs_bloc=2 fs_swlocj=5`
+(section 6 has the first), which place the edges of gates and of switches exactly, because a start can
+only be corrected when every edge follows it smoothly. The step is at most 1/500 of the period;
+`Tmax` of the `.tran` makes it smaller. A source with `IDLE_IN_POP=YES` (SIMPLIS files) is held too.
+Not with `.heat`.
+
+**`.ac` with `.pop`** gives the answer of the switching circuit itself to small tones, for example the
+loop gain of a converter:
+
+```
+VAC fb out 0 AC 1
+.pop V(clk)=0.5 rise maxperiod=3u
+.ac dec 20 100 200k
+```
+
+There is no averaged model: at each frequency one period is run with a small tone on the `AC` sources,
+and one for every state moved a little; both together give the answer to a tone that lasts for ever. The sampling of the
+modulator is in it, also above half the clock frequency. Every result is the part at the frequency of
+the tone. An `AC` source needs a DC value only, no `SINE` or `PULSE` of its own. The loop gain here is
+`-V(out)/V(fb)`; `.loopgain` and `.net` do not go with `.pop`.
+
+Every point is computed with two sizes of the tone, a factor 10 apart. Where they differ by more than
+0.1 dB or 1 degree a third one is tried; if no two agree, `WARNING: .ac with .pop: V(x) is not settled
+at 14 of 84 frequencies ...` names each signal concerned, the frequencies and the difference. Do not
+read a crossover or a margin from that signal there.
+
+The charge of a MOSFET or diode and the integral of `idt` count as states too when more than 1 % of a
+change is left of them after a period. The waves on a line do not. `.ac` around an unstable state (see the
+WARNING above) is computed as well: the gain of a loop that is not stable.
+When no settled state is found, `.ac` ends with that error, also with `onfail=`: there are no numbers.
+
+### 4.15 Factors on C, R and L inside a model (`.scale`)
+
+The capacitance of a ceramic capacitor falls with DC bias, temperature and age, the inductance of a coil with current. A maker's model
+often gives the value of a new part at 0 V. One card in the deck changes it, the model file stays as it is:
+
+```spice
+V1 in 0 AC 1
+X_C7 in 0 CER10U
+.lib cer.lib
+.scale X_C7 C=0.38
+.ac list 10k
+.meas ac c find abs(im(I(V1)))/(2*pi*10k) at 10k
+```
+
+The part has 10 µF, 3 mOhm and 0.5 nH. The log names what was multiplied; the measured capacitance is 3.8 µF (-108.404 dB):
+
+```
+NOTE: fs:scale:done at cap.cir:5: .scale X_C7: C x 0.38 (1 value)
+c: abs(im(i(v1)))/(2*pi*10k)=(-108.404dB,0°) at 10000
+```
+
+- One or more parts, then one or more of `C=`, `R=`, `L=`. A pattern works as in `[tolerance]` (5.11): `.scale X_C* C=0.6`; `*` stands for any characters except
+  the dot, `X1.XC3` is a part inside `X1`, the exact name beats a pattern. The card with the exact name then counts alone.
+  A chip `U1` of a schematic is `XU1` (4.12).
+- A factor may be an expression: with `.param k=0.6` and `C={k}`, `.step`, `fastspice opt` and `fastspice tol` move it.
+- Every C, R and L in the part is multiplied, after the model's own expressions, also in subcircuits inside it. `Rser=` and `Rpar=` follow
+  `R=`, `Lser=` follows `L=`, `Cpar=` follows `C=`. The coupling of a `K` stays. `R=` also reaches helper resistors of a model (1 MOhm to ground, thermal networks).
+- A C with `Q=` and an L with `Flux=` are multiplied too, with a `NOTICE`: if the model already contains the DC bias, a factor for the bias
+  would count it twice.
+- Not multiplied, with a `WARNING` that names them: controlled sources (a model may make its capacitance with them: check the part with `.ac`), lines, coils on a magnetic
+  core, Verilog-A, IBIS and S-parameter parts, and with `C=` or `R=` diodes, transistors and switches. `R=1.2` on the model of a power transistor reaches only
+  the resistors around the channel: its on-resistance does not rise by 20 %.
+- Refused: a part that is not a subcircuit, an S-parameter file as a part, a factor that is not above 0, a letter that finds nothing to multiply (`R=1.1` in a model without R),
+  a part inside another scaled one, two cards for one part, and the card in a library file.
+
 ## 5. Outputs
 
 What a run writes is in 5.1 to 5.5. The rest of the chapter are tools: 5.6 and 5.7 work on the result of a finished
@@ -2542,6 +2971,15 @@ fastspice analyze stability ldo.raw "-V(fb)/V(inj)" --from 10 --to 10meg --fail
   `GainMargin_<n>`. (They can differ slightly: the `.log` interpolates as LTspice does. As LTspice,
   the tables give `inf` for both margins when the gain does not fall through 0 dB; a NOTICE then gives the
   gain margin if the phase crosses -180 deg.)
+- `.fra` finds the clock of the converter from its PULSE sources (up to 1.2.0 it did not, and a tone of
+  a few millivolts or less gave wrong gains). A converter that makes its own clock, or a pulse source with a
+  number of pulses, is not recognized: set the step limit yourself, `.fra dTmax=20n` for 500 kHz (1/100 of the
+  period). `WARNING: FRA Instance 1: do not trust the result at ...` names the frequencies at which
+  the result is lost in something else: try another `pp0`, a longer `tsettle` or a larger `tavgmin`.
+  If the run stops with `Timestep too small`, or a NOTICE says that it was repeated with the normal steps, look for a switch node without any capacitance (ideal switch, ideal
+  diode and inductor only) and give it a real one, for example 10 pF to ground.
+- The same step limit helps when you put a small sine into a switching converter yourself in a `.tran`:
+  without it the switching instants scatter by about 0.1 ns, which can hide a response to 1 mV or less.
 - Exit code 4 also when the raw has no AC sweep and no FRA result next to it.
 
 **Loop gain probe (`.loopgain`).** One card in an `.ac` deck gives the loop gain at a point of
@@ -2750,6 +3188,8 @@ de-embedding, chains, other reference impedances, mixed mode.
 
 ```
 fastspice analyze sparam lna.s2p --at 2.4g --noise-circles 1,1.5
+fastspice analyze sparam board.s50p --names                            # its ports, and an X line for them (4.6)
+fastspice analyze sparam new.s50p --against old.s50p                   # what changed
 fastspice analyze sparam filter.net --from 90meg --to 110meg
 fastspice analyze sparam meas.s2p --deembed 1=cable.s2p --deembed 2=cable.s2p:2-1 --export dut.s2p
 fastspice analyze sparam pair.s4p --mixed 1-3,2-4 --ports d1,d2 --csv
@@ -2782,6 +3222,31 @@ notice says so, and written `.s2p` files leave these rows out.
 Those from `K` on are for two-ports, port 1 is the input. The noise rows need noise parameters in the data (a
 file with a noise block, a run with `noise=1`, 4.4); the text says `noise parameters: none` otherwise. They have their own frequencies (own rows in the CSV).
 
+**A block of a library** as a file, without a deck: `--part` names the `.subckt`, `--port` and `--pin` say what is at its pins.
+
+```
+fastspice analyze sparam filter.lib --part LCFILT                      # its pins and parameters, and a line to fill in
+fastspice analyze sparam filter.lib --part LCFILT --port in --port out --port a,b --pin vcc=5 --pin gnd=0 \
+                         --from 10k --to 1g --export lcfilt.s3p
+```
+
+- `--port in` is a port between the pin and ground, `--port a,b` one between two pins, for example at a winding. Their order gives the
+  port numbers, and their names (`in`, `out`, `a_b`) go into the file, where 4.6 finds them. All have 50 ohm or the one value of `--z0`.
+- A port `a,b` holds for a circuit that connects `a` and `b` only to each other. If yours ties `b` to ground, do the same here:
+  `--port a --pin b=0`. Else the stray capacitance to ground is counted wrongly, and a resonance of the winding moves.
+- A part of the block that hangs on nothing, like a winding of its own, is tied to ground at one pin (`Vt2 pin2 0 0` in the deck). No
+  current flows there, so S stays exact. If the run still stops with `singular AC matrix`, a source in the block reads the voltage of
+  such a part to elsewhere, or the part has no pin: use ports with one pin, or tie a pin of that part with `--pin NAME=0`.
+- `--pin vcc=5` is an ideal 5 V source, which is ground for the signal: what the real supply does at high frequency is not in the
+  file. A pin that matters there becomes a port. `--pin x=open` leaves it open, `--pin rest=open` all that are not named.
+- `--param C=2u` sets a parameter of the block.
+- The sweep goes from `--from` to `--to` with `--points` per decade (default 100). That is enough for a resonance with a quality of
+  about 60 (with the ports closed). Between every two points 17 more are computed and compared with what a reader of the file
+  (4.6) gets there. If S is off by more than 0.001, a warning gives the largest error, its frequency and ports, and the `--points` to try.
+  The row at 0 Hz comes with it (4.4).
+- With transistors or diodes in the block the file holds for small signals at the pin voltages given, and a notice names them.
+- The comments of the file have the deck, so that the run can be repeated.
+
 **Changes** are applied in this order:
 
 | Option | |
@@ -2794,6 +3259,8 @@ file with a noise block, a run with `noise=1`, 4.4); the text says `noise parame
 | `--ports 2,1` or `d1,d2` | keep these ports, in this order, the others stay terminated. `d1,d2` is the differential two-port, with stability and gain |
 | `--from` `--to` | frequency range |
 
+- `--export out.s2p` of a deck adds the row at 0 Hz as `--snp` does (4.4); the checks and tables do not contain it. A
+  range that begins above 0 Hz (`--from`), a `.raw` and a fixture without 0 Hz give none.
 - `--export out.s2p` writes the result (`--format ri`, exact; `ma`, `db`). Mixed-mode data and
   different impedances need version 2 of the format, with a notice.
 - The frequencies of a fixture must be those of the network. A fixture with much loss makes errors of the
@@ -2809,7 +3276,7 @@ file with a noise block, a run with `noise=1`, 4.4); the text says `noise parame
 | `passivity` | largest singular value of S, minus 1 | 1e-5 |
 | `reciprocity` | largest `\|Sij - Sji\|` | 1e-5 |
 | `symmetry` | largest change of S when the ports change places: 1 and 2, or `--symmetry 1-3,2-4` | 1e-5 |
-| `causality` | share of clockwise rotation of the curves in %: an indicator, not a proof; not decided if the frequency steps are too large for one of the curves, which is no failure | 80 |
+| `causality` | share of clockwise rotation of the curves in %: an indicator, not a proof; not decided if the frequency steps are too large for one of the curves or its turning is hidden by noise, which is no failure. Curves that stay below 1e-5 do not count | 80 |
 
 - They judge **the points of the data**. Between two points or outside the range a network can still be
   active; this command does not look there.
@@ -2818,6 +3285,112 @@ file with a noise block, a run with `noise=1`, 4.4); the text says `noise parame
   for a run nothing is required.
 - `--limit passivity=1e-3` changes a limit. A lossless line written with 5 digits misses passivity by
   about 1e-5 from rounding alone.
+
+**Two files compared.** `--against OLD` tells what changed between two exports of a board, here 1 mohm more in one of 15
+capacitors, exported with the ports in another order:
+
+```
+fastspice analyze sparam board_b.s16p --against board_a.s16p
+```
+
+```
+DIFFERS: largest |dS| = 5.624e-5, S(U5 VDD, U5 VDD) at 15.985 MHz (limit 1e-5)
+NEW board_b.s16p
+OLD board_a.s16p
+  16 port(s) compared, paired by name
+  14 port(s) have another number than in OLD
+  201 frequencies from 1 MHz to 1 GHz
+port pairs above the limit: 132, the largest differences:
+  |dS| 5.624e-5 at 15.985 MHz   S(U5 VDD, U5 VDD); Z old 2.4541e-2 - j8.2667e-3, new 2.4671e-2 - j6.8654e-3 ohm
+  |dS| 3.623e-5 at 15.985 MHz   S(U3 VDD, U5 VDD)
+  ...
+impedance at a port (the others terminated), the largest relative changes:
+  5.495 % at 15.985 MHz   U5 VDD: old 2.4541e-2 - j8.2667e-3, new 2.4671e-2 - j6.8654e-3 ohm
+  3.806 % at 15.985 MHz   U3 VDD: old 1.2156e-2 + j9.3497e-3, new 1.2589e-2 + j9.7411e-3 ohm
+```
+
+- Ports are paired by name if both files name all of theirs (4.6), else by number. Ports that only one file has, and names that
+  are there twice, are listed and not compared; the files then never count as the same.
+- `--limit diff=1e-3` changes the limit. S hardly shows the milliohms of a supply, so read the list of impedances too. A
+  changed part can show more at a neighbour with a lower impedance than at its own port.
+- Only the common frequency range is compared (`--from`, `--to` narrow it), at the points of the file with fewer points there. Where the
+  other file has no such point it is interpolated, and the output gives the estimated error. `NOT CLEAR` means that the
+  differences are not larger than that error.
+- With other reference impedances OLD is converted to those of NEW.
+- `--fail` makes everything but `SAME` exit 9. `--csv` has a row for every pair of ports, `--json` the ten largest.
+
+**Table of part files.** `--parts` takes a folder or a list of files and prints a line for each:
+
+```
+fastspice analyze sparam --parts caps --sort value
+```
+
+```
+  file            kind       measured  value   ESR      ESL     resonance   from   to     problems
+* caps/c100n.s2p  capacitor  shunt     100 nF  20 mohm  250 pH  31.831 MHz  1 MHz  1 GHz  its comments say 470 nF
+  caps/c1u.s2p    capacitor  shunt     1 uF    8 mohm   300 pH  9.189 MHz   1 MHz  1 GHz
+  caps/c10u.s2p   capacitor  shunt     10 uF   4 mohm   400 pH  2.516 MHz   1 MHz  1 GHz
+  caps/old.s2p    ?          ?         -       -        -       -           -      -      not read: line 2: "x" is not a finite number
+4 file(s), 3 with a value, 1 not read, 1 far from the value in their comments (*)
+```
+
+- ESR and ESL are those at the resonance (ESL: the slope of the reactance there), the value is that of the lowest points. A file
+  that ends below the resonance shows neither. Capacitors of a few pF can be measured badly at the lowest frequencies: where C
+  is not the same there from point to point, it is taken above them, and the last column says so.
+- The way of measuring, in series between the ports or from the line to ground (`shunt`), is found from the data. `?`: it is not
+  clear there, for example because the part hardly changes the signal; `--measured series` or `--measured shunt` says it, for all files.
+- The kind is not guessed either: a file that is inductive from its first point on may be a coil or a large capacitor above its
+  resonance. The last column gives the reason.
+- `*` marks a value more than a factor of 1.5 from the one in the comments of the file (`! 470 nF`). Capacitors at a bias
+  voltage can be that far off and right.
+- The last column also has the warnings of the reader and failed checks, shortened: `analyze sparam FILE` says more. `--fail` makes
+  any entry there exit 9.
+- Files with 3 or 4 digits show a small ESR badly, above all when measured in series or by reflection. `unsure, noise` is there where the
+  noise shows it; rounding does not always show.
+- `--csv` and `--json` have the numbers. `--list` prints the files as lines for a `[parts]` list of `fastspice opt`, to fill in.
+
+**Impedance along a line.** `--tdr PORT` shows the impedance over time, as a time domain reflectometer does: a step goes into
+the port, and what comes back tells where a trace, a via or a connector leaves its target. The example, a 50 ohm
+trace with a narrow stretch and a via (`docs/examples/flows/trace.cir`; a `.sNp` file works the same way). The checks are printed before these lines:
+
+```
+fastspice analyze sparam trace.cir --tdr 1,target=50,tol=10%,er=4 --html trace.html
+```
+
+```
+impedance from port 1, target 50.00 ohm +-10 %
+FAIL: outside the tolerance at 2 place(s) up to 1.26 ns (94.51 mm)
+  241 ps (18.09 mm) to 399 ps (29.90 mm): 62.00 ohm at 315 ps (23.62 mm)
+  680 ps (50.94 mm) to 729 ps (54.63 mm): 39.50 ohm at 704 ps (52.79 mm)
+edge 49.3 ps (10 to 90 %), the data from 20 MHz allows 49.3 ps; used up to 20 GHz
+a stretch shorter than 49.3 ps (3.70 mm) shows less than 80 % of its deviation
+S at 0 Hz: not in the data, continued from the lowest points; uncertainty at least +-0.01 ohm
+times are there and back, distances one way at 1.4990e8 m/s
+```
+
+- The parts after the port, in any order: `target=` ohms (default: the reference of the port), `tol=` in percent (10 %), `rise=` the
+  edge from 10 to 90 %, `er=` the dielectric constant that the wave sees, or `speed=` in m/s, for distances, `end=` the last time.
+  For a pair: `--mixed 1-3,2-4 --tdr d1,target=100`.
+- `--html FILE` writes the picture. `--json` has the curve (`tdr`: `places`, `data` with `t_s`, `ohm`, `distance_m`). `--fail`: exit 9 unless
+  the verdict is PASS. Python: `sp.tdr("d1", target=100, tol=0.1, er=4)`, the same as a dict.
+- **Resolution.** The highest frequency of the data limits the edge: 0.986 / f, 49 ps at 20 GHz. A shorter `rise=` is refused, a longer
+  one shows what a slower signal sees. A place shorter than the edge (there and back) shows less than its real deviation; the report
+  names the length.
+- **0 Hz.** A step needs the low frequencies. S at 0 Hz is taken as in 4.6, and the report says from where. Data that starts above a
+  tenth of the band is refused. Before the edge arrives nothing can come back: what the data shows there all the same is
+  printed as `uncertainty at least +-x ohm` (JSON and Python: `uncertainty_ohm`), with a warning when it is more than half the
+  tolerance. It is the least error to expect, not a bound: in our tests the reading was off by up to 7 times as much with files
+  that start at 500 MHz, and up to 15 times from 1 GHz on. Every such file with an error above 0.5 ohm gave a warning.
+- **Verdict.** `PASS`, `FAIL` with the places, or `UNDECIDED`: nothing is outside, but a warning says that the data is poor, or the
+  tolerance is nearer than 5 times the printed uncertainty.
+- **Length.** The frequency steps limit the time: 1 / (4 x step), 12.5 ns there and back for 20 MHz. The gap from 0 Hz to the first point
+  counts as a step. A later `end=` is refused. A warning
+  says when the line goes on after that.
+- **Behind a strong jump** the values are less exact, as on an instrument: a part of the wave has already turned back, and
+  reflections between two places arrive later as places of their own. In our test 50 ohm behind
+  a stretch of 100 ohm read 53.8, and 60 ohm further on 58.2; behind 60 instead of 100 ohm, 50 ohm read 50.1.
+  The first place is right; correct it first, or look from the other end too (`--tdr 2`). Losses of the line also raise the reading slowly
+  with the distance.
 
 JSON per run: `network`, `ports` (`name`, `z0`), `checks`, `deembed` (largest amplification, lost
 points), `range` (extremes with frequencies; an infinite one, as `S21_db` in a notch, is `null` with its frequency, the text says `-inf`), `data` and `noise` (the columns); `summary`: `runs`, `all_ok`.
@@ -2960,6 +3533,7 @@ side of the supply or the other device, `ref` = the test ground plane, `rx` = th
 | `surge_cdn_ll`, `_ll_3` to `_5`, `surge_cdn_lg_1` to `_5`, `surge_cdn_signal_*`, `surge_cdn_arrestor_*`, `surge_cdn_telecom` | surge coupling with decoupling inductors |
 | `ring_cdn_ll`, `ring_cdn_lg_1` to `_4`; `dosc_cdn_ll`, `dosc_cdn_slow_1` to `_4`, `dosc_cdn_fast_1` to `_4` | ring wave and damped waves onto supply wires (line to line, line to ground; all wires together) |
 | `zref_2`, `zref_4` | flicker reference impedance, phase + neutral or three phases + neutral |
+| `touch_unweighted`, `touch_perception`, `touch_letgo` | touch current, IEC 60990: `eut1` = the part that is touched, `ae1` = earth of the supply or a second part; `V(rx,ae1)/500` is the current |
 | `dip` | dips, interruptions, variations of a supply wire, AC or DC, all by parameters (below) |
 | `gen_hloop_sine`, `gen_hloop_pulse` | magnetic field (mains, A/m rms; pulse 8/20 us, A/m peak) into a loop: `p n` in series with the loop, `loop_area` in m2 must be given |
 | `gen_esd_contact`, `gen_esd_air`, `gen_burst_*`, `gen_surge`, `gen_telecom*`, `gen_ring_*`, `gen_dosc_*` | generators: pins `p n`, `level` = set voltage in V (negative = other polarity), `t0` = start |
@@ -3136,8 +3710,9 @@ replay of 12 waveforms used for the solution: error median 0.48 %, 95 % below 17
 `fastspice opt STUDY.toml` changes values of a deck until its `.meas` results meet your limits, and
 makes one of them as small or large as possible if you ask for it. The deck stays as it is and
 stays valid for LTspice; the study file next to it says what may change and what is wanted. In
-Python: `fastspice.optimize(deck, param={...}, goal={...})` with the same names and rules. Four
-examples are in `docs/examples/opt/`; `pdn.toml` chooses decoupling capacitors for a target impedance.
+Python: `fastspice.optimize(deck, param={...}, goal={...})` with the same names and rules. Five
+examples are in `docs/examples/opt/`; `pdn.toml` chooses values and counts of decoupling capacitors for a target
+impedance, `parts.toml` real parts from a list (below).
 
 ```toml
 deck = "buck.cir"
@@ -3235,6 +3810,78 @@ parameter: a design at the edge of what is allowed looks perfect until a part is
 WARNING lines name parameters without effect and other doubtful points, and the WARNINGs of the runs. The best design found is
 not proven to be the best possible one.
 
+**Real parts from a list.** `[parts]` holds lists of parts, and each place on the board takes one of them
+(`docs/examples/opt/parts.toml`):
+
+```toml
+[parts]
+small = [
+  { part = "C100N", area = 0.5, cost = 0.004 },
+  { part = "C1U",   area = 0.5, cost = 0.009, file = "more.lib" },
+  { part = "part.s2p dc=open", area = 0.6, cost = 0.05 },
+  "open",                          # nothing on this place
+]
+
+[param]
+X7 = { parts = "small" }           # the line X7 p4 0 C100N of the deck
+X8 = { parts = "small", start = "open" }
+
+[goal]
+worst = { max = 1 }                # a .meas of the deck
+total.cost  = "minimize"           # sums over the places
+total.area  = { max = 16 }
+total.count = { max = 7 }          # places that are not open
+```
+
+- A place is an X line at the top level of the deck; a line `C7 p4 0 1u` is rewritten as `X7 p4 0 PART`.
+- `part` is what stands behind the nodes on that line: a subcircuit with its parameters (`CAP C=1u ESR=5m`), or an
+  S-parameter file (4.6). `file` names a library to read it from, looked up from the folder of the study file; an
+  S-parameter file is looked up from the folder of the deck, as on the line itself.
+- `.scale X7 C=0.6` in the deck (4.15) scales whatever subcircuit is on that place; an open place has nothing to scale.
+- `area` and `cost` are plain numbers in your units; an entry needs them only if a goal uses the total.
+- Next to places, other parameters need a series, `values` or `integer`.
+- Every part is built into the circuit once before the first run, so a wrong name or number of pins shows at once.
+
+`fastspice opt parts.toml` prints:
+
+```
+parts.toml: ALL LIMITS MET after 1141 designs, 1151 runs (270 answered from earlier ones), stopped: no better design in the last 930. seed 1
+best design (211):
+  X1  BULK                         start BULK (deck)
+  X2  CAP C=2.1u ESR=4m ESL=0.35n  start C10U (deck)
+  X3  C10U                         start C10U (deck)
+  X4  open                         start C1U (deck)
+  X5  C10U                         start C1U (deck)
+  X6  C10U                         start C100N (deck)
+  X7  C1U                          start C100N (deck)
+  X8  C10U                         start C100N (deck)
+  goal         value  wanted    margin
+  worst        0.993  <= 1      0.7 %
+  total.cost   0.449  minimize  (start design: 0.35)
+  total.area   15.3   <= 16     4.4 %
+  total.count  7      <= 7      0 %
+Every other part at every place, one at a time (20 designs), none is better. The closest:
+  X1  C10U  worst 10.08 (limit <= 1)
+  X2  C1U   worst 1.012 (limit <= 1)
+  X3  C1U   worst 1.133 (limit <= 1)
+  X4  -     every other one is ruled out by a total
+  X5  C1U   worst 1.138 (limit <= 1)
+  X6  C1U   worst 1.138 (limit <= 1)
+  X7  open  worst 1.299 (limit <= 1)
+  X8  C1U   worst 1.123 (limit <= 1)
+designs that got no run: 487 over the limit of a total, 42 with a worse total than a design that meets all limits
+Best design found, not proven to be the best possible.
+```
+
+Counting all combinations outside fastspice gave the same least cost, 0.449; several choices reach it.
+
+If all combinations of the lists fit into `max_designs` (default 300 per parameter), each of them is run or ruled out by
+its totals, and the report says PROVEN. Otherwise a genetic search runs, and its answer is not proven to be the best
+possible; another `--seed` is a cheap second opinion. Give supply planes that share no place a study each: with four planes and
+tight limits in one study, one search in eight found no valid design in 4,000 runs. If no design meets all limits, the report
+says so and shows how close each goal came by itself, but no parts.
+The tolerance check (below) works with the parts found; it cannot name anything inside a place (`"X7.C1"`).
+
 **Tolerance check of the best design.** With a `[tolerance]` or `[group]` table in the study file
 (5.11; `runs`, `dist`, `[yield]` and `[alternative]` work too) the best design goes through the
 tolerance study when the search is done, with the values found as nominal values. `adjust.toml`
@@ -3300,6 +3947,11 @@ starts over by itself.
 
 The report does not show warnings about the models of S-parameter files and lossy lines (4.5, 4.6): they are in
 `STUDY.best.log` and, for every run, in `STUDY.runs.jsonl`. Run the deck once by itself to see them on the terminal.
+
+**Decks with S-parameter files** (`.ac` alone, linear parts, a `.save` line with at most 16 columns): from 50 runs on,
+the search solves only the parts that change; the rest of the circuit is solved once.
+What is reported comes from runs of the whole circuit, which must agree within 1e-9; else there is a WARNING, and all
+runs solve the whole circuit. `.options fs_acshort=0` turns it off.
 
 Options: `--max-designs N`, `--jobs N|auto|max` (default `auto`) or `--hosts HOST,...` (the runs on
 several machines, section 7), `--seed N`, `--restart`, `--run K`, `--tol-run K`, `--json`, `--lib DIR`, `--no-ltspice-lib`. Exit codes: 0 all limits met, 7
@@ -3507,9 +4159,10 @@ every level and polarity. `fastspice emc --tests` lists the kinds of tests:
 | `magnetic-field` | field of the mains in A/m rms, 61000-4-8, into loops of the board, in both directions and at its worst phase to the mains (see "Phases") | `loops` (needed), `freq` (default: `mains`, else 50 and 60), `duration`, `short = true`: table of the 1 to 3 s field |
 | `impulse-field` | field pulse 8/20 us in A/m peak, 61000-4-9 | `loops` (needed) |
 | `conducted-emission` | what the board sends into its lines, against `limits`; see "Emission" below | `limits`, `period`, `to`, `length`, `rows`, `earth`, `category` |
-| `radiated-emission` | ESTIMATE of the field of a cable and of loops on the board, 30 MHz to 1 GHz | `limits`, `distance` in m (both needed); `loops`; `period`, `to`, `length`, `rows`. The port or the test needs a cable or a loop, see "Emission" |
+| `radiated-emission` | ESTIMATE of the field of a cable and of loops on the board, 30 MHz to 1 GHz | `limits`, `distance` in m (both needed); `loops`, `curves`; `period`, `to`, `length`, `rows`. The port or the test needs a cable, a loop or a curve, see "Emission" |
 | `disturbance-power` | power on a cable in the absorbing clamp, 30 to 300 MHz; the port needs a `cable` (below) | `limits`, `period`, `to`, `length`, `rows`, `earth` |
 | `harmonics` | harmonic currents of a mains port, 61000-3-2 | `class` = `"A"` to `"D"` (needed); `power`: rated W; `fundamental`: rated current in A; `length`, `rows` |
+| `touch-current` | current through a person who touches the board at the mains, IEC 60990, against your limit; see "Touch current" below | `voltage`, `tolerance`, `neutral`, `earth`, `at` (all needed) |
 | `flicker` | voltage changes of a load that switches, 61000-3-3, behind the reference impedance | `states`, `sequence`, `nominal` (needed), `repeat`, `switching`; see "Emission" |
 | `conducted-rf` | a tone from 150 kHz to 80 MHz with 80 % AM on the cable, 61000-4-6. The level is the generator's open-circuit voltage, rms without modulation | `freq`, `clock`, `method`, `modulation`, `dwell` (below); `coupling` = `"cdn"` (default), `"em-clamp"`, `"current-clamp"` (the other end of the cable: 150 ohm in all, N x 150 ohm at each of N wires); `other`: the port whose cable ends in 150 ohm (through 47 nF: its DC voltage stays) |
 | `common-mode` | a tone from 15 Hz to 150 kHz on all lines together, 61000-4-16. The level holds at 15 Hz and from 15 kHz on, with a tenth of it from 150 Hz to 1.5 kHz | those of a tone; `profile = false`: the same voltage at every frequency; `dc = "50m"` adds DC of both polarities for that time; `other` |
@@ -3575,7 +4228,7 @@ loops = [{ part = "R5", area = 2e-4 }]     # m2; the voltage stands in series wi
   for `magnetic-field`, `impulse-field` and `radiated-emission`, so one list serves all three. What a test has no use for
   is named in its notes: the radiated estimate reads every loop in its worst direction (no `angle`, no `axis`) and needs
   a part with two pins. Field tests and `esd-plane` act on the board and run once.
-  A plan with nothing but these (`radiated-emission` only with `loops`) needs no `[port.NAME]`.
+  A plan with nothing but these (`radiated-emission` only with `loops` or `curves`) needs no `[port.NAME]`.
 - **Node 0 is the ground plane.** Some decks have the board on a ground of its own, such as `agnd`, and what ties it
   to the plane between `agnd` and node 0. Then write `[board] ground = "agnd"` and neither `plane` nor `strays`:
   the deck has them. The generators stand on node 0 and the ports return to `agnd` unless they say otherwise. Write
@@ -3813,6 +4466,24 @@ period = "2.5u"                 # after this time the disturbance repeats: one s
   `iec61000-6-3-drives` is for uninterruptible supplies and speed-controlled drives (110 to 82.5 dBuV from 50 kHz on); the
   standard wants that written in the test report and in the manual. The values are from the first print (2026-04); the
   corrected print of 2026-11 has not been compared.
+- **Your own limits**: a file, or the same rows in the plan as a list. A name with a dot is a file, found from the folder
+  of the plan. The numbers here are invented, not those of a standard:
+
+  ```text
+  unit dBuV                     # or dBuA, dBpW, dBuV/m
+  with lisn                     # dBuV only: lisn, delta, aan, probe or cdne
+  quasi-peak 150k 500k 71 61    # from, to, level there and there: straight over log f
+  quasi-peak 500k 30meg 58      # one level; two rows that meet make a step
+  peak 150k 30meg 80
+  ```
+
+  `limits = "mine.lim"`, or `limits = ["unit dBuV", "with lisn", "average 150k 30meg 50"]`, and
+  `fastspice emi run.raw "V(rx)" --limits mine.lim` (which needs no `with`). dBuA goes with the current probe, dBpW with
+  `disturbance-power`, dBuV/m with `radiated-emission` and a row `distance 3` (m), and is used at that distance only.
+  - What no row covers has no limit; holes between rows are in the notes. A row below 9 kHz or above 1 GHz is INCOMPLETE there.
+  - The receiver has the bandwidths of CISPR 16-1-1: a standard with other ones (vehicles, military) is not covered by its
+    limits alone.
+  - `--explain`, `--filter` and `--check-parts` refuse limits with `peak` rows.
 - **`period`**: without it the period is taken from the currents of the port. A port with `mains = 50` reads whole
   mains periods and needs `earth`: the node of the protective earth, or `"none"`.
   Give the time after which **everything** on the board repeats. A line of a second clock that is no multiple of
@@ -4069,6 +4740,37 @@ measurement really fixes:
   the table out when you are done.
 - The deck and the verdict stay as they are. The report prints the FIXED values as lines to copy into the plan.
 
+**Touch current** is what flows through a person who touches the housing or the output of equipment at the mains.
+`touch-current` puts the measuring networks of IEC 60990:2016 there:
+
+```toml
+[pass.hand]
+touch = "perception"            # the network: also "let-go" or "unweighted"
+peak = "..."                    # A, and/or rms: your limit, from the standard of the product
+
+[test.touch]
+type = "touch-current"
+voltage = 230                   # rated voltage, V rms; for a range both ends: [100, 240]
+tolerance = [...]               # %, from the same standard; 0 for none
+neutral = "n"                   # which wire of the port
+earth = "0"                     # the node of the board at the protective earth, or "none"
+at = ["0", "out", ["out", "0"]] # what can be touched; a pair: one hand on each
+```
+
+- **The limit is yours.** IEC 60990 has the networks, not the limits. IEC 62368-1, IEC 60335-1, IEC 60730-1 and IEC 61558-1 set limits
+  for these networks, and say which one, peak or rms, and how far the mains is off. IEC 61010-1 has networks of its own; the one for wet
+  locations is another circuit. Patient currents of medical equipment (IEC 60601-1) are not covered.
+- **Runs.** Every part in `at`, both polarities, and with an earth three states: all closed, earth open, neutral open. The last two are fault
+  conditions, for which a product standard can have a limit of its own. The report has the worst case of every limit; the journal beside the plan has all of them.
+- **The mains** is a source of the test: the parts in `outside` are cut off, and their impedance is not in the result. A supply that
+  regulates can be worse at its lowest voltage: name that one too, for example with a negative `tolerance`. The notes list every voltage that was run.
+- **Stray capacitance has to be in the deck.** Without the capacitance between the windings of the transformer the result is too LOW.
+  Every report says so. `strays` of `[board]` go to the ground plane of the EMC tests and do not count here.
+- **Reading.** The last three periods of the mains, in the settled state; a current that still changes is INCOMPLETE. The runs have `reltol = 1e-4`, or that of the deck when it is tighter. `peak` is
+  the largest magnitude behind the network, and `rms` times 1.41 only for a sine. The weighted value is not the current itself: that one is `unweighted`.
+- `[pass.NAME]` with `touch` is for this test only, and this test reads no other `[pass.NAME]`. One phase with a neutral at earth: three phases,
+  a supply without earth (IT) and DC are not covered, nor is the current in the protective conductor.
+
 **Harmonics** need a port with `mains` and a supply without impedance of its own (a plain sine source). The settled
 mains periods of the run stand for the measuring time of the standard, so a load that changes is not covered. Up to
 75 W (lighting: 5 W) there are no limits, and the test passes and says so.
@@ -4097,6 +4799,31 @@ loops = [{ part = "L1", area = 1e-4 }]    # m2; the current of L1 flows in this 
   to 7 dB for 10 x 10 cm and a cable of 1 m, below the first resonance of the cable.
 - **Loops** end where they are longer than a third of the wavelength; the range above is listed as open.
 - Not in it: other cables, heat sinks, slots, resonances of the board and of its housing, and anything above 1 GHz.
+- **Your own curves**: the field over the current or voltage that makes it, from a field solver or from two scans of the
+  laboratory. The reading of the run plus the curve is the estimate, again without a verdict:
+
+  ```toml
+  curves = [
+    { name = "heat sink", per = "V(sw,0)", file = "heatsink.csv", unit = "V/m", excited = "1 V", accuracy = 4 },
+    { name = "cable", per = "I(L2)", field = { file = "field.csv" }, current = { file = "probe.csv" } },
+  ]
+  ```
+
+  - `per` is what drives the field in the run: `I(PART)` or `V(a,b)`.
+  - **Field solver**: a table of frequency and field. Units: V/m, mV/m, uV/m, dBuV/m, dB(1/m), dB(ohm/m), or V for field times distance
+    (`unit = "V"`). `excited` is what the solver drove at that place, "1 A" or "1 V"; both count as amplitude or both as rms. For a
+    wave or a power into a port, `excited = { wave = "1 V" }` or `{ power = "1 W", field = "peak" }` (or `"rms"`) needs the
+    reflection too: `s1p = "port.s1p"`.
+  - **Two scans** of the same device with the same receiver, detector and steps: the field in dBuV/m and the current in dBuA. A frequency
+    counts when both levels are 10 dB above the noise, so the noise costs less than 0.5 dB. `noise = "off.csv"` in `field` and in
+    `current` is a scan with the device off; without it the levels around a peak stand for the noise. The other keys are those of
+    `[measured.NAME]`.
+  - A curve counts as the highest field over height, direction and polarisation of the antenna, over the reflecting floor, at the
+    `distance` of the test. For a curve in free space give `add = 6`. A curve is never converted to another distance or cable.
+  - Points more than 10 % apart in frequency are not joined: such a range is open, as is what lies beyond the ends.
+  - With two curves or more there is also the largest possible sum: that of their readings, as if all phases were the worst.
+  - The current in the run has to be that of the real set-up: the deck needs the impedance of the cable there. The `cable` of the port is
+    not estimated in a test with curves; give it a test of its own.
 
 **Flicker** cannot simulate two hours. One run shows every state of the load, which the deck switches itself; the plan says
 where the states are in the run and in what order and for how long they follow each other:
@@ -4364,6 +5091,8 @@ r = fastspice.ddr("memory.toml", tune=r)   # after a change: --tune, in the orde
 r.save_run(r.lines[0]["worst"][0]["run"], "worst.raw")
 ```
 
+In the npm package it is `Fastspice.ddr(plan, { files })`.
+
 Exit codes: 0 every line passed, 2 wrong plan, 3 invalid deck, 4 file, 7 a line or a supply failed, 8 nothing failed but a result is
 incomplete.
 
@@ -4378,8 +5107,8 @@ more run has steps on all sources at once, and its output must be the sum of the
 result is INCOMPLETE and there are no numbers. Then use `.tran` with random bits and `analyze eye` (5.7). For transistor or IBIS drivers and for
 supply noise there is `fastspice ddr` (5.13).
 
-The command is in the released command line programs. The Python package does not have it, and a program built from the
-public source refuses it by name.
+The command is in the released command line programs, as `fastspice.link(...)` in the Python package and as `Fastspice.link(plan, { files })` in
+the npm package. A program built from the public source refuses it by name.
 
 `docs/examples/link/` has a pair of 60 cm at 16 Gb/s with a second pair beside it:
 
@@ -4415,6 +5144,7 @@ jitter = "0.4p"                   # of the sampling time, s rms
 errors = 1e-12                    # part of the bits that may be wrong
 height = "20m"                    # of the worst case
 # width = "30p"
+# bits = 1e6                      # only with the model of a chip maker that works on a stream of bits, see below
 
 [condition]                       # every combination is a result of its own
 crx = ["0.3p", "0.6p"]
@@ -4477,34 +5207,87 @@ program = "maker_rx_x64.so"
   own is not in the plan. All senders have the same model and values, and so have all receivers.
 - A model may choose settings of its own from what it gets. fastspice does not search for values.
 - With `[receiver.model]` the `level` counts from the middle between the two levels.
-- **No error ratio with a model and `[transmitter] jitter`**: behind a model it is not known what a single edge does. With a limit for `errors` the
-  eye is INCOMPLETE; height and width are judged as always. Write `jitter = 0` and keep a margin of your own, or describe the sender by `taps`
-  and the receiver by `ctle` and `dfe`.
+- **A model and `[transmitter] jitter`**: for the error ratio the model is asked for its filter with a unit impulse as one more neighbour, or in a call of its
+  own when it takes no more (`Max_Init_Aggressors`; a NOTICE says so). The edges move behind the taps of the sender, as with `taps`; moved in front of them they
+  gave a smaller ratio in our cases (a third to a half of it at 0.15 UI, nearly the same at 0.05 UI). The feedback of a receiver does not move.
+- That works for a sender that is a row of taps one bit apart, and for a receiver that is a filter with feedback. For others (taps half a bit apart, a pole in
+  the sender, a receiver that clips, a model that changes its setting when it is asked) there is no error ratio: with a limit for `errors` the eye is
+  INCOMPLETE with the reason, height and width are judged as always. Write `jitter = 0` and keep a margin of your own, or describe the sender by `taps` and the
+  receiver by `ctle` and `dfe`.
+- With models of our own the ratio was compared with counted wrong bits in 11 cases, 0.02 to 0.15 UI of jitter and ratios from 1e-3 to 1e-5: it was 0.96 to
+  1.05 times the counted one, and the counts themselves are uncertain by 1 to 3 %. Ratios below 1e-5 were not counted behind a
+  model; there it was compared with an exact calculation only, in two plans with 0.008 UI of jitter (2e-11 and 6e-16): the lower
+  end of the printed range was within 1 % of it, the upper end 7 to 12 % too large.
 
 Every call is a process of its own (`fastspice-ami`, beside `fastspice`) in a new empty folder that is removed after it, without your environment
 variables. What is enforced:
 
 | | |
 |---|---|
-| time | 60 s per call, then the model and what it has started are stopped (as long as that has not left its process group). `FASTSPICE_AMI_SECONDS` sets another limit |
-| memory | looked at every 5 ms, the call ends above 2 GB: on Linux and the Mac the main memory the model uses, on Windows the memory it was given. Not counted: other programs it starts |
-| files | on Linux and the Mac no file above 1 GB; nothing on Windows |
-| answer | each call is made twice and must give the same; numbers only, and nothing outside its data |
+| time | 60 s per call, for a stream of bits per block of about 1024 bits, then the model and what it has started are stopped (as long as that has not left its process group). `FASTSPICE_AMI_SECONDS` sets another limit |
+| memory | looked at every 5 ms, the call ends above 2 GB: on Linux the main memory the model uses, on the Mac also what the system has compressed or moved to the disk, on Windows the memory it was given (through Wine the main memory). Not counted: other programs it starts |
+| files | on Linux and the Mac no file above 1 GB; nothing on Windows and through Wine |
+| answer | each call is made twice and must give the same (to 1e-18 V or s); numbers only, and nothing outside its data |
 
 A model that breaks one of these, crashes, ends itself or refuses its parameters gives INCOMPLETE with the reason (exit code 8). One that cannot be loaded
-ends the command before anything is simulated (exit code 4).
+ends the command before anything is simulated (exit code 4). On Linux many models need the C++ library `libstdc++.so.6`: `fastspice` finds it where the
+system keeps it, and names it when it is missing.
 
 **NOTICE** lines stand right below the result. Read them:
 
 - **Jitter and noise that the `.ami` names are shown and not added.** The plan decides: write `[transmitter] jitter`, `[receiver] jitter` and `noise`. If the
   `.ami` names one and the plan has no such key, the error ratio is not judged (INCOMPLETE); write 0 if you want none.
-- Many models have a second part for streams of bits (`AMI_GetWave`), which is not used. Its DFE or clock recovery may do more or less.
 - The circuit part of a model (`Tx_V`, `Tx_R`, `Rx_R`, `Ts4file`, the `.ibs` file) is not used: the driver and the termination are those of your deck.
+- `the model X says: "..."`: a message of the model beside a good answer. Read it: a model may say so when it could not read one of your values and took their
+  own, or when it chose a setting itself.
 
-Refused by name: models that work on streams of bits only (`Init_Returns_Impulse False`), more than two levels, repeaters, link training, `AMI_Resolve`,
-models that need files beside them (`Supporting_Files`), fewer neighbours than the plan has (`Max_Init_Aggressors`), 32-bit programs. Models run on
-Windows x64 and Linux x64, because makers have programs for those; the browser version has none. The limits above were tested on Linux and the Mac with models of our
-own that crash, hang and so on, not with those of a maker.
+**Models that work on a stream of bits (`AMI_GetWave`)**
+
+Many models have their DFE and their clock recovery in a part that takes the received wave itself, block after block. What such a part does to
+a single impulse says nothing, so there is no worst case and no calculated error ratio. The command sends fixed random bits through the
+models of the senders, the channel and the model of the receiver, and says what it has seen.
+
+- **A model with this part only** (`Init_Returns_Impulse False`): say for how many bits the result has to hold, `[limit] bits = 1e6` (1e4 to 1e8).
+  The headline is then `PASS in 1000000 bits`, and in place of `height` and `width` there are **height seen** and **width seen**.
+- **The eye that is seen is not the worst case.** On a channel with a long tail and two neighbours 1e6 random bits had an eye of 264 to 270 mV, and the worst
+  case was 212 mV. More bits get closer, slowly. Keep a margin.
+- **Error ratio**: the mean over the bits that were seen, with your `noise` and `[receiver] jitter`, and a range that holds with 95 %. Without a wrong bit in N
+  nothing below about 9/N is known, because wrong bits come in groups: `none in ... (below 9.0e-6)` for 1e6. A limit for `errors` below that bound is never a PASS; the message says how many
+  bits it takes. Ratios such as 1e-12 cannot be shown in this way.
+- **A model with both parts** keeps the result of its start call, worst case and all, and 10000 bits check it (`[limit] bits`: more, which finds smaller differences and takes longer; some models need minutes). If the stream of bits gives a smaller
+  eye than the worst case at the sampling times of the model's clock, the result is INCOMPLETE, and the line says which times these were. If the check itself is not possible, because the part crashes, takes too long or loses the bits, the result stays, with a
+  WARNING. If the start call gives its input back unchanged, the equaliser is in the other part, and `[limit] bits` is needed.
+- **The clock.** A receiver that recovers the clock says when each bit is sampled. Then write `sample = "trained"`; a number is refused. The first bits do
+  not count: as many as the `.ami` says (`Ignore_Bits`), and those the channel needs.
+- **`[transmitter] jitter`** does not move the edges of these bits. If it is not 0 there is no error ratio, and with a limit for `errors` the eye is INCOMPLETE.
+- Before a run that takes more than about a minute the command says how long, from its first blocks. Ctrl-C ends it and the models.
+
+Refused by name: more than two levels, repeaters, a receiver that needs a clock from outside (`Rx_Use_Clock_Input`), link training, `AMI_Resolve`,
+models that need files beside them (`Supporting_Files`), a start call with fewer neighbours than the plan has (`Max_Init_Aggressors`; with a part for bits only it gets its own line alone, and a
+NOTICE says so), 32-bit programs. Models run on
+Windows x64 and Linux x64, because makers have programs for those, and on a Mac with Apple silicon through Wine; not on Linux arm64, not in the browser and not in the Python package.
+The limits above were tested on Linux, the Mac and Windows with models of our own that crash, hang and so on. Models of a chip maker were run too, 64 for
+Windows and 31 for Linux. Of the 47 for Windows that take a stream of bits and are no repeaters, 42 gave an eye; the others were too slow, had an amplitude of 0 as their default, or were run
+faster than their part. With most of them 1e5 bits took 2 to 190 seconds, the slowest one needed 6 minutes for 1e4: begin with `bits = 1e4`.
+
+**A `.dll` on a Mac with Apple silicon or on Linux x64: through Wine**
+
+[Wine](https://www.winehq.org) runs programs for Windows on other systems. It is not part of fastspice: if a Wine that runs x64 programs is installed, fastspice
+uses it for a `.dll` without a further option. A `.so` for Linux runs on Linux only; for the Mac take the `.dll` of the same model.
+
+- fastspice takes the first `wine` in `PATH`; `FASTSPICE_WINE=/path/to/wine` names another one. It needs version 11.0 or later. A NOTICE in the result says which one ran.
+- Tested, with models of our own: Wine 11.0 (stable) and 11.23 (development), both the builds for Intel Macs, on macOS 27.3 with Apple silicon; on Linux x86-64
+  (NixOS, kernel 6.18) Wine 11.0. With models of a chip maker Wine 11.0 on the Mac gave the same eyes as Windows
+  itself: 32 of 32 on a stream of bits, to the last digits printed.
+- On the Mac those are programs for Intel processors and need Rosetta. Apple keeps Rosetta for general programs up to macOS 27. Wine for ARM processors has not been tried.
+- **Wine is no protection.** What is said above holds here too: the model can read, change and delete your files and use the network. `--trust` and the comparison of
+  the SHA-256 are the same.
+- The first model takes some 15 seconds longer on the Mac, 5 on Linux: fastspice makes a folder for Wine, about 330 MB, on Linux 540 MB, `wine` in its cache folder
+  (`~/Library/Caches/fastspice`, on Linux `~/.cache/fastspice`). Your own `~/.wine` is not used. The folder has no drive but `C:`, and Wine shows no windows and does not look at other disks. What a model writes to `C:`
+  stays there for the next one; delete the folder and it is made anew.
+- The last digits may differ from those on Windows: a model that takes `exp` or `sin` from Windows gets those of Wine. In our tests each of these was
+  within one unit in the last place of the exact value.
+- "needs a function of Windows that this Wine does not have": try a newer Wine, or run the plan on Windows.
 
 **What the numbers mean**
 
@@ -4551,7 +5334,29 @@ Without `taps`, `ctle` and `dfe` the other bits take 272 mV from a bit of 108 mV
 rest after the runs is the coupling capacitor of 220 nF, which moves the signal over thousands of bits.
 
 `--list` prints the runs, `--deck K` writes run K as a deck, `--html FILE` a page with the worst-case eyes, `--json` the format `fastspice-link-1`.
-There is no journal: a plan takes seconds. Exit codes: 0 every eye passed, 2 wrong plan, 3 invalid deck, 4 file, 7 an eye failed, 8 nothing
+There is no journal: a plan takes seconds.
+
+In Python the tables are arguments. This is the example without its conditions:
+
+```python
+r = fastspice.link(
+    "docs/examples/link/link.cir", rate=16e9,
+    line={"rx": {"source": "V1", "inverse": "V2", "at": "V(r1,r2)"}},
+    neighbour={"beside": {"source": "V3", "inverse": "V4"}},
+    transmitter={"high": 0.8, "edge": "12p", "taps": [-0.05, 0.8, -0.15], "jitter": "0.3p"},
+    receiver={"ctle": {"zero": 1e9, "poles": [4e9, 10e9], "gain": -3}, "dfe": ["15m", "8m"],
+              "sample": "trained", "level": "trained", "noise": "6m", "jitter": "0.4p"},
+    limit={"errors": 1e-12, "height": "20m"})
+print(r)                                   # the report; r.ok, r.failed, r.warnings
+r.eyes[0]["height"], r.eyes[0]["error_ratio"]          # 0.0731 V, [2.3e-21, 4.6e-21]
+```
+
+The deck can be a `Circuit` (8.3), and `fastspice.link("link.toml")` reads a plan file. With an S-parameter file `channel={"file": ..., "through":
+[...]}` takes the place of the deck and `line`. `html=` writes the page, `r.save_deck(k, "run.cir")` writes run k of `r.runs` as a deck. The
+program that calls the models of chip makers is not in the Python package: a plan with `[transmitter.model]` or `[receiver.model]` is refused
+with that reason (`StudyError`, `exit_code` 6). Use the command for it.
+
+Exit codes: 0 every eye passed, 2 wrong plan, 3 invalid deck, 4 file, 7 an eye failed, 8 nothing
 failed but a result is incomplete.
 
 ## 6. Messages
@@ -4574,6 +5379,7 @@ points: `(.step len=0.4; 2 of 5 points)`.
 | `NOTICE: core:tran:swloc-off: ...` | once per run with `.options fs_swloc=0` when an ideal switch that closes onto a capacitance flipped: the spikes are smeared, peaks after the flips may be underestimated. Printed with `--notices summary` too | section 9.1 |
 | `NOTICE: G<n> ...`, `NOTICE: G-OPPIN ...` | a guard fired and handled the case; result-neutral information | none needed; it says what was done |
 | `NOTICE: core:op:...`, `NOTICE: operating point found only by the OP last resort` | the operating point needed a fallback method | check the OP if it matters (`.op`) |
+| `WARNING: core:op:beyond: ...` | the operating point has a node above 1 MV and above every source of the deck (above 1e12 where a behavioral source sets the node: there it is often a number). Once per run, with the largest node and the number of `.step` points. Where source stepping finds a point without such a voltage, that one is used, and `NOTICE: core:op:envelope` names both values (`.options fs_openv=0` keeps the first one) | do not use the results: look for a source or a gain without a limit, a division by 0 or a node without a load, then give it a limit or a resistor |
 | `WARNING: G16 step cut: ...` | with `.options fs_g16cut`: a logic change stayed unresolved at the shortest step the cut takes | compare with a smaller `maxstep` (below, "Logic pulses shorter than the time step") |
 | `WARNING: jumped edges: <source> went about N times ...` | a behavioral source with a narrow smooth edge (`limit`, `tanh`, `table`) changed its level between two time points, so the instants are off by up to a step. The deck sets `fs_bedge=0`, or the edges come too close together to be searched for | leave out `fs_bedge=0`, or set the `maxstep` the message names (below, "Comparators written as behavioral sources") |
 | `NOTICE: <key> at <file>:<line>: ...` | the front end read a value or a card differently than written, or dropped it, as LTspice does without a word (`1.5.3k` is 1.5; `.op` next to `.tran`) | check the line. Equal messages are counted (`(12 times; see the .log)`); the `.log` lists up to 10 different ones per key |
@@ -4582,6 +5388,14 @@ points: `(.step len=0.4; 2 of 5 points)`.
 | `NOTICE: device ...`, `NOTICE: adev:...` | a device-level note (e.g. an A-device behaviour that is measured only partly) | the note names the device and the parameter |
 | `NOTICE summary: <kind>: N line(s) not shown` | `--notices summary`: N notice lines of that kind were counted, not printed | read them in the `.log` |
 | `Fatal Error:` in the `.log` | the run failed (exit 1) or was declined (exit 3) | the message names the cause |
+
+**Peaks of a very fast ringing.** Think of an ESD pulse after 1 ms of quiet: the input rings with a
+period of 90 ps, ten million times shorter than the run. At the default `reltol=1e-3` such a peak is a few
+percent off, up to 8 % on 24 such boards. With `.options reltol=1e-5` it was within 0.5 % on all of
+them, for about 5 times the time points. Up to 1.2.0 a smaller `reltol` alone did not help, because the first steps
+after the corner of the source were too long to see the ringing (up to 5 % off); it also needed a small `maxstep`.
+This is about a ringing that the corner of a source starts. One that a switch or a comparison starts in a long run can fall
+between two time points: look at it in a short run, with a stop time of at most a few hundred periods of the ringing.
 
 **Logic pulses shorter than the time step.** A pulse the circuit makes itself (the edge detector
 of a flip-flop, a one-shot from gate delays) can fall between two time points; the latch behind it
@@ -4609,6 +5423,12 @@ waveforms are clearly closer to the converged result; in some the extra points g
 `.options fs_bloc=0` switches the search off: the flip then takes effect at the end of the time
 step it lies in, which in a PWM loop shows as jitter of the on-time and as too much output ripple.
 That was the behavior up to 1.0.5, so results of such circuits differ slightly from that release.
+`.options fs_bloc=2` places the edges of gates, SCHMITTs and flip-flops without `Td` just as exactly
+(they otherwise switch at the end of a short time step, as in LTspice). They then switch 10 ps after
+their input crossed, or after 1/10000 of the longest time step if that is shorter. So a latch may be
+reset by the very current it switches off, and a flip-flop reads another one on the same clock as it
+was before the edge. Gates that switch each other round and round end the run with an error that names
+them: give one of them a `Td`.
 
 A narrow smooth edge in place of the comparison, `limit((V(ctl)-V(ramp))/10m+0.5,0,1)` or a steep
 `tanh`, `atan` or `table`, is found in the same way since 1.2.0 (`.options fs_bedge`, on by default).
@@ -4676,12 +5496,17 @@ from it, their summed wall time and that sum per slot (`fastspice: --hosts NAME:
 812.400 s wall summed, 135.400 s per slot (6 slot(s), speed 2.600)`). Python `run_many(hosts=)`
 prints the same lines and returns the end summary as `Results.hosts`.
 
+**A machine drops out.** Its decks are done on the other machines, and the results stay the same. A
+line names the machine and how many decks are done again. After three failed connections in a row
+the batch goes on without it and tries it again after 10, 20 and 40 s, then every minute; a line
+says when it is back. A machine that is switched off or whose network is gone is noticed after 60 s
+without an answer. When no machine is left, the remaining decks fail with exit code 4.
+
 **Several batches at once.** Batches that use the same machine as a host (several scripts, or two
 coordinators with the same worker) share it, without anything to set up or to start. With large
 decks (64 MB of working memory or more on average) all of them together get as many runs as the
-machine has performance cores, because more runs than that bring nothing and cost memory and, from
-about four batches on, time. Each batch gets an
-equal part, and what one does not use goes to the others. Small decks lose nothing when they
+machine has cores (without the efficiency cores of an Apple chip), because more runs than that bring
+nothing and cost memory and, from about four batches on, time. Each batch gets an equal part, and what one does not use goes to the others. Small decks lose nothing when they
 overlap, so they are not limited. `jobs=` stays the upper limit of its batch, no run is ever
 stopped, and the memory limit is shared in the same way. A batch that gets fewer runs than it
 could have says so once
@@ -4709,10 +5534,9 @@ The study itself stays here, its runs go to the machines: report, numbers and `S
 are the same as with `--jobs`. The deck and its files are sent once (models, S-parameter and
 sound files, and the libraries that only an `[alternative]` names), then only the changed values
 of each run. There is no probe deck: every machine gets runs from the start, and a free place
-goes to the machine whose runs took the least time until then. When a machine is lost its runs are
-done on another one, and it takes part again when it comes back; after three failures it stays
-out, and when none is left, or none can store the files, the study ends with exit code 4 and goes on
-from its journal with the same command. The line at the end says how many runs each machine did. A deck with `.savebias` or
+goes to the machine whose runs took the least time until then. A lost machine is handled as in a
+batch (see above); when none is left, or none can store the files, the study ends with exit code 4
+and goes on from its journal with the same command. The line at the end says how many runs each machine did. A deck with `.savebias` or
 `.wave` is refused: it writes files of its own. The other commands do not take `--hosts`.
 
 `--hosts` is not combined with `--jobs` (use `?jobs=` per host). `--ssh-cmd CMD` replaces the
@@ -5036,6 +5860,121 @@ ParseError: lt:model:unresolved:D at buck:6: d_b_0: model NOPE not found
 - **Numbers** are written as Python prints them (`5e-06`). LTspice's rule for reading numbers, which fastspice follows, can take such
   a text for the number next to it, 1 in the last digit of a double. The results have the same bits as those of a netlist with the same
   texts typed by hand. `10n` and `1e-08` are two texts, and the last digits of the results can differ.
+
+### 8.4 From a Rust program
+
+FastSPICE is a Rust library too. **Experimental:** what this section shows may change in a minor
+version, never in a patch version. What the documentation of the crate (`cargo doc`) does not list
+belongs to the `fastspice` program and may change at any time.
+
+```toml
+[dependencies]
+fastspice = { package = "fs-cli", git = "https://github.com/xuio/fastspice", tag = "v1.3.0" }
+```
+
+On x86-64 the project also needs a file `.cargo/config.toml`; without it the build stops and says so:
+
+```toml
+[target.'cfg(target_arch = "x86_64")']
+rustflags = ["-C", "target-cpu=x86-64-v3"]
+```
+
+`panic = "abort"` in the profile of the project is refused at compile time (not on WebAssembly): an
+error inside one run must not end your program.
+
+```rust
+use fastspice::{Circuit, Error, Run};
+use std::time::Duration;
+
+fn main() -> Result<(), Error> {
+    let c = Circuit::from_text(
+        "* low pass\n.param c=1u\nV1 in 0 PULSE(0 1 0 1u 1u 1 2)\nR1 in out 1k\nC1 out 0 {c}\n.tran 5m\n.end")?;
+    for farad in [0.5e-6, 1e-6, 2e-6] {
+        let out = c.run(&Run::new().set("c", farad).time_limit(Duration::from_secs(10)))?;
+        let v = out.step().real("V(out)").and_then(|v| v.last());
+        println!("{farad:e} F: {v:?}");
+    }
+    Ok(())
+}
+```
+
+| you want | call |
+|---|---|
+| read a file or a text | `Circuit::from_file(path)`, `Circuit::from_text(text)` |
+| tell it where `.include` files are, or the dialect | `Circuit::options().folder(..).library_folder(..).dialect(..)` |
+| change a parameter, part or source value for one run | `Run::new().set("R1", 2e3)`, `.scale("C1", 0.8)` |
+| keep fewer vectors | `.vectors(&["V(out)"])`, `.no_vectors()` |
+| run another analysis of the same circuit, which must have an analysis card already | `circuit.with_analysis(".ac dec 20 100k 1g")` |
+| read a large model library once for many circuits | `Library::read(path)`, then `Circuit::options().library(&lib)` |
+| end a run early | `.time_limit(duration)`, `.cancel(&cancel)` |
+| the results | `out.step()`, or `out.steps()` with `.step`; then `value`, `real`, `complex`, `axis`, `meas` |
+
+**Many runs.** A `Circuit` is read once, never changes and can be used from any number of threads;
+`clone` is cheap. A run gives the same bits on every thread and in every order. A run uses one
+thread unless you call `set_threads`. With a thread pool of your own, call `run` from it. Without
+one, `run_many` does it:
+
+```rust
+let runs: Vec<Run> = (1..=100).map(|k| Run::new().set("c", 1e-8 * k as f64)).collect();
+let results = c.run_many(&runs, 6, |i, r| eprintln!("run {i}: {}", if r.is_ok() { "done" } else { "failed" }));
+```
+
+A run that fails is an `Err` in its place; the others go on.
+
+**Many circuits with parts from a large library.** Every circuit that includes a library file reads and
+splits all of it again, some milliseconds for a file of 400 kB. `Library` does that once:
+
+```rust
+use fastspice::Library;
+
+let lib = Library::read("models/parts.lib")?; // one section: read_section(path, "typ"); more files: read_all(&paths)
+for part in ["PART_A", "PART_B"] {
+    let c = Circuit::options().library(&lib).from_text(format!(
+        "* one part\nVds d 0 0.1\nVgs g 0 10\nX1 d g 0 {part}\n.op\n.end"))?;
+    println!("{part}: {:?} A", c.run(&Run::new())?.step().value("I(Vds)"));
+}
+```
+
+- The results are those of a circuit whose first card, right after the title, is `.include` with this file. **Take that card
+  out of the circuit**, or all definitions of the file count twice.
+- A `Library` is cheap to clone, serves any number of threads and never changes. A later change of the file is not seen:
+  read it again.
+- An error in the library itself is an `Err` of `read`; an error in one part comes with the circuit that uses the part.
+- The files are still read for every circuit, with the same results but no gain, if the circuit is a schematic or in
+  ngspice's dialect (a `.control` block, or `Dialect::Ngspice`), and if the library includes a file that is not
+  found from the library's own folder, includes the circuit's file, or has an encrypted file.
+- For a few circuits, or a library of a few parts, the `.include` card is as good.
+
+**Time limits.** `time_limit` and `cancel` end a run, whatever its analysis. No time limit covers the reading of a circuit
+(`from_file`, `from_text`, `with_analysis`), and reading builds the circuit of every `.step` point once. Nor does it cover the gathering of the vectors at
+the end: after a long sweep of a large circuit that takes as long as the sweep, unless a `.save` card names the few you need.
+
+**In an async program** put a run on a blocking thread (tokio: `spawn_blocking`). A run that was
+started does not end when its future is dropped; it ends by itself, by its time limit or by `Cancel`.
+
+**From a settled state.** `settle` runs a switching converter until every period is the same. Any
+number of runs go on from there, at the same time too, without starting it up again (section 8.2):
+
+```rust
+let converter = Circuit::from_file("buck.net")?;
+let settled = converter.settle(&Run::new())?;
+for amps in ["0.5", "1", "1.5"] {
+    let step = Run::new().duration(200e-6).source("Iload", &format!("PULSE(0 {amps} 10u 100n 100n 1)"));
+    let (out, _end) = settled.run(&step)?;
+    let v = out.step().real("V(out)").unwrap_or_default();
+    println!("{amps} A: lowest {:?} V", v.iter().copied().min_by(f64::total_cmp));
+}
+```
+
+`State::to_text` and `Circuit::load_state` keep a state in a file.
+
+**Errors.** An `Error` has one or more findings, each with a kind for a `match`
+(`ErrorKind::Unresolved`, `NoOperatingPoint`, `TimeLimit`, ...), a stable code, the part, model or card it is about,
+file, line and message. `Output::warnings` has the same shape. Names in `set`, `scale` and `source` that the circuit
+does not have are errors; names in `vectors` that the run does not have are listed by `Step::missing`.
+
+The library prints nothing, writes no file next to the circuit, and installs no panic hook. For very many
+short runs an allocator such as `mimalloc` in your program gave 14 to 35 % more runs per second on 4 threads.
 
 ## 9. LTspice compatibility
 

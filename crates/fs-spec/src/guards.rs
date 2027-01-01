@@ -11,6 +11,11 @@ pub const G2_MAX_FIRE: u32 = 8;
 /// source scale, 1e5 times on behavioral nodes) gets gmin stepping as a second opinion; a
 /// second solution with that node inside the limit declines the OP (`core:op:envelope`).
 pub const OP_ENV_FACTOR: f64 = 10.0;
+/// A node voltage of an operating point above this (V), and above every source and `.ic`
+/// value of the circuit, gets a WARNING (fs-core op.rs `beyond`).
+pub const OP_BEYOND_V: f64 = 1e6;
+/// The same for a node that a behavioral voltage source holds against ground.
+pub const OP_BEYOND_NUMBER: f64 = 1e12;
 /// G3: firings per charge state in any window of `G3_WINDOW` accepted points.
 pub const G3_MAX_FIRE: u32 = 4;
 pub const G3_WINDOW: u32 = 64;
@@ -281,6 +286,12 @@ pub const G7_EPS: f64 = f64::EPSILON;
 /// must not exceed this fraction of the largest unknown of the kind (3 significant digits),
 /// else the estimate is void and G7 grants nothing.
 pub const G7_E_REL: f64 = 1e-3;
+/// G7 precondition in a transient: branch currents may also be uncertain by this many
+/// `abstol` (1 nA): the rounding of a charge over a short step, while no current flows yet.
+pub const G7_TRAN_E_ABSTOL: f64 = 1e3;
+/// The same for node voltages in the OP's last step (op.rs `op_loose`), which runs only
+/// after every method failed and warns with the node and its uncertainty.
+pub const G7_LOOSE_E_REL: f64 = 0.25;
 /// G7 per-device waiver budget per analysis: `MIN + FRACTION * accepted points` (OP/DC: rows
 /// written) waived Newton convergences, then log only. One waiver per accepted point on average (plus
 /// MIN): a roundoff-limited deck can need one at most points (71 % on an external deck), while waived

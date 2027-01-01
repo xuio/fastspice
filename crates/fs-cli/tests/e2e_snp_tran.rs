@@ -5,7 +5,7 @@ mod common;
 
 use std::process::Command;
 
-use common::{Run, interp, real, tmp_tag, try_run_text};
+use common::{Run, drop_zero_hz, interp, real, tmp_tag, try_run_text};
 use fs_spec::OutputTimeout;
 
 struct Dir(std::path::PathBuf);
@@ -20,8 +20,14 @@ impl Dir {
         std::fs::write(&p, text).unwrap();
         p.display().to_string()
     }
-    /// The two-port file `--snp` writes for `deck`.
+    /// The two-port file `--snp` writes for `deck`, without its row at 0 Hz.
     fn file_of(&self, name: &str, deck: &str) -> String {
+        let p = self.as_written(name, deck);
+        drop_zero_hz(p.as_ref());
+        p
+    }
+    /// The two-port file `--snp` writes for `deck`.
+    fn as_written(&self, name: &str, deck: &str) -> String {
         let d = self.write(&format!("{name}.net"), deck);
         let o = Command::new(fs_spec::bin_exe!("fastspice"))
             .args(["-b", &d, "--snp"])
@@ -63,12 +69,12 @@ C2 b 0 2p Rser=0.1
 ";
 
 fn filter(dir: &Dir) -> String {
-    dir.file_of(
-        "filt",
-        &format!(
-            "* file\nV1 a 0 AC 1 Rser=50\nXD a b filt\nV2 b 0 0 Rser=75\n{FILTER}.net V1 V2\n\
-             .ac lin 300 20meg 6g\n.end\n"
-        ),
+    dir.file_of("filt", &filter_deck())
+}
+fn filter_deck() -> String {
+    format!(
+        "* file\nV1 a 0 AC 1 Rser=50\nXD a b filt\nV2 b 0 0 Rser=75\n{FILTER}.net V1 V2\n\
+         .ac lin 300 20meg 6g\n.end\n"
     )
 }
 
@@ -89,6 +95,42 @@ fn differ(a: &Run, b: &Run, plot: usize, ca: &str, cb: &str) -> f64 {
         d = fs_spec::fmax(d, (v - interp(tq, y, *t)).abs());
     }
     d
+}
+
+/// The file as `--snp` writes it, with its row at 0 Hz: `.op`, `.ac` at 0 Hz and the start of `.tran` are those of
+/// the circuit, and nothing is said about a value at 0 Hz.
+#[test]
+fn a_file_as_written_has_the_value_at_dc() {
+    let dir = Dir::new();
+    let el = format!(
+        ".snp F \"{}\"\nX1 in out F",
+        dir.as_written("filt", &filter_deck())
+    );
+    let own = format!("X1 in out filt\n{FILTER}");
+    for (analysis, limit) in [
+        (".op", 1e-9),
+        (".ac list 0", 1e-9),
+        (".tran 0 20n 0 5p", 1e-6),
+    ] {
+        let deck = |dut: &str| bench(dut, "0.5n", "300", analysis).replace("9n)", "9n) AC 1");
+        let (a, b) = (run(&deck(&el), &[]), run(&deck(&own), &[]));
+        let v = |r: &Run| match analysis.starts_with(".ac") {
+            true => common::complex(&r.plots[0], "v(out)")[0],
+            false => (real(&r.plots[0], "v(out)")[0], 0.0),
+        };
+        let (x, y) = (v(&a), v(&b));
+        assert!(
+            y.0 > 0.1 && (x.0 - y.0).abs() < limit && x.1.abs() < limit,
+            "{analysis}: {x:?} {y:?}"
+        );
+        for words in ["0 Hz", "dc="] {
+            assert!(!a.log.contains(words), "{analysis}: {words}\n{}", a.log);
+        }
+        if analysis.starts_with(".tran") {
+            let d = differ(&a, &b, 0, "v(out)", "v(out)");
+            assert!(d < 5e-3, "{d:e}");
+        }
+    }
 }
 
 #[test]
@@ -490,4 +532,46 @@ fn an_almost_lossless_file_gives_no_energy() {
         assert!(most > 0.5, "{by}: {most}");
         println!("{by}: {most} of {given:e} J");
     }
+}
+
+/// A ladder with a resonance about every 100 MHz, 16 points per decade up to 3 GHz. The model says from where on
+/// the points are too far apart, in one line; `.ac` alone keeps its own.
+#[test]
+fn points_too_far_apart_are_said_once() {
+    let dir = Dir::new();
+    let node = |k: usize| match k {
+        0 => "a".to_string(),
+        16 => "b".to_string(),
+        k => format!("n{k}"),
+    };
+    let ladder: String = (1..17)
+        .map(|k| {
+            let (a, b) = (node(k - 1), node(k));
+            format!("L{k} {a} {b} 1n Rser=0.02\nC{k} {b} 0 40p\n")
+        })
+        .collect();
+    let f = dir.file_of(
+        "ladder",
+        &format!("* t\nV1 a 0 AC 1 Rser=50\n{ladder}V2 b 0 0 Rser=50\n.net V1 V2\n.ac dec 16 1meg 3g\n.end\n"),
+    );
+    let said = |tran: &str| {
+        let r = run(
+            &bench(
+                &format!(".snp T \"{f}\" dc=thru\nX1 in out T"),
+                "1n",
+                "50",
+                tran,
+            ),
+            &[],
+        );
+        let lines = r
+            .log
+            .lines()
+            .filter(|l| l.contains("the points are too far apart"));
+        lines.map(str::to_string).collect::<Vec<_>>()
+    };
+    let l = said(".tran 10n");
+    assert!(l.len() == 1 && l[0].contains("apart from about"), "{l:?}");
+    let l = said(".ac dec 5 1meg 1g");
+    assert!(l.len() == 1 && l[0].contains("apart near"), "{l:?}");
 }

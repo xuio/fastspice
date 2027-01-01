@@ -628,6 +628,7 @@ mod tests {
             raw_stream: None,
             snp: None,
             lib_dirs: vec![],
+            library: None,
             dialect: None,
             stats: true,
             meas_precision: None,

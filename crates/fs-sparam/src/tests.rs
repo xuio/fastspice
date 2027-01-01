@@ -675,3 +675,81 @@ fn golden_digest() {
     }
     assert_eq!(format!("{digest:016x}"), "6df2f42f4e997c63");
 }
+
+/// Noise of a quiet entry decides nothing, a wrong one above the noise is found.
+#[test]
+fn causality_of_a_quiet_entry() {
+    let mut seed = 1u64;
+    let mut normal = || {
+        let mut sum = -6.0;
+        for _ in 0..12 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            sum += (seed >> 11) as f64 / (1u64 << 53) as f64;
+        }
+        sum
+    };
+    // S11 and S22 of `size`, turning by `turn` rad from point to point, S21 a line; noise everywhere
+    let mut net = |size: f64, turn: f64, noise: f64| {
+        let f: Vec<f64> = (0..250).map(|k| 1e7 + 6e6 * f64::from(k)).collect();
+        let mut s = Vec::new();
+        for k in 0..250 {
+            let at = |a: f64, x: f64| {
+                let (sin, cos) = fs_libm::sincos(x * f64::from(k));
+                c(a * cos, a * sin)
+            };
+            for (a, x) in [(size, turn), (0.9, -0.05), (0.9, -0.05), (size, turn)] {
+                let z = at(a, x);
+                s.push(c(z.re + noise * normal(), z.im + noise * normal()));
+            }
+        }
+        let p = NPort::new(f, vec![50.0; 2], s).unwrap();
+        check::check(&p, &check::Limits::default()).causality
+    };
+    for noise in [0.0, 1e-7, 1e-6, 1e-5, 1e-4] {
+        let r = net(5e-4, -0.02, noise).verdict;
+        let ok = r == Verdict::Pass || r == Verdict::Undecided && noise > 5e-6;
+        assert!(ok, "{noise}: {r:?}");
+        // the other way round
+        let r = net(5e-4, 0.04, noise).verdict;
+        let ok = r == Verdict::Fail || r == Verdict::Undecided && noise > 5e-6;
+        assert!(ok, "{noise}: {r:?}");
+    }
+    // too small to matter, noise or rounding (1e-15, turning the wrong way): the line decides
+    for (size, noise) in [(0.0, 1e-6), (1e-15, 0.0)] {
+        let r = net(size, 0.04, noise);
+        assert_eq!((r.verdict, r.quiet, r.undecided), (Verdict::Pass, 2, 0));
+    }
+    // steps of 100 degrees and more: not decided, whatever the noise
+    for turn in [1.75, 2.3, 3.0, -1.75, -2.3, -3.0] {
+        for noise in [0.0, 1e-4, 1e-2] {
+            assert_eq!(
+                net(0.4, turn, noise).verdict,
+                Verdict::Undecided,
+                "{turn} {noise}"
+            );
+        }
+    }
+}
+
+/// 1 pF in series, S21 wrong by 3e-4 at every point: five times too large at the first one.
+#[test]
+fn small_capacitor_wrong_at_the_lowest_points() {
+    let f: Vec<f64> = (0..250)
+        .map(|k| 1e5 * fs_libm::pow(10.0, f64::from(k) / 60.0))
+        .collect();
+    let mut s = Vec::new();
+    for f in &f {
+        let x = -1.0 / (std::f64::consts::TAU * f * 1e-12);
+        let d = 1e4 + x * x;
+        let through = c(1e4 / d, -100.0 * x / d + 3e-4);
+        let back = c(x * x / d, 100.0 * x / d);
+        s.extend([back, through, through, back]);
+    }
+    let p = NPort::new(f, vec![50.0; 2], s).unwrap();
+    let r = crate::part::part(&p, None).unwrap();
+    assert_eq!(r.kind, Some(crate::part::Kind::Capacitor));
+    assert!((r.value.unwrap() - 1e-12).abs() < 0.2e-12, "{r:?}");
+    assert!(r.remarks[0].starts_with("C differs"), "{r:?}");
+}

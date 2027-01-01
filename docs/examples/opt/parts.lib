@@ -1,0 +1,17 @@
+* Made-up capacitors with the inductance of their pads
+.subckt BULK a b
+C1 a b 220u Rser=9m Lser=2.2n
+.ends
+.subckt C10U a b
+C1 a b 7u Rser=3m Lser=0.75n
+.ends
+.subckt C1U a b
+C1 a b 0.9u Rser=6m Lser=0.55n
+.ends
+.subckt C100N a b
+C1 a b 0.1u Rser=15m Lser=0.45n
+.ends
+* another size, chosen by its values
+.subckt CAP a b params: C=1u ESR=5m ESL=0.5n
+C1 a b {C} Rser={ESR} Lser={ESL}
+.ends

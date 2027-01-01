@@ -30,6 +30,9 @@ enum Key {
 pub struct Pool {
     pub pool: ExprPool,
     map: HashMap<Key, ExprId>,
+    /// How deep each expression is, for [`fs_spec::stack`]: `.func` calls make one deeper than its
+    /// text was.
+    levels: Vec<u32>,
 }
 
 /// Fold `op` on constant operands with the semantics of the context ("two evaluation
@@ -60,7 +63,16 @@ impl Pool {
             Key::L(l) => ExprNode::Leaf(*l),
             Key::O(o, a) => ExprNode::Op(*o, a.clone()),
         };
+        let levels = match &n {
+            ExprNode::Op(_, a) => {
+                let of = |i: &ExprId| self.levels.get(*i as usize).copied().unwrap_or(0);
+                1 + a.iter().map(of).max().unwrap_or(0)
+            }
+            _ => 0,
+        };
+        fs_spec::stack::check(levels as usize);
         let id = self.pool.push(n);
+        self.levels.push(levels);
         self.map.insert(k, id);
         id
     }

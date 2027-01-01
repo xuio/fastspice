@@ -10,11 +10,12 @@
 //! ```
 
 use crate::cli::{Comp, Help, Pos, RAW_GLOB, Section, flag, opt as copt};
+use crate::emc::tests::emission::own_file;
 use crate::pool::JobsSpec;
 use fs_emi::analyze::{Measurement, Skip, Verdict, eng_fmt as eng};
 use fs_emi::{Band, Detectors, LimitClass, Options, QpModel, cm_dm, limits, measure};
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Exit code of a limit FAIL with `--fail-on-limit`.
@@ -112,7 +113,8 @@ pub static HELP: Help = Help {
                          MHz, QP and AVG; iec61000-6-3-lf: IEC 61000-6-3:2026 Table 4, 9-150 \
                          kHz, QP only (no AVG limit: the AVG verdict is N/A), band A; or none. \
                          More (CISPR 11, 14-1, 15, 32, IEC 61000-6-3; other ports, currents) are \
-                         listed by --limits help.",
+                         listed by --limits help. A name with a dot is a file with your own \
+                         limits.",
                 ),
                 copt(
                     "--band",
@@ -298,7 +300,11 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
                 a.opts.limits = if v.eq_ignore_ascii_case("none") {
                     None
                 } else {
-                    Some(LimitClass::parse(&v).ok_or_else(|| usage(no_limits(&v)))?)
+                    Some(match (LimitClass::parse(&v), own_file(Path::new(""), &v)) {
+                        (Some(c), _) => c,
+                        (None, Some(f)) => own_limits(&f, false).map_err(usage)?,
+                        _ => return Err(usage(no_limits(&v))),
+                    })
                 };
             }
             "--band" => {
@@ -404,6 +410,15 @@ fn parse(args: &[String]) -> Result<Option<Args>, (i32, String)> {
     }
     a.traces = traces;
     Ok(Some(a))
+}
+
+/// The limits of the user in `file`; `ask` as in [`limits::own`].
+pub(crate) fn own_limits(file: &Path, ask: bool) -> Result<LimitClass, String> {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let text =
+        std::fs::read_to_string(file).map_err(|e| format!("limits {}: {e}", file.display()))?;
+    let rows = text.trim_start_matches('\u{feff}').lines();
+    limits::own(&name, rows, crate::study_file::number_text, ask)
 }
 
 /// Why there is no `--limits V` here.
@@ -856,20 +871,23 @@ fn text(a: &Args, runs: &[Run], win: (f64, f64), verdict: Option<Verdict>, out: 
                     }
                 );
             }
-            if !m.rows.is_empty() {
+            for (m, name) in [(Some(m), "QP"), (m.peaks.as_deref(), "PK")] {
+                let Some(m) = m.filter(|m| !m.rows.is_empty()) else {
+                    continue;
+                };
                 let _ = writeln!(
                     out,
                     "  {:>12}  {:>7} {:>7} {:>7}  {:>7} {:>7} {:>7}  result",
-                    "f [MHz]", "QP", "limit", "margin", "AVG", "limit", "margin"
+                    "f [MHz]", name, "limit", "margin", "AVG", "limit", "margin"
                 );
                 for row in &m.rows {
                     let f = &row.row;
                     let _ = writeln!(
                         out,
-                        "  {:>12.5}  {} {:>7.2} {}  {} {} {}  {}{}",
+                        "  {:>12.5}  {} {} {}  {} {} {}  {}{}",
                         f.f / 1e6,
                         opt(f.qp, 7),
-                        f.qp_limit,
+                        opt(Some(f.qp_limit), 7),
                         opt(f.qp_margin, 7),
                         opt(f.av, 7),
                         opt(f.av_limit, 7),
@@ -879,7 +897,7 @@ fn text(a: &Args, runs: &[Run], win: (f64, f64), verdict: Option<Verdict>, out: 
                     );
                 }
             }
-            for w in &m.worst {
+            for w in m.worst.iter().chain(m.peaks.iter().flat_map(|p| &p.worst)) {
                 let _ = writeln!(
                     out,
                     "  pre-scan worst {} margin {:.2} dB at {}",
@@ -889,9 +907,14 @@ fn text(a: &Args, runs: &[Run], win: (f64, f64), verdict: Option<Verdict>, out: 
                 );
             }
             if let Some(c) = no_avg_limit(a, l) {
+                let rest = match (c.has_first(), c.peaks()) {
+                    (true, Some(_)) => "QP and peak",
+                    (true, None) => "QP",
+                    _ => "peak",
+                };
                 let _ = writeln!(
                     out,
-                    "  AVG verdict: N/A ({} has no AVG limit; the verdict is QP only)",
+                    "  AVG verdict: N/A ({} has no AVG limit; the verdict is {rest} only)",
                     c.label()
                 );
             }
@@ -1028,28 +1051,27 @@ fn json(a: &Args, runs: &[Run], win: (f64, f64), verdict: Option<Verdict>, out: 
             if no_avg_limit(a, l).is_some() {
                 out.push_str("\"avg_verdict\":\"N/A\",");
             }
-            let rows: Vec<String> = m
-                .rows
-                .iter()
-                .map(|row| {
-                    let f = &row.row;
-                    format!(
-                        "{{\"f\":{},\"qp\":{},\"qp_limit\":{},\"qp_margin\":{},\"avg\":{},\"avg_limit\":{},\"avg_margin\":{},\"pass\":{},\"resolved\":{}}}",
-                        jn(f.f),
-                        jo(f.qp),
-                        jn(f.qp_limit),
-                        jo(f.qp_margin),
-                        jo(f.av),
-                        jo(f.av_limit),
-                        jo(f.av_margin),
-                        f.pass,
-                        row.resolved
-                    )
-                })
-                .collect();
-            let worst: Vec<String> = m
-                .worst
-                .iter()
+            let rows = |m: &Measurement| -> Vec<String> {
+                (m.rows.iter())
+                    .map(|row| {
+                        let f = &row.row;
+                        format!(
+                            "{{\"f\":{},\"qp\":{},\"qp_limit\":{},\"qp_margin\":{},\"avg\":{},\"avg_limit\":{},\"avg_margin\":{},\"pass\":{},\"resolved\":{}}}",
+                            jn(f.f),
+                            jo(f.qp),
+                            jn(f.qp_limit),
+                            jo(f.qp_margin),
+                            jo(f.av),
+                            jo(f.av_limit),
+                            jo(f.av_margin),
+                            f.pass,
+                            row.resolved
+                        )
+                    })
+                    .collect()
+            };
+            let worst: Vec<String> = (m.worst.iter())
+                .chain(m.peaks.iter().flat_map(|p| &p.worst))
                 .map(|w| {
                     format!(
                         "{{\"det\":{},\"margin\":{},\"f\":{}}}",
@@ -1063,10 +1085,14 @@ fn json(a: &Args, runs: &[Run], win: (f64, f64), verdict: Option<Verdict>, out: 
             let _ = write!(
                 out,
                 "\"rows\":[{}],\"worst\":[{}],\"notices\":[{}]",
-                rows.join(","),
+                rows(m).join(","),
                 worst.join(","),
                 notices.join(",")
             );
+            if let Some(p) = &m.peaks {
+                let p = rows(p).join(",").replace("\"qp", "\"peak");
+                let _ = write!(out, ",\"peak_rows\":[{p}]");
+            }
             if a.scan {
                 let scans: Vec<String> = m
                     .scans
@@ -1135,20 +1161,32 @@ fn csv(a: &Args, runs: &[Run], out: &mut String) {
         }
         return;
     }
-    out.push_str("step,label,line,f_hz,qp,qp_limit,qp_margin,avg,avg_limit,avg_margin,pass,resolved,verdict\n");
+    // only with limits for the peak, which stands in the columns of the quasi-peak
+    let end = match a.opts.limits.and_then(LimitClass::peaks) {
+        Some(_) => [",detector", ",qp and avg", ",peak"],
+        None => [""; 3],
+    };
+    out.push_str(
+        "step,label,line,f_hz,qp,qp_limit,qp_margin,avg,avg_limit,avg_margin,pass,resolved,verdict",
+    );
+    out.push_str(end[0]);
+    out.push('\n');
     for r in runs {
         for l in &r.lines {
-            for row in &l.m.rows {
+            let peaks = l.m.peaks.iter().flat_map(|p| &p.rows);
+            for (row, end) in
+                (l.m.rows.iter().map(|r| (r, end[1]))).chain(peaks.map(|r| (r, end[2])))
+            {
                 let f = &row.row;
                 let _ = writeln!(
                     out,
-                    "{},{},{},{:?},{},{:?},{},{},{},{},{},{},{}",
+                    "{},{},{},{:?},{},{},{},{},{},{},{},{},{}{end}",
                     r.index,
                     cq(r.label.as_deref().unwrap_or("")),
                     cq(&l.name),
                     f.f,
                     cv(f.qp),
-                    f.qp_limit,
+                    cv(Some(f.qp_limit)),
                     cv(f.qp_margin),
                     cv(f.av),
                     cv(f.av_limit),

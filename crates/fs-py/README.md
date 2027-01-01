@@ -83,7 +83,7 @@ methods `exception()`, `raise_for_error()`, `to_dict()`, `bool(r) == r.ok`.
   noise block): `nf`, `nfmin` (dB), `rn` (ohm), `gopt` over `noise_f`; otherwise these are None.
   Tools (User guide 5.7, `sparam`), each change gives a new object: `deembed`, `embed`, `cascade`, `flip`,
   `renormalize`, `mixed`, `single_ended`, `select`, `window`; `quantities(gs, gl)` (return loss, delay,
-  stability, gains, circles by name), `noise(gs, circles)` and `check()`.
+  stability, gains, circles by name), `noise(gs, circles)`, `check()` and `tdr(port)`, the impedance along a line.
 - **Harmonic balance:** `result.hb` (`steps[k].hb`) of a `.hb` run with `vectors="all"` is a `Spectrum`: `tones`,
   `f`, `index`, `names`, `phasor(signal, line)` (complex PEAK value, cosine reference), `amplitude`, `dbv` (from
   the RMS value), `dbm(signal, line, z)`, `dc`, `waveform(signal)`, `table(signal)` and the functions of `.meas hb`
@@ -305,8 +305,8 @@ The dicts are the `--json` documents of `fastspice ibis`. Errors: `fastspice.ibi
   signals. Worker threads never touch Python objects.
 - **Timeout and cancellation** (`fs_cli::job::Control`): checked before loading, before every
   `.step` point, at every Newton iteration inside the engine (fs-core `Sim::set_interrupt`:
-  operating point and its homotopies, every transient step including those before `tstart`)
-  and at every 8th output row, so a timeout or Ctrl-C takes effect within one Newton iteration.
+  operating point and its homotopies, every transient step including those before `tstart`), at
+  every frequency of `.ac` and `.noise` and at every 8th output row of a transient, so a timeout or Ctrl-C takes effect within one Newton iteration.
   The stop unwinds out of the engine (no panic hook runs) and the job's `Sim` is dropped. The
   hook is installed only with a timeout or cancel flag and never changes a result.
 - **FP environment:** worker threads inherit the creating thread's FP environment; if a library

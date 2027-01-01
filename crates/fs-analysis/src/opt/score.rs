@@ -1,5 +1,6 @@
 //! Goals and the ranking of designs: limits first, then the objective.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 
 /// What is wanted of a measured value.
@@ -61,6 +62,83 @@ pub struct Reached {
     pub margin: Option<f64>,
     /// Number of conditions without a value.
     pub missing: usize,
+}
+
+/// A goal that needs no run: the sum over the parameters of what their value adds.
+#[derive(Clone, Debug)]
+pub struct Sum {
+    /// Index of the goal.
+    pub goal: usize,
+    /// Per parameter ([`super::Param::choice`]) what each of its values adds; empty: nothing.
+    pub of: Vec<Vec<f64>>,
+}
+
+impl Sum {
+    /// The sum of a design, without the noise of adding decimal numbers (0.1 + 0.1 + 0.1 is 0.3).
+    pub fn total(&self, values: &[f64]) -> f64 {
+        let one = |(of, v): (&Vec<f64>, &f64)| of.get(*v as usize).copied();
+        let s: f64 = self.of.iter().zip(values).filter_map(one).sum();
+        format!("{s:.12e}").parse().unwrap_or(s)
+    }
+}
+
+/// The sums of a search: what they rule out gets no run.
+#[derive(Default)]
+pub(super) struct Sums {
+    list: Vec<(Sum, Goal)>,
+    /// Designs that were ruled out: over a limit, and no better than one that was run.
+    pub skipped: [Cell<usize>; 2],
+}
+
+impl Sums {
+    pub fn new(sums: Vec<Sum>, goals: &Goals) -> Sums {
+        let of = |s: Sum| (goals.0.get(s.goal).cloned()).map(|g| (s, g));
+        Sums {
+            list: sums.into_iter().filter_map(of).collect(),
+            ..Sums::default()
+        }
+    }
+
+    /// The objective of a design, when it is a sum.
+    pub fn objective(&self, values: &[f64]) -> Option<f64> {
+        let (s, g) = self.list.iter().find(|(_, g)| !g.is_limit())?;
+        Some(g.cost(s.total(values)))
+    }
+
+    /// A run of this design is of no use next to one with the score `than`; it is counted.
+    pub fn skip(&self, values: &[f64], than: Score) -> bool {
+        let over = |(s, g): &(Sum, Goal)| g.is_limit() && g.cost(s.total(values)) > 0.0;
+        let why = if self.list.iter().any(over) {
+            0
+        } else if than.class == 0 && self.objective(values).is_some_and(|v| v > than.key) {
+            1
+        } else {
+            return false;
+        };
+        self.skipped[why].set(self.skipped[why].get() + 1);
+        true
+    }
+
+    /// The changes of one parameter (its index, the number of its new value) that bring a missed
+    /// limit on a sum closer the most; empty when no limit is missed or nothing helps.
+    pub fn ways_in(&self, values: &[f64]) -> Vec<(usize, usize)> {
+        let cost = |(s, g): &(Sum, Goal)| g.is_limit().then(|| g.cost(s.total(values)));
+        let missed = |x: &&(Sum, Goal)| cost(x).is_some_and(|c| c > 0.0);
+        let Some((s, g)) = self.list.iter().find(missed) else {
+            return vec![];
+        };
+        let total = s.total(values);
+        let above = matches!(g.want, Want::Limits { max: Some(m), .. } if total > m);
+        let mut out = vec![];
+        for (i, (of, v)) in s.of.iter().zip(values).enumerate() {
+            let sign = if above { 1.0 } else { -1.0 };
+            let best = (0..of.len()).min_by(|a, b| (sign * of[*a]).total_cmp(&(sign * of[*b])));
+            if let Some(b) = best.filter(|b| of[*b] != of[*v as usize]) {
+                out.push((i, b));
+            }
+        }
+        out
+    }
 }
 
 /// Rank of a design; smaller is better. Equal scores are ordered by the lower design number.

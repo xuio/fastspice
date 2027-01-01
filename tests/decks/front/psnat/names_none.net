@@ -1,0 +1,7 @@
+* PSpice: K, Q, E are given nowhere: three refusals
+R1 a 0 {K}
+R2 a 0 {Q}
+R3 a 0 {E}
+V1 a 0 1
+.op
+.end

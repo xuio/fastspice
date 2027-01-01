@@ -1,0 +1,17 @@
+* PSpice: DM from the calling subcircuit (3) and from the deck (7): both take the deck's with a warning
+.param GL=7 DM=7
+X1 a TOP
+V1 a 0 1
+.SUBCKT TOP a
+.PARAM DM=3
+X1 a LOW
+X2 a USE
+.ENDS
+.SUBCKT LOW a PARAMS: DM={DM}
+R1 a 0 {DM}
+.ENDS
+.SUBCKT USE a
+R4 a 0 {DM}
+.ENDS
+.op
+.end

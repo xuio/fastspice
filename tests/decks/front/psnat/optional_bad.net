@@ -1,0 +1,11 @@
+* PSpice: too few nodes, too many nodes, a default node that is not global
+VA a 0 1
+X1 HALF
+X2 o2 a 0 a HALF
+X3 o3 HALF
+.SUBCKT HALF o OPTIONAL: vdd=sup vss=0 PARAMS: R=1k TEXT: FILE="none.dat"
+R1 vdd o {R}
+R2 o vss 1k
+.ENDS
+.OP
+.END

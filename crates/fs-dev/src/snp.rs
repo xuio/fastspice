@@ -16,13 +16,14 @@
 //! inverse of the reference impedances: so they are the same S with the references divided by `n`,
 //! exactly. The noise waves keep their correlation matrix (the noise currents then add in power).
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use fs_ir::{Analysis, Circuit, InstId, InstKind, Instance, SnpBlock, SnpDc};
+use fs_ir::{Analysis, Circuit, InstId, InstKind, Instance, SnpBlock, SnpDc, SnpFits};
 use fs_sparam::block::{Block, COARSE, DOUBT, DcFrom, DcValue, Quality, dc_value};
 use fs_sparam::impedance::{PartKind, part_kind};
 use fs_sparam::low_end::Likely;
-use fs_sparam::model::{Dc, hz, resistances};
+use fs_sparam::memo::Memo;
+use fs_sparam::model::{Dc, TOO_FAR, hz, resistances};
 use fs_sparam::ohms::{HIDES, Spread, uncertain};
 use fs_sparam::stored::{self, Fit, Form};
 use fs_sparam::{C64, NPort, NoisePoint};
@@ -50,6 +51,24 @@ struct Resolved {
     bad_noise: Option<String>,
     /// The file is a model file: every analysis uses the model, `block` holds samples of it.
     model: Option<Arc<Fitted>>,
+    /// What only the log lines need, made with the first ones: the kind of a part, the text of the
+    /// resistances at 0 Hz, the doubt about them, and [`Block::doubt`] by its frequency.
+    kind: OnceLock<Option<PartKind>>,
+    ohms: OnceLock<String>,
+    unsure: OnceLock<Option<String>>,
+    doubt: Memo<(f64, f64)>,
+}
+
+impl Resolved {
+    fn ohms(&self) -> &str {
+        self.ohms.get_or_init(|| {
+            let spread = match self.dc.from {
+                DcFrom::LowEnd => Spread::of_low_end(self.block.net(), self.dc.error),
+                _ => Spread::default(),
+            };
+            resistances(&self.dc.s0, self.block.net().z0(), &spread)
+        })
+    }
 }
 
 fn quality(b: &SnpBlock) -> Quality {
@@ -75,31 +94,88 @@ fn noise_rows(b: &SnpBlock) -> Vec<NoisePoint> {
         .collect()
 }
 
-/// `Err((key, message))`.
-fn resolve(b: &SnpBlock) -> Result<Resolved, (&'static str, String)> {
-    let no = |key, e: fs_sparam::Error| (key, format!("{}: {}", b.file, e.msg));
+/// Key and message without the name of the file.
+type Refusal = (&'static str, String);
+
+/// What the cards of one file share, in the store of its data ([`fs_ir::SnpFits`]).
+struct Prepared {
+    net: Result<Arc<NPort>, Refusal>,
+    /// By [`resolve_key`]. A `.step` of `dc=` has a card per point: the last ones stay.
+    cards: Memo<Result<Arc<Resolved>, Refusal>>,
+}
+
+/// Most cards of one file kept at a time: more than threads that work on different ones.
+const CARDS: usize = 16;
+
+/// Everything of the card that [`prepare`] depends on besides the data. All fields are named here, so
+/// that a new one has to be decided on.
+fn resolve_key(b: &SnpBlock) -> Vec<u64> {
+    let SnpBlock {
+        active,
+        active_given,
+        // only whether it is there: refused with a model file
+        max_error,
+        dc,
+        // every file has its own store
+        data: _,
+        // for messages alone, see `resolve`
+        name: _,
+        file: _,
+    } = b;
+    let flags = [*active, *active_given, max_error.is_some()];
+    let mut key = flags.map(u64::from).to_vec();
+    match dc {
+        SnpDc::Data => key.push(0),
+        SnpDc::Open => key.push(1),
+        SnpDc::Short => key.push(2),
+        SnpDc::Thru => key.push(3),
+        SnpDc::Values(v) => {
+            key.push(4);
+            key.extend(v.iter().map(|x| x.to_bits()));
+        }
+    }
+    key
+}
+
+/// The card, ready for use: made once per process for all runs, step points and workers that share the
+/// data. `Err((key, message))`.
+fn resolve(b: &SnpBlock) -> Result<Arc<Resolved>, Refusal> {
     let d = &*b.data;
-    let c64 = |v: &(f64, f64)| C64::new(v.0, v.1);
-    let net = NPort::new(d.f.clone(), d.z0.clone(), d.s.iter().map(c64).collect())
-        .map_err(|e| no("file", e))?;
+    let all = d.fits.get(SnpFits::PREPARED.to_vec(), || {
+        let s = d.s.iter().map(|v| C64::new(v.0, v.1)).collect();
+        let net = NPort::new(d.f.clone(), d.z0.clone(), s);
+        Prepared {
+            net: net.map(Arc::new).map_err(|e| ("file", e.msg)),
+            cards: Memo::new(CARDS),
+        }
+    });
+    let make = || prepare(b, all.net.clone()?).map(Arc::new);
+    let r = all.cards.get(resolve_key(b), make);
+    (*r).clone()
+        .map_err(|(key, msg)| (key, format!("{}: {msg}", b.file)))
+}
+
+fn prepare(b: &SnpBlock, net: Arc<NPort>) -> Result<Resolved, Refusal> {
+    let no = |key, e: fs_sparam::Error| (key, e.msg);
+    let d = &*b.data;
     let mut model = None;
     if !d.model.is_empty() {
         if b.dc != SnpDc::Data {
             let msg = "dc= does not go with a model file: its S(0) was fixed when it was made";
-            return Err(("dc", format!("{}: {msg}", b.file)));
+            return Err(("dc", msg.into()));
         }
         if b.max_error.is_some() {
             let msg = "maxerr= does not go with a model file: it belongs to `fastspice snp`";
-            return Err(("maxerr", format!("{}: {msg}", b.file)));
+            return Err(("maxerr", msg.into()));
         }
         if b.active_given {
             let msg = "active= does not go with a model file: it belongs to `fastspice snp`";
-            return Err(("active", format!("{}: {msg}", b.file)));
+            return Err(("active", msg.into()));
         }
         // the key of no fit: those have more words
         let m = (d.fits).get(vec![0], || stored::decode(&d.model).map_err(|e| e.msg));
         if let Err(e) = &*m {
-            return Err(("file", format!("{}: {e}", b.file)));
+            return Err(("file", e.clone()));
         }
         model = Some(m);
     }
@@ -116,11 +192,16 @@ fn resolve(b: &SnpBlock) -> Result<Resolved, (&'static str, String)> {
         SnpDc::Values(v) => Dc::Values(v.clone()),
     };
     let dc = dc_value(&net, &dc, &q, b.active).map_err(|e| no("dc", e))?;
-    let noisy = (net.clone().with_noise(noise_rows(b))).and_then(|n| Block::new(Arc::new(n), &dc));
-    let (block, bad_noise) = match noisy {
+    // most files have no noise block: then the cards share the data
+    let noisy = if d.noise.is_empty() {
+        Ok(Arc::clone(&net))
+    } else {
+        ((*net).clone().with_noise(noise_rows(b))).map(Arc::new)
+    };
+    let (block, bad_noise) = match noisy.and_then(|n| Block::new(n, &dc)) {
         Ok(b) => (b, None),
         Err(e) => {
-            let b = Block::new(Arc::new(net), &dc).map_err(|e| no("file", e))?;
+            let b = Block::new(net, &dc).map_err(|e| no("file", e))?;
             (b, Some(e.msg))
         }
     };
@@ -130,6 +211,10 @@ fn resolve(b: &SnpBlock) -> Result<Resolved, (&'static str, String)> {
         passive,
         bad_noise,
         model,
+        kind: OnceLock::new(),
+        ohms: OnceLock::new(),
+        unsure: OnceLock::new(),
+        doubt: Memo::new(4),
     })
 }
 
@@ -218,8 +303,7 @@ fn card_of<'a>(c: &'a Circuit, inst: &Instance) -> Option<&'a SnpBlock> {
 }
 
 struct SnpSource {
-    block: Block,
-    model: Option<Arc<Fitted>>,
+    card: Arc<Resolved>,
     /// The reference impedances of the file over `M=`, in the order of the ports of the element.
     z0: Vec<f64>,
     s: Vec<C64>,
@@ -233,11 +317,11 @@ struct SnpSource {
 impl Source for SnpSource {
     fn rows(&mut self, omega: f64, rows: &mut Rows) {
         let f = omega / std::f64::consts::TAU;
-        match self.model.as_deref() {
+        match self.card.model.as_deref() {
             Some(Ok(m)) => self.s.copy_from_slice(&m.eval(f)),
-            _ => self.block.s(f, &mut self.s),
+            _ => self.card.block.s(f, &mut self.s),
         }
-        self.c = self.block.waves(f, &self.s);
+        self.c = self.card.block.waves(f, &self.s);
         if self.order.is_empty() {
             rows.from_s(&self.s, &self.z0);
             return;
@@ -315,13 +399,129 @@ fn misplaced(kind: PartKind, t: &[u32], uses: impl Fn(u32) -> usize) -> Option<&
     }
 }
 
-/// The log lines of all S-parameter files, one group per `.snp` card (cards that decline have
-/// none): everything that is not simply the content of the file.
-pub fn notices(c: &Circuit) -> Vec<String> {
-    let mut out = Vec::new();
-    if c.snps.is_empty() {
-        return out;
+/// A line about a file, or about the element `part` with it.
+struct Line<'a> {
+    level: &'a str,
+    file: &'a str,
+    part: Option<&'a str>,
+    text: String,
+}
+
+/// Up to this many files have their own lines each.
+const FEW: usize = 3;
+
+/// The number of different names, and the first ones as text.
+fn list<'a>(names: impl Iterator<Item = &'a str>) -> (usize, String) {
+    let mut seen = fs_ir::fx::FxHashSet::default();
+    let v: Vec<&str> = names.filter(|n| seen.insert(*n)).collect();
+    let more = v.len().saturating_sub(FEW);
+    let first = v[..v.len() - more].join(", ");
+    (v.len(), format!("{first} and {more} more"))
+}
+
+/// `text` with `\0` in place of its measured numbers (with a point, an exponent or a unit, or an order; the
+/// number of a port is none), and these numbers: the size and the text with the unit.
+fn numbers(text: &str) -> (String, Vec<(f64, String)>) {
+    let bare = |w: &str| w.trim_matches(['(', ')', ',', ';', ':', '.']).to_string();
+    let factor = |w: &str| {
+        let units = ["Hz", "ohm", "F", "H", "%"];
+        let k = units.iter().find_map(|u| w.strip_suffix(u))?;
+        let at = if k.is_empty() { 4 } else { "pnum kMG".find(k)? };
+        Some([1e-12, 1e-9, 1e-6, 1e-3, 1.0, 1e3, 1e6, 1e9][at])
+    };
+    let (mut shape, mut out, mut last) = (String::new(), Vec::new(), "");
+    let mut words = text.split(' ').peekable();
+    while let Some(w) = words.next() {
+        let mut n = bare(w);
+        let next = words.peek().map_or(String::new(), |u| bare(u));
+        let by = factor(&next).filter(|_| w.ends_with(&n));
+        let mut place = w.to_string();
+        if let Ok(x) = n.parse::<f64>()
+            && (by.is_some() || n.contains(['.', 'e']) || last == "order")
+        {
+            place = w.replacen(&n, "\0", 1);
+            if by.is_some() {
+                place += &words.next().unwrap_or("").replacen(&next, "", 1);
+                n = format!("{n} {next}");
+            }
+            out.push((x * by.unwrap_or(1.0), n));
+        }
+        shape = shape + &place + " ";
+        last = w;
     }
+    shape.pop();
+    (shape, out)
+}
+
+/// The lines as text. What is said in the same words of more than [`FEW`] files is one line in the place of
+/// the first one. A number that differs is there with its smallest and its largest value, in a warning with
+/// their files.
+fn grouped(lines: &[Line]) -> Vec<String> {
+    let shapes: Vec<_> = lines.iter().map(|l| numbers(&l.text)).collect();
+    let mut groups: std::collections::BTreeMap<_, Vec<usize>> = Default::default();
+    for (k, l) in lines.iter().enumerate() {
+        let key = (l.level, l.part.is_some(), &shapes[k].0);
+        groups.entry(key).or_default().push(k);
+    }
+    let mut out = Vec::new();
+    for ((level, _, shape), all) in groups {
+        let (n, files) = list(all.iter().map(|&k| lines[k].file));
+        if n <= FEW {
+            out.extend(all.iter().map(|&k| {
+                let Line {
+                    file, text, part, ..
+                } = &lines[k];
+                let part = part.map_or(String::new(), |p| format!("{p}: "));
+                (k, format!("{level}: S-parameter file {file}: {part}{text}"))
+            }));
+            continue;
+        }
+        let mut line = format!("{level}: S-parameter files {files}: ");
+        if lines[all[0]].part.is_some() {
+            line += &(list(all.iter().filter_map(|&k| lines[k].part)).1 + ": ");
+        }
+        for (i, piece) in shape.split('\0').enumerate() {
+            if i > 0 {
+                let at = |k: &usize| &shapes[*k].1[i - 1];
+                let by = |a: &&usize, b: &&usize| at(a).0.total_cmp(&at(b).0);
+                let ends = [all.iter().min_by(by), all.iter().max_by(by)].map(|k| *k.unwrap());
+                let [lo, hi] = ends.map(|k| at(&k).1.clone());
+                let [a, b] = ends.map(|k| lines[k].file);
+                line += &match level {
+                    _ if lo == hi => lo,
+                    "WARNING" => format!("{lo} ({a}) .. {hi} ({b})"),
+                    _ => format!("{lo} .. {hi}"),
+                };
+            }
+            line += piece;
+        }
+        out.push((all[0], line));
+    }
+    out.sort();
+    out.into_iter().map(|l| l.1).collect()
+}
+
+/// Whether `dc=` says what the first point shows: a capacitor between two ports, or one to ground.
+fn capacitor(dc: &SnpDc, s: &[C64]) -> bool {
+    let side = match dc {
+        SnpDc::Open => 1.0,
+        SnpDc::Thru => -1.0,
+        _ => return false,
+    };
+    // in series S11 + S21 = 1, to ground S21 - S11 = 1
+    let &[r, _, t, _] = s else { return false };
+    let off = fs_libm::hypot(t.re + side * r.re - 1.0, t.im + side * r.im);
+    off < 0.4 * fs_libm::hypot(r.re, r.im) && side * t.im > 0.0
+}
+
+/// The log lines of all S-parameter files, one group per `.snp` card (cards that decline have
+/// none): everything that is not simply the content of the file. More than [`FEW`] files: [`grouped`].
+pub fn notices(c: &Circuit) -> Vec<String> {
+    if c.snps.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let many = list(c.snps.iter().map(|b| &b.file[..])).0 > FEW;
     let range = sweeps(c);
     let noisy = c.wants_noise();
     let mut uses: fs_ir::fx::FxHashMap<u32, usize> = Default::default();
@@ -330,12 +530,20 @@ pub fn notices(c: &Circuit) -> Vec<String> {
     }
     for (id, b) in c.snps.iter().enumerate() {
         let Ok(r) = resolve(b) else { continue };
-        let mut say = |level: &str, text: String| {
-            out.push(format!("{level}: S-parameter file {}: {text}", b.file));
+        let (file, about) = (&b.file, std::cell::Cell::new(None));
+        let mut say = |level, text| {
+            let part = about.take();
+            out.push(Line {
+                level,
+                file,
+                part,
+                text,
+            });
         };
         let q = quality(b);
         let net = r.block.net();
-        let f1 = net.f()[usize::from(net.f()[0] == 0.0)];
+        let first = usize::from(net.f()[0] == 0.0);
+        let f1 = net.f()[first];
         let last = net.f()[net.f().len() - 1];
         for t in &b.data.notices {
             say("NOTICE", t.clone());
@@ -346,7 +554,7 @@ pub fn notices(c: &Circuit) -> Vec<String> {
         if let Some(t) = snptran::wrong_unit(last) {
             say("WARNING", t);
         }
-        if let Some(kind) = part_kind(net) {
+        if let Some(kind) = *r.kind.get_or_init(|| part_kind(net)) {
             let mine = |i: &&Instance| {
                 i.kind == InstKind::SParam
                     && params::num(&i.params, "snp").is_some_and(|k| k as usize == id)
@@ -354,7 +562,8 @@ pub fn notices(c: &Circuit) -> Vec<String> {
             for i in c.instances.iter().filter(mine) {
                 let at = |u: u32| uses.get(&u).copied().unwrap_or(0);
                 if let Some(e) = misplaced(kind, &i.terminals, at) {
-                    say("WARNING", format!("{}: the file {e}", i.name));
+                    about.set(Some(&i.name[..]));
+                    say("WARNING", format!("the file {e}"));
                 }
             }
         }
@@ -443,7 +652,7 @@ pub fn notices(c: &Circuit) -> Vec<String> {
                      capacitor, a transformer or a coil to ground that acts only far below {} cannot be \
                      seen in this file; \
                      dc= sets the value",
-                    resistances(&r.dc.s0, net.z0(), &Spread::of_low_end(net, r.dc.error)),
+                    r.ohms(),
                     r.dc.error,
                     hz(f1)
                 ),
@@ -455,11 +664,12 @@ pub fn notices(c: &Circuit) -> Vec<String> {
                      most likely: {} ({}; {:.1e} from S at the first point). .op, .dc and the start of \
                      .tran depend on it; dc= sets the value",
                     hz(f1),
-                    resistances(&r.dc.s0, net.z0(), &Spread::default()),
+                    r.ohms(),
                     reason(how),
                     r.dc.step
                 ),
             ),
+            DcFrom::User if many && capacitor(&b.dc, net.at(first)) => {}
             DcFrom::User => say(
                 "NOTICE",
                 format!(
@@ -469,7 +679,12 @@ pub fn notices(c: &Circuit) -> Vec<String> {
                 ),
             ),
         }
-        if q.coarse > COARSE {
+        // the model for .tran knows from where on
+        let said = || {
+            let known = |t: &String| t.starts_with(TOO_FAR);
+            has_tran(c) && matches!(&*model_of(b, &r), Ok(m) if m.warnings.iter().any(known))
+        };
+        if q.coarse > COARSE && !said() {
             say(
                 "WARNING",
                 format!(
@@ -494,8 +709,9 @@ pub fn notices(c: &Circuit) -> Vec<String> {
                 say(level, text);
             }
         }
-        if row && let Some(t) = uncertain(&r.dc.s0, net.z0(), &Spread::of_row(net)) {
-            say("WARNING", t);
+        let unsure = || uncertain(&r.dc.s0, net.z0(), &Spread::of_row(net));
+        if row && let Some(t) = r.unsure.get_or_init(unsure) {
+            say("WARNING", t.clone());
         }
         let Some((lo, hi)) = range else { continue };
         if r.dc.from != DcFrom::Row && lo < f1 * (1.0 - 1e-9) {
@@ -509,7 +725,7 @@ pub fn notices(c: &Circuit) -> Vec<String> {
             );
         }
         if lo < f1 * (1.0 - 1e-9) {
-            let (d, at) = r.block.doubt(lo);
+            let (d, at) = *(r.doubt).get(vec![lo.to_bits()], || r.block.doubt(lo));
             if !(d <= DOUBT) {
                 say(
                     "WARNING",
@@ -518,6 +734,17 @@ pub fn notices(c: &Circuit) -> Vec<String> {
                          uncertain by about {d:.1e} near {}; use a file that starts lower",
                         hz(f1),
                         hz(at)
+                    ),
+                );
+            } else if r.dc.from == DcFrom::Row {
+                say(
+                    "NOTICE",
+                    format!(
+                        "it has no points between 0 Hz and {}, the analysis starts at {}: a smooth curve \
+                         is taken there; a capacitance that changes below {} is not seen",
+                        hz(f1),
+                        hz(lo),
+                        hz(f1)
                     ),
                 );
             }
@@ -553,7 +780,7 @@ pub fn notices(c: &Circuit) -> Vec<String> {
             );
         }
     }
-    out
+    grouped(&out)
 }
 
 /// The DC connections of an element for the floating-node rule of the core, from
@@ -678,8 +905,7 @@ impl DeviceKind for SnpElement {
                 z0,
                 own: vec![C64::new(0.0, 0.0); order.len() * order.len()],
                 order,
-                block: r.block,
-                model: r.model,
+                card: r,
                 s: vec![C64::new(0.0, 0.0); n * n],
                 c: None,
             };
@@ -690,5 +916,149 @@ impl DeviceKind for SnpElement {
             }
         }
         Ok(Some(Box::new(group)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fs_ir::SnpData;
+
+    /// 2 ohm and 5 nH in series.
+    fn data() -> SnpData {
+        let f: Vec<f64> = (1..=40).map(|k| f64::from(k) * 1e7).collect();
+        let point = |f: &f64| {
+            let z = C64::new(2.0, std::f64::consts::TAU * f * 5e-9);
+            let k = 1.0 / ((z.re + 100.0) * (z.re + 100.0) + z.im * z.im);
+            let t = (100.0 * (z.re + 100.0) * k, -100.0 * z.im * k);
+            let r = (1.0 - t.0, -t.1);
+            [r, t, t, r]
+        };
+        SnpData {
+            s: f.iter().flat_map(point).collect(),
+            z0: vec![50.0; 2],
+            f,
+            ..SnpData::default()
+        }
+    }
+
+    /// Up to three files keep their lines. For more there is one line with three names, and the ends of a
+    /// number that differs; the number of a port stays, and so does a line that only one file has.
+    #[test]
+    fn many_files_say_it_once() {
+        let f = ["a", "b", "c", "d", "e"];
+        let line = |k: usize, level, part, text: String| Line {
+            level,
+            file: f[k],
+            part,
+            text,
+        };
+        let of = |n: usize| {
+            let mut v = Vec::new();
+            for k in 0..n {
+                let at = [3.0, 20.0, 0.5, 7.0, 1.0][k];
+                v.push(line(
+                    k,
+                    "WARNING",
+                    None,
+                    format!("ends at {}, port 1", hz(at * 1e5)),
+                ));
+                v.push(line(
+                    k,
+                    "NOTICE",
+                    None,
+                    format!("order {}, {at:.1e} off (2 %)", 4 * k + 8),
+                ));
+                v.push(line(k, "WARNING", Some(f[k]), "the file".into()));
+            }
+            v.push(line(1, "WARNING", None, "ends at 1 MHz, port 2".into()));
+            grouped(&v)
+        };
+        let three = of(3);
+        assert_eq!(three.len(), 10);
+        assert_eq!(
+            three[0],
+            "WARNING: S-parameter file a: ends at 300 kHz, port 1"
+        );
+        assert_eq!(
+            three[1],
+            "NOTICE: S-parameter file a: order 8, 3.0e0 off (2 %)"
+        );
+        assert_eq!(three[2], "WARNING: S-parameter file a: a: the file");
+        assert_eq!(
+            of(5),
+            [
+                "WARNING: S-parameter files a, b, c and 2 more: ends at 50 kHz (c) .. 2 MHz (b), port 1",
+                "NOTICE: S-parameter files a, b, c and 2 more: order 8 .. 24, 5.0e-1 .. 2.0e1 off (2 %)",
+                "WARNING: S-parameter files a, b, c and 2 more: a, b, c and 2 more: the file",
+                "WARNING: S-parameter file b: ends at 1 MHz, port 2",
+            ]
+        );
+    }
+
+    #[test]
+    fn dc_of_a_capacitor() {
+        // z = Z / 100 in series: S21 = 1 / (1 + z); y = 50 Y / 2 to ground: S21 = 1 / (1 + y)
+        let of = |side: f64, re: f64, im: f64| {
+            let d = (1.0 + re) * (1.0 + re) + im * im;
+            let t = C64::new((1.0 + re) / d, -im / d);
+            let r = C64::new(side * (1.0 - t.re), -side * t.im);
+            [r, t, t, r]
+        };
+        for x in [1e-4, 0.1, 30.0] {
+            assert!(capacitor(&SnpDc::Open, &of(1.0, 1e-5, -x)));
+            assert!(!capacitor(&SnpDc::Open, &of(1.0, 1e-5, x)), "a coil");
+            assert!(capacitor(&SnpDc::Thru, &of(-1.0, 1e-5, x)));
+            assert!(!capacitor(&SnpDc::Open, &of(-1.0, 1e-5, x)));
+            assert!(!capacitor(&SnpDc::Short, &of(1.0, 1e-5, -x)));
+        }
+    }
+
+    /// Cards of one file share one preparation if they say the same, and only then; the name of the file
+    /// stays that of each card.
+    #[test]
+    fn a_card_is_prepared_once() {
+        let data = Arc::new(data());
+        let card = |file: &str, dc, active| SnpBlock {
+            name: "n".into(),
+            file: file.into(),
+            data: Arc::clone(&data),
+            dc,
+            active,
+            max_error: None,
+            active_given: false,
+        };
+        let of = |b: &SnpBlock| resolve(b).map_err(|e| e.1);
+        let a = of(&card("a", SnpDc::Data, false)).unwrap();
+        assert!(Arc::ptr_eq(
+            &a,
+            &of(&card("b", SnpDc::Data, false)).unwrap()
+        ));
+        let values = |r: f64| SnpDc::Values(vec![r, 1.0 - r, 1.0 - r, r]);
+        let others = [
+            card("a", SnpDc::Open, false),
+            card("a", SnpDc::Data, true),
+            card("a", values(0.02), false),
+            card("a", values(0.03), false),
+        ];
+        let mut seen = vec![a];
+        for b in &others {
+            let r = of(b).unwrap();
+            assert!(seen.iter().all(|x| !Arc::ptr_eq(x, &r)));
+            // the result is that of a card alone with its data
+            let alone = SnpBlock {
+                data: Arc::new((*data).clone()),
+                ..b.clone()
+            };
+            assert_eq!(of(&alone).unwrap().dc, r.dc);
+            assert_eq!(r.block.net().s(), seen[0].block.net().s());
+            seen.push(r);
+        }
+        assert_eq!(seen[3].dc.s0[0], 0.02);
+        assert_eq!(seen[4].dc.s0[0], 0.03);
+        for file in ["a", "b"] {
+            let e = of(&card(file, values(1.5), false)).err().unwrap();
+            assert!(e.starts_with(&format!("{file}: dc= has gain")), "{e}");
+        }
     }
 }

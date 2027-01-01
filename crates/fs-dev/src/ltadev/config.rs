@@ -266,6 +266,7 @@ impl OffProg {
     /// As [`OffProg::compile`]; `rich` also accepts the plain functions of [`rich_op`].
     pub fn compile_with(pool: &ExprPool, id: ExprId, rich: bool) -> Result<OffProg, String> {
         fn go(pool: &ExprPool, id: ExprId, rich: bool, ops: &mut Vec<OffOp>) -> Result<(), String> {
+            fs_spec::stack::check(0);
             match pool.get(id) {
                 ExprNode::Const(c) => ops.push(OffOp::Const(*c)),
                 ExprNode::Leaf(Leaf::V(u) | Leaf::Branch(u)) => ops.push(OffOp::X(*u)),

@@ -7,8 +7,10 @@ mod cispr14_1;
 mod cispr15;
 mod cispr32;
 mod iec61000_6_3;
+mod own;
 mod table;
 
+pub use own::parse as own;
 pub use table::{Detector, Quantity, Seg, Table, With, all, field, find, missing};
 
 use std::f64::consts::SQRT_2;
@@ -89,6 +91,24 @@ impl LimitClass {
             _ => With::Lisn,
         }
     }
+    /// The detector whose reading is held against [`Limit::qp`].
+    pub fn first(self) -> Detector {
+        self.own().map_or(Detector::QuasiPeak, |t| t.first)
+    }
+    /// Limits of the user ([`own()`]).
+    pub fn own(self) -> Option<&'static Table> {
+        match self {
+            LimitClass::Table(t) if t.own => Some(t),
+            _ => None,
+        }
+    }
+    pub fn has_first(self) -> bool {
+        self.own().is_none_or(|t| !t.qp.is_empty())
+    }
+    /// The limits of the peak, which need a pass of their own.
+    pub fn peaks(self) -> Option<LimitClass> {
+        self.own()?.peaks.map(LimitClass::Table)
+    }
     /// Whether the class has AVG limits. Without them AVG readings are not judged: the AVG
     /// verdict is "not applicable", never a PASS.
     pub fn has_avg(self) -> bool {
@@ -103,7 +123,8 @@ impl LimitClass {
 pub const LIMIT_F0: f64 = 150e3;
 pub const LIMIT_F1: f64 = 30e6;
 
-/// QP and AVG limit (dBuV) at one frequency; `avg` is `None` for a class without AVG limits.
+/// QP and AVG limit (dBuV) at one frequency; `avg` is `None` for a class without AVG limits, `qp`
+/// infinite where only the average has one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limit {
     pub qp: f64,
@@ -127,10 +148,14 @@ pub fn limit_at(cls: LimitClass, f: f64) -> Option<Limit> {
         return None;
     }
     match cls {
-        LimitClass::Table(t) => Some(Limit {
-            qp: t.at(Detector::QuasiPeak, f)?,
-            avg: t.at(Detector::Average, f),
-        }),
+        LimitClass::Table(t) => {
+            let (qp, avg) = (t.at(Detector::QuasiPeak, f), t.at(Detector::Average, f));
+            qp.or(avg)?;
+            Some(Limit {
+                qp: qp.unwrap_or(f64::INFINITY),
+                avg,
+            })
+        }
         LimitClass::Iec61000_6_3Lf => {
             let qp = if f < 50e3 {
                 log_interp(f, 9e3, 120.5, 50e3, 110.0)
@@ -375,7 +400,7 @@ pub fn worst_margin(
     let mut best: Option<(f64, f64)> = None;
     for (&f, &v) in freq.iter().zip(level_db) {
         let Some(l) = limit(f) else { continue };
-        if !v.is_finite() {
+        if !(v.is_finite() && l.is_finite()) {
             continue;
         }
         let m = l - v;

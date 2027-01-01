@@ -202,6 +202,64 @@ fn opt_on_two_machines_is_the_local_one() {
     assert!(c.get("adjust.tol.runs.jsonl") == check, "{err}");
 }
 
+/// Places with real parts: the other machine gets the files of every choice.
+#[test]
+fn chosen_parts_on_two_machines_are_the_local_ones() {
+    let c = Case::new("parts");
+    let deck = DECK.replace("X1 in y box", "X1 in y box\nX5 y 0 cap\nX6 out 0 cap");
+    let put = |n: &str, t: &str| std::fs::write(c.dir.path().join(n), t).unwrap();
+    put("a.cir", &deck.replace(".tran", ".lib caps.lib\n.tran"));
+    put(
+        "caps.lib",
+        ".subckt cap a b params: c=1n\nC1 a b {c}\n.ends\n",
+    );
+    put("more.lib", ".subckt rc a b\nC1 a 1 1n\nR1 1 b 100\n.ends\n");
+    put(
+        "a.toml",
+        "deck = \"a.cir\"\nruns = 10\n[parts]\nc = [\"cap\", \"cap c=3n\", \"cap c=10n\", \"open\", \
+         { part = \"rc\", file = \"more.lib\" }, \"cap c=200p\"]\n[param]\nX5 = { parts = \"c\" }\n\
+         X6 = { parts = \"c\", start = \"open\" }\n[goal]\nvmax = \"minimize\"\nvout = { min = -1 }\n\
+         [tolerance]\nRk = \"5%\"\n[optimize]\nmax_designs = 25\n",
+    );
+    let args = "opt a.toml --no-ltspice-lib";
+    let want = c.alone(args, "a.runs.jsonl");
+    let check = c.get("a.tol.runs.jsonl");
+    assert!(want.1.contains("X5") && !check.is_empty(), "{}", want.1);
+    let err = c.same(&want, args, "a.runs.jsonl", &["hostA", "hostB"]);
+    assert!(runs(&err, "hostA") > 0 && runs(&err, "hostB") > 0, "{err}");
+    assert!(c.get("a.tol.runs.jsonl") == check, "{err}");
+}
+
+/// An `.ac` study with an S-parameter file goes the short way on other machines too.
+#[test]
+fn the_short_way_on_two_machines() {
+    let c = Case::new("short");
+    let mut deck = String::from("* a\n.snp AMP \"amp.s2p\"\nV1 in 0 AC 1\nXA in n0 AMP\n");
+    for i in 0..9 {
+        deck += &format!("R{i} n{i} n{} 10\nCf{i} n{i} 0 10p\n", i + 1);
+    }
+    deck += "C1 n9 0 1n\n.ac dec 20 1meg 1g\n.save V(n9) V(n5)\n.meas ac v find mag(V(n9)) at 10meg\n\
+             .meas ac u find mag(V(n5)) at 10meg\n.end\n";
+    let put = |deck: &str| std::fs::write(c.dir.path().join("a.cir"), deck).unwrap();
+    std::fs::write(
+        c.dir.path().join("a.toml"),
+        "deck = \"a.cir\"\n[param]\nC1 = { min = \"10p\", max = \"10n\" }\n[goal]\nv = \"minimize\"\n\
+         u = { min = 0.001 }\n[optimize]\nmax_designs = 60\n",
+    )
+    .unwrap();
+    let args = "opt a.toml --no-ltspice-lib";
+    put(&deck.replace(".end\n", ".options fs_acshort=0\n.end\n"));
+    let whole = c.alone(args, "a.runs.jsonl");
+    put(&deck);
+    let want = c.alone(args, "a.runs.jsonl");
+    // (some last digits differ, so the short way was gone)
+    let values = |j: &str| -> Vec<String> { j.lines().skip(1).map(String::from).collect() };
+    assert_eq!(want.1, whole.1);
+    assert_ne!(values(&want.2), values(&whole.2));
+    let err = c.same(&want, args, "a.runs.jsonl", &["hostA", "hostB"]);
+    assert!(runs(&err, "hostA") > 0 && runs(&err, "hostB") > 0, "{err}");
+}
+
 #[test]
 fn a_lost_machine_changes_nothing() {
     let c = Case::new("lost");
@@ -235,6 +293,54 @@ fn a_lost_machine_changes_nothing() {
     let (code, _, err) = c.run(TOL, &c.hosts(&["hostA"]));
     assert_eq!(code, want.0, "{err}");
     assert!(c.get("a.runs.jsonl") == want.2);
+}
+
+/// A machine that was dropped after three failures is tried again. The other one takes 0.06 s
+/// for a run, so there is work left when it is back; the end does not wait for the next try.
+#[test]
+fn a_dropped_machine_comes_back() {
+    let study = |tag: &str, hosts: &[&str], every: &str| {
+        let c = Case::new(tag);
+        let want = c.alone(TOL, "a.runs.jsonl");
+        let t = Instant::now();
+        let mut p = c.command(&format!("{TOL} --restart"), &c.hosts(hosts));
+        let o = p.env("FASTSPICE_HOSTS_RETRY", every).output_timeout();
+        let o = o.unwrap();
+        let err = String::from_utf8(o.stderr).unwrap();
+        assert_eq!(o.status.code(), Some(want.0), "{err}");
+        assert_eq!(String::from_utf8(o.stdout).unwrap(), want.1, "{err}");
+        assert!(c.get("a.runs.jsonl") == want.2, "{err}");
+        (err, t.elapsed())
+    };
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let (err, took) = study("out", &["dead", "slow?jobs=1"], "600");
+            assert!(err.contains("dropped after 3 failures"), "{err}");
+            assert!(took < Duration::from_secs(120), "{took:?} {err}");
+        });
+        s.spawn(|| {
+            // the next try gets no answer at all
+            let (err, took) = study("stuck", &["stuck2@x", "slow?jobs=1"], "1");
+            assert!(err.contains("dropped after 3 failures"), "{err}");
+            assert!(took < Duration::from_secs(60), "{took:?} {err}");
+        });
+        let (err, _) = study("back", &["back2@x", "slow?jobs=1"], "1");
+        assert!(
+            err.contains("run(s) under way there are done again"),
+            "{err}"
+        );
+        let at = |what: &str| err.find(what).unwrap_or_else(|| panic!("no {what}: {err}"));
+        assert!(at("dropped after 3 failures") < at("is back"), "{err}");
+        assert!(runs(&err, "back2@x") > 1, "{err}");
+        // each run of the study once
+        let all = Case::new("count")
+            .alone(TOL, "a.runs.jsonl")
+            .2
+            .lines()
+            .count() as u64
+            - 1;
+        assert_eq!(runs(&err, "back2@x") + runs(&err, "slow"), all, "{err}");
+    });
 }
 
 /// A machine that cannot store what a run needs says nothing about the circuit: its runs are done

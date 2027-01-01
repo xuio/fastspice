@@ -12,10 +12,21 @@
 
 use fs_ir::{Circuit, InstId, InstKind};
 
+use crate::diode::SMALL_N;
 use crate::params;
 
-/// The WARNING lines for `c` (empty for the usual decks).
-pub fn model_param_warnings(c: &Circuit) -> Vec<String> {
+/// A diode of the model `m` is not at the model's TNOM (one with `.heat` never stays there).
+fn off_tnom(c: &Circuit, m: u32, tnom: f64, temp: f64) -> bool {
+    let tnom = params::num(&c.models[m as usize].params, "tnom").unwrap_or(tnom);
+    (c.instances.iter().enumerate()).any(|(i, d)| {
+        d.model == Some(m)
+            && (d.temp.unwrap_or(temp) != tnom
+                || c.heats.iter().any(|h| h.insts.contains(&(i as InstId))))
+    })
+}
+
+/// The WARNING lines for `c` at `temp` (empty for the usual decks).
+pub fn model_param_warnings(c: &Circuit, tnom: f64, temp: f64) -> Vec<String> {
     let order: Vec<InstId> = if c.out_order.is_empty() {
         (0..c.instances.len() as InstId).collect()
     } else {
@@ -42,12 +53,20 @@ pub fn model_param_warnings(c: &Circuit) -> Vec<String> {
         let name = crate::resistor::lt_warn_model(&model.name);
         match inst.kind {
             InstKind::Diode => {
-                if let Some(n) = g(&["n"]).filter(|&n| n > 0.0 && n < 0.1) {
-                    out.push(format!(
-                        "WARNING: Diode model {name}: emission coefficient N={} is below 0.1; \
-                         LTspice limits it to 0.1, fastspice uses it as given.",
+                if let Some(n) = g(&["n"]).filter(|&n| n > 0.0) {
+                    let line = format!(
+                        "WARNING: Diode model {name}: emission coefficient N={}",
                         fmt(n)
-                    ));
+                    );
+                    let given =
+                        "is below 0.1; LTspice limits it to 0.1, fastspice uses it as given.";
+                    let is = "IS changes with the temperature as with N=1.";
+                    match (n < 0.1, n <= SMALL_N && off_tnom(c, m, tnom, temp)) {
+                        (true, false) => out.push(format!("{line} {given}")),
+                        (true, true) => out.push(format!("{line} {given} {is}")),
+                        (false, true) => out.push(format!("{line}: {is}")),
+                        _ => {}
+                    }
                 }
                 if let Some(eg) = g(&["eg"]).filter(|&e| e < 0.1) {
                     out.push(format!(
@@ -130,6 +149,7 @@ pub fn ignored_param_warnings(c: &Circuit, temp: f64) -> Vec<String> {
             K::BehavioralV | K::BehavioralI | K::BehavioralR | K::Laplace => true,
             K::LtSwitch | K::LtCSwitch | K::PSwitch | K::PCSwitch => true,
             K::Mutual | K::TLine | K::Ltra | K::LtADevice | K::LtMachine | K::Ibis => true,
+            K::SxLogic | K::SxDigital => true,
             K::Resistor | K::Capacitor | K::CapRser | K::Inductor => false,
             K::ChargeCap | K::FluxInductor => false,
             K::Diode | K::IdealDiode | K::Vdmos | K::Bjt | K::Jfet | K::Igbt => false,
@@ -199,11 +219,29 @@ mod tests {
             "d",
             &[("n", 0.01), ("eg", 0.0), ("fc", 1.0)],
         );
-        let w = model_param_warnings(&c);
+        let w = model_param_warnings(&c, 27.0, 27.0);
         assert_eq!(w.len(), 3, "{w:?}");
         assert!(w[0].contains("Diode model dm: emission coefficient N=0.01 is below 0.1"));
         assert!(w[1].contains("EG=0 is below 0.1"));
         assert!(w[2].contains("Diode model dm: coefficient FC=1 limited to 0.95 (as LTspice)."));
+    }
+
+    /// Off TNOM a small N says what IS does, in the one line of its model.
+    #[test]
+    fn a_small_n_off_tnom_has_one_line() {
+        let at = |n: f64, temp: f64| {
+            model_param_warnings(&circuit(InstKind::Diode, "d", &[("n", n)]), 27.0, temp)
+        };
+        let w = at(0.01, 40.0);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].ends_with("uses it as given. IS changes with the temperature as with N=1."));
+        assert_eq!(
+            at(0.1, 40.0),
+            [
+                "WARNING: Diode model dm: emission coefficient N=0.1: IS changes with the temperature as with N=1."
+            ]
+        );
+        assert!(at(0.1, 27.0).is_empty() && at(0.11, 40.0).is_empty());
     }
 
     #[test]
@@ -213,7 +251,7 @@ mod tests {
             "d",
             &[("n", 0.1), ("eg", 0.1), ("fc", 0.95)],
         );
-        assert!(model_param_warnings(&c).is_empty());
+        assert!(model_param_warnings(&c, 27.0, 27.0).is_empty());
         let c = circuit(
             InstKind::Bjt,
             "npn",
@@ -225,10 +263,10 @@ mod tests {
                 ("var", 0.0),
             ],
         );
-        assert!(model_param_warnings(&c).is_empty());
+        assert!(model_param_warnings(&c, 27.0, 27.0).is_empty());
         // N <= 0 is declined by the diode model itself (no WARNING on top of the error)
         let c = circuit(InstKind::Diode, "d", &[("n", 0.0)]);
-        assert!(model_param_warnings(&c).is_empty());
+        assert!(model_param_warnings(&c, 27.0, 27.0).is_empty());
     }
 
     #[test]
@@ -238,18 +276,18 @@ mod tests {
             "npn",
             &[("fc", 1.0), ("mjc", 2.0), ("vaf", -10.0), ("vb", -5.0)],
         );
-        let w = model_param_warnings(&c);
+        let w = model_param_warnings(&c, 27.0, 27.0);
         assert_eq!(w.len(), 4, "{w:?}");
         assert!(w[0].contains("BJT model dm: coefficient FC=1 limited to 0.9999"));
         assert!(w[1].contains("MJC=2 is above 1; used as given (as LTspice)."));
         assert!(w[2].contains("VAF=-10 is negative; ignored (no Early effect, as LTspice)."));
         assert!(w[3].contains("VAR=-5 is negative"));
         let c = circuit(InstKind::Bjt, "npn", &[("mje", 1.0), ("mjs", 1.001)]);
-        let w = model_param_warnings(&c);
+        let w = model_param_warnings(&c, 27.0, 27.0);
         assert_eq!(w.len(), 1, "{w:?}");
         assert!(w[0].contains("MJS=1.001 is above 1; used as given (as LTspice)."));
         let c = circuit(InstKind::Jfet, "njf", &[("fc", 0.95)]);
-        let w = model_param_warnings(&c);
+        let w = model_param_warnings(&c, 27.0, 27.0);
         assert_eq!(w, vec!["WARNING: JFET model dm: depletion cap. coefficient FC=0.95 limited to 0.95 (as LTspice).".to_string()]);
     }
 }

@@ -8,8 +8,8 @@
 #
 # A file that is missing or has another digest stops the build: there is no other source.
 set -euo pipefail
-version=1.2.0
-digest=0ea3d3dd21f94b7f9481c2d6d01e141c2c2d18f3a75c86656d46df662852273f
+version=1.3.0
+digest=f98a6bb66b127be5dd216c6b58bb9b91562caaf1047281e25700bff4a5189f35
 web="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

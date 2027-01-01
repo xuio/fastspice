@@ -39,7 +39,8 @@
 //!   `<deck>.<host>.<ext>`);
 //! - failures: a host failure of a unit (`R_DONE` kind 2) requeues it on another host; a lost
 //!   host (connection ended) requeues its units and is reconnected after a pause, and dropped
-//!   after [`MAX_HOST_FAILURES`]; no host left: the remaining decks fail with exit code 4;
+//!   after [`MAX_HOST_FAILURES`] in a row, so nothing waits for it; the coordinator tries it again
+//!   beside the others ([`pause`]) and gives it decks when it is back; no host left: the remaining decks fail with exit code 4;
 //! - output: every deck's stderr in deck order (the bytes of a local run), exit code of the
 //!   first failing deck, as `--jobs` (fs-cli `pool`). Host warnings go to stderr at once.
 
@@ -61,8 +62,35 @@ use crate::share::{Places, Share};
 use crate::transport::Conn;
 use crate::wire::{self, Dec, Enc};
 
-/// Connection failures after which a host is dropped.
+/// Connection failures without a finished run between them after which a host is dropped.
 pub const MAX_HOST_FAILURES: u32 = 3;
+
+/// The pause before a lost host is tried again, after `failed` such failures: 1 and 2 s, then it
+/// is dropped and tried after 10, 20, 40 and every 60 s (`FASTSPICE_HOSTS_RETRY`: always after so
+/// many seconds, for tests).
+pub(crate) fn pause(failed: u32) -> Duration {
+    let Some(tries) = failed.checked_sub(MAX_HOST_FAILURES) else {
+        return Duration::from_millis(500 << failed);
+    };
+    let own = std::env::var("FASTSPICE_HOSTS_RETRY").ok();
+    let own = own.and_then(|s| s.parse().ok());
+    Duration::from_secs(own.unwrap_or((10 << tries.min(3)).min(60)))
+}
+
+/// What is said once about a lost host: `why`, the `busy` runs it had, what happens next.
+pub(crate) fn lost(why: &str, busy: usize, what: &str, failed: u32) -> String {
+    let again = match busy {
+        0 => String::new(),
+        n => format!("; {n} {what}(s) under way there are done again"),
+    };
+    if failed < MAX_HOST_FAILURES {
+        return format!("{why}{again}; reconnecting");
+    }
+    format!(
+        "{why}{again}; dropped after {failed} failures, tried again after 10, 20 and 40 s, then \
+         every minute"
+    )
+}
 
 /// The longest [`start_wait`], seconds (the `ssh` connect timeout), and its share of the time the
 /// ready hosts would need for all decks.
@@ -671,6 +699,16 @@ pub fn check_threads(hosts: &[HostSpec]) -> Result<(), String> {
 }
 
 impl Host {
+    /// It may still get decks. One that was dropped and is tried again does not count until it is
+    /// ready, so nothing waits for it.
+    fn alive(&self) -> bool {
+        match self.state {
+            HState::Dropped => false,
+            HState::Hello | HState::Probe => self.failures < MAX_HOST_FAILURES,
+            HState::Down | HState::Ready => true,
+        }
+    }
+
     fn set_places(&mut self, (runs, others): Places) {
         self.places = runs.clamp(1, self.slots);
         // before that the decks are not known yet
@@ -887,12 +925,11 @@ fn coordinate<'s>(
         }
         // queued decks no remaining host may take (each failed there or was dropped): here
         // (with no host left at all they fail below instead)
-        let any_host = hosts.iter().any(|h| h.state != HState::Dropped);
+        let any_host = hosts.iter().any(Host::alive);
         if std::mem::take(&mut recheck) && any_host {
             let before = local_pending.len();
             queue.retain(|&i| {
-                let ok = (0..hosts.len())
-                    .any(|h| hosts[h].state != HState::Dropped && !failed_on[i].contains(&h));
+                let ok = (0..hosts.len()).any(|h| hosts[h].alive() && !failed_on[i].contains(&h));
                 if !ok {
                     local_pending.push_back(i);
                 }
@@ -913,7 +950,7 @@ fn coordinate<'s>(
         let (speeds, known) = learned_speeds(hosts.iter().map(|h| (h.speed, &h.runs)), &open);
         let starting = hosts
             .iter()
-            .any(|h| matches!(h.state, HState::Hello | HState::Probe));
+            .any(|h| h.alive() && matches!(h.state, HState::Hello | HState::Probe));
         if !alive.is_empty() {
             let since = first_ready.get_or_insert_with(Instant::now).elapsed();
             // remembered seconds are those at probe speed 1
@@ -987,7 +1024,7 @@ fn coordinate<'s>(
             }
         }
         // nothing can make progress any more: the remaining decks fail
-        let any_host = hosts.iter().any(|h| h.state != HState::Dropped);
+        let any_host = hosts.iter().any(Host::alive);
         if !any_host {
             for i in at..n {
                 if results[i].is_none() && running[i].is_empty() {
@@ -1039,6 +1076,10 @@ fn coordinate<'s>(
         match ev {
             Ev::Hello(h, g, info) if g == hosts[h].epoch => {
                 if let Some(m) = info.other_build(&hosts[h].spec) {
+                    if !hosts[h].alive() {
+                        give_up(&mut hosts[h], m);
+                        continue;
+                    }
                     eprintln!("fastspice: {m}");
                     stop = Some(2);
                     continue;
@@ -1053,6 +1094,9 @@ fn coordinate<'s>(
             Ev::Places(h, g, p) if g == hosts[h].epoch => hosts[h].set_places(p),
             Ev::Probed(h, g, secs) if g == hosts[h].epoch => {
                 if secs > 0.0 {
+                    if !hosts[h].alive() {
+                        warn(&hosts[h], "is back and takes decks again");
+                    }
                     hosts[h].speed = 1.0 / secs;
                     hosts[h].runs.clear();
                     hosts[h].state = HState::Ready;
@@ -1147,6 +1191,7 @@ fn coordinate<'s>(
                     continue;
                 }
                 let ah = a.host;
+                hosts[ah].failures = 0;
                 let seen = (work[i], a.start.elapsed().as_secs_f64());
                 hosts[ah].runs.push_back(seen);
                 if hosts[ah].runs.len() > 2 * hosts[ah].slots {
@@ -1203,16 +1248,23 @@ fn coordinate<'s>(
                 }
             }
             Ev::Fail(h, g, msg) if g == hosts[h].epoch => {
-                warn(&hosts[h], &msg);
+                if hosts[h].alive() {
+                    warn(&hosts[h], &msg);
+                }
                 hosts[h].err = Some(msg);
             }
             Ev::Refused(h, g, msg) if g == hosts[h].epoch => {
+                if !hosts[h].alive() {
+                    give_up(&mut hosts[h], msg);
+                    continue;
+                }
                 eprintln!("fastspice: --hosts {}: {msg}", hosts[h].spec.name());
                 hosts[h].err = Some(msg);
                 hosts[h].state = HState::Dropped;
                 stop = Some(2);
             }
-            Ev::Lost(h, g, why) if g == hosts[h].epoch => {
+            // (`tx`: not one that was given up already)
+            Ev::Lost(h, g, why) if g == hosts[h].epoch && hosts[h].tx.is_some() => {
                 recheck = true;
                 lose(
                     &mut hosts,
@@ -1226,7 +1278,7 @@ fn coordinate<'s>(
                 );
             }
             Ev::Reconnect(h) => {
-                if hosts[h].state == HState::Down
+                if matches!(hosts[h].state, HState::Down | HState::Dropped)
                     && let Err(e) = connect(&mut hosts[h], h, d, s, &tx, &staging)
                 {
                     warn(&hosts[h], &e);
@@ -1267,7 +1319,7 @@ fn coordinate<'s>(
             // waited for (a hanging connect would hold the batch's end until its timeout)
             // a host that answered ends on BYE as before (a kill mid-probe made its
             // worker print "Broken pipe" into the batch's stderr)
-            Some((mut kill, _)) if h.state == HState::Hello => kill(),
+            Some((mut kill, _)) if h.state == HState::Hello || !h.alive() => kill(),
             Some((_, mut wait)) => wait(),
             None => {}
         }
@@ -1360,7 +1412,9 @@ fn no_work_summary(hosts: &mut [Host], rx: &mpsc::Receiver<Ev>) {
             Ev::Fail(h, g, why) | Ev::Lost(h, g, why) | Ev::Refused(h, g, why)
                 if g == hosts[h].epoch && hosts[h].state != HState::Dropped =>
             {
-                warn(&hosts[h], &why);
+                if hosts[h].alive() {
+                    warn(&hosts[h], &why);
+                }
                 hosts[h].err = Some(why);
                 hosts[h].state = HState::Dropped;
             }
@@ -1701,8 +1755,7 @@ fn host_failure(
     if results[i].is_some() || !running[i].is_empty() {
         return;
     }
-    let usable =
-        (0..hosts.len()).any(|x| hosts[x].state != HState::Dropped && !failed_on[i].contains(&x));
+    let usable = (0..hosts.len()).any(|x| hosts[x].alive() && !failed_on[i].contains(&x));
     if usable && failed_on[i].len() < MAX_UNIT_HOST_FAILURES {
         queue.push_front(i);
     } else {
@@ -1710,8 +1763,18 @@ fn host_failure(
     }
 }
 
-/// Host `h`'s connection ended: its units are requeued, it reconnects after a pause or is
-/// dropped.
+/// A dropped host that came back as one that cannot be used: the others go on without it.
+fn give_up(host: &mut Host, why: String) {
+    warn(host, &format!("{why}; not tried again"));
+    host.err = Some(why);
+    host.tx = None;
+    if let Some((mut kill, _)) = host.stop.take() {
+        kill();
+    }
+    host.state = HState::Dropped;
+}
+
+/// Host `h`'s connection ended: its units are requeued, it is tried again after a [`pause`].
 #[allow(clippy::too_many_arguments)]
 fn lose(
     hosts: &mut [Host],
@@ -1728,14 +1791,17 @@ fn lose(
         .filter(|(_, a)| a.host == h)
         .map(|(&u, _)| u)
         .collect();
+    let mut again = 0;
     for u in lost {
         let a = attempts.remove(&u).expect("listed");
         running[a.deck].retain(|&x| x != u);
         if results[a.deck].is_none() && running[a.deck].is_empty() {
             queue.push_front(a.deck);
+            again += 1;
         }
     }
     let host = &mut hosts[h];
+    let was_out = !host.alive();
     host.err = Some(why.to_string());
     host.inflight = 0;
     host.tx = None;
@@ -1744,18 +1810,17 @@ fn lose(
         kill();
     }
     host.failures += 1;
-    if host.failures >= MAX_HOST_FAILURES {
-        warn(
-            host,
-            &format!("{why}; dropped after {} failures", host.failures),
-        );
-        host.state = HState::Dropped;
-        return;
+    host.state = if host.failures < MAX_HOST_FAILURES {
+        HState::Down
+    } else {
+        HState::Dropped
+    };
+    // a try that failed is not told
+    if !was_out {
+        warn(host, &self::lost(why, again, "deck", host.failures));
     }
-    warn(host, &format!("{why}; reconnecting"));
-    host.state = HState::Down;
     let tx = tx.clone();
-    let pause = Duration::from_millis(500 << host.failures.min(4));
+    let pause = pause(host.failures);
     std::thread::spawn(move || {
         std::thread::sleep(pause);
         let _ = tx.send(Ev::Reconnect(h));
@@ -2359,6 +2424,16 @@ mod tests {
             assert!(parse_hosts(bad).is_err(), "{bad}");
         }
         assert!(worker_command(&h[0], &["ssh".into()], Path::new("x")).is_err());
+    }
+
+    #[test]
+    fn a_dropped_host_is_tried_again() {
+        let secs: Vec<f32> = (1..8).map(|n| pause(n).as_secs_f32()).collect();
+        assert_eq!(secs, [1.0, 2.0, 10.0, 20.0, 40.0, 60.0, 60.0]);
+        assert_eq!(pause(u32::MAX).as_secs(), 60);
+        assert_eq!(lost("gone", 0, "deck", 2), "gone; reconnecting");
+        let m = lost("gone", 4, "run", 3);
+        assert!(m.starts_with("gone; 4 run(s) under way there are done again; dropped after 3"));
     }
 
     #[test]

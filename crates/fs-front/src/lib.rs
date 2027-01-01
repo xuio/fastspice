@@ -21,6 +21,7 @@ pub mod library;
 pub mod num;
 pub mod options;
 pub mod pool;
+pub mod psrules;
 pub mod source;
 pub mod step;
 pub mod sx;
@@ -32,6 +33,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use fs_ir::{Circuit, SrcLoc};
+pub use library::Library;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Severity {
@@ -77,12 +79,16 @@ pub struct FrontOptions {
     pub crser: Option<bool>,
     /// Parts of the board to exchange (a study's alternatives).
     pub swaps: Swaps,
+    /// Model libraries that were read before, in front of the deck's first card.
+    pub library: Option<Library>,
 }
 
 /// What a study changes on the deck: other parts on the board, and values to measure.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Swaps {
     pub parts: Vec<Swap>,
+    /// Places whose part is chosen per run ([`vary::Slot::Part`]).
+    pub places: Vec<Place>,
     /// Model files, each read as if the deck had a `.lib` card for it at its end.
     pub files: Vec<PathBuf>,
     /// Values of the operating point that a goal names itself, as `V(out)`: each is read as if
@@ -91,6 +97,9 @@ pub struct Swaps {
     /// Read instead of the deck's file: a deck made from it ([`typed::rewire`]). Its includes are
     /// found from the folder of the deck.
     pub text: Option<std::sync::Arc<[u8]>>,
+    /// The path of a deck read from `text` is only a name in messages and the place of its
+    /// folder: the file system is not asked for it.
+    pub name_only: bool,
 }
 
 /// Another type for one part: its card gets the name `model` instead of its own.
@@ -100,6 +109,15 @@ pub struct Swap {
     pub elem: String,
     /// A `.model`, for an X part a subcircuit.
     pub model: String,
+}
+
+/// An X line at the top level of the deck and the parts that can stand on it. A run names the part
+/// by its number; without one the deck's own line stays.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub elem: String,
+    /// What stands behind the nodes (`C100N`, `a.s2p dc=open`), or `open`: no part there.
+    pub choices: Vec<String>,
 }
 
 impl FrontOptions {
@@ -329,6 +347,14 @@ pub fn load(path: &Path, opts: &FrontOptions) -> std::io::Result<Deck> {
     Ok(deck)
 }
 
+/// A subcircuit: its name, its pins, and the parameters that an `X` line can set.
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub name: String,
+    pub pins: Vec<String>,
+    pub params: Vec<String>,
+}
+
 /// A deck that is read and parsed once; its circuits are elaborated on demand, per `.step` point
 /// ([`Source::circuit`]) or per run with changed values ([`Source::run`]).
 pub struct Source {
@@ -399,6 +425,46 @@ impl Source {
             draws: self.draws.clone(),
             seed: self.seed.clone(),
         }
+    }
+
+    /// This deck with `card` where its own analysis cards are; no file is read again. `Err`: why
+    /// that is no card for it.
+    pub fn with_analysis(&self, card: &str) -> Result<Source, String> {
+        const WORDS: [&str; 8] = ["op", "dc", "ac", "tran", "noise", "tf", "hb", "sp"];
+        let is = |w: &str| WORDS.contains(&w);
+        let text = card.trim();
+        let (word, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+        let word = word.to_ascii_lowercase();
+        let word = (word.strip_prefix('.')).filter(|w| is(w) && !text.contains(['\n', '\r']));
+        let word = word.ok_or_else(|| format!("{card:?} is not one analysis card"))?;
+        // (the loader reads the file that the word names)
+        if rest
+            .to_ascii_lowercase()
+            .replace(' ', "")
+            .contains("start=")
+        {
+            return Err(format!(
+                "{text}: start= works in the text of the circuit only"
+            ));
+        }
+        let mut lib = library::Lib::clone(&self.lib);
+        let at = lib.directives.iter().position(|d| is(&d.word));
+        let at = at.ok_or("the circuit has no analysis card")?;
+        lib.directives[at] = library::Directive {
+            word: word.into(),
+            rest: rest.trim().into(),
+            text: text.into(),
+            ..lib.directives[at].clone()
+        };
+        let mut i = 0..;
+        (lib.directives).retain(|d| i.next() == Some(at) || !is(&d.word));
+        let mut s = self.fork();
+        s.cache.rng = self.seed.clone();
+        s.base = self.loaded.clone();
+        (s.specs, s.temp, s.points) = plan_points(&lib, &mut s.base, &mut s.cache, None);
+        s.draws = library::has_random(&lib).then(|| vec![s.cache.rng.clone()]);
+        s.lib = std::sync::Arc::new(lib);
+        Ok(s)
     }
 
     /// The `.step` points (one without `.step`).
@@ -493,6 +559,27 @@ impl Source {
         }
     }
 
+    /// The subcircuits outside of others, in the order of the files.
+    pub fn blocks(&self) -> Vec<Block> {
+        let mut ids: Vec<usize> = (self.lib.scopes.first().into_iter())
+            .flat_map(|s| s.subckts.values().copied())
+            .collect();
+        ids.sort_unstable();
+        (ids.iter().map(|&i| &self.lib.scopes[i]))
+            .map(|s| {
+                let line = s.defaults.iter().map(|d| d.0.to_lowercase());
+                let mut params: Vec<String> = line.chain(s.params.keys().cloned()).collect();
+                params.sort_unstable();
+                params.dedup();
+                Block {
+                    name: s.name.clone(),
+                    pins: s.ports.clone(),
+                    params,
+                }
+            })
+            .collect()
+    }
+
     /// Every value of the deck that has a name, from its first point.
     pub fn catalog(&mut self) -> vary::Catalog {
         self.cache.rng = self.seed.clone();
@@ -512,6 +599,9 @@ impl Source {
             _ => vary::Catalog::default(),
         };
         cat.temp = c.temp;
+        cat.places = (self.lib.places.iter())
+            .map(|p| (p.name.clone(), p.own))
+            .collect();
         cat.swept = (self.specs.iter())
             .map(|s| match (s.temperature, s.source) {
                 (true, _) => vary::Slot::Temp,
@@ -538,6 +628,16 @@ impl Source {
         &mut self,
         set: &vary::Resolved,
         point: Option<usize>,
+    ) -> (Deck, Vec<vary::Applied>) {
+        self.run_asking(set, point, || ())
+    }
+
+    /// [`Source::run`]; `ask` is called before each `.step` point and may unwind.
+    pub fn run_asking(
+        &mut self,
+        set: &vary::Resolved,
+        point: Option<usize>,
+        ask: impl Fn(),
     ) -> (Deck, Vec<vary::Applied>) {
         self.cache.rng = self.seed.clone();
         let mut diags = self.loaded.clone();
@@ -568,6 +668,7 @@ impl Source {
             diags.push(Severity::Error, "fs:vary:point", None, m);
         }
         for p in picked {
+            ask();
             let mut v = elab::Vary::Apply {
                 set,
                 done: Vec::new(),

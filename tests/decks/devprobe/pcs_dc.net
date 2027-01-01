@@ -1,4 +1,4 @@
-* PSpice ISWITCH as read by LTspice: conductance vs control current, defaults, inverted
+* ISWITCH as read by LTspice: conductance vs control current, defaults, inverted
 Va a 0 1
 I1 0 x 0
 Vs x 0 0

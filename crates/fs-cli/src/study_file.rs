@@ -184,14 +184,18 @@ pub struct StudyFile {
     pub max_steps: Option<u64>,
     /// In the order of the file.
     pub goals: Vec<Goal>,
+    /// The goals [`TOTALS`], which the optimizer adds up over the parts it chooses.
+    pub totals: Vec<Goal>,
     pub conditions: Vec<Condition>,
     pub rest: Table,
 }
 
 /// The keys both studies share.
 const SHARED: [&str; 5] = ["deck", "seed", "max_steps", "goal", "condition"];
+/// Goals that need no `.meas`: sums over the parts of a design ([`crate::opt`]).
+const TOTALS: [&str; 3] = ["total.area", "total.cost", "total.count"];
 /// The keys of one study. The other one passes over them.
-const OWN: [&str; 8] = [
+const OWN: [&str; 9] = [
     "runs",
     "dist",
     "tolerance",
@@ -200,6 +204,7 @@ const OWN: [&str; 8] = [
     "alternative",
     "optimize",
     "param",
+    "parts",
 ];
 
 /// Seed without a `seed` line. It is always printed.
@@ -231,6 +236,7 @@ impl StudyFile {
             seed: DEFAULT_SEED,
             max_steps: None,
             goals: Vec::new(),
+            totals: Vec::new(),
             conditions: Vec::new(),
             rest: Table::default(),
         };
@@ -245,7 +251,10 @@ impl StudyFile {
                 },
                 "seed" => f.seed = whole(&e, 0, &mut p).unwrap_or(DEFAULT_SEED),
                 "max_steps" => f.max_steps = whole(&e, 1, &mut p),
-                "goal" => f.goals = goals(&e, &mut p),
+                "goal" => {
+                    let total = |g: &Goal| TOTALS.contains(&g.name.as_str());
+                    (f.totals, f.goals) = goals(&e, &mut p).into_iter().partition(total);
+                }
                 "condition" => f.conditions = conditions(&e, &mut p),
                 k if OWN.contains(&k) => f.rest.0.push(e),
                 "matrix" => p.at(
@@ -449,7 +458,20 @@ fn goals(e: &Entry, p: &mut Problems) -> Vec<Goal> {
     const KEYS: [&str; 4] = ["min", "max", "part", "scale"];
     let mut out: Vec<Goal> = Vec::new();
     let mut objective: Option<&str> = None;
+    // `total.area = ...` is the key `area` of a table `total`, which may also be a .meas
+    let mut all = Vec::new();
     for g in named(e, p) {
+        match &g.value.data {
+            Data::Table(t) if g.key == "total" && t.0.iter().any(|x| of_total(&x.key)) => {
+                all.extend(t.0.iter().map(|x| Entry {
+                    key: format!("total.{}", x.key),
+                    ..x.clone()
+                }));
+            }
+            _ => all.push(g.clone()),
+        }
+    }
+    for g in &all {
         let mut goal = Goal {
             name: g.key.trim().to_string(),
             part: Part::Db,
@@ -531,6 +553,10 @@ fn goals(e: &Entry, p: &mut Problems) -> Vec<Goal> {
         }
     }
     out
+}
+
+fn of_total(key: &str) -> bool {
+    TOTALS.iter().any(|t| t.strip_prefix("total.") == Some(key))
 }
 
 const GOAL_FORMS: &str =

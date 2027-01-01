@@ -22,7 +22,7 @@
 //! `--jobs N` runs the `.step` points of a deck on N threads, or several decks on N worker
 //! processes (fs-cli `pool`); every output (`.raw`, `.log`, `.meas`, stats, stderr, exit code)
 //! is that of `--jobs 1`. `--jobs auto` takes N from this machine's
-//! profile (one per performance core: Apple perflevel0, else one per physical core; heavy
+//! profile (one per physical core, on an Apple chip without the efficiency cores; heavy
 //! decks capped at 3/4 of them), `--jobs max` every usable CPU (E cores, SMT siblings: more
 //! throughput, each deck slower); both stay within the process's allocation (affinity mask,
 //! cgroup CPU quota, `FASTSPICE_CPUS` or a batch job's `FSQ_SLOTS`). `--jobs-report FILE` writes one JSON line per deck of a
@@ -341,7 +341,7 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
     }
     if args.first().is_some_and(|a| a == "link") {
         return Err(JobError::Unavailable(
-            "link: this source build does not contain the eye of a data link; the released fastspice programs do".into(),
+            "link: this source build does not contain the eye of a data link; the released fastspice programs, the Python wheels and the npm package do".into(),
         ));
     }
     if args.first().is_some_and(|a| a == "level") {
@@ -407,6 +407,7 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
         raw_stream: None,
         snp: None,
         lib_dirs: vec![],
+        library: None,
         dialect: None,
         stats: false,
         meas_precision: None,
@@ -528,6 +529,17 @@ fn parse_args(args: &[String]) -> Result<Cmd, JobError> {
                     elem: elem.into(),
                     model: model.into(),
                 });
+            }
+            s if s == study::PLACE_FLAG => o.swaps.places.push(fs_front::Place {
+                elem: value(&mut it, s)?,
+                choices: vec![],
+            }),
+            s if s == study::PLACE_PART_FLAG => {
+                let part = value(&mut it, s)?;
+                (o.swaps.places.last_mut())
+                    .ok_or_else(|| JobError::Usage(format!("{s} {part}: no place before it")))?
+                    .choices
+                    .push(part);
             }
             s if s == study::VALUE_FLAG => o.swaps.values.push(value(&mut it, s)?),
             s if s == study::SWAP_FILE_FLAG => {
@@ -1303,7 +1315,7 @@ fn run_hosts(decks: &[PathBuf], o: &Opts, jobs: JobsArg, pass: &[String]) -> i32
     let mut snp_code = 0;
     if let Some(format) = o.snp {
         for d in decks.iter().filter(|d| d.with_extension("raw").exists()) {
-            if let Err(e) = fs_cli::snp::export(d, format, &mut std::io::stderr()) {
+            if let Err(e) = fs_cli::snp::export(d, o, format, &mut std::io::stderr()) {
                 eprintln!("fastspice: {}: {}", d.display(), e.message());
                 snp_code = e.exit_code();
             }

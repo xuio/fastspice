@@ -160,8 +160,30 @@ pub fn numdgt_double(numdgt: Option<f64>) -> bool {
 /// LTspice's axis. A float32 store (LTspice's default output, [`RowStore::stream_output`])
 /// gives the stored float32 values.
 pub fn to_plot(d: &AnalysisData, method: Option<Method>) -> Result<Plot, String> {
-    let s = prepare(d, d.rows.clone(), method)?;
-    store_plot(d, &s, false, None)
+    store_plot(d, &*plot_rows(d, method)?, false, None)
+}
+
+/// The rows of `d` as [`to_plot`] reads them (no copy of rows that are final already).
+pub fn plot_rows(
+    d: &AnalysisData,
+    method: Option<Method>,
+) -> Result<std::borrow::Cow<'_, RowStore>, String> {
+    use std::borrow::Cow;
+    match &d.rows {
+        Some(r) if r.check().is_ok() && r.smoothed() == smooths(d.kind, method) => {
+            Ok(Cow::Borrowed(r))
+        }
+        r => prepare(d, r.clone(), method).map(Cow::Owned),
+    }
+}
+
+/// The axis of a plot of `d`: its name and what is subtracted from the scale.
+pub fn plot_axis(d: &AnalysisData) -> Option<(String, f64)> {
+    let name = || match &d.axis {
+        Some((n, _)) => n.clone(),
+        None => axis_name(d.kind).to_string(),
+    };
+    axis_offset(d.kind, d.tstart).map(|off| (name(), off))
 }
 
 /// Is an analysis of this kind smoothed under `method`? (Transients only)
@@ -287,14 +309,11 @@ fn store_plot(
     f32: bool,
     keep: Option<&[bool]>,
 ) -> Result<Plot, String> {
-    let (kind, tstart) = (d.kind, d.tstart);
+    let kind = d.kind;
     let mut names = Vec::new();
     let mut cols = Vec::new();
-    let axis = axis_offset(kind, tstart).map(|off| {
-        names.push(match &d.axis {
-            Some((n, _)) => n.clone(),
-            None => axis_name(kind).to_string(),
-        });
+    let axis = plot_axis(d).map(|(name, off)| {
+        names.push(name);
         cols.push(Column::Real(if off != 0.0 {
             s.scale().iter().map(|t| t - off).collect()
         } else {
@@ -338,6 +357,35 @@ fn store_plot(
 /// up as one), so a gap in this argument costs time, not results.
 pub fn meas_columns(specs: &[MeasSpec], envs: &[MeasEnv], columns: &[String]) -> Vec<bool> {
     meas_keep(&meas_text(specs, envs.iter()), columns)
+}
+
+/// The columns the `.meas` cards of a transient read, known before the run: those a card or a
+/// `.func` names as they are (`v(a,b)`: both). `None` when a name is no column as it stands (an
+/// alias, another spelling, an argument, a missing vector): then the cards may reach any.
+pub fn meas_reads(cards: &[MeasCard], env: &MeasEnv, columns: &[String]) -> Option<Vec<bool>> {
+    let mut keep = vec![false; columns.len()];
+    let mut read = |t: &str| {
+        let t = t.to_lowercase();
+        let pair = (t.strip_prefix("v(").and_then(|s| s.strip_suffix(')')))
+            .and_then(|s| s.split_once(','))
+            .map(|(a, b)| [format!("v({a})"), format!("v({b})")]);
+        pair.unwrap_or([t.clone(), t]).iter().all(|n| {
+            let mut found = n == "v(0)";
+            for (k, _) in (keep.iter_mut().zip(columns)).filter(|(_, c)| c.to_lowercase() == *n) {
+                (*k, found) = (true, true);
+            }
+            found
+        })
+    };
+    let (specs, _, _) = parse_cards(cards, AnalysisKind::Tran, env);
+    let texts = specs.iter().flat_map(|s| s.texts());
+    let known = texts.chain(env.funcs.iter().map(|f| &f.2)).all(|t| {
+        let n = crate::meas::expr::parse(t);
+        n.is_ok_and(|n| !crate::meas::expr::any_probe(&n, &mut |t| !read(t)))
+    });
+    let plain =
+        env.probe_map.is_empty() && (env.params.iter()).all(|p| matches!(p.1, ParamDef::Value(_)));
+    (known && plain).then_some(keep)
 }
 
 /// The lower-cased, whitespace-free texts [`meas_columns`] searches, NUL separated, each once
@@ -838,13 +886,14 @@ fn final_rows(job: &JobSpec, d: &AnalysisData, r: Option<RowStore>) -> Result<Ro
 /// holds the rows of the running points only. The results are those [`finish_job`] gets from the
 /// kept rows: no `.meas`, `.four` or `.fra` card reads across steps, and what the cards of one
 /// step share with the others (the parameters the cards are parsed with, the names that select
-/// columns) is known before the run. Not for a run whose `.raw` is written from the rows
-/// afterwards.
+/// columns) is known before the run.
 #[derive(Debug)]
 pub struct PointPlan {
     job: JobSpec,
     sel: MeasSel,
     last: usize,
+    /// The `.raw` is written from the rows afterwards ([`raw_point`]): they stay, as it has them.
+    pub keep_rows: bool,
 }
 
 impl PointPlan {
@@ -857,6 +906,7 @@ impl PointPlan {
             sel: MeasSel::new(specs, std::iter::once(last)),
             job,
             last: steps.saturating_sub(1),
+            keep_rows: false,
         }
     }
 
@@ -868,7 +918,9 @@ impl PointPlan {
             s.post = Some(self.measure(s));
         }
         for d in &mut s.data {
-            d.rows = None;
+            if !self.keep_rows {
+                d.rows = None;
+            }
             d.meas_rows = None;
             d.waves = Waveforms::default();
             d.vsource_nodes = Vec::new();
@@ -894,8 +946,48 @@ impl PointPlan {
         if !s.fras.is_empty() && s.fra.is_none() {
             s.fra = Some(fra_run(&s.fras, s.data.iter().zip(&v))?);
         }
+        for (d, r) in s.data.iter_mut().zip(v) {
+            d.rows = Some(r);
+        }
         Ok(post)
     }
+}
+
+/// The rows `r` of point `k` (step `s`) go to the raw stream `hub`. The points come in order.
+fn hub_rows(
+    job: &JobSpec,
+    hub: &std::sync::Arc<crate::fsrs::Hub>,
+    (k, stepped): (usize, bool),
+    (s, d, r): (&StepOutput, &AnalysisData, &RowStore),
+) -> Result<(), String> {
+    let (columns, cx) = (r.columns(), r.is_complex());
+    let b = stream_begin(job, d, columns, cx, &s.values, stepped, k == 0);
+    hub.columns(k, columns);
+    let mut tap = crate::fsrs::PointTap::new(std::sync::Arc::clone(hub), k);
+    tap.begin(b);
+    let mut scale = r.scale().iter();
+    r.for_each_row(|row| tap.row_any(*scale.next().expect("one per row"), row))?;
+    tap.finish();
+    Ok(())
+}
+
+/// Writes point `k` of a `.step` run that is measured already ([`PointPlan::keep_rows`]) and frees
+/// its rows. False when it cannot be written: no later point may be, and [`finish_job`] reports it.
+pub fn raw_point(
+    job: &JobSpec,
+    hub: &std::sync::Arc<crate::fsrs::Hub>,
+    k: usize,
+    s: &mut StepOutput,
+) -> bool {
+    if let (Some(Ok(_)), Some((d, r))) = (
+        &s.post,
+        s.data.first().and_then(|d| Some((d, d.rows.as_ref()?))),
+    ) && let Err(e) = hub_rows(job, hub, (k, true), (s, d, r))
+    {
+        s.post = Some(Err(e));
+    }
+    s.data.iter_mut().for_each(|d| d.rows = None);
+    matches!(s.post, Some(Ok(_)))
 }
 
 /// Write the `.log` file (UTF-16LE like LTspice).
@@ -1191,7 +1283,10 @@ fn finish_impl(
     let (specs, diags, brace_warnings) = parse_cards(&job.meas, job.default_analysis, &last_env);
     // a point measured during the run has no rows any more ([`PointPlan`])
     let raw_reads_rows = raw_path.is_some() && !job.raw_stream.as_ref().is_some_and(|s| s.live);
-    if steps.iter().any(|s| s.post.is_some()) && (raw_reads_rows || steps.len() == 1) {
+    let gone = |(s, r): (&StepOutput, &Vec<Option<RowStore>>)| {
+        matches!(s.post, Some(Ok(_))) && r.iter().any(Option::is_none)
+    };
+    if steps.iter().zip(&rows).any(gone) && (raw_reads_rows || steps.len() == 1) {
         return Err(invalid(
             "output: a point's rows are gone, but the .raw or .log needs them".into(),
         ));
@@ -1200,9 +1295,9 @@ fn finish_impl(
     let mut stores: Vec<Vec<RowStore>> = Vec::with_capacity(steps.len());
     for (s, r) in steps.iter().zip(rows) {
         let v = match &s.post {
-            Some(Ok(_)) => Ok(Vec::new()),
             Some(Err(e)) => Err(e.clone()),
-            None => (s.data.iter().zip(r))
+            Some(Ok(_)) if gone((s, &r)) => Ok(Vec::new()),
+            _ => (s.data.iter().zip(r))
                 .map(|(d, r)| final_rows(job, d, r))
                 .collect(),
         };
@@ -1291,26 +1386,7 @@ fn finish_impl(
                 let Some((d, r)) = s.data.first().zip(v.first()) else {
                     continue;
                 };
-                let b = stream_begin(
-                    job,
-                    d,
-                    r.columns(),
-                    r.is_complex(),
-                    &s.values,
-                    stepped,
-                    k == 0,
-                );
-                rs.hub.columns(k, r.columns());
-                let mut tap = crate::fsrs::PointTap::new(std::sync::Arc::clone(&rs.hub), k);
-                tap.begin(b);
-                let scale = r.scale();
-                let mut i = 0usize;
-                r.for_each_row(|row| {
-                    tap.row_any(scale[i], row);
-                    i += 1;
-                })
-                .map_err(invalid)?;
-                tap.finish();
+                hub_rows(job, &rs.hub, (k, stepped), (s, d, r)).map_err(invalid)?;
             }
         }
         if let Some(e) = rs.hub.error() {
@@ -2049,6 +2125,51 @@ mod tests {
             kept,
             ["V(out)", "V(x1.mid)", "V(n2)", "I(R1)", "V(fb)", "V(real)"]
         );
+    }
+
+    /// The names a card has as the columns have them; any other name: all columns.
+    #[test]
+    fn meas_reads_only_plain_names() {
+        let cols: Vec<String> = ["V(out)", "V(a)", "V(u1:m)", "I(R1)", "Ic(Z1)", "V(out2)"]
+            .map(String::from)
+            .to_vec();
+        let reads = |card: &str, env: MeasEnv| {
+            let k = meas_reads(&cards(&[card]), &env, &cols)?;
+            Some((k.iter().zip(&cols).filter(|k| *k.0).map(|k| k.1.as_str())).collect::<Vec<_>>())
+        };
+        for (card, want) in [
+            (".meas tran x MAX V( Out )", vec!["V(out)"]),
+            (
+                ".meas tran x FIND V(a,out)*2 WHEN I(r1)=1m RISE=2",
+                vec!["V(out)", "V(a)", "I(R1)"],
+            ),
+            (
+                ".meas tran x TRIG V(u1:m)=1 TARG V(0)=0 TD={1m*2}",
+                vec!["V(u1:m)"],
+            ),
+            (".meas tran x PARAM 2*pi", vec![]),
+        ] {
+            assert_eq!(reads(card, MeasEnv::default()), Some(want), "{card}");
+        }
+        for card in [
+            "V(nosuch)",
+            "V(xu1.m)",
+            "V(xu1:m)",
+            "Id(Z1)",
+            "V(*)",
+            "V(a,nosuch)",
+            "im(V(a))",
+        ] {
+            let c = format!(".meas tran x MAX {card}");
+            assert_eq!(reads(&c, MeasEnv::default()), None, "{card}");
+        }
+        let f = |body: &str| MeasEnv {
+            funcs: vec![("f".into(), vec!["q".into()], body.into())],
+            ..MeasEnv::default()
+        };
+        let card = ".meas tran x MAX f(2)";
+        assert_eq!(reads(card, f("q*V(a)")), Some(vec!["V(a)"]));
+        assert_eq!(reads(card, f("V(q)")), None);
     }
 
     /// The pipeline's `.meas` (selected columns, float32 or double, fallback on errors) equals

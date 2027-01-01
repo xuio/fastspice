@@ -14,7 +14,7 @@ trace, set the preview window in [plots.py](plots.py) in seconds or Hz.
 Regenerate the previews with a matching native Python package from the repository root.
 
 ```sh
-python -m pip install fastspice==1.2.0 matplotlib numpy
+python -m pip install fastspice==1.3.0 matplotlib numpy
 python web/playground/gallery/plots.py
 cd web
 npm ci

@@ -7,7 +7,7 @@
 //! ```
 //!
 //! Networks for emission ([`lisn`]), for conducted RF ([`cdn`], [`clamp`]) and for pulses ([`couple`]);
-//! supplies: flicker impedance ([`zref`]), dips ([`dip`]); fields into wires and loops ([`field`]); generators `gen_*` with the pins `p n`
+//! supplies: flicker impedance ([`zref`]), dips ([`dip`]); touch current ([`touch`]); fields into wires and loops ([`field`]); generators `gen_*` with the pins `p n`
 //! and the parameters `level` (V) and `t0` (s) ([`crate::pulses::generators`]). Standard elements
 //! only: the text runs in LTspice too. `fastspice emc` builds its decks from the same entries
 //! ([`find`], [`Net::subckt`]).
@@ -20,6 +20,7 @@ pub(crate) mod couple;
 pub mod dip;
 pub mod field;
 mod lisn;
+mod touch;
 mod zref;
 
 use crate::cli::{Comp, Help, Pos, Section, flag, opt};
@@ -205,6 +206,7 @@ pub fn catalog() -> &'static [Net] {
         couple::nets(&mut v);
         crate::pulses::generators::nets(&mut v);
         zref::nets(&mut v);
+        touch::nets(&mut v);
         dip::nets(&mut v);
         field::nets(&mut v);
         clamp::nets(&mut v);
@@ -274,7 +276,7 @@ pub static HELP: Help = Help {
         "networks field --length M --height M ... [-o PATH]",
     ],
     about: "The networks of EMC tests (LISN, AAN, coupling / decoupling networks, burst clamp, \
-            surge coupling, flicker impedance, supply dips) and generators with adjustable level and start (gen_*: ESD, burst, \
+            surge coupling, flicker impedance, supply dips, touch current) and generators with adjustable level and start (gen_*: ESD, burst, \
             surge, ring wave, damped oscillation) as plain SPICE subcircuits for fastspice and \
             LTspice. Numbers marked UNCONFIRMED have not been compared with the standard yet.",
     positionals: &[

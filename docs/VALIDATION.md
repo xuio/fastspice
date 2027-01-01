@@ -12,7 +12,7 @@ that matter to your design.
 | Harmonic balance (`.hb`) | Yes | Switches with hysteresis, most A-devices, IBIS and Verilog-A parts are refused by name. |
 | Coil on a magnetic core with hysteresis (`Hc=`, `Bs=`, `Br=`) | Released programs, Python wheels, npm package and playground | The crates and a build from source refuse it: `lt:elem:L:core`. |
 | Memory interface test (`fastspice ddr`) | Released programs, Python wheels, npm package and playground | Your limits, no built-in ones of a standard. The crates and a build from source refuse the command by name. |
-| Eye of a data link (`fastspice link`) | Released command line programs | Linear channel, two-level data. Not in the Python package; a build from source refuses the command by name. The models of chip makers (IBIS-AMI) need the Windows x64 or Linux x64 program, which has `fastspice-ami` beside it. |
+| Eye of a data link (`fastspice link`) | Released programs, Python wheels, npm package and playground | Linear channel, two-level data. The crates and a build from source refuse it by name. The models of chip makers (IBIS-AMI) need the command line program on Windows x64, Linux x64 or a Mac with Apple silicon; models for Windows run on the last two through Wine. |
 | Sound files (`wavefile=`, `.wave`), `.savebias`, `.step param X file=` | Yes | `.wave` and `.savebias` write no file from Python; the browser package returns them in `result.files`. |
 | IGBT (`Z`) | Yes | `NIGBT` and `PIGBT` models. |
 | RLC, sources, diodes, switches, BJT, JFET | Yes | Match source edges, time intervals, parasitics and model defaults before comparing. |
@@ -31,15 +31,15 @@ include the formula and both absolute and relative tolerances. The
 [validation script](../examples/compatibility/validate.py) checks 55 scalar
 measurements. It fails on missing or nonfinite measurements and errors
 larger than `atol + rtol × abs(reference)`. To reproduce the report with
-the 1.2.0 Python wheel in a fresh virtual environment, run from the project root.
+the 1.3.0 Python wheel in a fresh virtual environment, run from the project root.
 
 ```sh
-python -m pip install fastspice==1.2.0
+python -m pip install fastspice==1.3.0
 python examples/compatibility/validate.py
 python examples/compatibility/validate.py --default-boost-step
 ```
 
-| FastSpice 1.2.0 | Measurements in tolerance |
+| FastSpice 1.3.0 | Measurements in tolerance |
 | --- | ---: |
 | Public decks as written | 55 / 55 |
 | Same decks with a 100 ns maximum timestep on the boost converter | 55 / 55 |

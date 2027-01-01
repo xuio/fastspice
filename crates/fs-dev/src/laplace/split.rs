@@ -201,6 +201,7 @@ fn terms(h: &HExpr) -> Res<Vec<Term>> {
     Ok(match h {
         HExpr::K(k) => konst(*k),
         HExpr::S => vec![Term::new(vec![0.0, 1.0], vec![1.0], 0.0)],
+        HExpr::Table(_) => return Err(no_form("a FREQ table")),
         HExpr::Neg(a) => product(&konst(-1.0), &terms(a)?),
         HExpr::Bin(HBin::Add, a, b) => sum(terms(a)?, terms(b)?),
         HExpr::Bin(HBin::Sub, a, b) => sum(terms(a)?, product(&konst(-1.0), &terms(b)?)),
@@ -509,7 +510,7 @@ pub fn limit_at_dc(h: &HExpr) -> Option<f64> {
     let at = |x: &HExpr| Some(Box::new(HExpr::K(limit_at_dc(x)?)));
     let h = match h {
         HExpr::S => return Some(0.0),
-        HExpr::K(_) => return None,
+        HExpr::K(_) | HExpr::Table(_) => return None,
         HExpr::Neg(a) => HExpr::Neg(at(a)?),
         HExpr::Fn(f, a) => HExpr::Fn(*f, at(a)?),
         HExpr::Bin(o, a, b) => HExpr::Bin(*o, at(a)?, at(b)?),

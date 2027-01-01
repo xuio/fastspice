@@ -99,7 +99,9 @@
 //! `.nodeset`, gmin stepping (2.) runs as a second opinion (counter `op_env`). If it converges
 //! with that node inside the limit, the circuit has (at least) two DC solutions and the direct
 //! Newton picked the far one: the OP is declined, key `core:op:envelope`, naming both values
-//! (LTspice's choice between such solutions follows its own OP path). Otherwise the direct
+//! (LTspice's choice between such solutions follows its own OP path). If gmin stepping fails and
+//! the point has a voltage no circuit has ([`beyond`]), source stepping (3.) runs once: its
+//! point is taken when it has no such voltage (NOTICE `core:op:envelope`). Otherwise the direct
 //! Newton is re-run from x = 0 and its solution kept.
 //!
 //! Every Newton here uses the DC coefficients (`ag = 0`) and `t = 0`.
@@ -109,6 +111,7 @@ use fs_dev::api::{Init, Phase, StepCx};
 use crate::engine::Engine;
 use crate::newton::{Cycle, NFail, newton};
 use crate::options::ITL2;
+use crate::plan::Plan;
 use crate::sim::{OpPath, RunStats, SimError};
 
 use fs_spec::op::{
@@ -330,6 +333,68 @@ fn last_resort<E: Engine>(
     Err(err)
 }
 
+/// the very last step, after every method (and [`last_resort`]) failed: the methods once
+/// more with G7 accepting node voltages at their attainable precision up to `G7_LOOSE_E_REL` of
+/// the largest one (branch currents keep the usual limit). For a node held only by leakage next to
+/// a resistance of milliohms: `1/RS + gmin` in one matrix cell loses `gmin`, so the voltage moves
+/// by millivolts from iteration to iteration although every current is settled. LTspice 26 shows
+/// the same scatter there. Skipped when no iterate was at G7's limit (`g7_void`); never silent
+/// (`op_loose`: WARNING with the node and its uncertainty).
+#[cold]
+#[inline(never)]
+pub(crate) fn op_loose<E: Engine>(
+    e: &mut E,
+    sc: &StepCx,
+    phase: Phase,
+    stats: &mut RunStats,
+    cyc: &mut Cycle,
+    err: SimError,
+    void0: u64,
+) -> Result<OpPath, SimError> {
+    if !matches!(err, SimError::OpFailed { .. }) || stats.guards.g7_void == void0 {
+        return Err(err);
+    }
+    e.g7_loose(true);
+    let r = op(e, sc, phase, stats, cyc);
+    e.g7_loose(false);
+    r.map_err(|_| err)
+}
+
+/// Counts an accepted operating point with a node voltage that rounding decides, and
+/// keeps the worst one for the WARNING. Only when an iterate of this point was beyond G7's limit
+/// (`g7_void` counted since `void0`), so an ordinary point costs one comparison.
+#[inline]
+pub(crate) fn note_uncertain<E: Engine>(e: &mut E, stats: &mut RunStats, void0: u64) {
+    if stats.guards.g7_void == void0 {
+        return;
+    }
+    if let Some((u, v)) = e.g7_beyond() {
+        let g = &mut stats.guards;
+        g.op_loose += 1;
+        if g.op_loose_worst.as_ref().is_none_or(|w| v > w.0) {
+            let name = e.plan().unknown_names().get(u);
+            g.op_loose_worst = Some((v, name.map_or_else(String::new, |n| n.to_string())));
+        }
+    }
+}
+
+/// The node with the largest voltage of the operating point `x` that no circuit has: above
+/// `OP_BEYOND_V` and every source. A node that a behavioral source holds against ground is often a
+/// number (1e9 for an open switch): `OP_BEYOND_NUMBER` there.
+pub(crate) fn beyond(p: &Plan, x: &[f64]) -> Option<usize> {
+    use fs_spec::guards::{OP_BEYOND_NUMBER, OP_BEYOND_V};
+    let bound = fs_spec::fmax(OP_BEYOND_V, p.src_scale);
+    let number = |u: usize| {
+        let holds = |t: &[u32]| t.contains(&0) && t.contains(&(u as u32));
+        (p.circuit.instances.iter())
+            .any(|i| i.kind == fs_ir::InstKind::BehavioralV && holds(&i.terminals[..2]))
+    };
+    (1..x.len())
+        .filter(|&u| p.venv0[u] > 0.0 && x[u].abs() > bound)
+        .filter(|&u| x[u].abs() > OP_BEYOND_NUMBER || !number(u))
+        .max_by(|&a, &b| x[a].abs().total_cmp(&x[b].abs()))
+}
+
 /// [`op`] with the OP envelope check (module doc): the OP of an analysis (not of a
 /// `.dc` sweep point).
 pub(crate) fn op_checked<E: Engine>(
@@ -340,13 +405,22 @@ pub(crate) fn op_checked<E: Engine>(
     cyc: &mut Cycle,
 ) -> Result<OpPath, SimError> {
     let it0 = stats.iterations;
+    let void0 = stats.guards.g7_void;
     let path = match op(e, sc, phase, stats, cyc) {
         Err(err @ SimError::OpFailed { .. }) => {
             let chain_its = stats.iterations - it0;
-            last_resort(e, sc, phase, stats, cyc, err, chain_its)?
+            match last_resort(e, sc, phase, stats, cyc, err, chain_its) {
+                Err(err) => {
+                    let path = op_loose(e, sc, phase, stats, cyc, err, void0)?;
+                    note_uncertain(e, stats, void0);
+                    return Ok(path);
+                }
+                r => r?,
+            }
         }
         r => r?,
     };
+    note_uncertain(e, stats, void0);
     let p = e.plan();
     if path != OpPath::Direct || !p.opts.openv || p.has_nodeset {
         return Ok(path);
@@ -360,6 +434,7 @@ pub(crate) fn op_checked<E: Engine>(
         .unknown_names()
         .get(hit.unknown)
         .map_or_else(|| format!("#{}", hit.unknown), |n| n.to_string());
+    let far = beyond(p, e.x()).map(|u| (u, e.x()[u]));
     // the kept path restores these statistics, so its output (iteration counts included) is
     // that of fs_openv=0; only `op_env` records that the check ran
     let before = stats.clone();
@@ -384,6 +459,25 @@ pub(crate) fn op_checked<E: Engine>(
                     v
                 ),
             });
+        }
+    } else if let Some((u, was)) = far {
+        // No circuit has this voltage, so source stepping is asked too, and believed when
+        // its point has none
+        let (it0, void0) = (stats.iterations, stats.guards.g7_void);
+        let r = source_stepping(e, sc, phase, stats, cyc, gshunt, &o, Ramp::Seeded)?;
+        stats.op_iterations += stats.iterations - it0;
+        if r.is_ok() && beyond(e.plan(), e.x()).is_none() {
+            // (what was said about the point that is dropped)
+            (stats.guards.op_loose, stats.guards.op_loose_worst) = (0, None);
+            note_uncertain(e, stats, void0);
+            stats.notes.push(format!(
+                "NOTICE: core:op:envelope: the direct Newton converged to V({0}) = {was:.6e} V, \
+                 which no circuit has; source stepping found V({0}) = {1:.6e} V, and this point \
+                 is used. .options fs_openv=0 keeps the first one",
+                e.plan().unknown_names()[u],
+                e.x()[u]
+            ));
+            return Ok(OpPath::Source);
         }
     }
     // no second solution inside the envelope: the direct Newton's solution, recomputed
@@ -647,6 +741,9 @@ fn op_inner<E: Engine>(
             }
         }
     }
+    // 10. may give up in its transient setup, where a source has its transient value and not
+    // the `.dc` value; the steps after it (here, [`last_resort`], [`op_loose`]) solve `phase`
+    e.s2(phase).map_err(SimError::Internal)?;
     // last: every method failed, and the direct Newton only
     // because a nonlinear source does not agree with its own function at the point the node
     // voltages settled at (a jump inside the node tolerance has no such point). That point is
@@ -673,7 +770,16 @@ fn op_inner<E: Engine>(
     if why.is_empty() {
         why.push("no OP method enabled".into());
     }
-    let reason = why.join("; ");
+    let mut reason = why.join("; ");
+    let coil = (e.plan().circuit.instances.iter())
+        .filter(|i| i.kind == fs_ir::InstKind::Inductor && !i.flags.synthetic)
+        .find(|i| reason.contains(&format!("Singular (column i({}))", i.name)));
+    if let Some(i) = coil {
+        reason = format!(
+            "nothing limits the direct current of {}: it has no series resistance, in a loop of such coils or voltage sources; give it one (Rser=1m); {reason}",
+            i.name
+        );
+    }
     if !stalls.is_empty() && stalls.iter().all(|&n| n > 0) {
         // every method ended the same way: the circuit equations converged, only device
         // convergence tests kept failing on changes above the attainable precision (G7 does not

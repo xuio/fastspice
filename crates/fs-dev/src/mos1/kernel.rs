@@ -387,7 +387,9 @@ struct M1Lane {
     /// ITER: 16 matrix cells row-major over (d', g, s', b), then 4 RHS cells.
     cells: [CellId; 20],
     has_jq: bool,
+    /// Charges on the g, d', s', b states: TOX, or `gd`.
     tox: bool,
+    gd: Option<super::GateDrain>,
     off: bool,
     /// Limiting: vcrits, `typ*tvto`, instance `ic` (real frame).
     source_vcrit: f64,
@@ -907,19 +909,23 @@ impl Mos1Group {
 
         // bulk junction depletion charges (TRANOP: charge only; TRAN: integrated)
         let jq = L::mfrom_fn(|k| ls[k].has_jq);
+        // rounding of the junction charge currents, for CONVFAIL
+        let mut qn = zero;
         if charged && L::any(jq) {
             let (qbd, capbd) = jct_charge_l(&r, vbd, true);
             let (qbs, capbs) = jct_charge_l(&r, vbs, false);
             jqs[0] = qbd;
             jqs[1] = qbs;
             if tran {
-                let (geq, iqbd) = integ(qbd, S_QBD, S_IQBD, capbd);
-                gbd = L::sel(jq, gbd + geq, gbd);
+                let (gqbd, iqbd) = integ(qbd, S_QBD, S_IQBD, capbd);
+                gbd = L::sel(jq, gbd + gqbd, gbd);
                 cbd = L::sel(jq, cbd + iqbd, cbd);
                 cd = L::sel(jq, cd - iqbd, cd);
                 let (geq, iqbs) = integ(qbs, S_QBS, S_IQBS, capbs);
                 gbs = L::sel(jq, gbs + geq, gbs);
                 cbs = L::sel(jq, cbs + iqbs, cbs);
+                let noise = |q, geq| lanes::charge_noise::<L>(cx.step, q, geq);
+                qn = L::sel(jq, noise(qbd, gqbd) + noise(qbs, geq), zero);
                 jqs[2] = iqbd;
                 jqs[3] = iqbs;
             }
@@ -968,6 +974,28 @@ impl Mos1Group {
             let qdp = L::sel(fwd, qmd, qms);
             let qsp = L::sel(fwd, qms, qmd);
             tqs[..4].copy_from_slice(&[qg, qb, qdp, qsp]);
+            // level 17 (never with TOX): the gate-drain charge instead
+            let gdm = L::mfrom_fn(|k| ls[k].gd.is_some());
+            if L::any(gdm) {
+                let vgd = vgs - vds;
+                let mut qc = [(0.0, 0.0); lanes::MAX_N];
+                for (k, v) in qc.iter_mut().enumerate().take(L::N) {
+                    if let Some(gd) = &ls[k].gd {
+                        *v = gd.charge(L::get(vgd, k));
+                    }
+                }
+                let q = L::from_fn(|k| qc[k].0);
+                for (t, v) in tqs.iter_mut().zip([q, zero, -q, zero]) {
+                    *t = L::sel(gdm, v, *t);
+                }
+                for rr in 0..4 {
+                    for cc in 0..4 {
+                        let v = L::from_fn(|k| super::gd_caps(qc[k].1)[rr][cc]);
+                        c[rr][cc] = L::sel(gdm, v, c[rr][cc]);
+                    }
+                }
+            }
+            let [qg, _, qdp, qsp, ..] = tqs;
             if tran {
                 // flat-charge rule (deviation 7): a charge bitwise unchanged over the
                 // previous step gets the history current ag0*(q0 - q1)
@@ -1066,7 +1094,8 @@ impl Mos1Group {
                 ];
                 let g = |v: L::F| L::get(v, k);
                 let (vbsk, vgsk, vdsk) = (g(vbs), g(vgs), g(vds));
-                cf = conv_fail(tol, &o, vbsk, g(vbd), vgsk, vdsk, g(cd), g(cbs) + g(cbd));
+                let tq = (tol.0, tol.1 + g(qn));
+                cf = conv_fail(tq, &o, vbsk, g(vbd), vgsk, vdsk, g(cd), g(cbs) + g(cbd));
                 if lin_chk && l.tox {
                     // each node charge's previous linearization (its dQ/dv at its voltages) at
                     // this load's voltages: `ag0*(q - q0 - dQ/dv0*dv)` against its current
@@ -1329,6 +1358,12 @@ impl Group for Mos1Group {
                     }
                 }
             }
+            if let Some(gd) = &p.gd {
+                let q = super::gd_caps(gd.charge(vgs - vds).1);
+                for (cv, qv) in c.iter_mut().flatten().zip(q.iter().flatten()) {
+                    *cv += qv;
+                }
+            }
             let cc = ac.c(Class::Iter);
             for (k, v) in c.iter().flatten().enumerate() {
                 cc[l.cells[k] as usize] = *v;
@@ -1521,7 +1556,7 @@ impl Group for Mos1Group {
                 }
             }
             // intrinsic charges (TOX)
-            if tran && p.oxide_cap != 0.0 {
+            if tran && l.tox {
                 let (q0, c0) = super::intrinsic_charges(p, s0[S_MODE], vgs0, vds0, vbs0, vbd0);
                 let (q1, _) = super::intrinsic_charges(p, mode, vgs, vds, vbs, vbd);
                 let dv = [dvds, dvgs, 0.0, dvbs];
@@ -1702,7 +1737,7 @@ pub(super) fn plan(
         }
         let u = [dp, gn, sp, b];
         let mut cells = [DISCARD; 20];
-        let tox = p.oxide_cap != 0.0;
+        let tox = p.oxide_cap != 0.0 || p.gd.is_some();
         for r in 0..4 {
             for c in 0..4 {
                 // without TOX the gate row and column carry no stamp except gm: declare only
@@ -1748,6 +1783,7 @@ pub(super) fn plan(
             cells,
             has_jq,
             tox,
+            gd: p.gd,
             off: p.off,
             source_vcrit: p.source_vcrit,
             drain_vcrit: p.drain_vcrit,
@@ -1820,6 +1856,7 @@ mod kernel_tests {
             off: false,
             m: 1.0,
             ic: [0.0; 3],
+            gd: None,
         }
     }
 

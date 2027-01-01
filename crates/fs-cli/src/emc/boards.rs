@@ -226,6 +226,8 @@ pub struct Spread {
     pub all: Vec<Entry>,
     pub seed: u64,
     pub required: Option<f64>,
+    /// What has to be said with every result.
+    pub notes: Vec<&'static str>,
 }
 
 /// Ranks from 0; equal values share theirs.
@@ -262,6 +264,10 @@ impl Spread {
             all,
             seed: b.seed,
             required: b.required,
+            notes: (b.plan.tests.iter().any(|t| t.kind == "touch-current"))
+                .then_some(super::tests::touch::STRAY)
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -358,6 +364,9 @@ impl Spread {
                 o += &format!("  no result   {}\n", l.why);
             }
         }
+        for n in &self.notes {
+            o += &format!("\nNote: {n}\n");
+        }
         o + &format!(
             "\n{n} boards of seed {}, {} from the journal. --board K tests one of them with its report\n",
             self.seed, self.taken
@@ -394,7 +403,7 @@ impl Spread {
                     )
                     .finish()
             };
-        Obj::new()
+        let o = Obj::new()
             .str("format", "fastspice-emc-boards-1")
             .str("version", fs_out::PRODUCT_VERSION)
             .str("plan", &self.name)
@@ -403,8 +412,12 @@ impl Spread {
             .num("share_from", self.share().0)
             .num("share_to", self.share().1)
             .raw("tests", json::arr(self.lines.iter().map(line)))
-            .raw("runs", json::arr(self.all.iter().map(Entry::to_line)))
-            .finish()
+            .raw("runs", json::arr(self.all.iter().map(Entry::to_line)));
+        match &self.notes[..] {
+            [] => o,
+            l => o.raw("notes", json::arr(l.iter().map(|n| json::str(n)))),
+        }
+        .finish()
     }
 }
 

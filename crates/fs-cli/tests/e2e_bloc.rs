@@ -183,3 +183,94 @@ fn a_jump_in_the_first_step_is_located() {
         );
     }
 }
+
+/// `fs_bloc=2`: the edge of a gate without `Td` lies where its input crosses, and moves with it. A
+/// ramp of 0.1 V/us reaches `th` at th * 10 us; the comparator drives an AND through resistors and
+/// a flop behind it, whose inputs jump and must not mislead the search.
+#[test]
+fn gate_edges_follow_their_inputs() {
+    let d = TempDir::new("bloc_edge");
+    let edge = |th: f64, opt: &str| {
+        let deck = format!(
+            "* edge\nVr ramp 0 PWL(0 0 10u 1)\nVt th 0 {th:.12}\nV1 one 0 1\n\
+             A1 ramp th 0 0 0 0 a 0 SCHMITT Vt=0 Vh=0 Vhigh=1 Vlow=0\nR1 a b 100\nR2 b 0 1Meg\n\
+             A2 b one 0 0 0 0 c 0 AND Vhigh=1 Vlow=0 Ref=0.5\n\
+             A3 one 0 c 0 0 0 q 0 DFLOP Vhigh=1 Vlow=0 Ref=0.5\nR3 q 0 1k\n\
+             .options plotwinsize=0 fs_meassmooth=0 numdgt=15 measdgt=14\n.tran 0 10u\n\
+             .meas tran edge WHEN V(q)=0.5 rise=1\n.end\n"
+        );
+        let log = run(d.path(), "edge", &deck, opt, &["--mode", "check"]);
+        let line = log.lines().find(|l| l.starts_with("edge:")).unwrap();
+        let t: f64 = line.rsplit_once("AT ").unwrap().1.trim().parse().unwrap();
+        t - th * 1e-5
+    };
+    // late by the delay of the three gates, always the same time
+    let late: Vec<f64> = (0..12)
+        .map(|k| edge(0.37 + 1.7e-4 * f64::from(k), "fs_bloc=2"))
+        .collect();
+    let near = |t: &f64| (t - 3e-12).abs() < 1e-13 && (t - late[0]).abs() < 5e-14;
+    assert!(late.iter().all(near), "late by {late:?}");
+    // the edges without it lie on the time grid
+    let grid: Vec<f64> = (0..4)
+        .map(|k| edge(0.37 + 1.7e-4 * f64::from(k), ""))
+        .collect();
+    assert!(grid.iter().any(|t| t.abs() > 5e-11), "late by {grid:?}");
+}
+
+/// `fs_bloc=2`: a flop takes the data of a source that jumps in the clock's own instant as they
+/// are after it, and those of another flop on the same clock as they were before.
+#[test]
+fn a_clock_reads_sources_new_and_flops_old() {
+    let d = TempDir::new("bloc_clock");
+    let deck = "* clock\nVc c 0 PULSE(0 1 1u 2n 2n 1u 4u)\nVu u 0 PWL(0 0 1u 0 1.002u 1)\n\
+                Vd d 0 PWL(0 1 1u 1 1.002u 0)\nV1 one 0 1\n\
+                A1 u 0 c 0 0 0 qu 0 DFLOP Ref=0.5\nA2 d 0 c 0 0 0 qd 0 DFLOP Ref=0.5\n\
+                A3 one 0 c 0 0 0 q1 0 DFLOP Ref=0.5\nA4 q1 0 c 0 0 0 q2 0 DFLOP Ref=0.5\nA5 q2 0 c 0 0 0 q3 0 DFLOP Ref=0.5\n\
+                .options plotwinsize=0\n.tran 0 11u\n\
+                .meas tran u FIND V(qu) AT 2u\n.meas tran d FIND V(qd) AT 2u\n\
+                .meas tran a FIND V(q1)+10*V(q2)+100*V(q3) AT 2u\n\
+                .meas tran b FIND V(q1)+10*V(q2)+100*V(q3) AT 6u\n\
+                .meas tran c FIND V(q1)+10*V(q2)+100*V(q3) AT 10u\n.end\n";
+    let log = run(d.path(), "clock", deck, "fs_bloc=2", &["--mode", "check"]);
+    let v = ["u", "d", "a", "b", "c"].map(|n| meas(&log, n));
+    assert_eq!(v, [1.0, 0.0, 1.0, 11.0, 111.0]);
+}
+
+/// `fs_bloc=2`: a latch without `Td` that is reset by the current it ends, with nothing but an
+/// ideal diode at the switch. The first reset is that of a coil with a resistance.
+#[test]
+fn a_latch_ends_the_current_that_resets_it() {
+    let d = TempDir::new("bloc_latch");
+    let deck = "* boost\nVIN in 0 6\nVC ck 0 PULSE(0 1 0.199u 2n 2n 40n 2u)\n\
+                L1 in sw 10u Rser=0 IC=0\nS1 sw 0 q 0 SW\nD1 sw o DI\nC1 o 0 47u Rser=0 IC=10\n\
+                R1 o 0 10\nB1 r 0 V=0.2*I(L1)-0.1\n\
+                A1 ck r 0 0 0 0 q 0 SRFLOP Vhigh=1 Vlow=0 Ref=0.5\n\
+                .model SW SW(Ron=20m Roff=1G Vt=0.5 Vh=0)\n\
+                .model DI D(Ron=20m Roff=1G Vfwd=0)\n\
+                .options plotwinsize=0 numdgt=15 measdgt=14\n.tran 0 600u 0 4n uic\n\
+                .meas tran t WHEN V(q)=0.5 fall=1\n.meas tran top MAX I(L1)\n.end\n";
+    let log = run(d.path(), "latch", deck, "fs_bloc=2", &[]);
+    let want = 0.2e-6 - 500e-6 * (1.0f64 - 3.0 * 0.02 / 6.0).ln();
+    let line = log.lines().find(|l| l.starts_with("t:")).unwrap();
+    let t: f64 = line.rsplit_once("AT ").unwrap().1.trim().parse().unwrap();
+    assert!((t - want).abs() < 2e-11, "{t}, not {want}");
+    let top = meas(&log, "top");
+    assert!((top - 3.0).abs() < 1e-5, "{top}");
+}
+
+/// `fs_bloc=2`: gates that switch each other round and round are named.
+#[test]
+fn a_ring_without_a_delay_is_named() {
+    let d = TempDir::new("bloc_ring");
+    let deck = "* ring\nV1 on 0 PWL(0 0 1u 0 1.01u 1)\nA1 a on 0 0 0 b 0 0 AND\nA2 b 0 0 0 0 0 a 0 BUF\n\
+                R1 a 0 1k\n.options fs_bloc=2\n.tran 0 10u\n.end\n";
+    std::fs::write(d.path().join("ring.net"), deck).unwrap();
+    let out = Command::new(fs_spec::bin_exe!("fastspice"))
+        .current_dir(d.path())
+        .args(["-b", "ring.net"])
+        .output_timeout()
+        .expect("run fastspice");
+    let e = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{e}");
+    assert!(e.contains("without a delay") && e.contains("a2, a1"), "{e}");
+}

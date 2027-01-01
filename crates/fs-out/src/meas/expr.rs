@@ -264,8 +264,13 @@ impl Parser<'_> {
     }
 
     fn expr(&mut self, min_bp: u8) -> Result<Node, String> {
+        fs_spec::stack::check(0);
         let mut left = self.prefix()?;
+        let mut terms = 0;
         while let Some(Tok::Op(op)) = self.peek().cloned() {
+            // each one puts what is there a level deeper
+            terms += 1;
+            fs_spec::stack::check(terms);
             if op == "?" {
                 // LTspice's .meas has no ternary: the expression ends at `?` (probes
                 // front/parity/syn_m_tern*)
@@ -325,6 +330,18 @@ impl Parser<'_> {
             }
             Tok::Op(op) => Err(format!("unexpected {op:?} in {:?}", self.src)),
         }
+    }
+}
+
+/// `f` of any probe text in `n`.
+pub fn any_probe(n: &Node, f: &mut dyn FnMut(&str) -> bool) -> bool {
+    match n {
+        Node::Probe(t) => f(t),
+        Node::Num(_) | Node::Name(_) => false,
+        Node::Un(_, a) => any_probe(a, f),
+        Node::Bin(_, a, b) => any_probe(a, f) || any_probe(b, f),
+        Node::Tern(a, b, c) => any_probe(a, f) || any_probe(b, f) || any_probe(c, f),
+        Node::Call(_, v) => v.iter().any(|a| any_probe(a, f)),
     }
 }
 

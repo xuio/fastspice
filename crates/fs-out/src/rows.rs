@@ -127,6 +127,10 @@ pub struct RowStore {
     columns: Vec<String>,
     /// Values per row (`columns.len()`; twice that for complex `.ac` rows: re, im per column).
     ncols: usize,
+    /// Values per incoming row (`ncols` without a selection) and, with one, which of them are
+    /// stored ([`RowStore::select`]).
+    wide: usize,
+    pick: Option<Vec<usize>>,
     /// Complex rows (`.ac`): column `c` at value positions `2c` (re), `2c + 1` (im).
     complex: bool,
     /// Rows per block (>= 1).
@@ -194,6 +198,8 @@ impl RowStore {
             analysis: String::new(),
             columns: Vec::new(),
             ncols: 0,
+            wide: 0,
+            pick: None,
             complex: false,
             rows_per_block: 1,
             block_values: block_values.max(1),
@@ -449,6 +455,18 @@ impl RowStore {
         true
     }
 
+    /// Keep only the columns with `keep[c]` of the analysis just begun, before its first row and
+    /// after [`RowStore::stream_output`]: the smoothing, its counters and the tap still see whole
+    /// rows. Real rows only.
+    pub fn select(&mut self, keep: &[bool]) {
+        assert!(self.scale.is_empty() && !self.complex && self.pick.is_none());
+        let pick: Vec<usize> = (0..self.ncols).filter(|&c| keep[c]).collect();
+        self.columns = pick.iter().map(|&c| self.columns[c].clone()).collect();
+        self.ncols = pick.len();
+        self.rows_per_block = (self.block_values / self.ncols.max(1)).max(1);
+        self.pick = Some(pick);
+    }
+
     /// The values are modified-trap smoothed (streamed, [`RowStore::stream_output`], or in place,
     /// [`crate::modtrap::apply_lt_rows`]).
     pub fn smoothed(&self) -> bool {
@@ -630,13 +648,13 @@ impl RowStore {
     }
 
     /// Columns `cols` (indices, in this order) as vectors, each mapped by `f`, in one pass.
-    pub fn columns_mapped(
+    pub fn columns_mapped<T>(
         &self,
         cols: &[usize],
-        f: impl Fn(f64) -> f64,
-    ) -> Result<Vec<Vec<f64>>, String> {
+        f: impl Fn(f64) -> T,
+    ) -> Result<Vec<Vec<T>>, String> {
         let n = self.len();
-        let mut out: Vec<Vec<f64>> = cols.iter().map(|_| Vec::with_capacity(n)).collect();
+        let mut out: Vec<Vec<T>> = cols.iter().map(|_| Vec::with_capacity(n)).collect();
         self.for_each_row(|r| {
             for (o, &c) in out.iter_mut().zip(cols) {
                 o.push(f(r.get(c)));
@@ -658,7 +676,7 @@ impl RowStore {
         }
     }
 
-    /// Store the values of the next row (exactly `ncols` of them).
+    /// Store the values of the next row (exactly `wide` of them).
     fn store(&mut self, values: &[f64]) {
         if let Some(t) = self.tap.0.as_mut() {
             t.row(self.scale[self.stored - self.scale_base], values);
@@ -680,23 +698,29 @@ impl RowStore {
                     if new_block {
                         b.push(Vec::with_capacity(cap));
                     }
-                    b.last_mut().expect("block").extend_from_slice(values);
+                    let b = b.last_mut().expect("block");
+                    match &self.pick {
+                        Some(p) => b.extend(p.iter().map(|&c| values[c])),
+                        None => b.extend_from_slice(values),
+                    }
                 }
                 Blocks::F32(b) => {
                     if new_block {
                         b.push(Vec::with_capacity(cap));
                     }
                     // the conversion the raw writer and `.meas` apply to a double value
-                    b.last_mut()
-                        .expect("block")
-                        .extend(values.iter().map(|&v| v as f32));
+                    let b = b.last_mut().expect("block");
+                    match &self.pick {
+                        Some(p) => b.extend(p.iter().map(|&c| values[c] as f32)),
+                        None => b.extend(values.iter().map(|&v| v as f32)),
+                    }
                 }
             }
         }
         self.stored += 1;
     }
 
-    /// Append one row (values beyond `ncols` are ignored, missing ones mark the store ragged).
+    /// Append one row (values beyond `wide` are ignored, missing ones mark the store ragged).
     pub fn push_row(&mut self, scale: f64, values: &[f64]) {
         self.push_row_flags(scale, values, RowFlags::default());
     }
@@ -704,7 +728,7 @@ impl RowStore {
     /// [`RowStore::push_row`] with the row's flags (a breakpoint row stays unsmoothed, and so do
     /// both rows around a located switch flip).
     pub fn push_row_flags(&mut self, scale: f64, values: &[f64], flags: RowFlags) {
-        let n = self.ncols;
+        let n = self.wide;
         let full: std::borrow::Cow<'_, [f64]> = if values.len() >= n {
             std::borrow::Cow::Borrowed(&values[..n])
         } else {
@@ -920,7 +944,7 @@ impl RowStore {
         let mut st = RowStore::with_block_values(block_values);
         st.analysis = analysis;
         st.columns = columns;
-        st.ncols = ncols;
+        (st.ncols, st.wide) = (ncols, ncols);
         st.complex = flags & 1 != 0;
         st.ragged = flags & 2 != 0;
         st.smoothed = flags & 4 != 0;
@@ -993,6 +1017,7 @@ impl RowSink for RowStore {
         self.columns = columns.to_vec();
         self.complex = matches!(analysis, "ac" | "hb");
         self.ncols = columns.len() * if self.complex { 2 } else { 1 };
+        (self.wide, self.pick) = (self.ncols, None);
         self.rows_per_block = (self.block_values / self.ncols.max(1)).max(1);
         self.blocks = Blocks::F64(Vec::new());
         self.stored = 0;

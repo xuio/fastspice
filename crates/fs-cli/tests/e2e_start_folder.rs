@@ -71,7 +71,14 @@ fn both(kind: &str, dir: &str, name: &str, args: &str) {
 
 #[test]
 fn optimizer_examples() {
-    for name in ["adjust", "buck_filter", "divider", "lowpass", "pdn"] {
+    for name in [
+        "adjust",
+        "buck_filter",
+        "divider",
+        "lowpass",
+        "parts",
+        "pdn",
+    ] {
         both("opt", "docs/examples/opt", name, "--jobs 2");
     }
 }

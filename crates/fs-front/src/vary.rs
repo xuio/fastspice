@@ -50,12 +50,14 @@ pub enum Slot {
     Copy(String, String),
     /// A parameter of a model, for all elements that use it.
     Model(String, String),
+    /// The part on a place, as its number in the list ([`crate::Place`]).
+    Part(String),
 }
 
 impl std::fmt::Display for Slot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Slot::Param(n) | Slot::Main(n) => f.write_str(n),
+            Slot::Param(n) | Slot::Main(n) | Slot::Part(n) => f.write_str(n),
             Slot::Temp => f.write_str("temp"),
             Slot::Inst(n, k) | Slot::Copy(n, k) | Slot::Model(n, k) => write!(f, "{n}({k})"),
         }
@@ -102,6 +104,8 @@ pub struct Catalog {
     pub models: Vec<ModelInfo>,
     /// What `.step`, a `.temp` list or `.dc` of the deck already sweeps.
     pub swept: Vec<Slot>,
+    /// The places of the run and the number of the deck's own part, if the list has it.
+    pub places: Vec<(String, Option<usize>)>,
     elem_ix: HashMap<String, usize>,
     /// Lower-case model name -> all models of that name (one per device family).
     model_ix: HashMap<String, Vec<usize>>,
@@ -169,7 +173,7 @@ pub(crate) fn new_text(ops: &[Op], before: f64) -> Result<String, String> {
 }
 
 /// `name` matches the lower-case pattern `pat`: `*` stands for any characters except the dot.
-fn glob(pat: &str, name: &str) -> bool {
+pub fn glob(pat: &str, name: &str) -> bool {
     let (p, n) = (pat.as_bytes(), name.as_bytes());
     let (mut i, mut j) = (0, 0);
     // position after the last `*`, and the place in `name` it was tried for
@@ -333,6 +337,12 @@ impl Catalog {
         let (name, key) = split_name(target)?;
         let wild = name.contains('*');
         let key = key.as_deref();
+        if key.is_none()
+            && let Some((_, own)) = self.places.iter().find(|p| p.0 == name)
+        {
+            let own = own.map_or(Nominal::Unset, |k| Nominal::Num(k as f64));
+            return Ok(vec![(Slot::Part(name), own)]);
+        }
         let mut out = Vec::new();
         let mut kinds: Vec<String> = Vec::new();
         let mut why = None;
@@ -539,6 +549,8 @@ impl Catalog {
             ),
             Slot::Temp => (1, 0, String::new()),
             Slot::Main(n) => (2, elem(n), String::new()),
+            // a part without a subcircuit has no entry in the list of elements
+            Slot::Part(n) => (2, elem(n), n.clone()),
             Slot::Inst(n, k) | Slot::Copy(n, k) => (2, elem(n), k.clone()),
             Slot::Model(n, k) => (3, self.model_ix.get(n).map_or(0, |v| v[0]), k.clone()),
         }
@@ -603,7 +615,7 @@ impl Resolved {
                 self.of_elem.entry(n.clone()).or_default().push(i);
             }
             Slot::Model(n, _) => self.of_model.entry(n.clone()).or_default().push(i),
-            Slot::Param(_) | Slot::Temp | Slot::Main(_) => {}
+            Slot::Param(_) | Slot::Temp | Slot::Main(_) | Slot::Part(_) => {}
         }
         self.ix.insert(slot.clone(), i);
         self.slots.push((slot, ops));

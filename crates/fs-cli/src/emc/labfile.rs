@@ -74,6 +74,9 @@ pub struct Hints {
     pub frequency: Option<String>,
     /// Ohm, for levels in dBm.
     pub impedance: Option<f64>,
+    /// The curve of a field solver instead of a scan, with the units of [`field_unit`]. It has no
+    /// detector: name any.
+    pub field: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,8 +127,27 @@ fn level_unit(s: &str) -> Option<Unit> {
     }
 }
 
+/// The same for a curve of a field solver. Without `dB` in the name it is linear, and the dB of the
+/// number are meant.
+fn field_unit(s: &str) -> Option<Unit> {
+    match plain(s).replace(' ', "").as_str() {
+        "v/m" => Some(("V/m", 120.0)),
+        "mv/m" => Some(("mV/m", 60.0)),
+        "uv/m" => Some(("uV/m", 0.0)),
+        "dbuv/m" => Some(("dBuV/m", 0.0)),
+        "dbv/m" => Some(("dBV/m", 120.0)),
+        "db1/m" => Some(("dB(1/m)", 0.0)),
+        "dbohm/m" => Some(("dB(ohm/m)", 0.0)),
+        _ => None,
+    }
+}
+
 /// The units inside a title such as `Level (dBuV)` or `Frequency/MHz`.
 fn units_in(s: &str) -> (Option<Unit>, Option<Unit>) {
+    units(s, level_unit)
+}
+
+fn units(s: &str, level_unit: fn(&str) -> Option<Unit>) -> (Option<Unit>, Option<Unit>) {
     let s = plain(s);
     let words = || s.split(|c: char| !(c.is_alphanumeric() || c == '/'));
     let parts = || words().flat_map(|w| w.split('/'));
@@ -193,9 +215,18 @@ fn gap(s: &str) -> bool {
 struct Form {
     sep: char,
     comma: bool,
+    /// [`Hints::field`].
+    field: bool,
 }
 
 impl Form {
+    fn unit(self) -> fn(&str) -> Option<Unit> {
+        if self.field { field_unit } else { level_unit }
+    }
+    /// The unit of the levels in a title.
+    fn level(self, title: &str) -> Option<Unit> {
+        units(title, self.unit()).1
+    }
     fn split(self, line: &str) -> Vec<&str> {
         let mut v: Vec<&str> = match self.sep {
             ' ' => line.split_whitespace().collect(),
@@ -211,7 +242,8 @@ impl Form {
         let cells = self.split(line);
         let v: Vec<f64> = (cells.iter().filter_map(|c| Some(cell(c, self.comma)?.0))).collect();
         let gaps = cells.iter().filter(|c| !c.is_empty() && gap(c)).count();
-        let levels = v.iter().filter(|v| v.abs() <= MOST_DB).count();
+        let level = |v: &&f64| self.field || v.abs() <= MOST_DB;
+        let levels = v.iter().filter(level).count();
         (!v.is_empty() && v.len() + gaps >= 2 && levels + gaps >= 1).then_some(v)
     }
 }
@@ -256,7 +288,7 @@ fn decode(bytes: &[u8]) -> Result<String, String> {
 type Lines<'a> = [(usize, &'a str)];
 
 /// Separator and decimal sign: those that give the most rows, then the most numbers.
-fn form(lines: &Lines, hint: Option<char>) -> Result<Form, String> {
+fn form(lines: &Lines, hint: Option<char>, field: bool) -> Result<Form, String> {
     let score = |f: Form| {
         let rows = lines.iter().filter_map(|l| f.row(l.1));
         rows.fold((0, 0), |n, r| (n.0 + 1, n.1 + r.len()))
@@ -264,7 +296,7 @@ fn form(lines: &Lines, hint: Option<char>) -> Result<Form, String> {
     let mut best: ((usize, usize), Option<Form>) = ((ROWS - 1, 0), None);
     for sep in [';', '\t', ' ', ','] {
         for comma in [false, true] {
-            let f = Form { sep, comma };
+            let f = Form { sep, comma, field };
             if (sep == ',' && comma) || hint.is_some_and(|h| (h == ',') != comma) {
                 continue;
             }
@@ -361,7 +393,8 @@ fn titles(above: &Lines, form: Form, n: usize) -> Vec<String> {
             let word = ["level", "pegel", "ampl"]
                 .iter()
                 .any(|w| c.to_lowercase().contains(w));
-            word || units_in(c).1.is_some() || Detector::of(c).is_some()
+            // a solver may call it only E
+            form.field || word || form.level(c).is_some() || Detector::of(c).is_some()
         };
         c.len() >= n
             && c.iter().all(|c| cell(c, form.comma).is_none())
@@ -373,7 +406,7 @@ fn titles(above: &Lines, form: Form, n: usize) -> Vec<String> {
     let units = i.checked_sub(1).map(|k| &near[k]);
     let units = units.filter(|u| {
         u.iter()
-            .all(|c| c.is_empty() || units_in(c) != (None, None))
+            .all(|c| c.is_empty() || units_in(c).0.or(form.level(c)).is_some())
     });
     (near[i].iter().enumerate())
         .map(|(c, t)| match units.and_then(|u| u.get(c)) {
@@ -462,7 +495,7 @@ fn columns(
     }
     let mut l = keep(&others, &|t| !NO_LEVEL.iter().any(|w| plain(t).contains(w)));
     l = keep(&l, &|t| {
-        Detector::of(t).is_some() || units_in(t).1.is_some_and(|u| u.0 != "dB")
+        Detector::of(t).is_some() || form.level(t).is_some_and(|u| u.0 != "dB")
     });
     if let Some(d) = h.detector {
         l = keep(&l, &|t| Detector::of(t) == Some(Ok(d)));
@@ -493,7 +526,8 @@ fn table(bytes: &[u8], h: &Hints) -> Result<LabTable, String> {
         .filter(|l| !l.1.trim().is_empty())
         .map(|(i, l)| (i + 1, l))
         .collect();
-    let form = form(&lines, h.decimal)?;
+    let form = form(&lines, h.decimal, h.field)?;
+    let level_unit = form.unit();
     let all = tables(&lines, form)?;
     let above = |k: usize| &lines[if k == 0 { 0 } else { all[k - 1].end }..all[k].start];
     let detector_of = |k: usize| said(above(k), &DETECTOR);
@@ -574,7 +608,7 @@ fn table(bytes: &[u8], h: &Hints) -> Result<LabTable, String> {
     let plan_db = asked("unit", &h.unit, level_unit)?;
     let known = plan_db
         .or_else(|| rows.iter().find_map(|r| at(&r.1, level, level_unit)))
-        .or(units_in(&titles[level]).1)
+        .or(form.level(&titles[level]))
         .or_else(|| {
             let y = meta(&[
                 "yunit",
@@ -594,7 +628,8 @@ fn table(bytes: &[u8], h: &Hints) -> Result<LabTable, String> {
     let hz_of = |r: &[&str]| plan_hz.or_else(|| at(r, freq, frequency_unit)).or(common);
     let ask = [
         (hz_of(&rows[0].1).is_none(), "frequency = \"MHz\""),
-        (known.is_none(), "unit = \"dBuV\""),
+        (known.is_none() && !h.field, "unit = \"dBuV\""),
+        (known.is_none() && h.field, "unit = \"V/m\""),
         (
             detector.is_none(),
             "detector = \"peak\", \"quasi-peak\" or \"average\"",
@@ -621,6 +656,12 @@ fn table(bytes: &[u8], h: &Hints) -> Result<LabTable, String> {
             (Some(v), _) => v,
             (None, c) if c.is_none_or(|s| gap(s)) => continue,
             _ => return Err(bad("no level")),
+        };
+        let v = match unit.starts_with("dB") {
+            false if v > 0.0 => 20.0 * log10(v),
+            false if v == 0.0 => continue,
+            true => v,
+            false => return Err(bad("a field below 0")),
         };
         if v.abs() > MOST_DB || !(0.0..=1e13).contains(&f) {
             return Err(bad("this cannot be a frequency and a level in dB"));
@@ -688,6 +729,21 @@ fn table(bytes: &[u8], h: &Hints) -> Result<LabTable, String> {
     }
     for p in &mut points {
         p.1 += add;
+    }
+    if h.field {
+        let end = out[0].rfind("; detector").unwrap_or(out[0].len());
+        out[0].truncate(end);
+        return Ok(LabTable {
+            points,
+            unit: if unit.ends_with("V/m") {
+                "dBuV/m"
+            } else {
+                unit
+            },
+            detector,
+            rbw: None,
+            said: out,
+        });
     }
     let corr = (titles.iter()).find(|t| {
         ["corr", "korr", "transd"]

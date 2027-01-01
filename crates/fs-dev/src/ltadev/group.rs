@@ -208,6 +208,8 @@ pub struct ADevGroup {
     staged_cskip: Vec<bool>,
     cskip: Vec<bool>,
     td: Vec<f64>,
+    /// `Hot::late`.
+    late: Vec<bool>,
     /// Spec 4.3: D read from n6's extrapolated trajectory ([`ADevGroup::pred_word`]).
     dpred: Vec<bool>,
     /// Some instance has `dpred` (plain groups skip [`ADevGroup::pred_word_slow`]).
@@ -287,6 +289,9 @@ pub struct ADevGroup {
     /// clamp; FSSPEC-2 consistency).
     sc_piece: Vec<u8>,
     last_op: bool,
+    /// `.dc` after its first point: a SCHMITT inside its band keeps the state of the point before
+    /// (`hist[0]`). Ends when a transient phase writes the history.
+    dc_mem: bool,
     // mirrors: staged in accept, promoted in commit
     staged_te: Vec<f64>,
     staged_chat: Vec<u32>,
@@ -530,6 +535,8 @@ struct Hot {
     force: u8,
     /// Td == 0 (implicit outside the OP).
     td0: bool,
+    /// Its `Td` is `PlanCx::gate_delay`: the output decision is the state it goes to.
+    late: bool,
 }
 
 /// Committed (or trial) logic state of one instance.
@@ -678,6 +685,7 @@ impl ADevGroup {
             staged_cskip: vec![false; n],
             cskip: vec![false; n],
             td: Vec::with_capacity(n),
+            late: Vec::with_capacity(n),
             dpred: Vec::with_capacity(n),
             any_dpred: false,
             tripdt: Vec::with_capacity(n),
@@ -731,6 +739,7 @@ impl ADevGroup {
             sc_hold_at: vec![0; n],
             sc_piece: Vec::new(),
             last_op: true,
+            dc_mem: false,
             staged_te: vec![0.0; n],
             staged_chat: vec![0; n],
             staged_tmr_long: vec![false; n],
@@ -779,8 +788,13 @@ impl ADevGroup {
             band_pins: Vec::new(),
             lte_pins: Vec::new(),
         };
-        for (k, c) in cfgs.into_iter().enumerate() {
+        for (k, mut c) in cfgs.into_iter().enumerate() {
             let i = c.inst;
+            let at_once = !(c.td > 0.0) && edge_kind(c.logic.kind);
+            let late = at_once && cx.gate_delay() > 0.0;
+            if late {
+                (c.td, c.dpred) = (cx.gate_delay(), false);
+            }
             g.st.push(cx.states(i, NSTATE));
             // input crossings: one per threshold of a read input
             let mut dec = [NO_DEC; 6];
@@ -811,7 +825,13 @@ impl ADevGroup {
             // stage's output jumps, but LTspice does not restart there either (probes:
             // Chip AD rv200 and the SRFLOP set-window surrogate, LTspice doubles 0.2 -> 0.4 ns
             // across a BUF/TIMER step-output flip where an order-1 restart cut to 0.022 ns)
-            g.dec_out.push(cx.crossing(i));
+            let out = cx.crossing(i);
+            g.dec_out.push(out);
+            if at_once {
+                for d in dec.into_iter().filter(|d| *d != NO_DEC) {
+                    cx.locate_gate(d, out);
+                }
+            }
             // probes in LTspice's column order: I8 (into com), then I7, I6 of the driven pins
             g.probe.push((k as u32, NO_PIN));
             let mut ncap = 0u32;
@@ -870,6 +890,7 @@ impl ADevGroup {
             g.any_clk_unm |= c.clk_unm;
             g.clk_unm.push(c.clk_unm);
             g.td.push(c.td);
+            g.late.push(late);
             g.any_dpred |= c.dpred;
             g.dpred.push(c.dpred);
             g.tripdt_implicit.push(c.tripdt_implicit);
@@ -993,6 +1014,7 @@ impl ADevGroup {
                 read: g.read[k],
                 force: g.force[k],
                 td0: g.td[k] == 0.0,
+                late: g.late[k],
             })
             .collect();
         // spec 5.4.3: the instances a crossing cut can ask for (fixed per run; empty on most
@@ -1624,18 +1646,7 @@ impl ADevGroup {
     /// input crossing (Td > 0, Exact placement, a gate, SCHMITT or flop)?
     #[inline]
     fn interp_te(&self, k: usize) -> bool {
-        self.td[k] > 0.0
-            && self.placement == Placement::Exact
-            && matches!(
-                self.logic[k].kind,
-                Kind::Buf
-                    | Kind::And
-                    | Kind::Or
-                    | Kind::Xor
-                    | Kind::Schmitt
-                    | Kind::DFlop
-                    | Kind::SrFlop
-            )
+        self.td[k] > 0.0 && self.placement == Placement::Exact && edge_kind(self.logic[k].kind)
     }
 
     /// Spec 5.3: the time of the input crossing that changed the word from `prev` (the last
@@ -1771,10 +1782,18 @@ impl ADevGroup {
     }
 
     /// Spec 7: the OP state. Edge detectors start from 0 (probes o20 A13, o27: a clock high at
-    /// the OP clocks at the first time point).
-    fn op_state(&self, k: usize, w: u8) -> LState {
-        let (s, q) = self.logic[k].op(w);
-        let (s, q) = self.ic[k].op(s, q);
+    /// the OP clocks at the first time point). `dc_mem`: SCHMITT from the state in `hist0`, as
+    /// LTspice; its other types keep nothing from one `.dc` point to the next.
+    fn op_state(&self, k: usize, w: u8, hist0: &[f64]) -> LState {
+        let kept = (self.dc_mem && self.logic[k].kind == Kind::Schmitt)
+            .then(|| self.load(k, hist0))
+            .filter(|c| c.init);
+        let (s, q) = if let Some(c) = kept {
+            self.logic[k].next(c.s, c.prev, w)
+        } else {
+            let (s, q) = self.logic[k].op(w);
+            self.ic[k].op(s, q)
+        };
         LState {
             out: Out::idle(q),
             s,
@@ -1790,8 +1809,8 @@ impl ADevGroup {
     /// is given (probes o29, o30, adev2 ic_gates_td, ic_flops, ic_schmitt, ic_negref): the
     /// output then moves to the OP value after Td. Without `ic` and with Ref >= 0, `dl0` is 0
     /// (the XOR drop of o29/o30).
-    fn start_state(&self, k: usize, w: u8) -> LState {
-        let mut s = self.op_state(k, w);
+    fn start_state(&self, k: usize, w: u8, hist0: &[f64]) -> LState {
+        let mut s = self.op_state(k, w, hist0);
         if self.td[k] > 0.0 {
             let restart = match self.logic[k].kind {
                 Kind::Xor | Kind::DFlop | Kind::SrFlop => true,
@@ -1922,7 +1941,11 @@ impl ADevGroup {
     /// current word.
     fn committed(&self, k: usize, hist0: &[f64], w: u8) -> LState {
         let c = self.load(k, hist0);
-        if c.init { c } else { self.start_state(k, w) }
+        if c.init {
+            c
+        } else {
+            self.start_state(k, w, hist0)
+        }
     }
 
     /// The OP last resort holds output `k` at its first value of the round
@@ -1945,7 +1968,7 @@ impl ADevGroup {
 
     fn trial(&mut self, k: usize, op: bool, hist0: &[f64], w: u8, cx: &StepCx) -> LState {
         if op {
-            let s = self.op_state(k, w);
+            let s = self.op_state(k, w, hist0);
             if self.frz.on { self.frz_hold(k, s) } else { s }
         } else {
             self.stepped(k, hist0, w, cx).trial
@@ -2790,6 +2813,14 @@ fn plan_pin(cx: &mut dyn PlanCx, c: &Cfg, o: UnknownId, inverted: bool) -> (PinK
     (kind, cap)
 }
 
+/// A gate, SCHMITT or flop: its output edge has the time of an input crossing.
+fn edge_kind(k: Kind) -> bool {
+    matches!(
+        k,
+        Kind::Buf | Kind::And | Kind::Or | Kind::Xor | Kind::Schmitt | Kind::DFlop | Kind::SrFlop
+    )
+}
+
 /// The OP last-resort decision freeze of a group's outputs.
 #[derive(Clone, Debug, Default)]
 struct Freeze {
@@ -3358,7 +3389,7 @@ impl Group for ADevGroup {
             // trial state into s0 (the OP stores the state carried into the transient), chatter
             // counters carried from the committed state
             if op {
-                self.store(k, &self.start_state(k, w), st.s0);
+                self.store(k, &self.start_state(k, w, st.hist[0]), st.s0);
             } else {
                 self.store(k, &tr, st.s0);
             }
@@ -3370,8 +3401,13 @@ impl Group for ADevGroup {
             } else {
                 st.hist[0][win].try_into().unwrap()
             };
-            dec.bits[d] = tr.out.q;
-            dec.cross[d] = if tr.out.q { 1.0 } else { -1.0 };
+            let q = if self.hot[k].late {
+                tr.out.heading
+            } else {
+                tr.out.q
+            };
+            dec.bits[d] = q;
+            dec.cross[d] = if q { 1.0 } else { -1.0 };
         }
         status.lin_fail += self.stamp_iter(x, out, cx.lin_check, fast);
         if !self.osc.is_empty() {
@@ -3386,8 +3422,16 @@ impl Group for ADevGroup {
         self.epoch += 1;
     }
 
+    fn dc_point(&mut self, _cx: &StepCx, prev: Option<&[f64]>, _last: bool) {
+        self.dc_mem = prev.is_some();
+    }
+    fn dc_memory(&mut self) {
+        self.dc_mem = true;
+    }
+
     fn begin_phase(&mut self, cx: &crate::api::PhaseCx) {
         self.epoch += 1;
+        self.dc_mem &= !matches!(cx.phase, Phase::Tran);
         // spec 16.6: EXTOSC ic=1 without an operating point (uic) is unmeasured
         for k in 0..self.n {
             if self.ic[k] == Ic::OscIc1 {
@@ -3489,7 +3533,7 @@ impl Group for ADevGroup {
             self.staged_gb_w[k] = u16::from(w);
             if self.last_op {
                 self.staged_gb_fl[k] = 0;
-                let s = self.start_state(k, w);
+                let s = self.start_state(k, w, st.hist[0]);
                 if self.ic[k] == Ic::OscIc1 {
                     self.ic1_seen[k] = true;
                 }

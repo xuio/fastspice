@@ -73,7 +73,7 @@ pub struct Topo {
     pub logical: usize,
     /// Physical cores among them (SMT siblings counted once).
     pub physical: usize,
-    /// Performance cores of a hybrid CPU (Apple perflevel0), else `physical`.
+    /// Cores of a hybrid Apple CPU without its efficiency cores, else `physical`.
     pub perf: usize,
     /// Last-level-cache domains among the usable CPUs (1 when unknown).
     pub llc_domains: usize,
@@ -89,11 +89,11 @@ pub struct Profile {
     pub topo: Option<Topo>,
 }
 
-/// The profile for `spec` (section 3):
-/// - `auto`: one worker per performance core (Apple M: perflevel0; E cores add +15 % small /
-///   +3-4 % big-deck throughput at +28-40 % per-deck latency, so only in `max`), one per
-///   physical core elsewhere (SMT siblings: +14-32 % throughput, each run 1.6-1.8x slower);
-///   heavy decks at most 3/4 of the workers;
+/// The profile for `spec`:
+/// - `auto`: one worker per performance core (Apple M: all but the E cores; these add on an M4
+///   Pro +15 % small / +3-4 % big-deck throughput at +28-40 % per-deck latency, on an M6
+///   +44-47 % at +36-39 %, so only in `max`), one per physical core elsewhere (SMT siblings:
+///   +14-32 % throughput, each run 1.6-1.8x slower); heavy decks at most 3/4 of the workers;
 /// - `max`: every usable logical CPU, heavy decks capped as in `auto`;
 /// - `N`: N workers, no heavy cap (an explicit N overrides the profile).
 pub fn profile(spec: JobsSpec) -> Profile {
@@ -194,40 +194,43 @@ fn detect_machine() -> Topo {
 
 #[cfg(target_os = "macos")]
 fn detect_macos() -> Option<Topo> {
-    // `sysctl` prints `key: value` for the keys it knows (an Intel Mac has no perflevels)
     let out = Command::new("/usr/sbin/sysctl")
-        .args([
-            "hw.logicalcpu",
-            "hw.physicalcpu",
-            "hw.perflevel0.physicalcpu",
-            "hw.nperflevels",
-        ])
+        .arg("hw")
         .stderr(Stdio::null())
         .output()
         .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
+    macos_topo(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The topology in the text of `sysctl hw` (`key: value` lines). An Apple chip has two or three
+/// groups of cores (`hw.perflevelN`, fastest first) with Apple's names: every group but
+/// "Efficiency" counts as performance cores (M4 Pro: Performance 8, Efficiency 4; M6: Super 2,
+/// Performance 4, Efficiency 6). Without names only the first group counts; an Intel Mac has no
+/// groups.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn macos_topo(text: &str) -> Option<Topo> {
     let get = |k: &str| {
-        text.lines()
-            .filter_map(|l| l.split_once(':'))
-            .find(|(a, _)| a.trim() == k)
-            .and_then(|(_, v)| v.trim().parse::<usize>().ok())
-            .filter(|&v| v > 0)
+        let mut l = text.lines().filter_map(|l| l.split_once(':'));
+        l.find(|(a, _)| a.trim() == k).map(|(_, v)| v.trim())
     };
-    let logical = get("hw.logicalcpu")?;
-    let physical = get("hw.physicalcpu").unwrap_or(logical);
-    let hybrid = get("hw.nperflevels").is_some_and(|n| n > 1);
-    let perf = if hybrid {
-        get("hw.perflevel0.physicalcpu").unwrap_or(physical)
-    } else {
-        physical
-    };
+    let num = |k: &str| get(k)?.parse::<usize>().ok().filter(|&v| v > 0);
+    let logical = num("hw.logicalcpu")?;
+    let physical = num("hw.physicalcpu").unwrap_or(logical);
+    let levels = num("hw.nperflevels").filter(|&n| n > 1).unwrap_or(0);
+    let name = |l: usize| get(&format!("hw.perflevel{l}.name"));
+    let named = (0..levels).any(|l| name(l).is_some());
+    let perf = (0..levels)
+        .filter(|&l| name(l).map_or(l == 0 && !named, |n| n != "Efficiency"))
+        .filter_map(|l| num(&format!("hw.perflevel{l}.physicalcpu")))
+        .sum::<usize>();
+    let hybrid = perf > 0;
     Some(Topo {
         logical,
         physical,
-        perf: perf.min(physical),
+        perf: if hybrid { perf } else { physical }.min(physical),
         llc_domains: 1,
         source: if hybrid {
-            "sysctl perflevel0"
+            "sysctl perflevels"
         } else {
             "sysctl"
         },
@@ -694,6 +697,40 @@ mod tests {
         assert_eq!((one.workers, one.heavy_cap), (1, 1));
         // the machine running the test: at least one worker
         assert!(profile(JobsSpec::Auto).workers >= 1);
+    }
+
+    #[test]
+    fn macos_core_groups() {
+        // (logical, physical, perf, workers of auto, heavy decks at once)
+        let t = |text: &str| {
+            let t = macos_topo(text).unwrap();
+            let p = profile_for(JobsSpec::Auto, t.clone());
+            (t.logical, t.physical, t.perf, p.workers, p.heavy_cap)
+        };
+        let m4_pro = "hw.perflevel0.physicalcpu: 8\nhw.perflevel0.name: Performance\n\
+                      hw.perflevel1.physicalcpu: 4\nhw.perflevel1.name: Efficiency\n\
+                      hw.physicalcpu: 12\nhw.logicalcpu: 12\nhw.nperflevels: 2\n";
+        assert_eq!(t(m4_pro), (12, 12, 8, 8, 6));
+        let m6 = "hw.perflevel0.physicalcpu: 2\nhw.perflevel0.name: Super\n\
+                  hw.perflevel1.physicalcpu: 4\nhw.perflevel1.name: Performance\n\
+                  hw.perflevel2.physicalcpu: 6\nhw.perflevel2.name: Efficiency\n\
+                  hw.physicalcpu: 12\nhw.logicalcpu: 12\nhw.nperflevels: 3\n";
+        assert_eq!(t(m6), (12, 12, 6, 6, 4));
+        // no efficiency cores: all count
+        let all = "hw.physicalcpu: 18\nhw.logicalcpu: 18\nhw.nperflevels: 2\n\
+                   hw.perflevel0.physicalcpu: 6\nhw.perflevel0.name: Super\n\
+                   hw.perflevel1.physicalcpu: 12\nhw.perflevel1.name: Performance\n";
+        assert_eq!(t(all), (18, 18, 18, 18, 13));
+        // Intel: no groups, two threads per core
+        let intel = "hw.physicalcpu: 8\nhw.logicalcpu: 16\n";
+        assert_eq!(t(intel), (16, 8, 8, 8, 6));
+        // groups without names: the first one
+        let lines = m4_pro.lines().filter(|l| !l.contains("name"));
+        let unnamed = lines.collect::<Vec<_>>().join("\n");
+        assert_eq!(t(&unnamed), (12, 12, 8, 8, 6));
+        // nothing left: all physical cores
+        assert_eq!(t(&m4_pro.replace("Performance", "Efficiency")).2, 12);
+        assert_eq!(macos_topo("hw.model: x\n"), None);
     }
 
     #[test]

@@ -618,7 +618,7 @@ impl Lead {
 
 /// The devices whose state counts events, so that periods with other states are not alike.
 pub(crate) fn counts(i: &fs_ir::Instance) -> bool {
-    i.kind == InstKind::LtMachine
+    matches!(i.kind, InstKind::LtMachine | InstKind::SxDigital)
         || (i.kind == InstKind::LtADevice
             && (i.params.iter())
                 .any(|q| &*q.key == "type" && matches!(&q.value, Value::Str(s) if s == "counter")))

@@ -28,7 +28,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.2.0"
+version = "1.3.0"
 edition = "2024"
 # The true minimum for the whole workspace: Cranelift 0.132 (fs-jit, fs-exprjit; fs-core and
 # everything above it depend on them) needs 1.93. Checked by building with Rust 1.93.0.

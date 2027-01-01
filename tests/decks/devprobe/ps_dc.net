@@ -1,4 +1,4 @@
-* PSpice VSWITCH as read by LTspice: conductance vs control voltage, defaults, inverted, degenerate
+* VSWITCH as read by LTspice: conductance vs control voltage, defaults, inverted, degenerate
 Va a 0 1
 Vc c 0 0
 S1 a 0 c 0 SW1

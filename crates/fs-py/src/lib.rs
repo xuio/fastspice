@@ -337,20 +337,37 @@ fn error_dict<'py>(py: Python<'py>, e: &JobError, deck: &Path) -> PyResult<Bound
 }
 
 fn vec_entry<'py>(py: Python<'py>, name: &str, v: &VecData) -> PyResult<Bound<'py, PyAny>> {
-    // native byte order; the Python side wraps the bytes (numpy.frombuffer or memoryview.cast)
-    let (dtype, bytes): (&str, Vec<u8>) = match v {
-        VecData::F64(x) => ("f8", x.iter().flat_map(|v| v.to_ne_bytes()).collect()),
-        VecData::F32(x) => ("f4", x.iter().flat_map(|v| v.to_ne_bytes()).collect()),
+    // native byte order, written straight into the `bytes` that Python owns; the Python side
+    // wraps them (numpy.frombuffer or memoryview.cast)
+    fn put<const N: usize>(b: &mut [u8], v: impl Iterator<Item = [u8; N]>) -> PyResult<()> {
+        (b.chunks_exact_mut(N).zip(v)).for_each(|(b, v)| b.copy_from_slice(&v));
+        Ok(())
+    }
+    let (dtype, bytes) = match v {
+        VecData::F64(x) => (
+            "f8",
+            PyBytes::new_with(py, 8 * x.len(), |b| {
+                put(b, x.iter().map(|v| v.to_ne_bytes()))
+            }),
+        ),
+        VecData::F32(x) => (
+            "f4",
+            PyBytes::new_with(py, 4 * x.len(), |b| {
+                put(b, x.iter().map(|v| v.to_ne_bytes()))
+            }),
+        ),
         VecData::Complex(x) => (
             "c16",
-            x.iter()
-                .flat_map(|(re, im)| re.to_ne_bytes().into_iter().chain(im.to_ne_bytes()))
-                .collect(),
+            PyBytes::new_with(py, 16 * x.len(), |b| {
+                put(
+                    b,
+                    x.iter()
+                        .flat_map(|(re, im)| [re.to_ne_bytes(), im.to_ne_bytes()]),
+                )
+            }),
         ),
     };
-    Ok((name, dtype, PyBytes::new(py, &bytes))
-        .into_pyobject(py)?
-        .into_any())
+    Ok((name, dtype, bytes?).into_pyobject(py)?.into_any())
 }
 
 /// One `@` device's `.fra` result: the margins (None: no crossing) and the vectors of its
@@ -421,7 +438,8 @@ fn counters<'py>(py: Python<'py>, c: &fs_cli::engine::Counters) -> PyResult<Boun
     (names, PyBytes::new(py, &values)).into_pyobject(py)
 }
 
-fn output_dict<'py>(py: Python<'py>, o: &JobOutput) -> PyResult<Bound<'py, PyDict>> {
+/// `o` gives up its vectors one by one, so that a large result is not there twice.
+fn output_dict<'py>(py: Python<'py>, o: &mut JobOutput) -> PyResult<Bound<'py, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("stepped", o.stepped)?;
     d.set_item("raw_double", o.raw_double)?;
@@ -452,7 +470,7 @@ fn output_dict<'py>(py: Python<'py>, o: &JobOutput) -> PyResult<Bound<'py, PyDic
     let packed = counters(py, &totals)?;
     d.set_item("totals", &packed)?;
     let steps = PyList::empty(py);
-    for s in &o.steps {
+    for s in &mut o.steps {
         let x = PyDict::new(py);
         x.set_item("params", s.values.clone())?;
         // an unstepped deck's one step has the deck's counters: stored once
@@ -478,8 +496,8 @@ fn output_dict<'py>(py: Python<'py>, o: &JobOutput) -> PyResult<Bound<'py, PyDic
         }
         x.set_item("meas", meas)?;
         let vecs = PyList::empty(py);
-        for (n, v) in &s.vectors {
-            vecs.append(vec_entry(py, n, v)?)?;
+        for (n, v) in std::mem::take(&mut s.vectors) {
+            vecs.append(vec_entry(py, &n, &v)?)?;
         }
         x.set_item("vectors", vecs)?;
         x.set_item("missing", s.missing.clone())?;
@@ -638,6 +656,7 @@ fn run_many_inner<'py>(
         raw_double,
         write_raw: false,
         lib_dirs,
+        library: None,
         dialect: None,
         stats: false,
         meas_precision: parse_precision(meas_precision)?,
@@ -662,7 +681,7 @@ fn run_many_inner<'py>(
         raw: None,
         // one listing of `raw_dir` for the whole call
         fra_old: (raws.as_ref()).map(|r| std::sync::Arc::new(FraListing::new(r))),
-        from_state: false,
+        ..JobRequest::default()
     };
     let timeout = match timeout {
         None => None,
@@ -714,8 +733,8 @@ fn run_many_inner<'py>(
         }
     })?;
     let out = PyList::empty(py);
-    for (i, (p, r)) in paths.iter().zip(results).enumerate() {
-        out.append(result_dict(py, p, &r, raw_at(raws.as_deref(), i))?)?;
+    for (i, (p, mut r)) in paths.iter().zip(results).enumerate() {
+        out.append(result_dict(py, p, &mut r, raw_at(raws.as_deref(), i))?)?;
     }
     Ok(out)
 }
@@ -817,7 +836,7 @@ fn deck_req(req: &JobRequest, raws: Option<&[PathBuf]>, i: usize) -> JobRequest 
 fn result_dict<'py>(
     py: Python<'py>,
     p: &Path,
-    r: &Result<JobOutput, JobError>,
+    r: &mut Result<JobOutput, JobError>,
     raw: Option<&Path>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let d = match r {
@@ -1354,7 +1373,7 @@ fn run_hosts<'py>(
     let cancelled = cancel.load(Ordering::Relaxed);
     let out = PyList::empty(py);
     for (i, (p, r)) in paths.iter().zip(results).enumerate() {
-        let (host, r) = r.unwrap_or_else(|| {
+        let (host, mut r) = r.unwrap_or_else(|| {
             let e = if cancelled {
                 JobError::Cancelled
             } else {
@@ -1365,7 +1384,7 @@ fn run_hosts<'py>(
             };
             (String::new(), Err(e))
         });
-        let d = result_dict(py, p, &r, raw_at(raws, i))?;
+        let d = result_dict(py, p, &mut r, raw_at(raws, i))?;
         d.set_item("host", if host.is_empty() { None } else { Some(host) })?;
         out.append(d)?;
     }
@@ -1409,6 +1428,7 @@ fn plan<'py>(
         raw_double: false,
         write_raw: false,
         lib_dirs,
+        library: None,
         dialect: None,
         stats: false,
         meas_precision: None,
@@ -1783,6 +1803,12 @@ impl SparamNetwork {
     fn noise(&self, gs: (f64, f64), circles: Vec<f64>) -> PyResult<Option<(Vec<f64>, Columns)>> {
         let gs = termination(gs)?;
         Ok(fs_cli::analyze::sparam::noise_table(&self.0, gs, &circles))
+    }
+    /// The result of `--tdr SPEC` of `fastspice analyze sparam` as JSON.
+    fn tdr(&self, spec: &str) -> PyResult<String> {
+        use fs_cli::analyze::tdr::{Spec, Tdr};
+        let s = Spec::parse(spec).map_err(value_error)?;
+        Ok(Tdr::new(&self.0, &s).map_err(value_error)?.json())
     }
     /// The checks as JSON.
     fn check(

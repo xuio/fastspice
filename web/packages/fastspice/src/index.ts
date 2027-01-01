@@ -6,6 +6,23 @@ import { type RawPlot, RawParseError } from "./raw.js";
 import { FsrsReader, type StreamEvent } from "./fsrs.js";
 import { EXIT_NOT_FUSED, relaxedFused } from "./probes.js";
 import { emcDeckInput, emcDeckText, emcInput, type EmcOptions, type EmcPlan, type EmcResult, emcResult } from "./emc.js";
+import {
+  ddrDeckInput,
+  ddrInput,
+  type DdrOptions,
+  type DdrOutcome,
+  ddrOutcome,
+  type DdrPlan,
+  eyeDeckText,
+  linkDeckInput,
+  linkInput,
+  type LinkOptions,
+  type LinkOutcome,
+  linkOutcome,
+  type LinkPlan,
+  linkRunsInput,
+  linkRunsText,
+} from "./eyes.js";
 import { type EmiOptions, type EmiReport, emiInput, emiReport } from "./emi.js";
 import { type AnalysisKind, type AnalysisOptionsOf, type AnalysisReports, analyzeInput, analyzeReport } from "./analyze.js";
 import { type FftOptions, type FftReport, fftInput, fftReport } from "./fft.js";
@@ -66,6 +83,29 @@ export type {
   EmcTestReport,
   EmcWord,
 } from "./emc.js";
+export { ddrDeckInThread, ddrInThread, linkDeckInThread, linkInThread, linkRunsInThread, StudyError } from "./eyes.js";
+export type {
+  DdrBurst,
+  DdrDirection,
+  DdrErrors,
+  DdrLine,
+  DdrOptions,
+  DdrOutcome,
+  DdrPlan,
+  DdrReport,
+  DdrStrobe,
+  DdrSupply,
+  DdrWay,
+  DdrWorst,
+  EyeWord,
+  LinkEye,
+  LinkOptions,
+  LinkOutcome,
+  LinkPlan,
+  LinkReport,
+  PlanNumber,
+  Trained,
+} from "./eyes.js";
 export { EmiError, emiArgs, emiInThread } from "./emi.js";
 export { FftError, fftArgs, fftInThread } from "./fft.js";
 export type { FftOptions, FftReport, FftSeries, FftWindow } from "./fft.js";
@@ -269,6 +309,24 @@ export interface Fastspice {
    * same files; `opts` and `journal` are those of the result.
    */
   emcDeck(plan: EmcPlan, run: number, opts: EmcOptions, journal: string, signal?: AbortSignal): Promise<string>;
+  /**
+   * How open the eye of a data link is in the worst case, and how often a bit is decided wrong
+   * (`fastspice link`), in one worker; rejects with StudyError on a wrong plan or deck, with
+   * CancelledError on `signal` or `cancelAll`. An eye that fails is a result. The models of chip
+   * makers (IBIS-AMI) need the command line program.
+   */
+  link(plan: LinkPlan, opts: LinkOptions, signal?: AbortSignal): Promise<LinkOutcome>;
+  /** The runs of a link plan in words, by their number; nothing is simulated. */
+  linkRuns(plan: LinkPlan, opts: LinkOptions, signal?: AbortSignal): Promise<string[]>;
+  /** Run number `run` of a link plan as a deck, to `run` it alone with the same files. */
+  linkDeck(plan: LinkPlan, run: number, opts: LinkOptions, signal?: AbortSignal): Promise<string>;
+  /**
+   * The eye of every data line of a memory interface, and what its supply network takes from it
+   * (`fastspice ddr`), all runs one after the other in one worker; rejects as `link`.
+   */
+  ddr(plan: DdrPlan, opts: DdrOptions, signal?: AbortSignal): Promise<DdrOutcome>;
+  /** Run number `run` of a memory plan as a deck with its pattern in it; `opts` and `journal` are those of the result. */
+  ddrDeck(plan: DdrPlan, run: number, opts: DdrOptions, journal?: string, signal?: AbortSignal): Promise<string>;
 }
 
 const dec8 = new TextDecoder();
@@ -741,6 +799,17 @@ export function engineOn(
   const emcDeck = (plan: EmcPlan, run: number, eo: EmcOptions, journal: string, signal?: AbortSignal): Promise<string> =>
     postRun((_, m) => emcDeckInput(m, plan, run, eo, journal), emcDeckText, signal);
 
+  const link = (plan: LinkPlan, o: LinkOptions, signal?: AbortSignal): Promise<LinkOutcome> =>
+    postRun((_, m) => linkInput(m, plan, o), linkOutcome, signal);
+  const linkRuns = (plan: LinkPlan, o: LinkOptions, signal?: AbortSignal): Promise<string[]> =>
+    postRun((_, m) => linkRunsInput(m, plan, o), linkRunsText, signal);
+  const linkDeck = (plan: LinkPlan, run: number, o: LinkOptions, signal?: AbortSignal): Promise<string> =>
+    postRun((_, m) => linkDeckInput(m, plan, run, o), (out) => eyeDeckText("link", out), signal);
+  const ddr = (plan: DdrPlan, o: DdrOptions, signal?: AbortSignal): Promise<DdrOutcome> =>
+    postRun((_, m) => ddrInput(m, plan, o), (out) => ddrOutcome(out, o), signal);
+  const ddrDeck = (plan: DdrPlan, run: number, o: DdrOptions, journal?: string, signal?: AbortSignal): Promise<string> =>
+    postRun((_, m) => ddrDeckInput(m, plan, run, o, journal), (out) => eyeDeckText("ddr", out), signal);
+
   const cancelAll = () => {
     cancels++;
     for (const c of [...live]) c();
@@ -754,6 +823,11 @@ export function engineOn(
     pulseLib,
     emc,
     emcDeck,
+    link,
+    linkRuns,
+    linkDeck,
+    ddr,
+    ddrDeck,
     cancelAll,
     dispose: () => {
       cancelAll();

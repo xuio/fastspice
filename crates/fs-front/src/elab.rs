@@ -3,9 +3,9 @@
 //!
 //! Scoping (LTspice 17.2.4 probes `tests/decks/front/subparam.net`, `f4_*.net`):
 //! - lexical: a subcircuit body sees its own parameters, then the scope where the `.subckt` is
-//!   defined (global for top-level definitions), never the caller's (`lex` probe); a PSpice-
-//!   dialect file whose name only resolves in a caller's scope is reported
-//!   (`ps:param:caller-scope`), never silently used;
+//!   defined (global for top-level definitions), never the caller's (`lex` probe); in a
+//!   PSpice file a name that no such scope has is looked up in the calling subcircuits
+//!   (P7);
 //! - inside a subcircuit instance: X-line override > `.subckt` line default > body `.param`
 //!   (the body `.param` of a name that is also a subcircuit parameter is shadowed; probe s3);
 //! - parameters are evaluated lazily and memoized per instance; cycles are errors.
@@ -35,15 +35,20 @@ use crate::lex::{
 use crate::library::{Dialect, ElemCard, Lib, model_class};
 use crate::num::{lt_value, round15, si_value};
 use crate::pool::Pool;
+use crate::psrules;
 use crate::sx;
 use crate::vary::{Catalog, Resolved};
 
 mod hbmem;
+mod heat;
 pub mod ibis;
 pub mod line;
 mod machine;
 mod net;
+mod scale;
+mod simplis;
 pub mod snp;
+pub mod snpports;
 mod tone;
 mod vary;
 
@@ -122,6 +127,8 @@ fn cat(a: &str, b: &str) -> String {
 #[derive(Default)]
 pub struct ParseCache {
     map: HashMap<String, Result<Arc<Ast>, String>>,
+    /// The same with [`ast::Syntax::Ps`].
+    ps: HashMap<String, Result<Arc<Ast>, String>>,
     /// [`split_tokens`] of element/instance card texts (a pure function of the text), shared
     /// by every instance of a subcircuit card and by every step point.
     toks: HashMap<String, Arc<[String]>>,
@@ -137,13 +144,19 @@ pub struct ParseCache {
 
 impl ParseCache {
     pub fn get(&mut self, src: &str) -> Result<Arc<Ast>, LErr> {
-        if let Some(r) = self.map.get(src) {
+        self.get_as(src, self.syn)
+    }
+
+    fn get_as(&mut self, src: &str, syn: ast::Syntax) -> Result<Arc<Ast>, LErr> {
+        let map = match syn {
+            ast::Syntax::Ps => &mut self.ps,
+            _ => &mut self.map,
+        };
+        if let Some(r) = map.get(src) {
             return r.clone().map_err(|m| err("syntax:expr", m));
         }
-        let r = ast::parse_with(src, self.syn)
-            .map(Arc::new)
-            .map_err(|e| e.0);
-        self.map.insert(src.to_string(), r.clone());
+        let r = ast::parse_with(src, syn).map(Arc::new).map_err(|e| e.0);
+        map.insert(src.to_string(), r.clone());
         r.map_err(|m| err("syntax:expr", m))
     }
 
@@ -236,6 +249,10 @@ struct Env {
     /// SIMetrix preprocessor variables of this instance: the `vars:` values before its
     /// program runs, its final variables after.
     sx: Option<std::collections::HashMap<String, sx::Val>>,
+    /// The models of the `.IF` branches this instance takes, by name.
+    sx_models: HashMap<String, Vec<usize>>,
+    /// The parameters of the `.IF` branches this instance takes.
+    sx_params: HashMap<String, String>,
 }
 
 /// What an X line stands for when it is no subcircuit ([`Elab::file_part`]).
@@ -401,6 +418,10 @@ pub struct Elab<'a> {
     currents: Vec<(String, Option<char>, SrcLoc)>,
     current_ix: HashMap<(String, Option<char>), u32>,
     pending_controls: Vec<(InstId, Vec<String>, SrcLoc)>,
+    /// `.INIT` start values of SIMPLIS parts by full element name.
+    sx_init: std::collections::BTreeMap<String, simplis::Start>,
+    /// Digital parts with plain cards (elab/simplis/events.rs).
+    sx_parts: Vec<simplis::EventPart>,
     /// Pins of coupled IBIS packages, in deck order.
     ibis_pins: Vec<ibis::PackagePin>,
     pending: Vec<Pending>,
@@ -423,6 +444,8 @@ pub struct Elab<'a> {
     stepped: bool,
     /// The run's value overrides, or the catalogue being made.
     vary: Option<Box<vary::State<'a>>>,
+    /// The `.scale` cards (`scale.rs`).
+    scale: scale::State,
     /// `.loopgain` cards in card order: the words after the card name.
     loop_cards: Vec<(SrcLoc, Vec<String>)>,
     globals: HashSet<String>,
@@ -445,6 +468,9 @@ pub struct Elab<'a> {
     print_locs: Vec<SrcLoc>,
     /// A `.print ... all` (every vector).
     print_all: bool,
+    /// Settings of a PSpice deck that are not used ([`crate::options::PSPICE_UNUSED`]).
+    ps_unused: Vec<String>,
+    sx_pop: simplis::analysis::PopOptions,
     /// `.save` cards.
     save_locs: Vec<SrcLoc>,
     /// Capacitor series-chain internal nodes and the capacitor's first terminal (node ids),
@@ -461,6 +487,8 @@ pub struct Elab<'a> {
     /// among the card's terminals, node, `x_ports` indices); [`Self::push`] assigns them to
     /// each new instance's terminal positions.
     term_pending: Vec<(u32, u32, Vec<u32>)>,
+    /// Where a value was computed from `temp` before the run (paths of subcircuits), for `.heat`.
+    temp_read: HashSet<String>,
     /// Terminals read since the current element card started (the next one's position).
     term_seq: u32,
     /// Flattened names of element cards that were declined or failed, and the flattened names
@@ -470,8 +498,22 @@ pub struct Elab<'a> {
     failed_words: HashSet<String>,
     /// D/Q/M models whose `T_ABS` was applied to their instances or ignored.
     t_abs_models: HashSet<ModelId>,
-    /// Top-level SIMetrix `.VAR`s, seen by every instance's preprocessor.
-    sx_global: std::collections::HashMap<String, sx::Val>,
+    /// Inside `ICMODE=`: the value of `ANALYSIS` ([`Self::icmode`]).
+    analysis: Option<f64>,
+    /// `.options gmin`, for the name `GMIN` of a PSpice file; `None`: not a plain number.
+    gmin: Option<f64>,
+    /// C and L with `ICMODE=0`.
+    icmode0: HashSet<String>,
+    /// C and L of SIMetrix files with `IC=`.
+    sx_ic: HashSet<String>,
+    /// The `FREQ` tables: line, first and last frequency ([`Self::freq_range`]).
+    freq_rows: Vec<(SrcLoc, f64, f64)>,
+    /// Inside the arguments of `IFF`.
+    in_iff: bool,
+    /// The reading of LOG in a LAPLACE model was named.
+    log_told: bool,
+    /// Inside `cur=`, `vol=` or `chg=`: `pwr` keeps the sign of its base.
+    signed_pwr: bool,
 }
 
 /// `term_pending`: indices from here on are those of `pin_terms`.
@@ -546,7 +588,16 @@ fn bin_fits(x: f64, lo: f64, hi: f64) -> bool {
 /// flag, a string or an expression: the option must be known before the elements are
 /// elaborated, so nothing is evaluated).
 fn crser_option(lib: &Lib) -> Result<bool, SrcLoc> {
-    let mut out = Ok(true);
+    match option_num(lib, "fs_crser") {
+        None => Ok(true),
+        Some((v, loc)) => v.map(|x| x != 0.0).ok_or(loc),
+    }
+}
+
+/// The last `.options <name>=<x>` of the deck, read before the elements: the number (`None`: not a
+/// plain one) and the place.
+fn option_num(lib: &Lib, name: &str) -> Option<(Option<f64>, SrcLoc)> {
+    let mut out = None;
     for d in &lib.directives {
         if !matches!(d.word.as_str(), "options" | "option" | "opt" | "opts") {
             continue;
@@ -556,8 +607,8 @@ fn crser_option(lib: &Lib) -> Result<bool, SrcLoc> {
                 Some((k, v)) => (k.to_ascii_lowercase(), Some(v)),
                 None => (t.to_ascii_lowercase(), None),
             };
-            if key == "fs_crser" {
-                out = val.and_then(si_value).map(|x| x != 0.0).ok_or(d.loc);
+            if key == name {
+                out = Some((val.and_then(si_value), d.loc));
             }
         }
     }
@@ -684,6 +735,12 @@ fn lt_hier_node(node: &str) -> String {
         .collect();
     out.push(leaf.to_string());
     out.join(".")
+}
+
+/// Does the transient, or the search of `.pop`, start with `uic`?
+fn with_uic(c: &Circuit) -> bool {
+    c.pop.as_ref().is_some_and(|p| p.uic)
+        || (c.analyses.iter()).any(|a| matches!(a, Analysis::Tran { uic: true, .. }))
 }
 
 fn assert_word(stop: bool) -> &'static str {
@@ -926,6 +983,8 @@ impl<'a> Elab<'a> {
             currents: Vec::new(),
             current_ix: HashMap::default(),
             pending_controls: Vec::new(),
+            sx_init: std::collections::BTreeMap::new(),
+            sx_parts: Vec::new(),
             ibis_pins: Vec::new(),
             pending: Vec::new(),
             models: Vec::new(),
@@ -939,6 +998,7 @@ impl<'a> Elab<'a> {
             snp: snp::SnpState::default(),
             stepped: false,
             vary: None,
+            scale: scale::State::default(),
             loop_cards: Vec::new(),
             globals: lib.globals.iter().cloned().collect(),
             temp,
@@ -951,17 +1011,27 @@ impl<'a> Elab<'a> {
             model_busy: HashSet::default(),
             print_locs: Vec::new(),
             print_all: false,
+            ps_unused: Vec::new(),
+            sx_pop: Default::default(),
             save_locs: Vec::new(),
             chain_follow: Vec::new(),
             x_ports: Vec::new(),
             port_terms: Vec::new(),
             pin_terms: Vec::new(),
             term_pending: Vec::new(),
+            temp_read: HashSet::default(),
             term_seq: 0,
             failed_elems: HashSet::default(),
             failed_words: HashSet::default(),
             t_abs_models: HashSet::default(),
-            sx_global: std::collections::HashMap::new(),
+            analysis: None,
+            gmin: option_num(lib, "gmin").map_or(Some(1e-12), |(v, _)| v),
+            icmode0: HashSet::default(),
+            sx_ic: HashSet::default(),
+            freq_rows: Vec::new(),
+            in_iff: false,
+            log_told: false,
+            signed_pwr: false,
         };
         // `step`: the swept parameters without the temperature sweep (step::point_env); a
         // `.step param temp` value shadows the builtin `temp` like any parameter
@@ -983,6 +1053,8 @@ impl<'a> Elab<'a> {
             busy: HashSet::default(),
             dialect: lib.scopes.first().map_or(Dialect::LtSpice, |s| s.dialect),
             sx: None,
+            sx_models: HashMap::default(),
+            sx_params: HashMap::default(),
         });
         e
     }
@@ -1064,7 +1136,13 @@ impl<'a> Elab<'a> {
     /// are unknown, so the coverage report shows the one real cause.
     fn unresolved(&self, key: impl Into<String>, msg: String) -> LErr {
         if self.lib.encrypted_files.is_empty() {
-            return err(key, msg);
+            return match &self.lib.ps_nom {
+                Some(n) => err(
+                    key,
+                    format!("{msg} (perhaps a part of PSpice's {n}, which is not there)"),
+                ),
+                None => err(key, msg),
+            };
         }
         LErr {
             sev: Severity::Note,
@@ -1077,48 +1155,201 @@ impl<'a> Elab<'a> {
 
     /// Look up a parameter lexically from `env`.
     pub fn param(&mut self, env: usize, name: &str) -> Result<Option<ExprId>, LErr> {
-        let lib = self.lib;
         let mut cur = Some(env);
         while let Some(e) = cur {
-            if let Some(&v) = self.envs[e].overrides.get(name) {
-                return Ok(Some(v));
-            }
-            if let Some(&v) = self.envs[e].memo.get(name) {
-                return Ok(Some(v));
-            }
-            let scope = &lib.scopes[self.envs[e].scope];
-            let def = scope
-                .defaults
-                .iter()
-                .rev()
-                .find(|(k, _)| k == name)
-                .map(|(_, v)| v.as_str())
-                .or_else(|| scope.params.get(name).map(|p| p.text.as_str()));
-            if let Some(text) = def {
-                let closed = close_parens(text);
-                let text = closed.as_deref().unwrap_or(text);
-                if !self.envs[e].busy.insert(name.to_string()) {
-                    return Err(err(
-                        "lt:param:cycle",
-                        format!("parameter {name} depends on itself"),
+            if let Some(v) = self.param_here(e, name)? {
+                if e != env
+                    && let Some(vars) = &self.envs[e].sx
+                    && vars.contains_key(name)
+                {
+                    return Err(decline(
+                        "sx:pp:var-scope",
+                        format!(
+                            "{name} is a .VAR outside this subcircuit, which does not see it: pass it on the X line, `vars: {name}={{{name}}}`"
+                        ),
                     ));
                 }
-                let r = match self.vary_param(name, text, e) {
-                    Ok(Some(t)) => self.eval_text(&t, e, PARAM),
-                    Ok(None) => self.eval_text(text, e, PARAM),
-                    Err(x) => Err(x),
-                };
-                self.envs[e].busy.remove(name);
-                let v = r.map_err(|mut x| {
-                    x.msg = format!("in parameter {name}: {}", x.msg);
-                    x
-                })?;
-                self.envs[e].memo.insert(name.to_string(), v);
+                if e != env && self.ps_env(env) {
+                    self.caller_differs(env, name, v);
+                }
                 return Ok(Some(v));
             }
             cur = self.envs[e].parent;
         }
         Ok(None)
+    }
+
+    /// The parameter `name` of the scope `e` itself.
+    fn param_here(&mut self, e: usize, name: &str) -> Result<Option<ExprId>, LErr> {
+        if let Some(&v) = self.envs[e].overrides.get(name) {
+            return Ok(Some(v));
+        }
+        if let Some(&v) = self.envs[e].memo.get(name) {
+            return Ok(Some(v));
+        }
+        let lib = self.lib;
+        let scope = &lib.scopes[self.envs[e].scope];
+        let block = self.envs[e].sx_params.get(name).cloned();
+        let def = scope
+            .defaults
+            .iter()
+            .rev()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+            .or_else(|| scope.params.get(name).map(|p| p.text.as_str()))
+            .or(block.as_deref());
+        let Some(text) = def else {
+            return Ok(None);
+        };
+        let closed = close_parens(text);
+        let text = closed.as_deref().unwrap_or(text);
+        if !self.envs[e].busy.insert(name.to_string()) {
+            // `DM={DM}` in a PSpice file: the DM outside (P7)
+            let itself = || {
+                text.split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|w| w.eq_ignore_ascii_case(name))
+            };
+            if self.ps_env(e)
+                && itself()
+                && let Some(v) = self.param_outside(e, name)?
+            {
+                return Ok(Some(v));
+            }
+            return Err(err(
+                "lt:param:cycle",
+                format!("parameter {name} depends on itself"),
+            ));
+        }
+        // a parameter has one value: `ANALYSIS` is not known in it
+        let analysis = self.analysis.take();
+        let in_iff = std::mem::take(&mut self.in_iff);
+        let r = match self.vary_param(name, text, e) {
+            Ok(Some(t)) => self.eval_text(&t, e, PARAM),
+            Ok(None) => self.eval_text(text, e, PARAM),
+            Err(x) => Err(x),
+        };
+        self.analysis = analysis;
+        self.in_iff = in_iff;
+        self.envs[e].busy.remove(name);
+        let v = r.map_err(|mut x| {
+            x.msg = format!("in parameter {name}: {}", x.msg);
+            x
+        })?;
+        self.envs[e].memo.insert(name.to_string(), v);
+        Ok(Some(v))
+    }
+
+    /// The body of `env` follows PSpice ([`Self::rule_dialect`]).
+    fn ps_env(&self, env: usize) -> bool {
+        let lib = self.lib;
+        self.rule_dialect(lib.scopes[self.envs[env].scope].loc) == Dialect::PSpice
+    }
+
+    /// The syntax tree of an expression of the scope instance `env`: powers in a PSpice file are
+    /// [`ast::Syntax::Ps`]'s.
+    fn parsed(&mut self, t: &str, env: usize) -> Result<Arc<Ast>, LErr> {
+        if (t.contains('^') || t.contains("**")) && self.ps_env(env) {
+            return self.cache.get_as(t, ast::Syntax::Ps);
+        }
+        self.cache.get(t)
+    }
+
+    /// The text of an E/G `VALUE=` expression or a Laplace transfer function H(s) with every `^`
+    /// read as `**` (power). Everywhere else LTspice reads `^` as XOR (`.param`, `.func` bodies even
+    /// when called from a VALUE, B sources, TABLE and LAPLACE inputs, `.meas`); in these two texts it
+    /// is power with `**`'s binding: `2*3^2` = 18, `-2^2` = 4, `2^3^2` = 512, `0.4^0.6` = 0.577
+    /// (LTspice 17.2.4 probes tests/decks/front/fe2/expr/cp_value, cp_laplace).
+    /// A PSpice file's text stays as it is ([`Self::parsed`]).
+    fn caret_pow<'t>(&self, t: &'t str, env: usize) -> std::borrow::Cow<'t, str> {
+        if t.contains('^') && !self.ps_env(env) {
+            t.replace('^', "**").into()
+        } else {
+            t.into()
+        }
+    }
+
+    /// A power of a PSpice file: `**` and `PWR` of the size of the base (`(-2)**3` = 8), `PWRS` with its
+    /// sign; `0**0` = 0 (P10).
+    fn ps_pow(&mut self, op: Op, a: ExprId, b: ExprId, rt: bool) -> ExprId {
+        let (x, y) = (self.pool.get_const(a), self.pool.get_const(b));
+        let zero = self.pool.konst(0.0);
+        if x == Some(0.0) && y == Some(0.0) {
+            return zero;
+        }
+        // an even exponent does not see the sign
+        let even = op == Op::Pwr && y.is_some_and(|y| y != 0.0 && y % 2.0 == 0.0);
+        let p = (self.pool).op(if even { Op::Pow } else { op }, vec![a, b], rt);
+        if x.is_some_and(|x| x != 0.0) || y.is_some_and(|y| y != 0.0) {
+            return p;
+        }
+        let a = self.pool.op(Op::Ne, vec![a, zero], rt);
+        let b = self.pool.op(Op::Ne, vec![b, zero], rt);
+        let any = self.pool.op(Op::Or, vec![a, b], rt);
+        self.pool.op(Op::If, vec![any, p, zero], rt)
+    }
+
+    /// The value of `name` in the nearest calling subcircuit that has it.
+    fn caller_param(&mut self, env: usize, name: &str) -> Result<Option<ExprId>, LErr> {
+        let mut c = self.envs[env].caller;
+        // (the deck itself, env 0, is on the lexical chain of every scope)
+        while let Some(e) = c.filter(|e| *e != 0) {
+            if let Some(v) = self.param_here(e, name)? {
+                return Ok(Some(v));
+            }
+            c = self.envs[e].caller;
+        }
+        Ok(None)
+    }
+
+    /// The value that `name` has outside the subcircuit instance `env`: that of the deck, else
+    /// that of a calling subcircuit (P7).
+    fn param_outside(&mut self, env: usize, name: &str) -> Result<Option<ExprId>, LErr> {
+        if let Some(p) = self.envs[env].parent
+            && let Some(v) = self.param(p, name)?
+        {
+            self.caller_differs(env, name, v);
+            return Ok(Some(v));
+        }
+        let v = self.caller_param(env, name)?;
+        if v.is_some() {
+            self.caller_only(name);
+        }
+        Ok(v)
+    }
+
+    /// Said once per name that only a calling subcircuit has: PSpice does not look there.
+    fn caller_only(&mut self, name: &str) {
+        self.diags.push(
+            Severity::Warning,
+            "ps:param:caller-scope",
+            None,
+            format!(
+                "{name} is not given in the subcircuit that uses it nor by a .PARAM of the deck: the \
+                 value of the calling subcircuit is used; pass it on the X line to be sure"
+            ),
+        );
+    }
+
+    /// `v`, the value of `name` found outside the instance `env`, is used although a calling
+    /// subcircuit gives another one: said once per name and values.
+    fn caller_differs(&mut self, env: usize, name: &str, v: ExprId) {
+        // (an error in the caller's value is reported where that value is used)
+        let Ok(Some(c)) = self.caller_param(env, name) else {
+            return;
+        };
+        if let (Some(a), Some(b)) = (self.pool.get_const(v), self.pool.get_const(c))
+            && a != b
+        {
+            self.diags.push(
+                Severity::Warning,
+                "ps:param:caller-or-global",
+                None,
+                format!(
+                    "{name}: the value {a} of the .PARAM outside is used; a calling subcircuit has \
+                     {b}, which may be meant"
+                ),
+            );
+        }
     }
 
     /// Lower an expression text (with optional braces/quotes) or number in `env`.
@@ -1136,7 +1367,7 @@ impl<'a> Elab<'a> {
         if t.is_empty() {
             return Err(err("syntax:expr", "empty value"));
         }
-        let a = self.cache.get(t)?;
+        let a = self.parsed(t, env)?;
         self.lower(&a, env, cx, None)
     }
 
@@ -1542,6 +1773,7 @@ impl<'a> Elab<'a> {
         cx: Cx,
         args: Option<&HashMap<String, ExprId>>,
     ) -> Result<ExprId, LErr> {
+        fs_spec::stack::check(0);
         let rt = cx.runtime;
         Ok(match a {
             Ast::Num(v) => self.pool.konst(*v),
@@ -1549,7 +1781,7 @@ impl<'a> Elab<'a> {
             Ast::Syn(k, inner) => {
                 if self.envs[env].dialect == Dialect::Ngspice {
                     self.ng_syntax(*k)?;
-                } else {
+                } else if self.envs[env].dialect != Dialect::Simetrix {
                     self.syntax(*k, rt || (cx.laplace && *k == Syn::Ne))?;
                 }
                 self.lower(inner, env, cx, args)?
@@ -1561,6 +1793,9 @@ impl<'a> Elab<'a> {
                 if cx.allow_x && n == "x" {
                     return Ok(self.pool.leaf(Leaf::X));
                 }
+                if let (Some(v), "analysis") = (self.analysis, n.as_str()) {
+                    return Ok(self.pool.konst(v));
+                }
                 if let Some(v) = self.param(env, n)? {
                     return if rt {
                         self.param_in_runtime(n, v)
@@ -1568,6 +1803,23 @@ impl<'a> Elab<'a> {
                         Ok(v)
                     };
                 }
+                // (names with a value of their own in a PSpice file)
+                let own = matches!(
+                    n.as_str(),
+                    "time" | "temp" | "temper" | "freq" | "frequency" | "pi" | "vt" | "gmin"
+                );
+                if !own
+                    && self.ps_env(env)
+                    && let Some(v) = self.caller_param(env, n)?
+                {
+                    self.caller_only(n);
+                    return if rt {
+                        self.param_in_runtime(n, v)
+                    } else {
+                        Ok(v)
+                    };
+                }
+                let ps = self.ps_env(env);
                 match n.as_str() {
                     "time" if rt => self.pool.leaf(Leaf::Time),
                     "time" => {
@@ -1577,13 +1829,35 @@ impl<'a> Elab<'a> {
                         ));
                     }
                     "pi" => self.pool.konst(std::f64::consts::PI),
+                    // PSpice's names (P5): kT/q and the option, but no K, Q, E
+                    "vt" if ps => {
+                        let t = self.temp_leaf(rt, env);
+                        let zero = self.pool.konst(273.15);
+                        let t = self.pool.op(Op::Add, vec![t, zero], rt);
+                        let kq = self.pool.konst(1.3806503e-23 / 1.60217646e-19);
+                        self.pool.op(Op::Mul, vec![t, kq], rt)
+                    }
+                    "gmin" if ps && self.gmin.is_some() => {
+                        self.pool.konst(self.gmin.expect("just checked"))
+                    }
+                    "k" | "q" | "e" if ps => {
+                        return Err(err(
+                            "lt:expr:unknown-name",
+                            format!(
+                                "unknown parameter {}: a PSpice file has no constant of that name, write the number",
+                                n.to_uppercase()
+                            ),
+                        ));
+                    }
                     "e" => self.pool.konst(std::f64::consts::E),
                     // LTspice uses the CODATA-2000 values (probe numbers.net:
                     // (k-1.38e-23)*1e29 = 650.3, (q-1.602e-19)*1e25 = 176.462)
                     "k" => self.pool.konst(1.3806503e-23),
                     "q" => self.pool.konst(1.60217646e-19),
-                    "temp" | "temper" if rt => self.pool.leaf(Leaf::Temp),
-                    "temp" | "temper" => self.pool.konst(self.temp),
+                    "temp" | "temper" => self.temp_leaf(rt, env),
+                    "temperature" if self.envs[env].dialect == Dialect::Simetrix => {
+                        self.temp_leaf(rt, env)
+                    }
                     "freq" | "frequency" => {
                         return Err(decline(
                             "lt:expr:freq",
@@ -1591,20 +1865,6 @@ impl<'a> Elab<'a> {
                         ));
                     }
                     _ => {
-                        if self.envs[env].dialect == Dialect::PSpice {
-                            let mut c = self.envs[env].caller;
-                            while let Some(ce) = c {
-                                if self.param(ce, n)?.is_some() {
-                                    return Err(decline(
-                                        "ps:param:caller-scope",
-                                        format!(
-                                            "{n} resolves only in a calling subcircuit (PSpice dynamic scope); LTspice resolves lexically"
-                                        ),
-                                    ));
-                                }
-                                c = self.envs[ce].caller;
-                            }
-                        }
                         return Err(err(
                             "lt:expr:unknown-name",
                             format!("unknown parameter {n}"),
@@ -1620,7 +1880,7 @@ impl<'a> Elab<'a> {
                 // a call
                 let mut cargs = Vec::with_capacity(pargs.len());
                 for a in pargs {
-                    cargs.push((*self.cache.get(a)?).clone());
+                    cargs.push((*self.parsed(a, env)?).clone());
                 }
                 self.lower_call(kind, &cargs, env, cx, args)?
             }
@@ -1670,6 +1930,13 @@ impl<'a> Elab<'a> {
             }
             Ast::Bin(op, l, r) => {
                 let ng = self.envs[env].dialect == Dialect::Ngspice;
+                if *op == BinOp::Xor && self.envs[env].dialect == Dialect::Simetrix {
+                    // the power there, but LTspice's exclusive or in how it is read here
+                    return Err(decline(
+                        "sx:expr:caret",
+                        "`^` in a simulator expression of a SIMetrix file is not supported: write `**`",
+                    ));
+                }
                 let mut a = self.lower(l, env, cx, args)?;
                 let mut b = self.lower(r, env, cx, args)?;
                 if ng && matches!(op, BinOp::And | BinOp::Or | BinOp::Xor) {
@@ -1683,6 +1950,9 @@ impl<'a> Elab<'a> {
                     // (oracle: (-2)^3 = 8, (-8)^(1/3) = 2; B sources: -8 and 0)
                     let ab = self.pool.op(Op::Abs, vec![a], rt);
                     return Ok(self.pool.op(Op::Pow, vec![ab, b], rt));
+                }
+                if *op == BinOp::Pow && self.ps_env(env) {
+                    return Ok(self.ps_pow(Op::Pwr, a, b, rt));
                 }
                 let o = match op {
                     BinOp::Or => Op::Or,
@@ -1772,6 +2042,9 @@ impl<'a> Elab<'a> {
 
     /// Context-dependent spellings (probes `tests/decks/front/parity/syn_*`, `syn2_*`).
     fn syntax(&mut self, k: Syn, rt: bool) -> Result<(), LErr> {
+        if self.analysis.is_some() || self.in_iff {
+            return Ok(()); // SIMetrix's own operators
+        }
         let key = format!("lt:syntax:{}", k.key());
         let msg = match (k, rt) {
             (Syn::AndAnd | Syn::OrOr, true) => {
@@ -1978,10 +2251,15 @@ impl<'a> Elab<'a> {
         args: Option<&HashMap<String, ExprId>>,
     ) -> Result<ExprId, LErr> {
         let rt = cx.runtime;
-        let mut v = Vec::with_capacity(cargs.len());
-        for c in cargs {
-            v.push(self.lower(c, env, cx, args)?);
-        }
+        // `IFF(c, x, y)` is `IF` in files for SIMetrix, also in those without a mark of it; LTspice has no
+        // such function. `&&` and `||` stand in its arguments
+        let iff = name == "iff" && self.find_func(env, name).is_none();
+        let outer = self.in_iff;
+        self.in_iff |= iff;
+        let v = cargs.iter().map(|c| self.lower(c, env, cx, args));
+        let v: Result<Vec<_>, _> = v.collect();
+        self.in_iff = outer;
+        let mut v = v?;
         let arity = |n: usize| -> Result<(), LErr> {
             if cargs.len() == n {
                 Ok(())
@@ -1996,10 +2274,9 @@ impl<'a> Elab<'a> {
             arity(if name == "mc" { 2 } else { 1 })?;
             return self.random_call(name, &v, rt);
         }
-        if name == "if" {
+        if name == "if" || iff {
             arity(3)?;
             self.diags.feature("lt:func:if");
-            let mut v = v;
             v[0] = self.hold_terminal_condition(v[0], rt);
             return Ok(self.pool.op(Op::If, v, rt));
         }
@@ -2022,7 +2299,7 @@ impl<'a> Elab<'a> {
             }
             self.diags.feature("lt:dot:func:call");
             let bind: HashMap<String, ExprId> = f.args.iter().cloned().zip(v).collect();
-            let body = self.cache.get(&f.body)?;
+            let body = self.parsed(&f.body, fenv)?;
             self.func_depth += 1;
             let r = self.lower(&body, fenv, cx, Some(&bind));
             self.func_depth -= 1;
@@ -2081,7 +2358,9 @@ impl<'a> Elab<'a> {
         }
         // ngspice B sources: `pwr(x, y)` keeps the sign of x (oracle: pwr(-2, 2) = -4,
         // pwr(-8, 1/3) = -2; numparam: 4 and 2, LTspice's pwr)
-        let name = if rt && name == "pwr" && self.envs[env].dialect == Dialect::Ngspice {
+        // `cur=`, `vol=`, `chg=`: the same (IBIS-ISS 1.0, the public text on these cards)
+        let signed = self.signed_pwr || self.envs[env].dialect == Dialect::Ngspice;
+        let name = if rt && name == "pwr" && signed {
             "pwrs"
         } else {
             name
@@ -2137,6 +2416,9 @@ impl<'a> Elab<'a> {
                 // fe2/expr/ts_*); Q=/Flux= expressions: the charge device declines unsorted
                 // tables itself (`lt:elem:C:q:table-unsorted`, fs-dev chargecap SPEC)
                 self.diags.feature(format!("lt:func:{name}"));
+                if self.ps_env(env) {
+                    self.sort_table(&mut v[1..]);
+                }
                 if !cx.allow_x && v[1..].iter().any(|&p| self.reads_unknowns(p)) {
                     return self.table_dynamic(&v, rt);
                 }
@@ -2172,6 +2454,16 @@ impl<'a> Elab<'a> {
             }
         };
         arity(n)?;
+        if op == Op::Stp && self.ps_env(env) {
+            // 1 at 0 (P10)
+            self.diags.feature("ps:func:stp");
+            let zero = self.pool.konst(0.0);
+            return Ok(self.pool.op(Op::Ge, vec![v[0], zero], rt));
+        }
+        if matches!(op, Op::Pwr | Op::Pwrs) && self.ps_env(env) {
+            self.diags.feature(format!("lt:func:{name}"));
+            return Ok(self.ps_pow(op, v[0], v[1], rt));
+        }
         if matches!(op, Op::Ddt) && !rt {
             return Err(err(
                 "lt:expr:stateful-in-param",
@@ -2187,6 +2479,24 @@ impl<'a> Elab<'a> {
         }
         self.diags.feature(format!("lt:func:{name}"));
         Ok(self.pool.op(op, v, rt))
+    }
+
+    /// The points `x1, y1, x2, y2, ...` of a `table()` of a PSpice file in the order of x
+    /// (P10), when every x is a number; points of equal x keep their order.
+    fn sort_table(&self, points: &mut [ExprId]) {
+        let xs = points.chunks_exact(2).map(|c| self.pool.get_const(c[0]));
+        let Some(xs) = xs.collect::<Option<Vec<f64>>>() else {
+            return;
+        };
+        if !xs.is_sorted() {
+            let mut p: Vec<_> = (xs.into_iter())
+                .zip(points.chunks_exact(2).map(|c| [c[0], c[1]]))
+                .collect();
+            p.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (to, (_, from)) in points.chunks_exact_mut(2).zip(p) {
+                to.copy_from_slice(&from);
+            }
+        }
     }
 
     /// Does expression `id` read a node voltage or a current (an unknown)?
@@ -2299,6 +2609,15 @@ impl<'a> Elab<'a> {
 
     fn is_part(&self, i: InstId, name: &str) -> bool {
         self.insts[i as usize].name == name
+    }
+
+    /// The temperature in an expression: at run time, or its value now.
+    fn temp_leaf(&mut self, rt: bool, env: usize) -> ExprId {
+        if rt {
+            return self.pool.leaf(Leaf::Temp);
+        }
+        self.temp_read.insert(self.envs[env].prefix.clone());
+        self.pool.konst(self.temp)
     }
 
     fn internal(&mut self, name: &str) -> u32 {
@@ -2529,12 +2848,17 @@ impl<'a> Elab<'a> {
 
     // ------------------------------------------------------------------ models
 
+    /// The models `low` that the scope of instance `e` itself has, in card order.
+    fn own_models(&self, e: usize, low: &str) -> Option<&Vec<usize>> {
+        let env = &self.envs[e];
+        (env.sx_models.get(low)).or_else(|| self.lib.scopes[env.scope].model_defs.get(low))
+    }
+
     fn find_model(&mut self, env: usize, name: &str) -> Result<Option<ModelId>, LErr> {
-        let lib = self.lib;
         let low = name.to_lowercase();
         let mut cur = Some(env);
         while let Some(e) = cur {
-            if let Some(&def) = lib.scopes[self.envs[e].scope].models.get(&low) {
+            if let Some(&def) = self.own_models(e, &low).and_then(|d| d.last()) {
                 return self.instantiate_model(def, e).map(Some);
             }
             cur = self.envs[e].parent;
@@ -2586,7 +2910,7 @@ impl<'a> Elab<'a> {
         let low = name.to_lowercase();
         let mut cur = Some(env);
         while let Some(e) = cur {
-            if let Some(defs) = lib.scopes[self.envs[e].scope].model_defs.get(&low) {
+            if let Some(defs) = self.own_models(e, &low) {
                 let fit = defs.iter().rev().copied().find(|&d| {
                     let c = model_class(&lib.models[d].type_name);
                     c == fam || c.is_empty()
@@ -2634,9 +2958,8 @@ impl<'a> Elab<'a> {
                     h
                 })
                 .contains(&low);
-            let plain = lib.scopes[sc]
-                .model_defs
-                .get(&low)
+            let plain = self
+                .own_models(e, &low)
                 .and_then(|defs| defs.iter().rev().copied().find(|&d| fam(d)));
             if !has {
                 if plain.is_some() {
@@ -2788,6 +3111,14 @@ impl<'a> Elab<'a> {
         while i < toks.len() {
             let t = &toks[i];
             i += 1;
+            // `nmos (level=7 tnom=27)` and more parameters after it: brackets are blanks
+            // (Berkeley SPICE3 manual)
+            if t.starts_with('(') && t.ends_with(')') && t.contains('=') {
+                let inner = split_tokens(&t[1..t.len() - 1]);
+                i -= 1;
+                toks.splice(i..=i, inner);
+                continue;
+            }
             let low = t.to_ascii_lowercase();
             if low.starts_with("dev") || low.starts_with("lot") {
                 // PSpice Monte-Carlo tolerances (DEV=5%, LOT/GAUSS=...): no effect on a
@@ -2796,6 +3127,16 @@ impl<'a> Elab<'a> {
                     self.diags.feature("ps:model:tolerance");
                     continue;
                 }
+            }
+            // `LIMIT(vds)=(*, 55)`: limits that SIMetrix checks and reports (its public manual, SOA)
+            if low.starts_with("limit(") && low.contains(")=") {
+                self.diags.push(
+                    Severity::Notice,
+                    "sx:model:limit",
+                    Some(md.loc),
+                    format!("model {}: {t} is not checked", md.name),
+                );
+                continue;
             }
             match kv(t) {
                 Some((k, v)) => {
@@ -2846,6 +3187,22 @@ impl<'a> Elab<'a> {
         }
         let name = format!("{}{}", self.envs[env].prefix, md.name);
         self.vary_model(&name, &mut params)?;
+        self.model_vendor_keys(md, &type_name, &mut params);
+        if self.rule_dialect(md.loc) == Dialect::PSpice {
+            if let Some(t) = self.ps_switch(md, &type_name, &mut params)? {
+                type_name = t.into();
+            }
+            // PBSW means something at level 3 (P9); the device ignores the plain key
+            if matches!(type_name.as_str(), "nmos" | "pmos")
+                && (params.iter()).any(|p| p.key == "level" && p.value == Value::Num(3.0))
+            {
+                for p in params.iter_mut().filter(|p| p.key == "pbsw") {
+                    p.key = "#pbsw".into();
+                }
+            }
+        } else if type_name == "vswitch" && self.hysteresis_switch(md, &params) {
+            type_name = "sw".into();
+        }
         if matches!(type_name.as_str(), "njf" | "pjf")
             && (params.iter()).any(|p| p.key == "alpha" && p.value != Value::Num(0.0))
         {
@@ -2872,6 +3229,258 @@ impl<'a> Elab<'a> {
         });
         self.model_memo.insert((def, env), id);
         Ok(id)
+    }
+
+    /// Keys of vendor cards that every device would refuse. `T_MEASURED` is the
+    /// temperature the card's values were measured at, i.e. its own TNOM (a card with both keeps
+    /// both and declines). `CAPOP` on a level-3 MOSFET selects a gate capacitance model of other
+    /// simulators; there is one here, so the key goes with a warning.
+    fn model_vendor_keys(
+        &mut self,
+        md: &crate::library::ModelDef,
+        type_name: &str,
+        params: &mut Vec<Param>,
+    ) {
+        let find = |params: &[Param], k: &str| params.iter().position(|p| p.key == k);
+        let kind = matches!(
+            type_name,
+            "res" | "r" | "d" | "npn" | "pnp" | "lpnp" | "njf" | "pjf" | "nmos" | "pmos"
+        );
+        // the diode's other name for it (SIMetrix's public help, diode level 3)
+        let tref = || find(params, "tref").filter(|_| type_name == "d");
+        if let Some(i) = find(params, "t_measured").or_else(tref)
+            && kind
+            && md.dialect != Dialect::Ngspice
+            && find(params, "tnom").is_none()
+        {
+            params[i].key = "tnom".into();
+            self.diags.feature("ps:model:t_measured");
+        }
+        if md.dialect != Dialect::Ngspice {
+            self.model_ignored_keys(md, type_name, params);
+        }
+        let level3 = params
+            .iter()
+            .any(|p| p.key == "level" && p.value == Value::Num(3.0));
+        if let Some(i) = find(params, "capop")
+            && matches!(type_name, "nmos" | "pmos")
+            && level3
+        {
+            params.remove(i);
+            self.diags.push(
+                Severity::Warning,
+                "lt:model:MOS3:capop-ignored",
+                Some(md.loc),
+                format!(
+                    "CAPOP of model {} is ignored: level 3 has one gate capacitance model here; \
+                     DC results do not depend on it, .tran and .ac can",
+                    md.name
+                ),
+            );
+        }
+    }
+
+    /// A switch model of a PSpice file (P6). With `VT` (`IT`) it is the switch with
+    /// hysteresis, i.e. an SW (CSW) model, whose type is returned; with a negative `VH` the one with
+    /// `VON` / `VOFF`, the range as wide. Without `VT` a `VH` says nothing. What the card leaves out
+    /// has PSpice's default, and no gmin lies across the switch. A delay `TD` other than 0 declines
+    /// with `VT`, else it says nothing.
+    fn ps_switch(
+        &mut self,
+        md: &crate::library::ModelDef,
+        type_name: &str,
+        params: &mut Vec<Param>,
+    ) -> Result<Option<&'static str>, LErr> {
+        let (t, h, on, off, to) = match type_name {
+            "vswitch" => ("vt", "vh", "von", "voff", "sw"),
+            "iswitch" => ("it", "ih", "ion", "ioff", "csw"),
+            _ => return Ok(None),
+        };
+        let up = type_name.to_uppercase();
+        let has = |p: &[Param], k: &str| p.iter().any(|p| p.key == k);
+        let set = |p: &mut Vec<Param>, key: &str, v: f64| {
+            p.push(Param {
+                key: key.into(),
+                value: Value::Num(v),
+            });
+        };
+        let (tu, hu) = (t.to_uppercase(), h.to_uppercase());
+        let mut to = Some(to);
+        if !has(params, t) {
+            to = None;
+            let idle = |p: &&Param| p.key == h || p.key == "td" && p.value != Value::Num(0.0);
+            let said: Vec<_> = (params.iter().filter(idle))
+                .map(|p| p.key.to_uppercase())
+                .collect();
+            params.retain(|p| p.key != h && p.key != "td");
+            if !said.is_empty() {
+                self.diags.push(
+                    Severity::Warning,
+                    format!("ps:model:{up}:no-{t}"),
+                    Some(md.loc),
+                    format!(
+                        "model {}: {} without {tu} ignored: the switch works between {} and {}",
+                        md.name,
+                        said.join(" "),
+                        on.to_uppercase(),
+                        off.to_uppercase()
+                    ),
+                );
+            }
+        } else if let Some(i) = params.iter().position(|p| p.key == "td") {
+            if params[i].value != Value::Num(0.0) {
+                return Err(decline(
+                    format!("ps:model:{up}:td"),
+                    format!("model {}: a switching delay TD is not supported", md.name),
+                ));
+            }
+            params.remove(i);
+        }
+        if to.is_some()
+            && !(params.iter()).all(|p| {
+                ["ron", "roff", t, h].contains(&&*p.key) && matches!(p.value, Value::Num(_))
+            })
+        {
+            // both kinds of threshold, or an unknown word: the device declines the card
+            return Ok(None);
+        }
+        let num = |p: &[Param], k: &str| match p.iter().find(|p| p.key == k).map(|p| &p.value) {
+            Some(Value::Num(v)) => Some(*v),
+            _ => None,
+        };
+        if !has(params, "roff") {
+            let roff = if to.is_some() { 1e12 } else { 1e6 };
+            set(params, "roff", roff);
+        }
+        if to.is_some()
+            && let (Some(vt), Some(vh)) = (num(params, t), num(params, h))
+            && vh < 0.0
+        {
+            to = None;
+            params.retain(|p| p.key != t && p.key != h);
+            set(params, on, vt - vh);
+            set(params, off, vt + vh);
+        }
+        if type_name == "vswitch" {
+            set(params, "#nogmin", 1.0);
+        }
+        if to.is_some() {
+            self.diags.push(
+                Severity::Notice,
+                format!("ps:model:{up}:hysteresis"),
+                Some(md.loc),
+                format!(
+                    "model {}: a switch with hysteresis, on above {tu}+{hu} and off below {tu}-{hu}",
+                    md.name
+                ),
+            );
+        }
+        Ok(to)
+    }
+
+    /// Is this VSWITCH card written with `VT` and `VH`: on above VT + VH, off below VT - VH (public
+    /// manuals of vendor libraries), which is the law of an SW model? LTspice 26 ignores the two.
+    fn hysteresis_switch(&mut self, md: &crate::library::ModelDef, params: &[Param]) -> bool {
+        let num = |key: &str| {
+            let p = params.iter().find(|p| p.key == key)?;
+            match p.value {
+                Value::Num(v) => Some(v),
+                _ => None,
+            }
+        };
+        let is = params.len() == 4
+            && ["ron", "roff", "vt"].iter().all(|k| num(k).is_some())
+            && num("vh").is_some_and(|h| h >= 0.0);
+        if is {
+            self.diags.push(
+                Severity::Warning,
+                "lt:model:VSWITCH:hysteresis",
+                Some(md.loc),
+                format!(
+                    "model {}: a switch with hysteresis, on above VT+VH and off below VT-VH; \
+                     LTspice ignores VT and VH and switches between 0 and 1 V",
+                    md.name
+                ),
+            );
+        }
+        is
+    }
+
+    /// Keys that LTspice 26 ignores on a D or a level 1 or 3 M card: here too, with a warning that
+    /// names them. `XQC` is without effect there at any value; 1 is also the default elsewhere.
+    fn model_ignored_keys(
+        &mut self,
+        md: &crate::library::ModelDef,
+        type_name: &str,
+        params: &mut Vec<Param>,
+    ) {
+        let level =
+            (params.iter().rev().find(|p| p.key == "level")).map_or(1.0, |p| match p.value {
+                Value::Num(v) => v,
+                _ => f64::NAN,
+            });
+        let keys: &[&str] = match type_name {
+            "d" if level == 1.0 => &["tcv", "tlev", "tlevc"],
+            "nmos" | "pmos" if level == 1.0 => &["diomod", "xqc", "temp"],
+            "nmos" | "pmos" if level == 3.0 => {
+                &["diomod", "xqc", "temp", "leta", "weta", "vdd", "xpart"]
+            }
+            _ => return,
+        };
+        let mut said = Vec::new();
+        params.retain(|p| {
+            if !keys.contains(&p.key.as_str()) {
+                return true;
+            }
+            if p.key != "xqc" || p.value != Value::Num(1.0) {
+                said.push(p.key.to_uppercase());
+            }
+            false
+        });
+        if !said.is_empty() {
+            self.diags.push(
+                Severity::Warning,
+                "lt:model:param-ignored",
+                Some(md.loc),
+                format!(
+                    "model {}: {} ignored, as in LTspice; programs that use it can give other results",
+                    md.name,
+                    said.join(" ")
+                ),
+            );
+        }
+    }
+
+    /// `RG` and `RB` of a level 1 or 3 MOSFET model: resistances in series with the gate and the bulk
+    /// pin, `R/M` as RD and RS.
+    fn mos_series(&mut self, i: &mut Instance, name: &str, loc: SrcLoc) -> Result<(), LErr> {
+        let level = match i.kind {
+            InstKind::Mos1 => 1,
+            InstKind::Mos3 => 3,
+            _ => return Ok(()),
+        };
+        let Some(m) = i.model else {
+            return Ok(());
+        };
+        for (key, pin) in [("rg", 1), ("rb", 3)] {
+            let Some(r) = self.model_num(m, key).filter(|r| *r != 0.0) else {
+                continue;
+            };
+            if !(r > 0.0 && r.is_finite()) {
+                return Err(decline(
+                    format!("lt:model:MOS{level}:value:{key}"),
+                    format!(
+                        "{name}: {} = {r} of the model is not a resistance",
+                        key.to_uppercase()
+                    ),
+                ));
+            }
+            let x = self.internal(&format!("{name}#{key}n"));
+            let ext = std::mem::replace(&mut i.terminals[pin], x);
+            let value = Value::Num(r / i.m);
+            self.synth(name, key, InstKind::Resistor, ext, x, value, loc)?;
+        }
+        Ok(())
     }
 
     fn model_num(&self, m: ModelId, key: &str) -> Option<f64> {
@@ -2918,7 +3527,7 @@ impl<'a> Elab<'a> {
                 "ERROR/STOP(condition, \"message\") assertions are not supported in ngspice decks",
             ));
         }
-        let ast = self.cache.get(t)?;
+        let ast = self.parsed(t, env)?;
         let Ast::Assert { stop, cond, msg } = &*ast else {
             return Err(decline(
                 "ps:expr:assert-nested",
@@ -2952,6 +3561,7 @@ impl<'a> Elab<'a> {
     /// Flatten scope instance `env`: its elements in card order, then its subcircuit
     /// instances depth-first in card order.
     pub fn flatten(&mut self, env: usize, depth: u32) {
+        fs_spec::stack::check(0);
         let lib = self.lib;
         let scope = &lib.scopes[self.envs[env].scope];
         let generated: Vec<ElemCard>;
@@ -2962,6 +3572,7 @@ impl<'a> Elab<'a> {
                 &generated
             }
         };
+        self.simplis_init(elems, env);
         let mut xs: Vec<(u32, &ElemCard)> = Vec::new();
         for (k, card) in elems.iter().enumerate() {
             if card.text.starts_with(['x', 'X']) {
@@ -2984,10 +3595,27 @@ impl<'a> Elab<'a> {
         for (k, card) in xs {
             self.cur_key.clone_from(&self.envs[env].key);
             self.cur_key.push(k);
-            match self.subckt_instance(card, env, depth) {
+            let card = match self.vary_place(card, env) {
+                Ok(Some(c)) => c,
+                Ok(None) => {
+                    self.scale_open(card, env);
+                    continue;
+                }
+                Err(e) => {
+                    self.report(e, Some(card.loc));
+                    self.note_failed(card, env);
+                    continue;
+                }
+            };
+            let made = self.subckt_instance(card, env, depth);
+            let scaled = made.is_ok() && self.scale_part(card, env, matches!(made, Ok(Some(_))));
+            match made {
                 Ok(Some(child)) => {
                     self.check_asserts(child);
                     self.flatten(child, depth + 1);
+                    if scaled {
+                        self.scale_part_end();
+                    }
                 }
                 Ok(None) => {}
                 Err(e) => {
@@ -3006,7 +3634,7 @@ impl<'a> Elab<'a> {
         self.failed_elems
             .insert(format!("{prefix}{}", lt_hier_node(first).to_lowercase()));
         for t in &toks[1..] {
-            for w in t.split(['(', ')', ',', ' ']).filter(|w| !w.is_empty()) {
+            for w in t.split(['(', ')', ',', ' ', '=']).filter(|w| !w.is_empty()) {
                 let n = self.node_name(env, w);
                 self.failed_words.insert(n);
             }
@@ -3058,33 +3686,99 @@ impl<'a> Elab<'a> {
 
     /// Run the preprocessor program of `env`'s body (SX-1): the element cards it emits for
     /// this instance. Its numeric variables become parameters of the instance (models and
-    /// simulator expressions read them); top-level variables are global to every instance.
+    /// simulator expressions read them). Another subcircuit does not see them ([`Self::param`]).
     fn sx_run(&mut self, env: usize, prog: &[sx::Node]) -> Vec<ElemCard> {
         let vars = self.envs[env].sx.take().unwrap_or_default();
-        let mut run = sx::Run::new(vars, &self.sx_global, &[]);
+        let mut run = sx::Run::new(vars, &[], prog);
         let ok = run.run(prog);
-        let sx::Run {
-            vars, cards, diags, ..
-        } = run;
-        for d in diags {
-            let sev = if d.key == "sx:pp:while-max" {
-                Severity::Warning
+        for (id, text, now) in &run.models {
+            let md = &self.lib.models[*id];
+            // the elaborator reads the card with the last value of every variable
+            let late = sx::substitute(text, &run.scope()).0 != *now;
+            let of_scope = &self.lib.scopes[self.envs[env].scope].model_defs;
+            let in_block = !(of_scope.get(&md.name)).is_some_and(|d| d.contains(id));
+            let why = if late {
+                Some(("late", "reads a variable that is set again after it"))
+            } else if in_block && self.own_models(env, &md.name).is_some() {
+                Some(("in-block", "of an .IF block is defined twice here"))
             } else {
-                Severity::Error
+                None
             };
+            if let Some((key, why)) = why {
+                let msg = format!("{}: model {} {why}", self.envs[env].prefix, md.name);
+                let key = format!("sx:pp:model-{key}");
+                (self.diags).push(Severity::Unsupported, key, Some(md.loc), msg);
+            }
+            if in_block {
+                (self.envs[env].sx_models).insert(md.name.clone(), vec![*id]);
+            }
+        }
+        let sx::Run {
+            vars,
+            cards,
+            params,
+            left,
+            diags,
+            ..
+        } = run;
+        // what the preprocessor leaves is evaluated with the last value of every variable
+        let is_late = |text: &str, at: &std::collections::HashMap<String, sx::Val>| {
+            sx::words(text).any(|w| at.contains_key(&w) && at.get(&w) != vars.get(&w))
+        };
+        for (text, loc, at) in left {
+            if is_late(&text, &at) {
+                let msg = format!(
+                    "{}: {text} reads a parameter and a variable that is set again after it",
+                    self.envs[env].prefix
+                );
+                let key = "sx:pp:elem-late";
+                (self.diags).push(Severity::Unsupported, key, Some(loc), msg);
+            }
+        }
+        for (p, at) in params {
+            let own = &self.lib.scopes[self.envs[env].scope].params;
+            let bad = if own.contains_key(&p.name) || self.envs[env].sx_params.contains_key(&p.name)
+            {
+                Some(("twice", "is defined twice"))
+            } else {
+                is_late(&p.text, &at)
+                    .then_some(("late", "reads a variable that is set again after it"))
+            };
+            if let Some((key, why)) = bad {
+                let (key, msg) = (
+                    format!("sx:pp:param-{key}"),
+                    format!("parameter {} {why}", p.name),
+                );
+                (self.diags).push(Severity::Unsupported, key, Some(p.loc), msg);
+            }
+            self.envs[env].sx_params.insert(p.name, p.text);
+        }
+        for d in diags {
             let msg = format!("{}{}", self.envs[env].prefix, d.msg);
-            self.diags.push(sev, d.key, Some(d.loc), msg);
+            self.diags.push(Severity::Error, d.key, Some(d.loc), msg);
         }
         let mut keys: Vec<&String> = vars.keys().collect();
         keys.sort_unstable();
         for k in keys {
             if let sx::Val::Num(x) = vars[k] {
+                let own = self.lib.scopes[self.envs[env].scope].params.get(k);
+                if env == 0 && (own.is_some() || self.envs[0].overrides.contains_key(k)) {
+                    // the variable of a library would replace the parameter of the deck
+                    self.diags.push(
+                        Severity::Unsupported,
+                        "sx:pp:var-param",
+                        prog.iter().find_map(|n| match n {
+                            sx::Node::Var { name, loc, .. } if name == k => Some(*loc),
+                            _ => None,
+                        }),
+                        format!(
+                            "{k} is a .VAR and also a parameter of the deck: rename one of them"
+                        ),
+                    );
+                }
                 let id = self.pool.konst(x);
                 self.envs[env].overrides.insert(k.clone(), id);
             }
-        }
-        if env == 0 {
-            self.sx_global.clone_from(&vars);
         }
         self.envs[env].sx = Some(vars);
         if ok { cards } else { Vec::new() }
@@ -3106,10 +3800,13 @@ impl<'a> Elab<'a> {
                 let local = self.envs[env].sx.as_ref().unwrap_or(&empty);
                 let sc = sx::Scope {
                     local,
-                    global: &self.sx_global,
                     options: &[],
                 };
-                sx::eval_text(sx::control_expr(v), &sc)
+                // (a plain number as every X line has it: `10uF`, `4k7`)
+                match si_value(v.trim()) {
+                    Some(x) => Ok(sx::Val::Num(x)),
+                    None => sx::eval_text(sx::control_expr(v), &sc),
+                }
             };
             let val = match r {
                 Ok(x) => x,
@@ -3138,7 +3835,6 @@ impl<'a> Elab<'a> {
             let r = {
                 let sc = sx::Scope {
                     local: &vars,
-                    global: &self.sx_global,
                     options: &[],
                 };
                 sx::eval_text(sx::control_expr(v), &sc)
@@ -3178,10 +3874,7 @@ impl<'a> Elab<'a> {
             let kind = kind.to_ascii_lowercase();
             return Err(decline(
                 format!("sx:prim:{kind}"),
-                format!(
-                    "{}: SIMPLIS source {kind} needs a PWL/event engine, which fastspice does not have",
-                    toks[0]
-                ),
+                format!("{}: SIMPLIS source {kind} is not supported", toks[0]),
             ));
         }
         for t in toks.iter().skip(1) {
@@ -3197,7 +3890,7 @@ impl<'a> Elab<'a> {
             let mut cur = Some(env);
             let mut def = None;
             while let Some(e) = cur {
-                if let Some(&d) = lib.scopes[self.envs[e].scope].models.get(&low) {
+                if let Some(&d) = self.own_models(e, &low).and_then(|d| d.last()) {
                     def = Some((d, e));
                     break;
                 }
@@ -3209,7 +3902,6 @@ impl<'a> Elab<'a> {
                 // a type chosen by a preprocessor variable of the defining instance
                 let sc = sx::Scope {
                     local: self.envs[e].sx.as_ref().unwrap_or(&empty),
-                    global: &self.sx_global,
                     options: &[],
                 };
                 ty = sx::substitute(&ty, &sc).0.to_lowercase();
@@ -3217,10 +3909,7 @@ impl<'a> Elab<'a> {
             if sx::is_simplis_primitive(&ty) {
                 return Err(decline(
                     format!("sx:prim:{ty}"),
-                    format!(
-                        "{}: SIMPLIS primitive {ty} needs a PWL/event engine, which fastspice does not have",
-                        toks[0]
-                    ),
+                    format!("{}: SIMPLIS primitive {ty} is not supported", toks[0]),
                 ));
             }
             if letter == 'a' {
@@ -3230,10 +3919,13 @@ impl<'a> Elab<'a> {
                 ));
             }
         }
-        if letter == 'a' {
+        if let ('a', Some(last)) = (letter, toks.last()) {
             return Err(decline(
                 "sx:xspice",
-                format!("{}: XSPICE A-element is not supported", toks[0]),
+                format!(
+                    "{}: no model {last} (include the library that has it)",
+                    toks[0]
+                ),
             ));
         }
         Ok(())
@@ -3245,6 +3937,9 @@ impl<'a> Elab<'a> {
         env: usize,
         depth: u32,
     ) -> Result<Option<usize>, LErr> {
+        // the last element's port terminals are not those of a part from a file on this line
+        self.term_pending.clear();
+        self.term_seq = 0;
         let lib = self.lib;
         let mut toks = self.cache.tokens(&card.text);
         if card.dialect == Dialect::Simetrix
@@ -3271,13 +3966,52 @@ impl<'a> Elab<'a> {
             }
             toks = keep.into();
         }
+        let named = |t: &String| kv(t).is_some_and(|(k, _)| k.eq_ignore_ascii_case("subckt"));
+        if card.dialect == Dialect::Simetrix
+            && let Some(i) = toks.iter().position(named)
+        {
+            // `SUBCKT=name` is the word `name` after the nodes
+            let (_, sub) = kv(&toks[i]).unwrap_or_default();
+            let mut keep = toks.to_vec();
+            keep[i] = sub.trim().to_string();
+            toks = keep.into();
+        }
+        // `X1 a b "part.s2p" dc=open`: the file itself, unless something has this name
+        if !lib.snps.is_empty()
+            && let Some((c, line, i)) = snp::on_line(&toks, card.loc)
+            && let name = line[i].to_lowercase()
+            && self.find_subckt(env, &name).is_none()
+            && self.file_part(env, &name, None)?.is_none()
+            && let Some(at) = self.find_snp(env, &c.name)
+        {
+            if line.get(2).is_some_and(|t| i == 1 && snpports::is_named(t)) {
+                self.elem_snp_named(&line, env, card.loc, at)?;
+            } else {
+                self.elem_snp(&line, i + 1, env, card.loc, at, snp::Form::X)?;
+            }
+            return Ok(None);
+        }
+        // `X1 BOARD VIN=(in,0) ..`: ports by name
+        if let [_, b, p, ..] = &toks[..]
+            && snpports::is_named(p)
+        {
+            let b = b.to_lowercase();
+            if self.find_snp(env, &b).is_some()
+                && let Some(FilePart::Snp(at)) =
+                    self.file_part(env, &b, self.find_subckt(env, &b))?
+            {
+                self.elem_snp_named(&toks, env, card.loc, at)?;
+                return Ok(None);
+            }
+        }
         let name = toks[0].to_lowercase();
         // subcircuit name = last bare token before `params:` or the first name=value
         let mut end = toks.len();
         for (i, t) in toks.iter().enumerate().skip(1) {
             let tl = t.to_ascii_lowercase();
             if tl.starts_with("params:")
-                || (card.dialect == Dialect::Simetrix && tl.starts_with("vars:"))
+                || tl.starts_with("vars:")
+                || (card.dialect == Dialect::PSpice && tl.starts_with("text:"))
                 || kv(t).is_some()
             {
                 end = i;
@@ -3341,11 +4075,17 @@ impl<'a> Elab<'a> {
             nodes = &nodes[..nodes.len() - 1];
             self.diags.feature("lt:elem:X:name-repeat");
         }
-        if nodes.len() != def.ports.len() {
+        // the last nodes may be left out when the PSpice file gives them a default
+        let left = def.ports.len().saturating_sub(nodes.len());
+        if nodes.len() > def.ports.len() || left > def.optional.len() {
+            let or = match def.optional.len() {
+                0 => String::new(),
+                n => format!(", the last {n} optional"),
+            };
             return Err(err(
                 "lt:elem:X:ports",
                 format!(
-                    "{name}: {} nodes given, subcircuit {sname} has {} ports",
+                    "{name}: {} nodes given, subcircuit {sname} has {} ports{or}",
                     nodes.len(),
                     def.ports.len()
                 ),
@@ -3374,15 +4114,34 @@ impl<'a> Elab<'a> {
             port_tags.insert(p.clone(), tags);
             ports.insert(p.clone(), outer);
         }
+        for (i, p) in def.ports.iter().enumerate().skip(nodes.len()) {
+            // only a default that is the same node everywhere: 0, a .GLOBAL one, `$G_...`
+            let n = def.optional[i + def.optional.len() - def.ports.len()].to_lowercase();
+            let outer = self.node_name(0, &n);
+            if outer != "0" && !self.globals.contains(&n) && !n.starts_with("$g_") {
+                return Err(decline(
+                    "ps:subckt:optional-local",
+                    format!(
+                        "{name}: the default node {n} of port {p} of {sname} is not global; give the \
+                         node on the X line"
+                    ),
+                ));
+            }
+            x_ports.push((path.clone(), p.to_lowercase(), outer.clone()));
+            port_tags.insert(p.clone(), vec![base + i as u32]);
+            ports.insert(p.clone(), outer);
+        }
         let mut overrides = HashMap::default();
         // `a = 24, b=1k`: a comma separates parameters (the tokenizer glues `a=24,` to the next
         // token as a value list); split where every part after the first is `name=value`
         // (LTspice examples LTP8800-1A, AD5423; probe fe2/elem/x_comma)
         // A bare token continues the value before it; a token starting with `*` ends the list
         // (LTspice 17.2.4, `lex::glue_param_list`). A SIMetrix X line keeps the unglued
-        // token list (its own `vars:` reading; the glue is an LTspice rule, not
-        // probed for SIMetrix).
-        let (glued, ignored) = if card.dialect == Dialect::Simetrix {
+        // token list (its own `vars:` reading; the glue is an LTspice rule).
+        // `vars:` on the X line of an LTspice deck is read the same way
+        let sxd = card.dialect == Dialect::Simetrix
+            || (toks[end..].iter()).any(|t| t.to_ascii_lowercase().starts_with("vars:"));
+        let (glued, ignored) = if sxd {
             (toks[end..].to_vec(), &toks[toks.len()..])
         } else {
             glue_param_list(&toks[end..])
@@ -3413,9 +4172,16 @@ impl<'a> Elab<'a> {
         // SIMetrix `vars:` values for a body with a preprocessor program
         let mut sx_given: Vec<(String, String)> = Vec::new();
         let mut in_vars = false;
+        let mut in_text = false;
         for t in &ptoks {
             let tl = t.to_ascii_lowercase();
-            let sxd = card.dialect == Dialect::Simetrix;
+            if card.dialect == Dialect::PSpice {
+                // `TEXT: NAME="..."`: names of files and tables, used by digital parts only
+                in_text = tl.starts_with("text:") || in_text && !tl.starts_with("params:");
+                if in_text {
+                    continue;
+                }
+            }
             let t2 = if tl.starts_with("params:") {
                 in_vars = false;
                 &t[7..]
@@ -3435,7 +4201,10 @@ impl<'a> Elab<'a> {
                 ));
             };
             let key = k.to_ascii_lowercase();
-            if in_vars && def.sx.is_some() {
+            // without `vars:`: what is no parameter of the subcircuit is one of its variables
+            let is_param =
+                || def.defaults.iter().any(|(d, _)| *d == key) || def.params.contains_key(&key);
+            if def.sx.is_some() && (in_vars || !is_param()) {
                 sx_given.push((key, v.to_string()));
                 continue;
             }
@@ -3541,6 +4310,8 @@ impl<'a> Elab<'a> {
             busy: HashSet::default(),
             dialect: def.dialect,
             sx: sx_vars,
+            sx_models: HashMap::default(),
+            sx_params: HashMap::default(),
         });
         Ok(Some(self.envs.len() - 1))
     }
@@ -3551,13 +4322,35 @@ impl<'a> Elab<'a> {
         // port-tagged terminals of an earlier card that pushed no instance (declined) are stale
         self.term_pending.clear();
         self.term_seq = 0;
-        if card.text.starts_with('.') {
+        if card.text.starts_with('.') && card.dialect != Dialect::Simetrix {
             // a `.machine` block (library.rs keeps it as one card)
             return self.elem_machine(card, env);
         }
-        if card.dialect == Dialect::Simetrix {
-            self.sx_prim(card, env)?;
-        }
+        let lowered;
+        let card = if card.dialect == Dialect::Simetrix {
+            let Some(text) = self.simplis(card, env)? else {
+                return Ok(());
+            };
+            lowered = ElemCard {
+                text,
+                ..card.clone()
+            };
+            self.sx_prim(&lowered, env)?;
+            &lowered
+        } else if card.loc.file != 0
+            && card.text.starts_with(['L', 'l'])
+            && card.text.to_ascii_lowercase().contains("icmode")
+            && let Some(text) = self.simplis(card, env)?
+        {
+            // `ICMODE=` is SIMetrix's word: its coil, in a library without any other mark
+            lowered = ElemCard {
+                text,
+                ..card.clone()
+            };
+            &lowered
+        } else {
+            card
+        };
         let letter = card.text.chars().next().unwrap_or(' ').to_ascii_lowercase();
         // PSpice node groups `(n+,n-)` (probes fe/np_*): read as plain node fields
         let max_nodes = match letter {
@@ -3601,6 +4394,26 @@ impl<'a> Elab<'a> {
         match letter {
             'r' => {
                 need(3)?;
+                if toks.len() > 4
+                    && self.envs[env].dialect != Dialect::Ngspice
+                    && let Some((t, n)) = r_value_tc(&toks)
+                {
+                    let tc2 = (n == 3).then(|| format!(", TC2 {}", toks[5]));
+                    self.diags.push(
+                        Severity::Warning,
+                        "lt:elem:R:value-tc1-tc2",
+                        Some(loc),
+                        format!(
+                            "{name}: {} numbers read as value {}, TC1 {}{} (LTspice 26 refuses \
+                             the line); TC=tc1,tc2 is the clear form",
+                            if n == 3 { "three" } else { "two" },
+                            toks[3],
+                            toks[4],
+                            tc2.unwrap_or_default()
+                        ),
+                    );
+                    return self.elem_rcl(&t, &name, env, loc, 'r', dp);
+                }
                 self.elem_rcl(&toks, &name, env, loc, 'r', dp)
             }
             'c' | 'l' => {
@@ -3735,6 +4548,11 @@ impl<'a> Elab<'a> {
             _ => {
                 if letter == 'y' && toks[0].eq_ignore_ascii_case("ylin") {
                     return self.elem_ylin(&toks, env, loc);
+                }
+                if letter == 'u'
+                    && let Some((h, scope)) = self.laplace_model(&toks, env)
+                {
+                    return self.elem_laplace_u(&toks, &name, env, loc, &h, scope);
                 }
                 if letter == 'p'
                     && let Some(r) = self.elem_port(&toks, &name, env, loc, dp)
@@ -4096,32 +4914,7 @@ impl<'a> Elab<'a> {
                         "m" => inst.m = self.eval_num(v, env)?,
                         "temp" => inst.temp = Some(self.eval_num(v, env)?),
                         _ => {
-                            let value = match self.eval_value(v, env) {
-                                // LTspice 17.2.4 cannot resolve a name
-                                // that only a calling subcircuit defines (PSpice's dynamic
-                                // scope); on a capacitor's IC= it says "undefined symbol",
-                                // drops the IC and runs on (rc 0, V = 0 at t = 0 with and
-                                // without uic: probes cs2_*)
-                                // The same here, loudly; elsewhere (an R value) it
-                                // stops, and the decline stays.
-                                Err(x)
-                                    if x.key == "ps:param:caller-scope"
-                                        && letter.eq_ignore_ascii_case(&'c')
-                                        && key == "ic" =>
-                                {
-                                    self.diags.push(
-                                        Severity::Warning,
-                                        "ps:param:caller-scope-ic",
-                                        None,
-                                        format!(
-                                            "{}: IC={v} ignored, as LTspice does: {}",
-                                            inst.name, x.msg
-                                        ),
-                                    );
-                                    continue;
-                                }
-                                r => r?,
-                            };
+                            let value = self.eval_value(v, env)?;
                             inst.params.push(Param {
                                 key: key.into(),
                                 value,
@@ -4149,6 +4942,60 @@ impl<'a> Elab<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The body of `env` has a source written with `cur=`, `vol=` or `chg=` (the IBIS-ISS way):
+    /// there a bare name as a value is a parameter.
+    fn keyed_sources(&self, env: usize) -> bool {
+        (self.lib.scopes[self.envs[env].scope].elems.iter()).any(|c| {
+            c.text.starts_with(['e', 'E', 'g', 'G'])
+                && keyed_expr(after_tokens(&c.text, 3), &["cur", "vol", "chg"]).is_some()
+        })
+    }
+
+    /// `ICMODE=` of a C or L (SIMetrix files). 0: `IC=` holds only with `uic`
+    /// ([`Self::icmode_ic`]). The value may ask which analysis runs (`ANALYSIS`, 1 to 6), with
+    /// `&&` and `||`; anything but 0 in all of them is refused.
+    fn icmode(&mut self, name: &str, v: &str, env: usize, up: char) -> Result<(), LErr> {
+        if self.by_analysis(v, env)? != [0.0; 6] {
+            return Err(decline(
+                format!("lt:elem:{up}:icmode"),
+                format!("{name}: ICMODE= is not 0; only ICMODE=0 (IC= with uic) is supported"),
+            ));
+        }
+        self.icmode0.insert(name.to_string());
+        Ok(())
+    }
+
+    /// The value of `v` with each `ANALYSIS`, 1 to 6.
+    fn by_analysis(&mut self, v: &str, env: usize) -> Result<[f64; 6], LErr> {
+        let mut on = [0.0; 6];
+        for (k, x) in on.iter_mut().enumerate() {
+            self.analysis = Some(k as f64 + 1.0);
+            let r = self.eval_num(v, env);
+            self.analysis = None;
+            *x = r?;
+        }
+        Ok(on)
+    }
+
+    /// The initial conditions of [`Self::icmode`]: without `uic` they do nothing. Those of other
+    /// SIMetrix files are the start of a `.tran`; the makers' coils have `IC=0` by default, which
+    /// must not stop the current of an operating point (SX-2).
+    fn icmode_ic(&mut self, c: &Circuit) {
+        let uic = with_uic(c);
+        // the search of `.pop` is a transient, also when the answer is an `.ac`
+        let tran =
+            c.pop.is_some() || (c.analyses.iter()).any(|a| matches!(a, Analysis::Tran { .. }));
+        if uic || tran && self.icmode0.is_empty() || self.icmode0.len() + self.sx_ic.len() == 0 {
+            return;
+        }
+        for inst in &mut self.insts {
+            let n = inst.name.as_str();
+            if self.icmode0.contains(n) || !tran && self.sx_ic.contains(n) {
+                inst.params.retain(|p| p.key != "ic");
+            }
+        }
     }
 
     fn elem_rcl(
@@ -4238,6 +5085,22 @@ impl<'a> Elab<'a> {
                     ('c', "q") | ('l', "flux") => charge = Some(v.to_string()),
                     (_, "rser" | "lser" | "rpar" | "cpar") => para.push((key, v.to_string())),
                     ('r', "ac") if value.is_some() => has_ac = true,
+                    ('c' | 'l', "icmode") => self.icmode(name, v, env, up)?,
+                    ('c', "branch") if dp == "sx" => {
+                        // 1 only in a `.tran`: it starts from `IC=`, as without this word
+                        let ic = |t: &String| kv(t).is_some_and(|k| k.0.eq_ignore_ascii_case("ic"));
+                        let on = self.by_analysis(v, env)?;
+                        if on != [0.0, 1.0, 0.0, 0.0, 0.0, 0.0] || !toks.iter().any(ic) {
+                            let msg = format!(
+                                "{name}: BRANCH= is supported with IC= and 1 in .tran only"
+                            );
+                            return Err(decline("sx:elem:C:branch", msg));
+                        }
+                    }
+                    ('c' | 'l', "ic") if dp == "sx" => {
+                        self.sx_ic.insert(name.to_string());
+                        rest.push(t.clone());
+                    }
                     ('r', "tc") => {
                         tc_at = Some(rest.len());
                         rest.push(t.clone());
@@ -4311,6 +5174,11 @@ impl<'a> Elab<'a> {
                 // here, with a warning naming the dropped token. L and C are left as they are
                 // (LTspice: an error on L, a floating-node error on C).
                 if let Some((old, _)) = value.replace((t.clone(), false)) {
+                    // the model may be one of the library that is not there
+                    if self.lib.ps_nom.is_some() && !is_valueish(&old) {
+                        let msg = format!("{name}: model {old} not found");
+                        return Err(self.unresolved("lt:model:unresolved:R", msg));
+                    }
                     self.diags.feature(format!("{dp}:elem:R:value-replaced"));
                     self.diags.push(
                         Severity::Warning,
@@ -4335,13 +5203,25 @@ impl<'a> Elab<'a> {
         if let (Some((t, false)), None) = (&value, model.filter(|_| !model_after)) {
             let bare = t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
             if bare && !is_valueish(t) && self.envs[env].dialect == Dialect::LtSpice {
-                return Err(err(
-                    format!("lt:elem:{up}:bare-name"),
-                    format!(
-                        "{name}: value {t} is a bare name, which LTspice reads as a model name \
+                if self.keyed_sources(env) {
+                    self.diags.push(
+                        Severity::Warning,
+                        "lt:elem:RCL:bare-name-value",
+                        Some(loc),
+                        format!(
+                            "{name}: value {t} is read as the parameter {t}, as the sources with \
+                             cur=, vol= or chg= next to it are written (LTspice stops at it)"
+                        ),
+                    );
+                } else {
+                    return Err(err(
+                        format!("lt:elem:{up}:bare-name"),
+                        format!(
+                            "{name}: value {t} is a bare name, which LTspice reads as a model name \
                          and stops (no model {t}); write {{{t}}} for a parameter"
-                    ),
-                ));
+                        ),
+                    ));
+                }
             }
         }
         // PSpice-style `R n1 n2 model value` / `C n1 n2 model value` (the devices take no model;
@@ -4354,7 +5234,7 @@ impl<'a> Elab<'a> {
             let (scale, tc, temp) = self.passive_model(m, letter, name)?;
             model_scale = scale;
             if model_after && scale != 1.0 {
-                // ngspice: an explicit resistance replaces the model's R. PSpice: not probed
+                // ngspice: an explicit resistance replaces the model's R.
                 if letter == 'r' && self.envs[env].dialect == Dialect::Ngspice {
                     model_scale = 1.0;
                 } else {
@@ -4417,10 +5297,11 @@ impl<'a> Elab<'a> {
                     laplace: false,
                 },
             )?;
+            let value = self.scaled(letter, Value::Expr(e))?;
             inst = self.inst(name.to_string(), kind, vec![a, b], loc);
             inst.params.push(Param {
                 key: key.into(),
-                value: Value::Expr(e),
+                value,
             });
         } else {
             let Some((vtext, _)) = value else {
@@ -4455,6 +5336,7 @@ impl<'a> Elab<'a> {
                 };
                 (k, self.eval_value(&vtext, env)?)
             };
+            let pv = self.scaled(letter, pv)?;
             inst = self.inst(name.to_string(), kind, vec![a, b], loc);
             let key = if kind == InstKind::BehavioralR {
                 "r"
@@ -4556,6 +5438,7 @@ impl<'a> Elab<'a> {
                 let (_, v) = para.remove(pos);
                 self.diags.feature("lt:elem:L:rser");
                 let value = self.eval_value(&v, env)?;
+                let value = self.scaled('r', value)?;
                 inst.params.push(Param {
                     key: "rser".into(),
                     value,
@@ -4563,6 +5446,47 @@ impl<'a> Elab<'a> {
             } else {
                 self.diags.feature("lt:elem:L:rser-default");
             }
+        }
+        // `L1 a b 0` (vendor files with a package inductance of 0): its series resistance is left
+        let zero = |p: &Param| p.key == "rser" && p.value == Value::Num(0.0);
+        if letter == 'l' && params_value(&inst.params) == Some(&Value::Num(0.0)) {
+            if inst.params.iter().any(zero) && (dp == "sx" || self.icmode0.contains(name)) {
+                // an ideal one is a short
+                self.diags.feature("sx:elem:L:zero");
+                inst.kind = InstKind::Vsource;
+                inst.params.clear();
+                inst.source = Some(Source {
+                    dc: Some(0.0),
+                    ac: None,
+                    wave: None,
+                });
+                return self.push(inst).map(|_| ());
+            }
+            inst.kind = InstKind::Resistor;
+            inst.params.retain(|p| p.key == "rser");
+            let given = !inst.params.is_empty();
+            if let Some(p) = inst.params.first_mut() {
+                p.key = "value".into();
+            } else {
+                for (key, v) in [
+                    ("value", fs_spec::defaults::INDUCTOR_RSER.value),
+                    ("noiseless", 1.0),
+                ] {
+                    inst.params.push(Param {
+                        key: key.into(),
+                        value: Value::Num(v),
+                    });
+                }
+            }
+            self.diags.push(
+                Severity::Warning,
+                "lt:elem:L:zero",
+                Some(loc),
+                format!(
+                    "{name}: an inductor of 0 H is its series resistance alone{}",
+                    if given { "" } else { ", 1 mOhm by default" }
+                ),
+            );
         }
         if inst.kind == InstKind::ChargeCap && !para.is_empty() {
             // LTspice ignores the parasitics of a Q= capacitor with a warning ("Ignoring Rser
@@ -4581,6 +5505,7 @@ impl<'a> Elab<'a> {
         for (k, v) in &para {
             self.diags.feature(format!("{dp}:elem:{up}:{k}"));
             let val = self.eval_value(v, env)?;
+            let val = self.scaled(k.chars().next().unwrap_or(' '), val)?;
             pvals.insert(k.clone(), val);
         }
         let nonzero = |v: Option<&Value>| match v {
@@ -4626,7 +5551,9 @@ impl<'a> Elab<'a> {
                 "Lser on an inductor is not supported",
             ));
         }
+        // `C1 a b 1u Rpar=0`: no Rpar (LTspice 26)
         let rpar = pvals.get("rpar").cloned();
+        let rpar = rpar.filter(|v| letter != 'c' || nonzero(Some(v)));
         let mut cpar = pvals.get("cpar").cloned();
         // LTspice: a capacitor with Lser and without Cpar gets Cpar = 1e-6 * C ("c1: Increased
         // Cpar to 1e-10" in the log), in AC and in the transient; an explicit Cpar is kept,
@@ -4931,6 +5858,7 @@ impl<'a> Elab<'a> {
                     "chan" if sound => chan = self.eval_num(v, env)?,
                     "rser" | "cpar" | "rpar" => {
                         let val = self.eval_value(v, env)?;
+                        let val = self.scaled(key.chars().next().unwrap_or(' '), val)?;
                         para.insert(key, val);
                     }
                     "m" => m = self.eval_num(v, env)?,
@@ -5273,6 +6201,13 @@ impl<'a> Elab<'a> {
     }
 
     fn wave(&mut self, wname: &str, args_text: &str, env: usize) -> Result<Wave, LErr> {
+        if wname == "exp" && self.envs[env].dialect == Dialect::Simetrix {
+            // its fall is another formula
+            return Err(decline(
+                "sx:src:exp",
+                "the EXP source of a SIMetrix / SIMPLIS file is not supported: its fall follows another formula than LTspice's EXP; write it as a B source",
+            ));
+        }
         // `PWL REPEAT FOREVER (...) ENDREPEAT`: read where the settled state is computed
         // directly (`.hb`); the other analyses do not repeat a PWL yet
         let forever = (wname == "pwl" && has_hb(self.lib))
@@ -5503,6 +6438,28 @@ impl<'a> Elab<'a> {
         Ok(pts)
     }
 
+    /// An expression of `cur=`, `vol=` or `chg=`.
+    fn signed_expr(&mut self, text: &str, env: usize) -> Result<ExprId, LErr> {
+        self.signed_pwr = true;
+        let e = self.eval_text(&self.caret_pow(text, env), env, RUNTIME);
+        self.signed_pwr = false;
+        e
+    }
+
+    /// A charge between two nodes given by an expression (`G` and `B` with `Q=`, `G` with `chg=`):
+    /// the element of `C a b Q=...`, so the current from `a` to `b` is its derivative and an
+    /// operating point has none.
+    fn charge(&mut self, name: &str, a: u32, b: u32, e: ExprId, loc: SrcLoc) -> Result<(), LErr> {
+        self.diags.feature("lt:elem:charge-source");
+        let value = self.scaled('c', Value::Expr(e))?;
+        let mut i = self.inst(name.to_string(), InstKind::ChargeCap, vec![a, b], loc);
+        i.params.push(Param {
+            key: "q".into(),
+            value,
+        });
+        self.push(i).map(|_| ())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn elem_eg(
         &mut self,
@@ -5524,6 +6481,26 @@ impl<'a> Elab<'a> {
         } else {
             (InstKind::BehavioralI, InstKind::Vccs)
         };
+        // The IBIS-ISS way (IBIS-ISS 1.0): `E1 a b vol='...'`, `G1 a b cur='...'`, `chg='...'`
+        let key = if letter == 'e' { "vol" } else { "cur" };
+        if low.starts_with(key)
+            && let Some(x) = keyed_expr(raw, &[key])
+        {
+            self.diags.feature(format!("{dp}:elem:{up}:cur-vol"));
+            let e = self.signed_expr(x, env)?;
+            let i = self.behavioral(name, bkind, vec![a, b], e, loc);
+            return self.push(i).map(|_| ());
+        }
+        if letter == 'g' && low.starts_with(['c', 'q']) {
+            if let Some(x) = keyed_expr(raw, &["chg"]) {
+                let e = self.signed_expr(x, env)?;
+                return self.charge(name, a, b, e, loc);
+            }
+            if let Some(x) = keyed_expr(raw, &["q"]) {
+                let e = self.eval_text(x, env, RUNTIME)?;
+                return self.charge(name, a, b, e, loc);
+            }
+        }
         if kw_at(&low, "value") {
             self.diags.feature(format!("{dp}:elem:{up}:value"));
             let mut t = raw[5..].trim_start();
@@ -5534,7 +6511,7 @@ impl<'a> Elab<'a> {
                 Some(p) => (t[..p].trim(), &t[p..]),
                 None => (t, ""),
             };
-            let e = self.eval_text(&caret_pow(t), env, RUNTIME)?;
+            let e = self.eval_text(&self.caret_pow(t, env), env, RUNTIME)?;
             let mut i = self.behavioral(name, bkind, vec![a, b], e, loc);
             self.kv_params(&mut i, &split_tokens(opts), env, dp, up)?;
             mark_btrip(&mut i);
@@ -5591,10 +6568,8 @@ impl<'a> Elab<'a> {
             return self.laplace_inst(name, letter, vec![a, b], x, h, env, loc);
         }
         if kw_at(&low, "freq") {
-            return Err(decline(
-                format!("{dp}:abm:freq"),
-                "FREQ tables are not supported in any analysis, .ac included",
-            ));
+            self.diags.feature(format!("{dp}:abm:freq"));
+            return self.freq_table(name, letter, vec![a, b], raw[4..].trim(), env, loc);
         }
         if kw_at(&low, "chebyshev") {
             return Err(decline(
@@ -5681,7 +6656,7 @@ impl<'a> Elab<'a> {
         if kw_at(&r5, "table") {
             // `nc+ nc- table(x1,y1,...)` / `table=(...)` / `table (x1,y1) ...`: the table of
             // V(nc+,nc-) (probes fe/gt_g5, gt_g5eq, gt_e5, gt_g5sp; clamped outside, gt_g5out,
-            // gt_g5_below; the same values as PSpice `TABLE {V(nc+,nc-)} = ...`, gt_*_tran)
+            // gt_g5_below; the same values as the form `TABLE {V(nc+,nc-)} = ...`, gt_*_tran)
             self.diags.feature(format!("{dp}:elem:{up}:ctrl-table"));
             let t = rest5[5..].trim_start();
             let t = t.strip_prefix('=').unwrap_or(t);
@@ -5835,6 +6810,79 @@ impl<'a> Elab<'a> {
         Ok(Some(self.pool.op(Op::Mul, vec![kx, x], true)))
     }
 
+    /// The `.model name LAPLACE ...` of a `U` line of SIMetrix, and the scope it stands in.
+    fn laplace_model(&self, toks: &[String], env: usize) -> Option<(String, usize)> {
+        let low = toks.get(5)?.to_lowercase();
+        let lib = self.lib;
+        let mut cur = Some(env);
+        while let Some(e) = cur {
+            if let Some(defs) = self.own_models(e, &low) {
+                let m = &lib.models[*defs.last()?];
+                return (m.type_name == "laplace").then(|| (m.body.clone(), e));
+            }
+            cur = self.envs[e].parent;
+        }
+        None
+    }
+
+    /// `U1 p n cp cn model VOLTAGE_MODE=0` with `.model model LAPLACE EXPR="H(s)"` (public SIMetrix
+    /// manual): the current `H(s) V(cp,cn)` from p through the part to n. The words for the
+    /// numerical convolution have no meaning here.
+    fn elem_laplace_u(
+        &mut self,
+        toks: &[String],
+        name: &str,
+        env: usize,
+        loc: SrcLoc,
+        body: &str,
+        scope: usize,
+    ) -> Result<(), LErr> {
+        let no = |what: String| decline("sx:elem:U:laplace", format!("{name}: {what}"));
+        let mut current = false;
+        for t in &toks[6..] {
+            match kv(t) {
+                Some((k, v)) if k.eq_ignore_ascii_case("voltage_mode") => {
+                    current = self.eval_num(v, env)? == 0.0;
+                }
+                _ => return Err(no(format!("{t} on a LAPLACE element is not supported"))),
+            }
+        }
+        if !current {
+            return Err(no(
+                "a LAPLACE element runs with VOLTAGE_MODE=0 (output is a current) only".into(),
+            ));
+        }
+        let mut h = None;
+        let words = split_tokens(body);
+        for t in &words {
+            let k = kv(t).map(|(k, v)| (k.to_ascii_lowercase(), v));
+            match k {
+                Some((k, v)) if k == "expr" => h = Some(v),
+                Some((k, _)) if k == "conv_n" || k.starts_with("impulse_") => {}
+                _ => return Err(no(format!("{t} in a LAPLACE model is not supported"))),
+            }
+        }
+        let h = h.ok_or_else(|| no("the LAPLACE model has no EXPR".into()))?;
+        let low = h.to_ascii_lowercase();
+        if !self.log_told && low.replace(' ', "").contains("log(") {
+            self.log_told = true;
+            self.diags.push(
+                Severity::Warning,
+                "sx:laplace:log",
+                Some(loc),
+                format!(
+                    "{name}: LOG in a LAPLACE model is read as the natural logarithm (base e); \
+                     LN() and LOG10() say it without doubt"
+                ),
+            );
+        }
+        let terms: Vec<u32> = toks[1..5].iter().map(|n| self.term(env, n)).collect();
+        let p = self.node_ref(env, &toks[3], Some(loc));
+        let m = self.node_ref(env, &toks[4], Some(loc));
+        let x = self.pool.op(Op::Sub, vec![p, m], true);
+        self.laplace_inst(name, 'u', terms, x, h, scope, loc)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn laplace_inst(
         &mut self,
@@ -5846,8 +6894,8 @@ impl<'a> Elab<'a> {
         env: usize,
         loc: SrcLoc,
     ) -> Result<(), LErr> {
-        let htext = caret_pow(unbrace(h));
-        let ast = self.cache.get(&htext)?;
+        let htext = self.caret_pow(unbrace(h), env);
+        let ast = self.parsed(&htext, env)?;
         let mut konst = |a: &Ast| -> Result<f64, LErr> {
             // `!=` is accepted here, unlike in a parameter (probe ltcards/lap_ne)
             let id = self.lower(a, env, LAPLACE, None)?;
@@ -5858,25 +6906,17 @@ impl<'a> Elab<'a> {
                 )
             })
         };
-        let lp = match laplace::rational(&ast, &mut konst) {
-            Ok(r) => {
-                let (num, den) = laplace::normalize(r)?;
-                Laplace {
-                    input,
-                    num,
-                    den,
-                    h: None,
-                }
-            }
-            // Evaluated directly at s = jω (`.ac`, OP); the device declines `.tran`
-            Err(e) if e.key == "lt:laplace:non-rational" => Laplace {
-                input,
-                num: vec![],
-                den: vec![],
-                h: Some(laplace::direct(&ast, &mut konst)?),
-            },
-            Err(e) => return Err(e),
+        let r = laplace::rational(&ast, &mut konst);
+        // Evaluated directly at s = jω (`.ac`, OP); in `.tran` the device looks for a sum. A `U`
+        // always: it may have a pole at s = 0
+        let tree = |e: &LErr| e.key == "lt:laplace:non-rational";
+        let (num, den, h) = if letter == 'u' || r.as_ref().is_err_and(tree) {
+            (vec![], vec![], Some(laplace::direct(&ast, &mut konst)?))
+        } else {
+            let (num, den) = laplace::normalize(r?)?;
+            (num, den, None)
         };
+        let lp = Laplace { input, num, den, h };
         if lp.h.is_some() {
             self.diags.feature("lt:laplace:direct");
         }
@@ -5886,8 +6926,154 @@ impl<'a> Elab<'a> {
             key: "output".into(),
             value: Value::Str(if letter == 'e' { "v" } else { "i" }.into()),
         });
+        if letter == 'u' {
+            i.params.push(Param {
+                key: "near_dc".into(),
+                value: Value::Num(1.0),
+            });
+        }
         self.push(i)?;
         Ok(())
+    }
+
+    /// `E1 a b FREQ {input} = [DB|MAG] [DEG|RAD] [R_I] (f, size, phase) ...`.
+    #[allow(clippy::too_many_arguments)]
+    fn freq_table(
+        &mut self,
+        name: &str,
+        letter: char,
+        terms: Vec<u32>,
+        text: &str,
+        env: usize,
+        loc: SrcLoc,
+    ) -> Result<(), LErr> {
+        let bad = |m: &str| err("syntax:abm:freq", format!("{name}: FREQ {m}"));
+        let text = text.strip_prefix('=').unwrap_or(text).trim_start();
+        let at = top_level_eq(text).ok_or_else(|| bad("needs {input} = (f, size, phase) ..."))?;
+        let input = self.eval_text(text[..at].trim(), env, RUNTIME)?;
+        let flat = text[at + 1..].replace(['(', ')'], " ");
+        let (mut mag, mut rad, mut ri, mut v) = (false, false, false, Vec::new());
+        for t in split_args(&flat) {
+            match t.to_ascii_lowercase().as_str() {
+                "db" => mag = false,
+                "mag" => mag = true,
+                "deg" => rad = false,
+                "rad" => rad = true,
+                "r_i" => ri = true,
+                w if w.starts_with("delay") => {
+                    return Err(decline(
+                        "lt:abm:freq:delay",
+                        format!("{name}: DELAY= on a FREQ table is not supported"),
+                    ));
+                }
+                _ => v.push(self.eval_num(&t, env)?),
+            }
+        }
+        if v.is_empty() || v.len() % 3 != 0 || v.iter().any(|x| !x.is_finite()) {
+            return Err(bad("needs whole rows of frequency, size and phase"));
+        }
+        // a size of 0 is -2000 dB, as in LTspice
+        let db = |m: f64| fs_spec::fmax(20.0 * fs_libm::log10(m), -2000.0);
+        let deg = 180.0 / std::f64::consts::PI;
+        let mut rows: Vec<[f64; 3]> = Vec::with_capacity(v.len() / 3);
+        for r in v.chunks_exact(3) {
+            rows.push(match (ri, mag, rad) {
+                (true, ..) => {
+                    let (size, a) = (fs_libm::hypot(r[1], r[2]), fs_libm::atan2(r[2], r[1]));
+                    [r[0], db(size), a * deg]
+                }
+                (_, m, a) => {
+                    if m && r[1] < 0.0 {
+                        return Err(bad("with a negative size"));
+                    }
+                    let size = if m { db(r[1]) } else { r[1] };
+                    [r[0], size, if a { r[2] * deg } else { r[2] }]
+                }
+            });
+        }
+        if rows[0][0] < 0.0 || rows.windows(2).any(|w| w[1][0] <= w[0][0]) {
+            return Err(bad("needs rising frequencies from 0 Hz"));
+        }
+        // phases folded into +-180 degrees (3.1416 rad), as instruments write them: without the jumps
+        if rows.iter().all(|r| r[2].abs() <= 180.01) {
+            for k in 1..rows.len() {
+                // (a step of 180 degrees is no jump, also written as 3.1416 rad: 0.01 degrees more)
+                let turns = (rows[k][2] - rows[k - 1][2]) / 360.0;
+                rows[k][2] -= 360.0 * (turns.abs() - 180.01 / 360.0).ceil().copysign(turns);
+            }
+        }
+        self.freq_rows
+            .push((loc, rows[0][0], rows[rows.len() - 1][0]));
+        let mut i = self.inst(name.to_string(), InstKind::Laplace, terms, loc);
+        i.laplace = Some(Laplace {
+            input,
+            num: vec![],
+            den: vec![],
+            h: Some(fs_ir::HExpr::Table(rows)),
+        });
+        i.params.push(Param {
+            key: "output".into(),
+            value: Value::Str(if letter == 'e' { "v" } else { "i" }.into()),
+        });
+        self.push(i).map(|_| ())
+    }
+
+    /// What the analyses of `c` ask of the `FREQ` tables: `.tran` is refused, a frequency outside
+    /// a table is named once.
+    fn freq_range(&mut self, c: &Circuit) {
+        let Some(&(loc, ..)) = self.freq_rows.first() else {
+            return;
+        };
+        let (mut lo, mut hi, mut dc) = (f64::INFINITY, 0.0, false);
+        for a in &c.analyses {
+            match a {
+                Analysis::Ac {
+                    fstart,
+                    fstop,
+                    list,
+                    ..
+                }
+                | Analysis::Noise {
+                    fstart,
+                    fstop,
+                    list,
+                    ..
+                } => {
+                    let ends = [*fstart, *fstop];
+                    for &f in if list.is_empty() { &ends[..] } else { list } {
+                        (lo, hi) = (fs_spec::fmin(lo, f), fs_spec::fmax(hi, f));
+                    }
+                }
+                Analysis::Tran { .. } => {
+                    return self.diags.push(
+                        Severity::Unsupported,
+                        "lt:abm:freq:tran",
+                        Some(loc),
+                        "a FREQ table has no .tran (.op, .dc and .ac work); measured S-parameters \
+                         as a file run in .tran: a .snp card or fastspice snp",
+                    );
+                }
+                _ => dc = true,
+            }
+            if let Analysis::Hb { tones, .. } = a {
+                for (f, n) in tones.iter().zip(a.hb_orders().unwrap_or_default()) {
+                    hi = fs_spec::fmax(hi, f * f64::from(n));
+                }
+            }
+        }
+        let out = |&&(_, a, b): &&(SrcLoc, f64, f64)| lo < a || hi > b || dc && a > 0.0;
+        let n = self.freq_rows.iter().filter(out).count();
+        if let Some(&(loc, a, b)) = self.freq_rows.iter().find(out) {
+            self.diags.push(
+                Severity::Warning,
+                "lt:abm:freq:range",
+                Some(loc),
+                format!(
+                    "{n} FREQ table(s) used outside their rows (this one: {a} Hz to {b} Hz): the \
+                     first or last row holds there, at 0 Hz as a real gain"
+                ),
+            );
+        }
     }
 
     fn elem_fh(
@@ -6006,6 +7192,12 @@ impl<'a> Elab<'a> {
             pre.push(first);
             raw = after_tokens(raw, 1);
         }
+        if raw.starts_with(['q', 'Q'])
+            && let (Some(x), true, false) = (keyed_expr(raw, &["q"]), pre.is_empty(), nojacob)
+        {
+            let e = self.eval_text(x, env, RUNTIME)?;
+            return self.charge(name, a, b, e, loc);
+        }
         let mut ch = raw.chars();
         let k = ch.next().unwrap_or(' ').to_ascii_lowercase();
         let after = ch.as_str().trim_start();
@@ -6020,7 +7212,7 @@ impl<'a> Elab<'a> {
             None => {
                 return Err(err(
                     "syntax:elem:B",
-                    format!("{name}: expected V=, I= or R="),
+                    format!("{name}: expected V=, I=, R= or Q="),
                 ));
             }
         };
@@ -6047,7 +7239,7 @@ impl<'a> Elab<'a> {
             _ => {
                 return Err(err(
                     "syntax:elem:B",
-                    format!("{name}: expected V=, I= or R="),
+                    format!("{name}: expected V=, I=, R= or Q="),
                 ));
             }
         };
@@ -6105,7 +7297,7 @@ impl<'a> Elab<'a> {
                             format!("{name}: Rpar={rv} is not probed"),
                         ));
                     }
-                    rpar = Some(Value::Num(rv));
+                    rpar = Some(self.scaled('r', Value::Num(rv))?);
                 }
                 'v' => {
                     return Err(err(
@@ -6145,7 +7337,7 @@ impl<'a> Elab<'a> {
                 ));
             }
             if cv != 0.0 {
-                cpar = Some(Value::Num(cv));
+                cpar = Some(self.scaled('c', Value::Num(cv))?);
             }
         }
         if let Some(h) = h {
@@ -6155,6 +7347,8 @@ impl<'a> Elab<'a> {
             self.kv_params(&mut i, &otoks, env, dp, 'B')?;
             if k != 'r' {
                 mark_btrip(&mut i);
+            } else {
+                i.params[0].value = self.scaled('r', i.params[0].value.clone())?;
             }
             if nojacob {
                 self.diags.feature("lt:elem:B:nojacob");
@@ -6324,16 +7518,24 @@ impl<'a> Elab<'a> {
             }
         }
         let Some((mp, model)) = found else {
-            let mname = cands
-                .iter()
-                .rev()
-                .find_map(|&p| toks.get(p).filter(|t| kv(t).is_none()))
+            // the last candidate that is no number (`Q1 c b e model 1.5`: 1.5 is the area)
+            let words = |num: bool| {
+                (cands.iter().rev())
+                    .filter_map(|&p| toks.get(p))
+                    .find(|t| kv(t).is_none() && (num || si_value(t).is_none()))
+            };
+            let mname = words(false)
+                .or_else(|| words(true))
                 .cloned()
                 .unwrap_or_default();
-            return Err(self.unresolved(
-                format!("lt:model:unresolved:{up}"),
-                format!("{name}: model {mname} not found"),
-            ));
+            let msg = match toks[0].to_ascii_lowercase().as_str() {
+                w if !mname.is_empty() && w != "subckt" => {
+                    format!("{name}: model {mname} not found")
+                }
+                "subckt" => "SUBCKT without its dot: this line has to begin with .SUBCKT".into(),
+                w => format!("{w}: no element line (nodes and model are missing)"),
+            };
+            return Err(self.unresolved(format!("lt:model:unresolved:{up}"), msg));
         };
         // M with NMOS/PMOS models at both 4 and 5: LTspice takes token 5 (4 nodes; the bulk
         // node keeps the model's name). Probes fe/mn_m_nmos_names (model mb, bulk node ma
@@ -6400,7 +7602,18 @@ impl<'a> Elab<'a> {
             ('m', "vdmos") => (InstKind::Vdmos, None),
             ('m', "nmos" | "pmos") => {
                 let level = self.model_num(model, "level").unwrap_or(1.0);
+                // SIMetrix's level 17, a level 1 with its own gate-drain charge; its older cards
+                // say LEVEL=7 and have one of these words (its public manual)
+                let l17 = level as i64 == 17
+                    || level as i64 == 7
+                        && (mkeys.iter()).any(|k| {
+                            matches!(
+                                k.as_str(),
+                                "cgdmax" | "cgdmin" | "xg1cgd" | "xg2cgd" | "vtcgd"
+                            )
+                        });
                 match level as i64 {
+                    _ if l17 => (InstKind::Mos1, None),
                     1 => (InstKind::Mos1, None),
                     2 => (InstKind::Mos2, None),
                     3 => (InstKind::Mos3, None),
@@ -6490,6 +7703,7 @@ impl<'a> Elab<'a> {
             i.model = Some(m);
         }
         self.model_t_abs(&mut i, name, up, loc)?;
+        self.mos_series(&mut i, name, loc)?;
         // SW `Lser > 0` at level 1: a series inductance in the switch branch, n1 -[S]- x -[L]-
         // n2 (probes front/fe2/sw/tr_lser, front/coverage/sw_lser_dcbias). The switch
         // keeps its law on V(n1) - V(x) and is told by `#lser` that its model's Lser is this
@@ -6675,6 +7889,18 @@ impl<'a> Elab<'a> {
             if low == "off" || low == "on" {
                 ic_open = 0;
                 self.diags.feature(format!("{dp}:elem:{up}:{low}"));
+                if up == 'D' && low == "off" {
+                    self.diags.push(
+                        Severity::Note,
+                        "lt:elem:D:off",
+                        inst.loc,
+                        format!(
+                            "{}: OFF is only a hint for the first iteration; not used",
+                            inst.name
+                        ),
+                    );
+                    continue;
+                }
                 inst.params.push(Param {
                     key: low.into(),
                     value: Value::Num(1.0),
@@ -6857,7 +8083,7 @@ impl<'a> Elab<'a> {
         if (self.lib.scopes.first()).is_some_and(|s| s.dialect == Dialect::Ngspice) {
             return;
         }
-        let uic = (c.analyses.iter()).any(|a| matches!(a, Analysis::Tran { uic: true, .. }));
+        let uic = with_uic(c);
         for (kind, up, what) in [
             (InstKind::Diode, 'D', "a diode"),
             (InstKind::Vdmos, 'M', "a VDMOS"),
@@ -6914,10 +8140,7 @@ impl<'a> Elab<'a> {
         if !ng {
             return;
         }
-        let uic = c
-            .analyses
-            .iter()
-            .any(|a| matches!(a, Analysis::Tran { uic: true, .. }));
+        let uic = with_uic(c);
         let mut names: Vec<String> = Vec::new();
         for inst in &mut self.insts {
             let held = matches!(
@@ -6980,6 +8203,23 @@ impl<'a> Elab<'a> {
     // ------------------------------------------------------------------ finalization
 
     pub fn finish(mut self, mut c: Circuit) -> Circuit {
+        self.simplis_init_unused();
+        self.digital_nets();
+        let (deck, files) = (self.deck_dialect() == Dialect::PSpice, &self.lib.files);
+        let coils = psrules::ideal_coils(&mut self.insts, |l| {
+            deck || files[l.file as usize].dialect == Dialect::PSpice
+        });
+        if coils > 0 && !deck {
+            self.diags.push(
+                Severity::Notice,
+                "ps:coil:ideal",
+                None,
+                format!(
+                    "{coils} coil(s) of PSpice library files have no Rser=: they are ideal here as in \
+                     PSpice (LTspice gives each 1 mOhm); Rser=1m on the coil brings it back"
+                ),
+            );
+        }
         self.resolve_section_names();
         self.hb_memory(&c);
         let sense_of = self.insert_current_senses();
@@ -7012,6 +8252,15 @@ impl<'a> Elab<'a> {
         for inst in &mut self.insts {
             for t in &mut inst.terminals {
                 *t = map[*t as usize].expect("numbered");
+            }
+        }
+        for h in &mut c.heats {
+            (h.tj, h.tc) = (
+                map[h.tj as usize].expect("numbered"),
+                map[h.tc as usize].expect("numbered"),
+            );
+            for n in &mut h.cold {
+                *n = map[*n as usize].expect("numbered");
             }
         }
         for inst in &mut self.insts {
@@ -7244,7 +8493,11 @@ impl<'a> Elab<'a> {
             })
             .collect();
         // `.ic I(L)` of a transient without uic becomes the inductor's `ic=`
-        let tran_no_uic = matches!(c.analyses.as_slice(), [Analysis::Tran { uic: false, .. }]);
+        // (the search of `.pop` before an `.ac` too; with uic both forms are the start value)
+        let tran_no_uic = matches!(c.analyses.as_slice(), [Analysis::Tran { uic: false, .. }])
+            || c.pop.is_some() && matches!(c.analyses.as_slice(), [Analysis::Ac { .. }]);
+        self.icmode_ic(&c);
+        self.freq_range(&c);
         self.ng_element_ic(&c);
         self.unused_ic(&c);
         let mut ic_set: HashSet<InstId> = HashSet::default();
@@ -7589,6 +8842,7 @@ impl<'a> Elab<'a> {
             }
         }
         self.net_fixup(&mut c, &node_by_name);
+        self.snp_wiring_end();
         // the circuit lives for the whole run: no growth slack (up to ~2x on a big deck)
         c.unknowns = unknowns;
         // LTspice's netlist order (subcircuit contents in place of their X line), kept only where
@@ -7627,9 +8881,26 @@ impl<'a> Elab<'a> {
                 analysis_cards.push((c.analyses.len() - 1, d));
             }
         }
+        if !self.ps_unused.is_empty() {
+            self.diags.push(
+                Severity::Notice,
+                "ps:settings-not-used",
+                None,
+                format!(
+                    "not used: {} (settings for PSpice's own solver or its reports; they change \
+                     nothing in the circuit)",
+                    std::mem::take(&mut self.ps_unused).join(", ")
+                ),
+            );
+        }
         self.select_analysis(c, &analysis_cards);
+        if let Err(e) = self.simplis_pop_fixup(c) {
+            self.report(e, None);
+        }
+        self.pop_fixup(c);
         self.fra_fixup(c);
         self.loopgain_fixup(c);
+        heat::check(self, c);
         if let Some((name, loc)) = &self.r_ac {
             if c.analyses
                 .iter()
@@ -7641,6 +8912,105 @@ impl<'a> Elab<'a> {
                     Some(*loc),
                     format!("{name}: an AC resistance in an AC or noise analysis is not supported"),
                 );
+            }
+        }
+    }
+
+    /// `.pop V(node)=level [rise|fall] maxperiod=t [tol=] [passes=] [cycles=] [onfail=] [uic]`
+    /// the settled state of a switching circuit.
+    fn pop_card(&mut self, c: &mut Circuit, toks: &[String]) -> Result<(), LErr> {
+        let bad = |t: String| Err(err("syntax:pop", format!(".pop: {t}")));
+        if c.pop.is_some() {
+            return bad("there is more than one".into());
+        }
+        let mut p = fs_ir::Pop {
+            node: String::new(),
+            level: 0.0,
+            rise: true,
+            maxperiod: 0.0,
+            tol: 1e-9,
+            passes: 20,
+            cycles: 5,
+            uic: false,
+            onfail: 0.0,
+        };
+        for t in toks {
+            if let Some((Target::Node(n), after)) = self.probe_target(0, t) {
+                p.node = n;
+                p.level = self.eval_num(after.trim().trim_start_matches('='), 0)?;
+                continue;
+            }
+            let Some((k, v)) = kv(t) else {
+                match &*t.to_ascii_lowercase() {
+                    "rise" => p.rise = true,
+                    "fall" => p.rise = false,
+                    "uic" => p.uic = true,
+                    _ => return bad(format!("unknown word {t}")),
+                }
+                continue;
+            };
+            let x = self.eval_num(v, 0)?;
+            let count = || (x.fract() == 0.0 && (1.0..=1e6).contains(&x)).then_some(x as u32);
+            match (&*k.to_ascii_lowercase(), count()) {
+                ("maxperiod", _) => p.maxperiod = x,
+                ("tol", _) if x > 0.0 => p.tol = x,
+                ("passes", Some(n)) => p.passes = n,
+                ("cycles", Some(n)) => p.cycles = n,
+                ("onfail", _) if x >= 0.0 || x == -1.0 => p.onfail = x,
+                _ => return bad(format!("{t} is no value of the card")),
+            }
+        }
+        if p.node.is_empty() || !p.level.is_finite() {
+            return bad("the trigger is missing, V(node)=level".into());
+        }
+        if !(p.maxperiod > 0.0 && p.maxperiod.is_finite()) {
+            return bad("maxperiod= is missing, the longest time between two triggers".into());
+        }
+        c.pop = Some(p);
+        Ok(())
+    }
+
+    /// `.pop` by itself writes some periods; the edges of gates and switches are placed exactly.
+    fn pop_fixup(&mut self, c: &mut Circuit) {
+        let Some(p) = &mut c.pop else {
+            return;
+        };
+        match c.analyses.as_mut_slice() {
+            [] => c.analyses.push(Analysis::Tran {
+                tstep: 0.0,
+                // (the period is not known yet)
+                tstop: p.maxperiod * f64::from(p.cycles),
+                tstart: 0.0,
+                tmax: None,
+                uic: p.uic,
+                startup: false,
+                steady: fs_ir::SteadyStop::Off,
+            }),
+            [
+                Analysis::Tran {
+                    steady: fs_ir::SteadyStop::Off,
+                    startup: false,
+                    uic,
+                    ..
+                },
+            ] if c.tran_start.is_none() && c.tran_save.is_none() => {
+                p.cycles = 0;
+                *uic |= p.uic;
+            }
+            [Analysis::Ac { hb: false, .. }] => {}
+            _ => self.diags.push(
+                Severity::Unsupported,
+                "fs:pop:analysis",
+                None,
+                ".pop goes with an .ac, with a .tran without steady, startup, save= and start=, or alone",
+            ),
+        }
+        for (key, x) in [("fs_bloc", 2.0), ("fs_swlocj", 5.0)] {
+            if !c.options.other.iter().any(|p| &*p.key == key) {
+                c.options.other.push(Param {
+                    key: key.into(),
+                    value: Value::Num(x),
+                });
             }
         }
     }
@@ -7829,6 +9199,8 @@ impl<'a> Elab<'a> {
             | InstKind::LtCSwitch
             | InstKind::PSwitch
             | InstKind::PCSwitch
+            | InstKind::SxLogic
+            | InstKind::SxDigital
             | InstKind::LtMachine => true,
             InstKind::LtADevice => !matches!(
                 i.params.iter().find(|p| p.key == "type").map(|p| &p.value),
@@ -7863,7 +9235,7 @@ impl<'a> Elab<'a> {
     /// is given) and the devices go to the IR for fs-out. Without `.fra` an `@` device only
     /// injects its stimulus (LTspice ends such a `.tran` after 5 points).
     fn fra_fixup(&mut self, c: &mut Circuit) {
-        let devs = std::mem::take(&mut self.fra_devs);
+        let mut devs = std::mem::take(&mut self.fra_devs);
         let fra_tran =
             self.fra_card.is_some() && matches!(c.analyses.first(), Some(Analysis::Tran { .. }));
         if !fra_tran {
@@ -7898,6 +9270,31 @@ impl<'a> Elab<'a> {
                     self.fra_card,
                     ".fra without an enabled @ FRA device",
                 );
+            }
+        }
+        // The clock of the circuit: the longest period of a PULSE source that fits
+        // twice into the shortest tone period (not a slow load step)
+        let periods: Vec<f64> = (self.insts.iter())
+            .filter_map(|i| i.source.as_ref()?.wave.as_ref())
+            .filter(|w| w.kind == WaveKind::Pulse && w.ncycles.is_none_or(|n| n == 0.0))
+            .filter_map(|w| w.args.get(6).copied())
+            .collect();
+        let clocked = |a: &[f64]| -> Option<Vec<f64>> {
+            let mut s = fs_spec::fra::Schedule::decode(a).ok()?;
+            let thi = (s.segs.iter().map(|g| g.t_hi())).fold(f64::INFINITY, fs_spec::fmin);
+            let fits = periods.iter().filter(|p| **p > 0.0 && 2.0 * **p <= thi);
+            s.tsw = fits.copied().fold(0.0, fs_spec::fmax);
+            Some(s.encode())
+        };
+        for d in &mut devs {
+            d.schedule = clocked(&d.schedule).unwrap_or_default();
+        }
+        for i in &mut self.insts {
+            if let Some(w) = i.source.as_mut().and_then(|s| s.wave.as_mut())
+                && w.kind == WaveKind::Fra
+                && let Some(a) = clocked(&w.args)
+            {
+                w.args = a;
             }
         }
         c.fras = devs;
@@ -8110,8 +9507,15 @@ impl<'a> Elab<'a> {
             }
             "tran" => {
                 self.diags.feature(format!("{dp}:dot:tran"));
+                if d.text.as_bytes().get(5) == Some(&b'/') {
+                    self.ps_not_used("/OP of .TRAN");
+                }
                 let mut args = Vec::new();
                 let mut mods = Vec::new();
+                let mut toks = toks;
+                if d.dialect == Dialect::Simetrix {
+                    simplis::analysis::simplis_words(&mut toks);
+                }
                 let words = self.tran_words(&toks, d.loc.file)?;
                 for t in toks.iter().filter(|t| !is_tran_word(t)) {
                     if mods.is_empty() && (t.starts_with('{') || si_value(t).is_some()) {
@@ -8122,6 +9526,10 @@ impl<'a> Elab<'a> {
                 }
                 let (tstep, tstop, tstart, tmax) = match args.len() {
                     1 => (0.0, args[0], 0.0, None),
+                    // `.TRAN tstop tsave`, tsave < tstop (SIMETRIX.md section 7)
+                    2 if d.dialect == Dialect::Simetrix && args[0] > args[1] => {
+                        (0.0, args[0], args[1], None)
+                    }
                     2 => (args[0], args[1], 0.0, None),
                     3 => (args[0], args[1], args[2], None),
                     4 => (args[0], args[1], args[2], Some(args[3])),
@@ -8139,6 +9547,8 @@ impl<'a> Elab<'a> {
                     self.diags.feature(format!("{dp}:tran:{m}"));
                     match m.as_str() {
                         "uic" => uic = true,
+                        // PSpice's word for `uic`
+                        "skipbp" if self.deck_dialect() == Dialect::PSpice => uic = true,
                         "startup" => startup = true,
                         "nodiscard" | "jump" | "wait" if to_steady => {}
                         "nodiscard" => self.diags.push(
@@ -8319,6 +9729,15 @@ impl<'a> Elab<'a> {
                 let a = self.hb_card(c, &toks, d.loc.file)?;
                 c.analyses.push(a);
             }
+            "pop" => {
+                self.diags.feature("fs:dot:pop");
+                let gate =
+                    |t: &String| kv(t).is_some_and(|k| k.0.eq_ignore_ascii_case("trig_gate"));
+                match d.dialect == Dialect::Simetrix && toks.iter().any(gate) {
+                    true => self.simplis_pop(c, toks, d.loc)?,
+                    false => self.pop_card(c, &toks)?,
+                }
+            }
             "loopgain" => {
                 self.diags.feature(format!("{dp}:dot:loopgain"));
                 self.loop_cards.push((d.loc, toks));
@@ -8357,7 +9776,17 @@ impl<'a> Elab<'a> {
             }
             "options" | "option" | "opt" | "opts" => {
                 self.diags.feature(format!("{dp}:dot:options"));
+                let toks = match d.dialect {
+                    Dialect::Simetrix => self.simplis_options(toks, d.loc)?,
+                    _ => toks,
+                };
                 self.options(&toks, &mut c.options)?;
+            }
+            // how far PSpice may loosen its limits when it finds no solution; the ports of its
+            // timing report for digital parts
+            w @ ("autoconverge" | "external") if self.deck_dialect() == Dialect::PSpice => {
+                self.diags.feature(format!("ps:dot:{w}"));
+                self.ps_not_used(&format!(".{w}"));
             }
             "temp" => {
                 // handled with .step (circuit temperature)
@@ -8486,6 +9915,11 @@ impl<'a> Elab<'a> {
                 self.diags.feature(format!("{dp}:dot:wave"));
                 let w = crate::files::wave(self, &d.rest, d.loc)?;
                 c.waves.push(w);
+            }
+            "scale" => self.diags.feature("fs:dot:scale"), // read before the elements
+            "heat" => {
+                self.diags.feature("fs:dot:heat");
+                heat::card(self, &d.rest, d.loc, c)?;
             }
             "print" => {
                 if let Some((_, items)) = toks
@@ -8845,14 +10279,25 @@ impl<'a> Elab<'a> {
         })
     }
 
+    fn ps_not_used(&mut self, what: &str) {
+        let what = what.to_ascii_uppercase();
+        if !self.ps_unused.contains(&what) {
+            self.ps_unused.push(what);
+        }
+    }
+
     fn options(&mut self, toks: &[String], o: &mut Options) -> Result<(), LErr> {
-        use crate::options::{Applied, OptErr, OptVal, set_deck_option};
+        use crate::options::{Applied, OptErr, OptVal, PSPICE_UNUSED, set_deck_option};
         for t in toks {
             let (key, val) = match kv(t) {
                 Some((k, v)) => (k.to_ascii_lowercase(), Some(v)),
                 None => (t.to_ascii_lowercase(), None),
             };
             self.diags.feature(format!("lt:option:{key}"));
+            if self.deck_dialect() == Dialect::PSpice && PSPICE_UNUSED.contains(&key.as_str()) {
+                self.ps_not_used(&key);
+                continue;
+            }
             // LTspice 17.2.4 has no seed option: "unrecognized option: seed", fatal (probe
             // mc_seed); its random functions always start from the same state
             if key == "seed" {
@@ -8939,19 +10384,6 @@ fn is_dotted_version(v: &str) -> bool {
             .all(|g| !g.is_empty() && g.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The text of an E/G `VALUE=` expression or a Laplace transfer function H(s) with every `^`
-/// read as `**` (power). Everywhere else LTspice reads `^` as XOR (`.param`, `.func` bodies even
-/// when called from a VALUE, B sources, TABLE and LAPLACE inputs, `.meas`); in these two texts it
-/// is power with `**`'s binding: `2*3^2` = 18, `-2^2` = 4, `2^3^2` = 512, `0.4^0.6` = 0.577
-/// (LTspice 17.2.4 probes tests/decks/front/fe2/expr/cp_value, cp_laplace).
-fn caret_pow(t: &str) -> std::borrow::Cow<'_, str> {
-    if t.contains('^') {
-        std::borrow::Cow::Owned(t.replace('^', "**"))
-    } else {
-        std::borrow::Cow::Borrowed(t)
-    }
-}
-
 fn unbrace_list(s: &str) -> &str {
     let t = s.trim();
     if t.starts_with('{') && t.ends_with('}') && balanced(&t[1..t.len() - 1]) {
@@ -8959,6 +10391,41 @@ fn unbrace_list(s: &str) -> &str {
         return "";
     }
     t
+}
+
+/// `R1 a b 0.55 -2e-3 1e-5`: exactly three plain numbers after the nodes, without a model name and
+/// without `R=` or `TC=` on the line, are the value, TC1 and TC2: the line with `tc=`, and
+/// how many numbers. Of exactly two the second one is TC1 when it is at most 0.1 in size and smaller
+/// than the first; other pairs stay LTspice 17.2.4's (the last one is the value).
+fn r_value_tc(toks: &[String]) -> Option<(Vec<String>, usize)> {
+    let key = |t: &String| kv(t).map(|(k, _)| k.to_ascii_lowercase());
+    let num = |t: &String| match key(t) {
+        None => si_value(t.trim_start_matches(['+', '-'])),
+        Some(_) => None,
+    };
+    let rest = toks.get(3..)?;
+    let n = rest.iter().take_while(|t| num(t).is_some()).count();
+    let (nums, more) = rest.split_at(n);
+    let tc1 = |v: &String, tc: &String| num(tc) <= Some(0.1) && num(tc) < num(v);
+    if !(n == 3 || n == 2 && tc1(&nums[0], &nums[1]))
+        || !(more.iter()).all(|t| key(t).is_some_and(|k| !k.starts_with("tc") && k != "r"))
+    {
+        return None;
+    }
+    let mut out = toks[..4].to_vec();
+    out.push(format!("tc={}", nums[1..].join(",")));
+    out.extend_from_slice(more);
+    Some((out, n))
+}
+
+/// The expression after `key=` at the start of `raw` (E `vol=`, G `cur=`/`chg=`/`q=`, B `q=`).
+fn keyed_expr<'a>(raw: &'a str, keys: &[&str]) -> Option<&'a str> {
+    let n = raw.find(|c: char| !c.is_ascii_alphanumeric())?;
+    if !keys.iter().any(|k| raw[..n].eq_ignore_ascii_case(k)) {
+        return None;
+    }
+    let e = raw[n..].trim_start().strip_prefix('=')?;
+    (!e.starts_with('=')).then(|| e.trim())
 }
 
 /// `s` starts with keyword `kw` followed by `=`, `{`, `(` or whitespace.
@@ -9193,7 +10660,9 @@ pub fn elaborate(
         }
     }
     e.check_asserts(0);
+    e.scale_start(point.index == 0);
     e.flatten(0, 0);
+    e.scale_end();
     e.ibis_packages();
     e.directives(&mut c);
     // top-level .param values and .func definitions for .meas (fs-out): LTspice's .meas sees

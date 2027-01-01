@@ -2,7 +2,7 @@
 //!
 //! Measured in LTspice 17.2.4:
 //! - defaults Ron = 1 Ω, Roff = 1/gmin, Vt = 0, Vh = 0;
-//! - gmin (1e-12 S) is in parallel with the switch in every state;
+//! - gmin (1e-12 S) is in parallel with the switch in every state (not in a PSpice file's);
 //! - Vh > 0: on above Vt+Vh, off below Vt-Vh, otherwise the previous state (hysteresis);
 //! - Vh = 0: on iff Vc > Vt (sharp);
 //! - Vh < 0: smooth transition between Vt-|Vh| and Vt+|Vh|: `ln R = ln Roff + s*(ln Ron -
@@ -319,6 +319,8 @@ struct Lane {
     plain: bool,
     /// The model's `noiseless` flag (no `.noise` column; probe `nz_swnl`).
     noiseless: bool,
+    /// No gmin in parallel: the mark `#nogmin` on a plain hard switch (PSpice files).
+    nogmin: bool,
     /// `1/ron + gmin`, `1/roff + gmin` (set per phase).
     g_on: f64,
     g_off: f64,
@@ -336,6 +338,11 @@ struct Lane {
     /// A hard lane controlled by no A-device output (`Group::xhard_mark`): its flips
     /// are cut by the free hard-switch cut.
     xfree: bool,
+    /// `#vopen` (SIMPLIS transistor switch, front end): `Vser` acts in the closed state only.
+    vopen: bool,
+    /// State value of "open": 0, or -1 with `#ic` (SIMPLIS `IC=CLOSE`): 0 is then "no point
+    /// computed yet", which reads as closed ([`Lane::prev_on`]).
+    open: f64,
 }
 
 struct SwGroup {
@@ -529,6 +536,12 @@ impl Lane {
         }) as usize
     }
 
+    /// The on/off state of a state value; the start state before the first point.
+    #[inline]
+    fn prev_on(&self, v: f64) -> bool {
+        v > 0.5 || (self.open < 0.0 && v == 0.0)
+    }
+
     fn is_smooth(&self) -> bool {
         self.vh < 0.0
     }
@@ -540,8 +553,9 @@ impl Lane {
         match self.law {
             Law::Hard => {
                 let gs = if on { self.gr_on } else { self.gr_off };
-                let (i, gd, _, clamp) = l1_current(gs, 0.0, v, self.vser, self.il, gmin);
-                let it = gs * (v + self.vser);
+                let vser = if self.vopen && !on { 0.0 } else { self.vser };
+                let (i, gd, _, clamp) = l1_current(gs, 0.0, v, vser, self.il, gmin);
+                let it = gs * (v + vser);
                 Ext {
                     i,
                     gd,
@@ -653,11 +667,7 @@ impl Lane {
         // oscillates the same way (tests/decks/guards/relax_osc: "Timestep too small").
         let latch = cx.mode.phase == Phase::Tran && float;
         let hard_state = |st: &States| -> (bool, bool, f64) {
-            let prev = if latch {
-                st.s0[s] > 0.5
-            } else {
-                st.hist[0][s] > 0.5
-            };
+            let prev = self.prev_on(if latch { st.s0[s] } else { st.hist[0][s] });
             let c = self.sign * vc;
             let on = next_state(c, self.vt, self.vh, prev);
             let cross = if self.vh > 0.0 {
@@ -766,7 +776,7 @@ impl Lane {
                 !((e.i - lin).abs() <= tol)
             };
             let b = |q: bool| if q { 1.0 } else { 0.0 };
-            st.s0[s] = b(on);
+            st.s0[s] = if on { 1.0 } else { self.open };
             st.s0[s + 1] = b(e.clamp);
             st.s0[s + 2] = b(e.block);
             st.s0[s + 3] = e.i;
@@ -812,7 +822,7 @@ impl Lane {
             let (on, was, cross) = hard_state(&*st);
             // `1/R + gmin`, precomputed per phase (same operations)
             let g = if on { self.g_on } else { self.g_off };
-            st.s0[s] = if on { 1.0 } else { 0.0 };
+            st.s0[s] = if on { 1.0 } else { self.open };
             Res {
                 stamp: [g, -g, -g, g, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
                 n: 4,
@@ -901,6 +911,7 @@ impl Lane {
     /// A lane of model `m` (cells, states and decisions are declared by the planner).
     fn new(inst: InstId, t: [UnknownId; 4], m: &SwModel, gmin: f64) -> Lane {
         let plain = m.law != Law::Level2 && m.sign == 1.0 && m.vser == 0.0 && m.il == f64::INFINITY;
+        let gp = if m.nogmin { 0.0 } else { gmin };
         Lane {
             inst,
             t,
@@ -919,8 +930,9 @@ impl Lane {
             oneway: m.law == Law::Smooth && m.vser != 0.0,
             plain,
             noiseless: false,
-            g_on: 1.0 / m.ron + gmin,
-            g_off: 1.0 / m.roff + gmin,
+            nogmin: m.nogmin,
+            g_on: 1.0 / m.ron + gp,
+            g_off: 1.0 / m.roff + gp,
             st: 0,
             dec: 0,
             dec_clamp: None,
@@ -929,6 +941,8 @@ impl Lane {
             far: None,
             cells_far: [crate::api::DISCARD; 7],
             xfree: false,
+            vopen: false,
+            open: 0.0,
         }
     }
 
@@ -1334,8 +1348,8 @@ impl Group for SwGroup {
             let vc = xv(l.t[2]) - xv(l.t[3]);
             if !l.plain {
                 // hard state unchanged, then the current against the last load's linearization
-                let on =
-                    l.law == Law::Hard && next_state(l.sign * vc, l.vt, l.vh, st.hist[0][s] > 0.5);
+                let on = l.law == Law::Hard
+                    && next_state(l.sign * vc, l.vt, l.vh, l.prev_on(st.hist[0][s]));
                 if l.law == Law::Hard && on != (st.s0[s] > 0.5) {
                     return Some(false);
                 }
@@ -1367,7 +1381,7 @@ impl Group for SwGroup {
                     return Some(false);
                 }
             } else {
-                let on = next_state(vc, l.vt, l.vh, st.hist[0][s] > 0.5);
+                let on = next_state(vc, l.vt, l.vh, l.prev_on(st.hist[0][s]));
                 if on != (st.s0[s] > 0.5) {
                     return Some(false);
                 }
@@ -1405,8 +1419,10 @@ impl Group for SwGroup {
         self.gmin = gmin;
         self.key_valid = false;
         for l in &mut self.lanes {
-            l.g_on = l.gr_on + self.gmin;
-            l.g_off = l.gr_off + self.gmin;
+            if !l.nogmin {
+                l.g_on = l.gr_on + self.gmin;
+                l.g_off = l.gr_off + self.gmin;
+            }
         }
     }
 
@@ -1481,7 +1497,7 @@ impl Group for SwGroup {
                 if !(skip_ok && self.have[i] && self.last[i] == inp) {
                     ne += 1;
                     let vc = a - b;
-                    let prev = if latch { s0v > 0.5 } else { hv > 0.5 };
+                    let prev = l.prev_on(if latch { s0v } else { hv });
                     let on = next_state(vc, l.vt, l.vh, prev);
                     let g = if on { l.g_on } else { l.g_off };
                     if !g.is_finite() {
@@ -1495,7 +1511,7 @@ impl Group for SwGroup {
                     out[l.cells[1] as usize] = -g;
                     out[l.cells[2] as usize] = -g;
                     out[l.cells[3] as usize] = g;
-                    st.s0[s] = if on { 1.0 } else { 0.0 };
+                    st.s0[s] = if on { 1.0 } else { l.open };
                     dec.bits[l.dec as usize] = on;
                     dec.cross[l.dec as usize] = if l.vh > 0.0 {
                         if on {
@@ -1578,6 +1594,7 @@ struct SwModel {
     il: f64,
     vser: f64,
     l2: Level2,
+    nogmin: bool,
 }
 
 fn resolve(mp: &[fs_ir::Param], gmin: f64, i: InstId) -> Result<SwModel, Decline> {
@@ -1617,6 +1634,8 @@ fn resolve(mp: &[fs_ir::Param], gmin: f64, i: InstId) -> Result<SwModel, Decline
                     "switch model flag with a value",
                 ));
             }
+        } else if !l2 && k == "#nogmin" {
+            // the front end's mark (see below)
         } else if !l2 && k == "lser" && p.value == Value::Num(0.0) {
             // no series inductance (px_noiseless_c S2)
         } else if l2 && k == "lser" && matches!(p.value, Value::Num(v) if v.is_finite()) {
@@ -1665,6 +1684,7 @@ fn resolve(mp: &[fs_ir::Param], gmin: f64, i: InstId) -> Result<SwModel, Decline
             il: f64::INFINITY,
             vser,
             l2: law2,
+            nogmin: false,
         });
     }
     let ron = n("ron").unwrap_or(1.0);
@@ -1693,6 +1713,10 @@ fn resolve(mp: &[fs_ir::Param], gmin: f64, i: InstId) -> Result<SwModel, Decline
         Some(l) if l != 0.0 => l.abs(),
         _ => f64::INFINITY,
     };
+    let nogmin = n("#nogmin").is_some();
+    if nogmin && !(vh >= 0.0 && sign == 1.0 && vser == 0.0 && il == f64::INFINITY) {
+        return Err(dec("lt:model:SW:nogmin".into(), "not a plain switch"));
+    }
     Ok(SwModel {
         law: if vh < 0.0 { Law::Smooth } else { Law::Hard },
         ron,
@@ -1703,6 +1727,7 @@ fn resolve(mp: &[fs_ir::Param], gmin: f64, i: InstId) -> Result<SwModel, Decline
         il,
         vser,
         l2: Level2::new(0.0, 1.0, 1.0, 1.0, None, 0.0, 0.0, false),
+        nogmin,
     })
 }
 
@@ -1723,7 +1748,7 @@ impl DeviceKind for LtSwitch {
         let mut lanes = Vec::new();
         for &i in insts {
             let inst = cx.circuit().instances[i as usize].clone();
-            params::check_known(&inst, i, &["#lser"], "lt:inst:S")?;
+            params::check_known(&inst, i, &["#lser", "#ic", "#vopen"], "lt:inst:S")?;
             let mut mp = params::model_params(cx.circuit(), &inst).to_vec();
             if params::num(&inst.params, "#lser").is_some() {
                 // the front end placed the model's Lser as a series inductor
@@ -1768,6 +1793,10 @@ impl DeviceKind for LtSwitch {
                 ];
             }
             l.noiseless = params::get(&mp, "noiseless").is_some();
+            l.vopen = params::get(&inst.params, "#vopen").is_some();
+            if params::get(&inst.params, "#ic").is_some() {
+                l.open = -1.0;
+            }
             l.cells[..4].copy_from_slice(&[
                 cx.matrix(i, t[0], t[0], Class::Iter),
                 cx.matrix(i, t[0], t[1], Class::Iter),

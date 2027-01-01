@@ -21,7 +21,7 @@ use crate::source::{self, SplitFile};
 pub mod pieces;
 pub mod rewire;
 
-use crate::vary::{Catalog, Op, Resolved, Slot, VaryError, is_main_key, new_text};
+use crate::vary::{Catalog, Op, Resolved, Slot, VaryError, glob, is_main_key, new_text};
 
 /// The deck at `path` with the values `set` (all of them [`Op::Set`]) and the parts of
 /// [`FrontOptions::swaps`]. `catalog` is that of the deck with these parts. `note` becomes a
@@ -87,7 +87,7 @@ fn from_dir(p: &Path, dir: &Path) -> String {
 
 struct Typed<'a> {
     lib: &'a Lib,
-    files: HashMap<u32, std::rc::Rc<SplitFile>>,
+    files: HashMap<u32, std::sync::Arc<SplitFile>>,
     /// (file, line) -> the new text of the card there.
     cards: BTreeMap<(u32, u32), String>,
     /// Cards at the end of the deck.
@@ -155,6 +155,7 @@ impl Typed<'_> {
                     Ok(())
                 }
                 Slot::Model(n, k) => self.model(n, k, &v),
+                Slot::Part(n) => self.part(n, &v),
                 Slot::Main(n) | Slot::Inst(n, _) | Slot::Copy(n, _) => {
                     if !elems.contains_key(n) {
                         let e = self.elem(n).ok_or(
@@ -202,6 +203,49 @@ impl Typed<'_> {
             };
             (toks.first()?.eq_ignore_ascii_case(name)).then_some((c.loc, toks))
         })
+    }
+
+    /// The line of a place with the part number `v`.
+    fn part(&mut self, name: &str, v: &str) -> Result<(), String> {
+        let place = (self.lib.places.iter().find(|p| p.name == name)).ok_or("no such place")?;
+        let (loc, _) = self.elem(name).ok_or("the deck has no such line")?;
+        let chosen = place.card(v)?;
+        let text = chosen.map_or_else(|| format!("* {name}: open"), |c| c.text.clone());
+        self.cards.insert((loc.file, loc.line), text);
+        if chosen.is_none() {
+            self.unscale(name);
+        }
+        Ok(())
+    }
+
+    /// Takes the open place `name` out of the `.scale` cards, which may name only what is there.
+    fn unscale(&mut self, name: &str) {
+        let names = |pat: &str, x: &str| {
+            let (pat, x) = (pat.to_lowercase(), x.to_lowercase());
+            glob(&pat, &x) || glob(&pat, &x.replace("x\u{a7}", ""))
+        };
+        for d in self.lib.directives.iter().filter(|d| d.word == "scale") {
+            // a card that lost all its names is a comment by now
+            let Some(old) = self.card(d.loc).filter(|t| !t.starts_with('*')) else {
+                continue;
+            };
+            let there = |pat: &str| {
+                self.lib.scopes[0].elems.iter().any(|c| {
+                    let x = split_tokens(&c.text).swap_remove(0);
+                    let open = self.card(c.loc).is_some_and(|t| t.starts_with('*'));
+                    x.starts_with(['x', 'X']) && !open && names(pat, &x)
+                })
+            };
+            let mut toks = split_tokens(&old);
+            toks.retain(|t| kv(t).is_some() || !names(t, name) || there(t));
+            let none = !toks.iter().skip(1).any(|t| kv(t).is_none());
+            let new = if none {
+                format!("* {old}")
+            } else {
+                toks.join(" ")
+            };
+            self.cards.insert((d.loc.file, d.loc.line), new);
+        }
     }
 
     fn param(&mut self, name: &str, v: &str) -> Result<(), String> {
@@ -447,7 +491,7 @@ impl Typed<'_> {
 fn key(slot: &Slot) -> &str {
     match slot {
         Slot::Inst(_, k) | Slot::Copy(_, k) | Slot::Model(_, k) => k,
-        Slot::Param(_) | Slot::Main(_) | Slot::Temp => "",
+        Slot::Param(_) | Slot::Main(_) | Slot::Part(_) | Slot::Temp => "",
     }
 }
 

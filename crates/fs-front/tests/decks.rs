@@ -495,12 +495,9 @@ fn poly_terms_in_spice_order() {
 fn pspice_dialect_rules() {
     let d = deck("pspice_dialect.net");
     let c = &d.circuits[0];
-    // the only decline: LEAK's RCALLER resolves only in its caller CALLER (PSpice dynamic
-    // scope); reported, never silently used
-    let errs = errors(&d);
-    assert_eq!(errs.len(), 1, "{errs:?}");
-    assert!(errs[0].contains("ps:param:caller-scope"), "{errs:?}");
-    assert!(c.instances.iter().all(|i| i.name != "x2.x1.r1"));
+    assert!(errors(&d).is_empty(), "{:?}", errors(&d));
+    // LEAK's RCALLER is a parameter of the calling subcircuit (P7)
+    assert_eq!(num(inst(c, "x2.x1.r1"), "value"), 1e3);
     // VALUE without '=' and a global .PARAM without '='
     assert_eq!(inst(c, "x1.e_abm1").kind, InstKind::BehavioralV);
     let g = inst(c, "x1.g_tab");
@@ -682,21 +679,13 @@ fn bare_name_values_are_errors_like_ltspice() {
     assert_eq!(num(inst(&d.circuits[0], "r1"), "value"), 1e-6);
 }
 
-/// A name that only the calling subcircuit defines, on a capacitor's
-/// IC= in a PSpice library: LTspice 17.2.4 reports it, drops the IC and runs (fixture
-/// `caller_ic.log`: V(a) = 0 at t = 0 under uic); here a Warning and no IC.
+/// A name that only the calling subcircuit defines, on a capacitor's IC= in a PSpice library
+/// (P7; LTspice 17.2.4 drops the IC).
 #[test]
-fn caller_scope_ic_is_dropped_like_ltspice() {
+fn caller_scope_ic_in_a_pspice_library() {
     let d = deck("caller_ic.net");
     assert!(errors(&d).is_empty(), "{:?}", errors(&d));
-    assert!(
-        (d.diagnostics.iter())
-            .any(|x| x.key == "ps:param:caller-scope-ic" && x.severity == Severity::Warning),
-        "{:?}",
-        d.diagnostics
-    );
-    let c = inst(&d.circuits[0], "x1.x1.c1");
-    assert!(c.params.iter().all(|p| p.key != "ic"), "{:?}", c.params);
+    assert_eq!(num(inst(&d.circuits[0], "x1.x1.c1"), "ic"), 3.0);
 }
 
 fn has_diag(d: &Deck, key: &str, sev: Severity) -> bool {
@@ -768,14 +757,15 @@ fn ps_paren_model_continuation() {
             "{n}"
         );
     }
-    // P1b: `name=value` parameters on the next line without `+` decline with that cause
+    // P1b: `name=value` parameters on the next line without `+` are the model's,
+    // with a warning
     let d = deck("psnat/plain.net");
-    let e = errors(&d);
-    assert!(
-        e.iter().any(|x| x.contains("ps:model:params-without-plus")),
-        "{e:?}"
-    );
-    assert!(!e.iter().any(|x| x.contains("syntax:elem")), "{e:?}");
+    assert!(errors(&d).is_empty(), "{:?}", errors(&d));
+    assert!(has_diag(
+        &d,
+        "ps:model:params-without-plus",
+        Severity::Warning
+    ));
 }
 
 /// PSpice reading rule P2: crossing inner braces are read as parentheses when that reading and
@@ -808,4 +798,92 @@ fn ps_stdlib_parts() {
     let d = deck("psnat/stdlib_own.net");
     assert!(errors(&d).is_empty(), "{:?}", errors(&d));
     assert!(!has_diag(&d, "ps:stdlib:dbreak", Severity::Note));
+}
+
+/// `K`, `Q`, `E`, `PI` are ordinary names in a PSpice file. Given nowhere, `PI`,
+/// `GMIN`, `VT` and `TEMP` have a value there, the others none.
+#[test]
+fn ps_constant_names() {
+    let d = deck("psnat/names.net");
+    assert!(errors(&d).is_empty(), "{:?}", errors(&d));
+    let c = &d.circuits[0];
+    // the caller's PI does not count, its K does
+    for x in ["x1.x1.r1", "x3.r1"] {
+        let pi = num(inst(c, x), "value");
+        assert!((pi - std::f64::consts::PI).abs() < 1e-14, "{x} {pi}");
+    }
+    assert_eq!(num(inst(c, "x1.x1.r2"), "value"), 3.0);
+    assert_eq!(num(inst(c, "x2.r1"), "value"), 11.0);
+    assert_eq!(num(inst(c, "x3.r2"), "value"), 3e-10);
+    // kT/q at 27 C
+    let vt = num(inst(c, "x3.r3"), "value");
+    assert!((vt - 0.025865).abs() < 1e-6, "{vt}");
+    let e = errors(&deck("psnat/names_none.net"));
+    for n in ["K", "Q", "E"] {
+        let m = format!("unknown parameter {n}");
+        assert!(e.iter().any(|x| x.contains(&m)), "{e:?}");
+    }
+}
+
+/// `^` in a PSpice library is the power in every expression, the LTspice
+/// deck that includes it keeps the exclusive or.
+#[test]
+fn ps_caret_is_the_power() {
+    let d = deck("psnat/caret.net");
+    assert!(errors(&d).is_empty(), "{:?}", errors(&d));
+    let c = &d.circuits[0];
+    for (n, want) in [("r1", 9.0), ("r2", 9.0), ("r3", 9.0), ("r4", 10.0)] {
+        assert_eq!(num(inst(c, &format!("x1.{n}")), "value"), want, "{n}");
+        assert_eq!(num(inst(c, n), "value"), want - 8.0, "{n}");
+    }
+}
+
+/// Parameters of the calling subcircuits in a PSpice file, also as `DM={DM}`.
+#[test]
+fn ps_caller_parameters() {
+    let d = deck("psnat/callers.net");
+    assert!(errors(&d).is_empty(), "{:?}", errors(&d));
+    let c = &d.circuits[0];
+    for (n, key, want) in [
+        ("r1", "value", 3.0),
+        ("r2", "value", 14.0),
+        ("r3", "value", 1e4),
+        ("c1", "ic", 5.0),
+    ] {
+        assert_eq!(num(inst(c, &format!("x1.x1.x1.{n}")), key), want, "{n}");
+    }
+    assert!(has_diag(&d, "ps:param:caller-scope", Severity::Warning));
+    // a .PARAM of the deck and the caller give different values: the deck's
+    let d = deck("psnat/callers_two.net");
+    assert!(errors(&d).is_empty(), "{:?}", errors(&d));
+    assert_eq!(num(inst(&d.circuits[0], "x1.x1.r1"), "value"), 7.0);
+    assert_eq!(num(inst(&d.circuits[0], "x1.x2.r4"), "value"), 7.0);
+    assert!(has_diag(&d, "ps:param:caller-or-global", Severity::Warning));
+}
+
+/// `OPTIONAL:` nodes with a default and `TEXT:` in a PSpice file.
+#[test]
+fn ps_optional_nodes() {
+    let d = deck("psnat/optional.net");
+    assert!(errors(&d).is_empty(), "{:?}", errors(&d));
+    let c = &d.circuits[0];
+    let vdd = |x: &str| inst(c, &format!("{x}.r1")).terminals[0];
+    let gnd = |x: &str| inst(c, &format!("{x}.r2")).terminals[1];
+    assert_eq!((vdd("x1"), gnd("x1")), (node(c, "sup"), 0));
+    assert_eq!((vdd("x2"), gnd("x2")), (node(c, "a"), 0));
+    assert_eq!((vdd("x3"), gnd("x3")), (node(c, "a"), node(c, "b")));
+    assert_eq!((vdd("x4.x1"), gnd("x4.x1")), (node(c, "sup"), 0));
+    assert_eq!(num(inst(c, "x3.r1"), "value"), 2e3);
+    assert_eq!(num(inst(c, "x1.r1"), "value"), 1e3);
+    let e = errors(&deck("psnat/optional_bad.net"));
+    for (n, key) in [
+        ("x1:", "lt:elem:X:ports"),
+        ("x2:", "lt:elem:X:ports"),
+        ("x3:", "ps:subckt:optional-local"),
+    ] {
+        assert!(
+            e.iter().any(|x| x.contains(n) && x.contains(key)),
+            "{n} {e:?}"
+        );
+    }
 }

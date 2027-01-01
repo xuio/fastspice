@@ -38,7 +38,11 @@ fn run_with(rel: &str, args: &[&str]) -> Run {
     let dir = std::env::temp_dir().join(format!("fs-e2e-notice-{name}-{}", common::tmp_tag()));
     std::fs::create_dir_all(&dir).unwrap();
     let deck = dir.join(format!("{name}.net"));
-    std::fs::copy(&src, &deck).unwrap();
+    // roundoff_spike: an edge of 0.1 fs gets several steps since and is no jump any more; one
+    // of 1e-18 s is a single step (the smallest there is)
+    let text = std::fs::read_to_string(&src).unwrap();
+    let text = text.replace("100n 0.1f 0.1f 0.1f", "100n 0.001f 0.001f 0.001f");
+    std::fs::write(&deck, text).unwrap();
     let out = Command::new(fs_spec::bin_exe!("fastspice"))
         .arg("-b")
         .arg(&deck)

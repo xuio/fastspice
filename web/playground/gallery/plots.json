@@ -85,7 +85,7 @@
   },
   "rlc": {
     "horizontal": "time",
-    "domain": "0 s to 698 µs",
+    "domain": "0 s to 699 µs",
     "range": "0 V to 1.35 V",
     "runs": 1
   },

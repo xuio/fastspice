@@ -52,11 +52,19 @@ const EPS_SI: f64 = 11.70 * 8.854214871e-12;
 const KNOWN: &[&str] = &[
     "level", "vto", "vt0", "kp", "gamma", "phi", "lambda", "rd", "rs", "cbd", "cbs", "is", "pb",
     "cgso", "cgdo", "cgbo", "rsh", "cj", "mj", "cjsw", "mjsw", "js", "tox", "ld", "uo", "u0", "kf",
-    "af", "fc", "nsub", "tpg", "nss", "tnom", "rds", "l", "w",
+    "af", "fc", "nsub", "tpg", "nss", "tnom", "rds", "l", "w", "n", "rg", "rb",
 ];
 const INST_KNOWN: &[&str] = &[
     "l", "w", "ad", "as", "pd", "ps", "nrd", "nrs", "off", "ic", "area",
 ];
+/// Level 17 (vertical power MOSFET of SIMetrix model files): level 1 without
+/// geometry, every value absolute.
+const KNOWN17: &[&str] = &[
+    "level", "vto", "vt0", "kp", "gamma", "phi", "lambda", "rd", "rs", "cbd", "cbs", "is", "pb",
+    "cgso", "cgbo", "cj", "mj", "cjsw", "mjsw", "fc", "tnom", "kf", "af", "cgdmax", "cgdmin",
+    "xg1cgd", "xg2cgd", "vtcgd", "tc1rd", "tc2rd", "rg",
+];
+const INST_KNOWN17: &[&str] = &["off", "ic"];
 
 /// SPICE3 default channel length and width (`defl`/`defw` = 100 um).
 pub const DEF_L: f64 = 100e-6;
@@ -67,6 +75,7 @@ pub const DEF_W: f64 = 100e-6;
 pub struct Mos1Params {
     /// +1 nmos, -1 pmos.
     pub typ: f64,
+    /// `N*kT/q` of the two bulk junctions.
     pub vt: f64,
     pub tvbi: f64,
     pub tphi: f64,
@@ -109,6 +118,45 @@ pub struct Mos1Params {
     pub m: f64,
     /// Instance `ic=vds,vgs,vbs` (real frame).
     pub ic: [f64; 3],
+    /// Level 17: the gate-drain charge law.
+    pub gd: Option<GateDrain>,
+}
+
+/// Gate-drain capacitance of level 17 over `v` = Vgd (type frame), `u = v - vt`:
+/// `C = cmin*(1/2 - atan(x1*u)/pi) + cmax*(1/2 + atan(x2*u)/pi)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GateDrain {
+    pub cmax: f64,
+    pub cmin: f64,
+    pub x1: f64,
+    pub x2: f64,
+    pub vt: f64,
+}
+
+impl GateDrain {
+    /// (charge, capacitance); the charge is the integral of C from `vt`.
+    pub fn charge(&self, v: f64) -> (f64, f64) {
+        let u = v - self.vt;
+        // atan(x*u)/pi and its integral from 0 to u
+        let at = |x: f64| {
+            let y = x * u;
+            let a = fs_libm::atan(y);
+            let i = if x == 0.0 {
+                0.0
+            } else {
+                u * a - 0.5 * fs_libm::log1p(y * y) / x
+            };
+            (
+                a * std::f64::consts::FRAC_1_PI,
+                i * std::f64::consts::FRAC_1_PI,
+            )
+        };
+        let ((a1, i1), (a2, i2)) = (at(self.x1), at(self.x2));
+        (
+            self.cmin * (0.5 * u - i1) + self.cmax * (0.5 * u + i2),
+            self.cmin * (0.5 - a1) + self.cmax * (0.5 + a2),
+        )
+    }
 }
 
 fn decline_value(i: InstId, what: &str) -> Decline {
@@ -132,24 +180,31 @@ pub fn resolve(
         .map(|m| &ir.models[m as usize])
         .ok_or_else(|| Decline::new("lt:model:MOS1:nomodel", Some(i), "MOSFET without model"))?;
     let mp = &model.params;
+    // the front end sends LEVEL=7 here only for an old card of level 17
+    let l17 = matches!(params::num(mp, "level"), Some(7.0 | 17.0));
+    let (level, known, inst_known) = if l17 {
+        (17, KNOWN17, INST_KNOWN17)
+    } else {
+        (1, KNOWN, INST_KNOWN)
+    };
     for p in mp {
         let k = p.key.as_str();
-        if !KNOWN.contains(&k) {
+        if !known.contains(&k) {
             return Err(Decline::new(
-                format!("lt:model:MOS1:param:{k}"),
+                format!("lt:model:MOS{level}:param:{k}"),
                 Some(i),
-                format!("MOSFET level 1 model parameter `{k}`"),
+                format!("MOSFET level {level} model parameter `{k}`"),
             ));
         }
         if !matches!(p.value, Value::Num(_)) {
             return Err(Decline::new(
-                format!("lt:model:MOS1:param:{k}:nonnumeric"),
+                format!("lt:model:MOS{level}:param:{k}:nonnumeric"),
                 Some(i),
-                format!("MOSFET level 1 model parameter `{k}` is not a number"),
+                format!("MOSFET level {level} model parameter `{k}` is not a number"),
             ));
         }
     }
-    params::check_known(inst, i, INST_KNOWN, "lt:inst:MOS1")?;
+    params::check_known(inst, i, inst_known, &format!("lt:inst:MOS{level}"))?;
     if inst.terminals.len() != 4 {
         return Err(Decline::new(
             "lt:inst:MOS1:nodes",
@@ -248,12 +303,18 @@ pub fn resolve(
     let t = inst.temp.unwrap_or(temp_c) + CTOK;
     // model-card L/W are the instance defaults, instance values override (LTspice 17.2.4 probe
     // devprobe/rs2_mos_l)
-    let l = inum("l").or(given("l")).unwrap_or(DEF_L);
-    let w = inum("w").or(given("w")).unwrap_or(DEF_W);
-    let ad = inum("ad").unwrap_or(0.0);
-    let as_ = inum("as").unwrap_or(0.0);
-    let pd = inum("pd").unwrap_or(0.0);
-    let ps = inum("ps").unwrap_or(0.0);
+    // (level 17: absolute values, all sizes 1)
+    let (def_l, def_w, size) = if l17 {
+        (1.0, 1.0, 1.0)
+    } else {
+        (DEF_L, DEF_W, 0.0)
+    };
+    let l = inum("l").or(given("l")).unwrap_or(def_l);
+    let w = inum("w").or(given("w")).unwrap_or(def_w);
+    let ad = inum("ad").unwrap_or(size);
+    let as_ = inum("as").unwrap_or(size);
+    let pd = inum("pd").unwrap_or(size);
+    let ps = inum("ps").unwrap_or(size);
     // LTspice: NRD/NRS default 0, so RSH alone adds no series resistance (SPICE3: 1;
     // deviation 8, probe)
     let nrd = inum("nrd").unwrap_or(0.0);
@@ -280,6 +341,11 @@ pub fn resolve(
     let isfact = fs_libm::exp(-egfet / vt + egfet1 / vtnom);
     let tsat = is * isfact;
     let tsatdens = js * isfact;
+    // the slope of the bulk junctions; the channel has no thermal voltage at level 1
+    let vtj = g(&["n"], 1.0) * vt;
+    if !(vtj > 0.0) {
+        return Err(decline_value(i, "n"));
+    }
     let pbo = (pb - pbfact1) / fact1;
     let gmaold = (pb - pbo) / pbo;
     let mut capfact = 1.0 / (1.0 + mj * (4e-4 * (tnom - REFTEMP) - gmaold));
@@ -300,14 +366,19 @@ pub fn resolve(
     let root2 = std::f64::consts::SQRT_2;
     let (drain_sat, source_sat, drain_vcrit, source_vcrit) =
         if tsatdens == 0.0 || ad == 0.0 || as_ == 0.0 {
-            let vc = vt * fs_libm::log(vt / (root2 * m * tsat));
+            // IS = 0: a junction without current (gmin only) has no exponential to limit
+            let vc = if tsat == 0.0 {
+                f64::MAX
+            } else {
+                vtj * fs_libm::log(vtj / (root2 * m * tsat))
+            };
             (m * tsat, m * tsat, vc, vc)
         } else {
             (
                 tsatdens * m * ad,
                 tsatdens * m * as_,
-                vt * fs_libm::log(vt / (root2 * m * tsatdens * ad)),
-                vt * fs_libm::log(vt / (root2 * m * tsatdens * as_)),
+                vtj * fs_libm::log(vtj / (root2 * m * tsatdens * ad)),
+                vtj * fs_libm::log(vtj / (root2 * m * tsatdens * as_)),
             )
         };
     let czb = |cgiven: Option<f64>, tc: f64, area: f64| -> f64 {
@@ -360,7 +431,11 @@ pub fn resolve(
             _ => 0.0,
         }
     };
-    let gdrain = cond(given("rd"), nrd);
+    // TC1RD, TC2RD: level 17 only (elsewhere refused above)
+    let dt = t - tnom;
+    let rd =
+        given("rd").map(|r| r * (1.0 + g(&["tc1rd"], 0.0) * dt + g(&["tc2rd"], 0.0) * dt * dt));
+    let gdrain = cond(rd, nrd);
     let gsource = cond(given("rs"), nrs);
     // RDS: a linear d'-s' shunt scaled by M like RD/RS (probe m1_rds: in series with RD and
     // RS, M = 2 doubles it, part of Id; negative values honoured, no tempco; NOISELESS like the
@@ -384,7 +459,7 @@ pub fn resolve(
     };
     let p = Mos1Params {
         typ,
-        vt,
+        vt: vtj,
         tvbi,
         tphi,
         tvto,
@@ -425,7 +500,32 @@ pub fn resolve(
         off: inum("off").is_some(),
         m,
         ic,
+        gd: Some(GateDrain {
+            cmax: g(&["cgdmax"], 0.0) * m,
+            cmin: g(&["cgdmin"], 0.0) * m,
+            x1: g(&["xg1cgd"], 1.0),
+            x2: g(&["xg2cgd"], 1.0),
+            vt: g(&["vtcgd"], 0.0),
+        })
+        .filter(|c| c.cmax != 0.0 || c.cmin != 0.0),
     };
+    if let Some(c) = &p.gd {
+        // a negative value makes a negative capacitance somewhere
+        for (k, v) in [
+            ("cgdmax", c.cmax),
+            ("cgdmin", c.cmin),
+            ("xg1cgd", c.x1),
+            ("xg2cgd", c.x2),
+        ] {
+            if !(v >= 0.0 && v.is_finite()) {
+                return Err(Decline::new(
+                    format!("lt:model:MOS17:value:{k}"),
+                    Some(i),
+                    format!("MOSFET level 17: {} must not be negative", k.to_uppercase()),
+                ));
+            }
+        }
+    }
     let all = [
         p.vt,
         p.tvbi,
@@ -679,7 +779,7 @@ pub fn intrinsic(phi: f64, vgs: f64, vds: f64, vbs: f64) -> Intrinsic {
     Intrinsic { q, d, d_vbs_ac }
 }
 
-/// Intrinsic (TOX) node charges `q[DP, G, SP, B]` and their `dQ/dv` over (d', g, s', b) (type
+/// Intrinsic (TOX, or the gate-drain law of level 17) node charges `q[DP, G, SP, B]` and their `dQ/dv` over (d', g, s', b) (type
 /// frame, voltages against s') at a load's voltages, as the load computes them (scalar form of
 /// the kernel's charges; FSSPEC-2 S1 and [`crate::api::Group::consistency`]).
 #[allow(clippy::needless_range_loop)] // the loop body reads rows of `c` while writing one
@@ -691,6 +791,10 @@ pub fn intrinsic_charges(
     vbs: f64,
     vbd: f64,
 ) -> ([f64; 4], [[f64; 4]; 4]) {
+    if let Some(gd) = &p.gd {
+        let (q, c) = gd.charge(vgs - vds);
+        return ([-q, q, 0.0, 0.0], gd_caps(c));
+    }
     let (xd, xs) = if mode > 0.0 { (DP, SP) } else { (SP, DP) };
     let ic = if mode > 0.0 {
         intrinsic(p.tphi, vgs, vds, vbs)
@@ -721,6 +825,16 @@ pub fn intrinsic_charges(
     q[xd] = qmd;
     q[xs] = qms;
     (q, c)
+}
+
+/// A capacitance between g and d' as `dQ/dv` over (d', g, s', b).
+pub fn gd_caps(c: f64) -> [[f64; 4]; 4] {
+    let mut a = [[0.0; 4]; 4];
+    a[DP][DP] = c;
+    a[G][G] = c;
+    a[DP][G] = -c;
+    a[G][DP] = -c;
+    a
 }
 
 // ------------------------------------------------------------------ states

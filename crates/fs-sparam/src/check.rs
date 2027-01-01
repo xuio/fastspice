@@ -1,6 +1,7 @@
 //! Quality checks of S-parameter data: passivity, reciprocity, causality indicator.
 
-use crate::dense::{abs, conj, finite, largest_singular_value, mul, sub};
+use crate::dense::{abs, add, conj, finite, largest_singular_value, mul, sub};
+use crate::rational::noise_level;
 use crate::{C64, NPort};
 
 /// Limits of the checks.
@@ -60,8 +61,13 @@ pub struct Causality {
     /// Entries whose rotation the frequency grid (or the noise) does not resolve. If there are
     /// any, there is no verdict.
     pub undecided: usize,
+    /// Entries nowhere above [`QUIET`]: they do not count.
+    pub quiet: usize,
     pub verdict: Verdict,
 }
+
+/// An entry of S up to this size does not matter, as with the default limits of the other checks.
+pub const QUIET: f64 = 1e-5;
 
 /// The published 0-100 % metrics (Y. Shlepnev, "S-Parameter Quality Metrics", Simberian, July
 /// 2014, slides 14 and 15), for comparison with other tools. Levels there: passivity and
@@ -168,12 +174,63 @@ pub fn clockwise_share(h: &[C64]) -> Option<f64> {
     Some(if all > 0.0 { 100.0 * cw / all } else { 100.0 })
 }
 
+fn square(z: C64) -> f64 {
+    z.re * z.re + z.im * z.im
+}
+
+/// [`clockwise_share`] of an entry of S whose noise decides nothing. A share below `limit`
+/// counts only if the noise of the data does not explain it. Else the steps over 2, 4, 8, ... points
+/// are looked at: they grow, the noise does not. That ends where steps turn by 90 degrees or more. `None`: not
+/// decided.
+///
+/// What noise explains: with the deviation `s` of the real and of the imaginary part, `r_k` of the
+/// steps `u`, `v` has the deviation `s sqrt(|u|^2 + |v|^2 + |u + v|^2 - 6 s^2)` (the last term: the noise in
+/// the measured steps); the mean negative part of a normal value around 0 is 0.4 of its deviation.
+fn share_above_noise(f: &[f64], h: &[C64], limit: f64) -> Option<f64> {
+    let first = clockwise_share(h)?;
+    let noise = noise_level(f, h);
+    if first >= limit || noise == 0.0 {
+        return Some(first);
+    }
+    let mut m = 1;
+    while 2 * m < h.len() {
+        let (mut cw, mut all, mut wide, mut weight, mut fake) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for w in h.windows(2 * m + 1) {
+            let (u, v) = (sub(w[m], w[0]), sub(w[2 * m], w[m]));
+            let x = mul(conj(u), v);
+            if x.im < 0.0 {
+                cw -= x.im;
+            }
+            all += x.im.abs();
+            let p = abs(u) * abs(v);
+            weight += p;
+            if x.re <= 0.0 {
+                wide += p;
+            }
+            let var = square(u) + square(v) + square(add(u, v)) - 6.0 * noise * noise;
+            if var > 0.0 {
+                fake += 0.4 * noise * var.sqrt();
+            }
+        }
+        if !(wide <= 0.25 * weight && all > 0.0) {
+            return None;
+        }
+        let share = 100.0 * cw / all;
+        if share >= limit || share + 100.0 * fake / all < limit {
+            return Some(share);
+        }
+        m *= 2;
+    }
+    None
+}
+
 fn causality(p: &NPort, lim: &Limits) -> Causality {
     let (n, points) = (p.n(), p.f().len());
     let mut r = Causality {
         value: f64::NAN,
         worst: None,
         undecided: 0,
+        quiet: 0,
         verdict: Verdict::Undecided,
     };
     let mut h = Vec::with_capacity(points);
@@ -181,7 +238,11 @@ fn causality(p: &NPort, lim: &Limits) -> Causality {
         for j in 0..n {
             h.clear();
             h.extend((0..points).map(|k| p.at(k)[i * n + j]));
-            match clockwise_share(&h) {
+            if h.iter().all(|x| abs(*x) <= QUIET) {
+                r.quiet += 1;
+                continue;
+            }
+            match share_above_noise(p.f(), &h, lim.causality_pass) {
                 Some(v) => {
                     if r.worst.is_none() || v < r.value {
                         (r.value, r.worst) = (v, Some((i, j)));

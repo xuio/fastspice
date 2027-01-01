@@ -403,6 +403,16 @@ pub fn belongs(path: &Path, head: &Header) -> Result<Option<bool>, JournalError>
     }
 }
 
+/// Whether the journal at `path` was made with this option of the engine.
+pub fn has_option(path: &Path, key: &str, value: &str) -> bool {
+    let line = std::fs::File::open(path).and_then(|f| {
+        let mut l = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(f), &mut l).map(|_| l)
+    });
+    let head = (line.ok()).and_then(|l| serde_json::from_str::<Json>(&l).ok());
+    head.is_some_and(|h| h["options"][format!("option {key}")].as_str() == Some(value))
+}
+
 /// The inputs and all runs of a journal, for reading only (`--run`, `--print`).
 pub fn read(path: &Path) -> Result<Vec<Entry>, JournalError> {
     let text = std::fs::read(path).map_err(|e| io_error(path, e))?;

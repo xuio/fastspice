@@ -29,6 +29,7 @@ use crate::dense::{
     Lu, ONE, ZERO, abs, add, conj, equilibrate_rows, finite, fma, identity, matmul, mul, scale,
     sub, svd, transpose,
 };
+use crate::passive::sigma_from;
 use crate::rational::noise_level;
 
 /// The points up to this multiple of the first frequency are used.
@@ -44,6 +45,9 @@ const LOSSLESS: f64 = 1e-9;
 /// Smallest `E`, and smallest resistance of the leak.
 const LEAST_E: f64 = 1e-9;
 const LEAST_R: f64 = 1e-3;
+/// A second point above this multiple of the first one: the first one is as good as at 0 Hz, and its
+/// smallest error would grow with the square of the distance on the way.
+const FAR: f64 = 20.0;
 /// Just below 1, for frequencies that were rounded.
 const NEARLY: f64 = 1.0 - 1e-9;
 
@@ -148,6 +152,10 @@ fn compose(n: usize, w: impl Iterator<Item = f64>, v: &[C64]) -> M {
 
 /// No singular value above `limit`.
 pub(crate) fn cut(n: usize, s: M, limit: f64) -> M {
+    // clearly none, the usual case: no need of the values
+    if sigma_from(n, &s, limit * (1.0 - 1e-11)).is_none() {
+        return s;
+    }
     let Some(d) = svd(n, &s) else { return s };
     if !d.s.iter().any(|x| *x > limit) {
         return s;
@@ -245,7 +253,8 @@ pub struct Below {
     jt: M,
     qt: M,
     pole: Option<Pole>,
-    /// The rest: positions (1 and the first from 2 on), values there, value at 0 Hz.
+    /// The rest: positions (1 and the first from 2 on, the next one too if that is [`FAR`] away), values
+    /// there, value at 0 Hz.
     p: Vec<f64>,
     d: Vec<M>,
     d0: M,
@@ -513,15 +522,18 @@ impl Below {
             limit: 1.0,
             s0,
         };
-        c.p.extend(second.map(|k| xs[k]));
-        for k in std::iter::once(0).chain(second) {
+        let third = second.filter(|k| xs[*k] > FAR);
+        let third = third.and_then(|k| xs.iter().position(|x| *x >= 1.5 * xs[k]));
+        let more = || second.into_iter().chain(third);
+        c.p.extend(more().map(|k| xs[k]));
+        for k in std::iter::once(0).chain(more()) {
             let mut d = x[k].clone();
             c.less_pole(xs[k], &mut d, -1.0)?;
             c.d.push(d);
         }
-        for s in [&c.s0[..], s1] {
-            c.limit = larger(c.limit, crate::dense::largest_singular_value(n, s));
-        }
+        // `p` = the singular values of S(0)
+        let first = crate::dense::largest_singular_value(n, s1);
+        c.limit = p.iter().copied().chain([first]).fold(c.limit, larger);
         Some(c)
     }
 
@@ -562,8 +574,22 @@ impl Below {
         let mut with0 = vec![0.0];
         with0.extend(&q);
         let l0 = weights(&with0, y);
+        // the imaginary part from the second point on, and the way there from the first one
+        let far = x > 1.0 && self.p.get(1).is_some_and(|p| *p > FAR);
+        let odd = |y: f64| weights(q.get(1..).unwrap_or(&[]), y);
+        let (lx, l1) = (odd(y), odd(1.0));
         let mut t = vec![ZERO; self.n * self.n];
         for (e, t) in t.iter_mut().enumerate() {
+            if far {
+                let im = |l: &[f64; 4], x: f64| -> f64 {
+                    let d = self.d[1..].iter().zip(&self.p[1..]).zip(l);
+                    d.map(|((d, p), l)| l * (x / p) * d[e].im).sum()
+                };
+                let left = (self.p[1] - x) / (self.p[1] - 1.0);
+                t.re = self.d.iter().zip(&l).map(|(d, l)| l * d[e].re).sum();
+                t.im = im(&lx, x) + left * (self.d[0][e].im - im(&l1, 1.0));
+                continue;
+            }
             for (k, d) in self.d.iter().enumerate() {
                 let w = if self.free[e] { l[k] } else { l0[k + 1] };
                 t.re += w * d[e].re;

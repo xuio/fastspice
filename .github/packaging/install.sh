@@ -1,17 +1,17 @@
 #!/bin/sh
 # Install a pinned CLI release into a user-owned directory. No shell profile changes.
 set -eu
-version=1.2.0
+version=1.3.0
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64)
     target=x86_64-unknown-linux-musl
-    digest=60d5f0ee0999d6bfb60bbb2b03bb0f96164abcf3ac0d27edb74f6fba437826d5 ;;
+    digest=85f8e30c4cfe3e7b43cfab34c2672a90e682dd02961873fbe0c3762d63dab41a ;;
   Linux/aarch64|Linux/arm64)
     target=aarch64-unknown-linux-musl
-    digest=98331b3f88ad6fabb1c47a88e340479818c1708dddc37b353e4566e5efdb17f0 ;;
+    digest=e4ebeb99f2ad041b5cf843f06b5b015a69015dfd7a309b34650b3c5fd160c2d6 ;;
   Darwin/arm64)
     target=aarch64-apple-darwin
-    digest=9a80f7d61b6f2566fdbf7cd136f5be6129937eea635e81c94e5f16af9f8814da ;;
+    digest=24a967ea86cb8849ca0963d818aff46cc19c4da452715771b3da2af3aa645a6e ;;
   *) echo "FastSpice requires Linux x86-64-v3, Linux arm64 or macOS arm64." >&2; exit 2 ;;
 esac
 dest=${FASTSPICE_BIN_DIR:-"$HOME/.local/bin"}

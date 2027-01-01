@@ -520,8 +520,13 @@ impl Group for NPortGroup {
         Ok(())
     }
 
-    fn ac_freq(&mut self, _cx: &AcCx, omega: f64, out: &mut AcFreq) {
-        for b in &mut self.blocks {
+    fn ac_freq(&mut self, cx: &AcCx, omega: f64, out: &mut AcFreq) {
+        self.ac_freq_of(cx, omega, &[], out);
+    }
+
+    fn ac_freq_of(&mut self, _cx: &AcCx, omega: f64, of: &[bool], out: &mut AcFreq) {
+        let wanted = |b: &&mut Block| of.is_empty() || of[b.inst as usize];
+        for b in self.blocks.iter_mut().filter(wanted) {
             let k = class_index(b.class);
             b.src.rows(omega, &mut b.ac);
             for ((c, p), q) in b.rows_at.iter().zip(&b.ac.p).zip(&b.ac.q) {

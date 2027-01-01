@@ -36,7 +36,7 @@ use fs_ir::{InstId, InstKind, UnknownKind, Value};
 
 use crate::api::{Class, DISCARD, Decline, DeviceKind, Group, Init, Phase, PlanCx};
 use crate::devlanes::group::{KCx, KOut, KState, Kernel, LaneGroup, LaneInfo};
-use crate::devlanes::{F2, Mask, Real, integrate, pnjlim};
+use crate::devlanes::{F2, Mask, Real, charge_noise, integrate, pnjlim};
 use crate::diode::{BOLTZ, CHARGE, CTOK, REFTEMP};
 use crate::jfet::fetlim;
 use crate::lane_struct;
@@ -63,8 +63,11 @@ const KNOWN3: &[&str] = &[
     "level", "vto", "vt0", "kp", "gamma", "phi", "rd", "rs", "cbd", "cbs", "is", "pb", "cgso",
     "cgdo", "cgbo", "rsh", "cj", "mj", "cjsw", "mjsw", "js", "tox", "ld", "uo", "u0", "kf", "af",
     "fc", "nsub", "tpg", "nss", "tnom", "nfs", "xj", "vmax", "delta", "theta", "eta", "kappa",
-    "wd", "nlev", "gdsnoi", "l", "w",
+    "wd", "nlev", "gdsnoi", "l", "w", "n", "rds", "rg", "rb", PBSW,
 ];
+/// `PBSW` of a level 3 card in a PSpice file, as the front end hands it over (LTspice ignores
+/// PBSW: a card of any other file keeps the plain key, [`IGNORED3`]).
+const PBSW: &str = "#pbsw";
 /// Keys LTspice rejects with "Unrecognized parameter ... -- ignored" (probes acc_m2/acc_m3).
 const IGNORED2: &[&str] = &[
     "ac", "acm", "af2", "alpha", "bex", "cgdl", "cgsl", "cjswg", "ckappa", "clc", "cle", "cqd",
@@ -91,9 +94,11 @@ lane_struct! {
         cox_factor, tbulkpot, w,
         // level 3
         eta3, theta, kappa, alpha3, cdlw, ld, tsurfmob, narrow3, oxide_cap,
-        // junctions, overlap, resistors
-        drain_sat, source_sat, drain_vcrit, source_vcrit, gdrain, gsource,
+        // junctions (`vtj` = N*vt), overlap, resistors (`grds` = M/RDS: d'-s' shunt, level 3)
+        vtj, drain_sat, source_sat, drain_vcrit, source_vcrit, gdrain, gsource, grds,
         cbd, cbdsw, cbs, cbssw, mj, mjsw, tdepcap, f2d, f3d, f4d, f2s, f3s, f4s,
+        // sidewall with a potential of its own (0: with the bottom), its knee, f2 to f4 per farad
+        swpot, swknee, sw2, sw3, sw4,
         // intrinsic charges
         qcox, qphi,
         off, ic0, ic1, ic2,
@@ -239,6 +244,7 @@ pub fn resolve(
     let mut kp = given("kp");
     let mut vto = given("vto").or_else(|| given("vt0"));
     let pb = g(&["pb"], 0.8);
+    let pbsw = g(&[PBSW], pb);
     let mj = g(&["mj"], 0.5);
     let mjsw = g(&["mjsw"], 0.33);
     let fc = g(&["fc"], 0.5);
@@ -354,7 +360,10 @@ pub fn resolve(
     let mut tcbd = given("cbd").unwrap_or(0.0) * capfact;
     let mut tcbs = given("cbs").unwrap_or(0.0) * capfact;
     let mut tcj = cj * capfact;
-    capfact = 1.0 / (1.0 + mjsw * (4e-4 * (tnom - REFTEMP) - gmaold));
+    // (the same numbers as PB without PBSW)
+    let pbosw = (pbsw - pbfact1) / fact1;
+    let gmaoldsw = (pbsw - pbosw) / pbosw;
+    capfact = 1.0 / (1.0 + mjsw * (4e-4 * (tnom - REFTEMP) - gmaoldsw));
     let mut tcjsw = given("cjsw").unwrap_or(0.0) * capfact;
     let tbulkpot = fact2 * pbo + pbfact;
     let gmanew = (tbulkpot - pbo) / pbo;
@@ -362,20 +371,30 @@ pub fn resolve(
     tcbd *= capfact;
     tcbs *= capfact;
     tcj *= capfact;
-    capfact = 1.0 + mjsw * (4e-4 * (t - REFTEMP) - gmanew);
+    let tswpot = fact2 * pbosw + pbfact;
+    capfact = 1.0 + mjsw * (4e-4 * (t - REFTEMP) - (tswpot - pbosw) / pbosw);
     tcjsw *= capfact;
     let tdepcap = fc * tbulkpot;
     let root2 = std::f64::consts::SQRT_2;
+    let vtj = g(&["n"], 1.0) * vt;
+    if !(vtj > 0.0) {
+        return Err(decline_value(level, i, "n"));
+    }
     let (drain_sat, source_sat, drain_vcrit, source_vcrit) =
         if tsatdens == 0.0 || ad == 0.0 || as_ == 0.0 {
-            let vc = vt * fs_libm::log(vt / (root2 * m * tsat));
+            // IS = 0: a junction without current (gmin only) has no exponential to limit
+            let vc = if tsat == 0.0 {
+                f64::MAX
+            } else {
+                vtj * fs_libm::log(vtj / (root2 * m * tsat))
+            };
             (m * tsat, m * tsat, vc, vc)
         } else {
             (
                 tsatdens * m * ad,
                 tsatdens * m * as_,
-                vt * fs_libm::log(vt / (root2 * m * tsatdens * ad)),
-                vt * fs_libm::log(vt / (root2 * m * tsatdens * as_)),
+                vtj * fs_libm::log(vtj / (root2 * m * tsatdens * ad)),
+                vtj * fs_libm::log(vtj / (root2 * m * tsatdens * as_)),
             )
         };
     let czb = |cgiven: Option<f64>, tc: f64, area: f64| -> f64 {
@@ -410,10 +429,20 @@ pub fn resolve(
             - f3v / 2.0 * (tdepcap * tdepcap)
             - tdepcap * f2v
     };
-    let (f2d, f3d) = (f2(czbd, czbdsw), f3(czbd, czbdsw));
-    let f4d = f4(czbd, czbdsw, f2d, f3d);
-    let (f2s, f3s) = (f2(czbs, czbssw), f3(czbs, czbssw));
-    let f4s = f4(czbs, czbssw, f2s, f3s);
+    let own = given(PBSW).is_some();
+    let with = |czsw: f64| if own { 0.0 } else { czsw };
+    let (f2d, f3d) = (f2(czbd, with(czbdsw)), f3(czbd, with(czbdsw)));
+    let f4d = f4(czbd, with(czbdsw), f2d, f3d);
+    let (f2s, f3s) = (f2(czbs, with(czbssw)), f3(czbs, with(czbssw)));
+    let f4s = f4(czbs, with(czbssw), f2s, f3s);
+    let [swpot, swknee, sw2, sw3, sw4] = if own {
+        let (k, c) = (fc * tswpot, sargsw / argc);
+        let (f2, f3) = ((1.0 - fc * (1.0 + mjsw)) * c, mjsw * c / tswpot);
+        let q = tswpot * (1.0 - argc * sargsw) / (1.0 - mjsw);
+        [tswpot, k, f2, f3, q - f3 / 2.0 * (k * k) - k * f2]
+    } else {
+        [0.0; 5]
+    };
     let rsh = given("rsh");
     let cond = |r: Option<f64>, sq: f64| -> f64 {
         match (r, rsh) {
@@ -479,12 +508,15 @@ pub fn resolve(
         tsurfmob: uo / ratio4,
         narrow3: delta * 0.5 * std::f64::consts::PI * EPSSIL / cf,
         oxide_cap: cf * leff * m * weff,
+        vtj,
         drain_sat,
         source_sat,
         drain_vcrit,
         source_vcrit,
         gdrain: cond(given("rd"), nrd),
         gsource: cond(given("rs"), nrs),
+        // as level 1 (probe m1_rds); RDS = 0: no shunt
+        grds: given("rds").filter(|r| *r != 0.0).map_or(0.0, |r| m / r),
         cbd: czbd,
         cbdsw: czbdsw,
         cbs: czbs,
@@ -492,6 +524,11 @@ pub fn resolve(
         mj,
         mjsw,
         tdepcap,
+        swpot,
+        swknee,
+        sw2,
+        sw3,
+        sw4,
         f2d,
         f3d,
         f4d,
@@ -516,18 +553,25 @@ pub fn resolve(
         p.source_vcrit,
         p.gdrain,
         p.gsource,
+        p.vtj,
+        p.grds,
         p.f2d,
         p.f3d,
         p.f4d,
         p.f2s,
         p.f3s,
         p.f4s,
+        p.sw4,
         p.tbulkpot,
         p.qcox,
         p.narrow3,
         p.xd,
     ];
-    if !all.iter().all(|v| v.is_finite()) || !(p.tphi > 0.0) || !(p.tbulkpot > 0.0) {
+    if !all.iter().all(|v| v.is_finite())
+        || !(p.tphi > 0.0)
+        || !(p.tbulkpot > 0.0)
+        || !(p.swpot >= 0.0)
+    {
         return Err(decline_value(level, i, "constants"));
     }
     if (p.cbd != 0.0 || p.cbs != 0.0) && mj == 1.0
@@ -1302,6 +1346,28 @@ impl Mos23 {
         (sat * (e - R::splat(1.0)) + gmin * v, sat * e / vt + gmin)
     }
 
+    /// The charge and capacitance of one bulk junction; `f` are its f2, f3, f4.
+    #[inline(always)]
+    fn bulk_charge<R: Real>(p: &MosP<R>, v: R, cz: R, czsw: R, f: [R; 3]) -> (R, R) {
+        let zero = R::splat(0.0);
+        let own = p.swpot.gt(zero);
+        if !own.any() {
+            return Self::jct_charge(p, v, cz, czsw, f[0], f[1], f[2]);
+        }
+        let (q, c) = Self::jct_charge(p, v, cz, R::sel(own, zero, czsw), f[0], f[1], f[2]);
+        // the sidewall as a bottom of its own, with PBSW and MJSW
+        let side = MosP {
+            tbulkpot: R::sel(own, p.swpot, p.tbulkpot),
+            tdepcap: p.swknee,
+            mj: p.mjsw,
+            ..*p
+        };
+        let cj = R::sel(own, czsw, zero);
+        let (sw2, sw3, sw4) = (cj * p.sw2, cj * p.sw3, cj * p.sw4);
+        let (qsw, csw) = Self::jct_charge(&side, v, cj, zero, sw2, sw3, sw4);
+        (R::sel(own, q + qsw, q), R::sel(own, c + csw, c))
+    }
+
     /// Bulk junction depletion charge and capacitance (as `mos1::jct_charge`).
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
@@ -1347,7 +1413,7 @@ impl Kernel for Mos23 {
     const NN: usize = 4;
     const NS: usize = N_STATES;
     const NI: usize = 20;
-    const NC: usize = 8;
+    const NC: usize = 12;
     const ND: usize = 3;
     const WHAT: &'static str = "MOSFET level 2/3 stamp not finite";
     // FSSPEC-2 S1: `eval` checks every stamped current on a `lin_check` load
@@ -1378,8 +1444,8 @@ impl Kernel for Mos23 {
     }
 
     fn eval_const(p: &MosP<f64>, out: &mut [f64]) {
-        let (gd, gs) = (p.gdrain, p.gsource);
-        out.copy_from_slice(&[gd, -gd, -gd, gd, gs, -gs, -gs, gs]);
+        let (gd, gs, gr) = (p.gdrain, p.gsource, p.grds);
+        out.copy_from_slice(&[gd, -gd, -gd, gd, gs, -gs, -gs, gs, gr, -gr, -gr, gr]);
     }
 
     #[allow(clippy::too_many_lines, clippy::needless_range_loop)]
@@ -1395,7 +1461,6 @@ impl Kernel for Mos23 {
         let one = R::splat(1.0);
         let f = |v: f64| R::splat(v);
         let typ = p.typ;
-        let vt = p.vt;
         let gmin = f(cx.gmin) * p.m;
         let raw_vbs = typ * (x[X_B] - x[X_SP]);
         let raw_vgs = typ * (x[X_G] - x[X_SP]);
@@ -1459,8 +1524,8 @@ impl Kernel for Mos23 {
                 let vgs1 = R::sel(fwd, vgs_f, vgs_r);
                 let vds1 = R::sel(fwd, vds_f, vds_r);
                 let lim = R::sel(fwd, mask_f(l1f.or(l2f)), mask_f(l1r.or(l2r))).gt(zero);
-                let (vbs_l, c1) = pnjlim(vbs0, pvbs, vt, p.source_vcrit);
-                let (vbd_l, c2) = pnjlim(vbd0, pvbd, vt, p.drain_vcrit);
+                let (vbs_l, c1) = pnjlim(vbs0, pvbs, p.vtj, p.source_vcrit);
+                let (vbd_l, c2) = pnjlim(vbd0, pvbd, p.vtj, p.drain_vcrit);
                 let pos = vds1.ge(zero);
                 let vbs1 = R::sel(pos, vbs_l, vbd_l + vds1);
                 let chk = R::sel(pos, mask_f(c1), mask_f(c2)).gt(zero);
@@ -1480,8 +1545,8 @@ impl Kernel for Mos23 {
         let vbd = vbs - vds;
 
         // ---- bulk junctions and channel
-        let (mut cbs, mut gbs) = Self::junction(p.source_sat, vt, gmin, vbs);
-        let (mut cbd, mut gbd) = Self::junction(p.drain_sat, vt, gmin, vbd);
+        let (mut cbs, mut gbs) = Self::junction(p.source_sat, p.vtj, gmin, vbs);
+        let (mut cbd, mut gbd) = Self::junction(p.drain_sat, p.vtj, gmin, vbd);
         let fwd = vds.ge(zero);
         let mode = R::sel(fwd, one, f(-1.0));
         let vgd = vgs - vds;
@@ -1509,9 +1574,10 @@ impl Kernel for Mos23 {
         // ---- bulk junction depletion charges
         let mut qa = [[zero; 4]; 4];
         let mut qrhs = [zero; 4];
+        let mut qn = zero;
         if cx.phase != Phase::DcOp || cx.smsig {
-            let (qbd, capbd) = Self::jct_charge(p, vbd, p.cbd, p.cbdsw, p.f2d, p.f3d, p.f4d);
-            let (qbs, capbs) = Self::jct_charge(p, vbs, p.cbs, p.cbssw, p.f2s, p.f3s, p.f4s);
+            let (qbd, capbd) = Self::bulk_charge(p, vbd, p.cbd, p.cbdsw, [p.f2d, p.f3d, p.f4d]);
+            let (qbs, capbs) = Self::bulk_charge(p, vbs, p.cbs, p.cbssw, [p.f2s, p.f3s, p.f4s]);
             st.set(S_QBD, qbd);
             st.set(S_QBS, qbs);
             if cx.phase == Phase::Tran {
@@ -1543,6 +1609,7 @@ impl Kernel for Mos23 {
                 st.set(S_IQBS, iqbs);
                 gbs = gbs + ag0 * capbs;
                 cbs = cbs + iqbs;
+                qn = charge_noise(cx.step, qbd, capbd) + charge_noise(cx.step, qbs, capbs);
             } else {
                 st.set(S_IQBD, zero);
                 st.set(S_IQBS, zero);
@@ -1677,10 +1744,11 @@ impl Kernel for Mos23 {
             let cbhat = s0(S_CBS) + s0(S_CBD) + s0(S_GBD) * delvbd + s0(S_GBS) * delvbs;
             let rt = f(cx.reltol);
             let at = f(cx.abstol);
-            let tol = rt * cdhat.abs().fmax(cd.abs()) + at;
+            // qn: rounding of the junction charge currents
+            let tol = rt * cdhat.abs().fmax(cd.abs()) + at + qn;
             let fail1 = (cdhat - cd).abs().lt(tol).not();
             let cb = cbs + cbd;
-            let tol2 = rt * cbhat.abs().fmax(cb.abs()) + at;
+            let tol2 = rt * cbhat.abs().fmax(cb.abs()) + at + qn;
             fail1.or((cbhat - cb).abs().gt(tol2))
         } else {
             R::M::splat(false)
@@ -1777,7 +1845,7 @@ impl Kernel for Mos23 {
         st.set(S_GBD, gbd);
         st.set(S_GBS, gbs);
         // LTspice reports Id with its M*gmin drain-source conductance (probe m3_dc cutoff rows)
-        let id = typ * (cd + gmin * vds + st.s0::<R>(S_IQD));
+        let id = typ * (cd + (gmin + p.grds) * vds + st.s0::<R>(S_IQD));
         let ig = typ * st.s0::<R>(S_IQG);
         let ib = typ * (cbs + cbd + st.s0::<R>(S_IQB));
         st.set(S_ID, id);
@@ -1920,7 +1988,7 @@ impl DeviceKind for Mos23Kind {
             } else {
                 s
             };
-            let mut const_cells = vec![DISCARD; 8];
+            let mut const_cells = vec![DISCARD; 12];
             if p.gdrain != 0.0 {
                 const_cells[0] = cx.matrix(i, d, d, Class::Const);
                 const_cells[1] = cx.matrix(i, d, dp, Class::Const);
@@ -1932,6 +2000,12 @@ impl DeviceKind for Mos23Kind {
                 const_cells[5] = cx.matrix(i, s, sp, Class::Const);
                 const_cells[6] = cx.matrix(i, sp, s, Class::Const);
                 const_cells[7] = cx.matrix(i, sp, sp, Class::Const);
+            }
+            if p.grds != 0.0 {
+                const_cells[8] = cx.matrix(i, dp, dp, Class::Const);
+                const_cells[9] = cx.matrix(i, dp, sp, Class::Const);
+                const_cells[10] = cx.matrix(i, sp, dp, Class::Const);
+                const_cells[11] = cx.matrix(i, sp, sp, Class::Const);
             }
             let u = [dp, gn, sp, b];
             let mut iter_cells = Vec::with_capacity(20);

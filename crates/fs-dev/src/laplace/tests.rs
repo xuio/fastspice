@@ -175,3 +175,30 @@ fn right_half_plane_poles() {
         &realize(&[1.0], &[1.0, 0.0, 0.0, 0.0, 1.0]).unwrap()
     ));
 }
+
+/// The sum of first-order terms: the weights are positive, `1/sqrt(s)` is met, and a function that is
+/// none is not, also where it has no value at one frequency only.
+#[test]
+fn sums_of_first_order_terms() {
+    use super::hexpr::eval;
+    use super::polesum::pole_sum;
+    use fs_ir::{HBin, HExpr, HFn};
+    let b = |o, x, y| HExpr::Bin(o, Box::new(x), Box::new(y));
+    let one = || HExpr::K(1.0);
+    let root = || HExpr::Fn(HFn::Sqrt, Box::new(HExpr::S));
+    let half = b(HBin::Div, one(), root());
+    let sum = pole_sum(&half).unwrap();
+    assert!(sum.g >= 0.0 && sum.terms.iter().all(|t| t.0 > 0.0 && t.1 > 0.0));
+    assert!(
+        sum.worst.0 < 2e-4 && sum.terms.len() < 60,
+        "{:?}",
+        sum.worst
+    );
+    // NaN at 1 Hz alone: 0/0 there
+    let w = 2.0 * core::f64::consts::PI;
+    let gap = b(HBin::Add, b(HBin::Mul, HExpr::S, HExpr::S), HExpr::K(w * w));
+    let hole = b(HBin::Mul, half, b(HBin::Div, gap.clone(), gap));
+    assert!(eval(&hole, (0.0, w)).0.is_nan() && eval(&hole, (0.0, 2.0 * w)).0.is_finite());
+    assert!(pole_sum(&hole).is_err_and(|s| s.worst.0.is_nan()));
+    assert!(pole_sum(&root()).is_err());
+}

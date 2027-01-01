@@ -245,7 +245,7 @@ pub fn defcon_notice(
     Some(if touched.is_empty() {
         format!(
             "{head}; no .meas is decided inside one, but the waveforms there depend on the step \
-             history"
+             history, and values after it can be off too"
         )
     } else {
         const SHOW: usize = 10;
@@ -259,7 +259,7 @@ pub fn defcon_notice(
         }
         format!(
             "{head}; .meas decided inside a Def Con interval: {}: these values depend on the \
-             step history and are not trustworthy",
+             step history and are not trustworthy; values after the interval can be off too",
             names.join(", ")
         )
     })
@@ -1326,6 +1326,7 @@ Total elapsed time: 0.1 seconds.\r\n";
             "{w}"
         );
         assert!(w.contains("no .meas is decided inside"), "{w}");
+        assert!(w.contains("values after it can be off too"), "{w}");
         // ... 99 do not, nor 100 in 9 bins (a startup cluster)
         assert_eq!(defcon_notice(&spread[..99], 99, t, &[], &[]), None);
         let cluster: Vec<(f64, f64)> = (0..100)

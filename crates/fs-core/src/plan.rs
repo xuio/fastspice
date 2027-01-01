@@ -490,6 +490,11 @@ pub struct Plan {
     pub(crate) dec_knee: Vec<bool>,
     /// The decisions whose flips `.options fs_bloc` locates (`PlanCx::locate`), ascending.
     pub(crate) dec_loc: Vec<u32>,
+    /// `[input, output]` decisions of the gates `.options fs_bloc=2` locates
+    /// (`PlanCx::locate_gate`).
+    pub(crate) dec_gate: Vec<[u32; 2]>,
+    /// `PlanCx::gate_delay`.
+    pub(crate) gate_delay: f64,
     pub(crate) caps: LinCaps,
     pub(crate) inds: LinInds,
     pub(crate) cagg: Vec<Agg>,
@@ -782,6 +787,7 @@ impl Plan {
                 bad: false,
                 caches,
                 group_insts: r.orig_insts as usize,
+                gate_delay: self.gate_delay,
             };
             let g = r
                 .kind
@@ -812,6 +818,7 @@ struct Replay<'a> {
     caches: &'a fs_dev::api::DevCaches,
     /// `PlanCx::group_insts` of the recipe replayed.
     group_insts: usize,
+    gate_delay: f64,
 }
 
 impl Replay<'_> {
@@ -840,6 +847,9 @@ impl Replay<'_> {
 }
 
 impl PlanCx for Replay<'_> {
+    fn gate_delay(&self) -> f64 {
+        self.gate_delay
+    }
     fn circuit(&self) -> &Circuit {
         self.c
     }
@@ -988,6 +998,8 @@ struct Planner<'c> {
     dec_knee: Vec<bool>,
     /// The located decisions (`PlanCx::locate`).
     dec_loc: Vec<u32>,
+    dec_gate: Vec<[u32; 2]>,
+    gate_delay: f64,
     err: Option<Decline>,
 }
 
@@ -1190,6 +1202,12 @@ impl PlanCx for Planner<'_> {
     fn locate(&mut self, d: DecisionId) {
         self.dec_loc.push(d);
     }
+    fn locate_gate(&mut self, d: DecisionId, out: DecisionId) {
+        self.dec_gate.push([d, out]);
+    }
+    fn gate_delay(&self) -> f64 {
+        self.gate_delay
+    }
     fn knee_decision(&mut self, inst: InstId) -> DecisionId {
         let d = self.decision(inst);
         if let Some(b) = self.dec_knee.last_mut() {
@@ -1310,6 +1328,27 @@ pub fn plan_with(
     reg: &[&'static dyn DeviceKind],
 ) -> Result<Plan, Decline> {
     plan_inner(c, || Arc::new(c.clone()), o, reg, None)
+}
+
+/// Width of the bracket of a located crossing with `fs_bloc=2` (else tran.rs `BLOC_BRACKET_REL`):
+/// the end of a period must follow its start smoothly, and an edge that lies half a bracket late moves with the step it was found in (1e-2: 100 times the noise of 1e-3;
+/// 1e-4: the settled state of a converter 5 times nearer to the exact one, 0.7 % more points).
+pub(crate) const BLOC_BRACKET_REL_GATES: f64 = 1e-4;
+
+/// `.options fs_bloc=2`: a part without `Td` that reads the solution being computed can switch off
+/// what made it switch, and no step has a solution then (a latch that is reset by the current it
+/// ends). It switches this long after its input crossed instead: 1e-4 of the longest step, the
+/// bracket the crossing is located in, and in a run of unknown time scale at most 10 ps.
+fn gate_delay(c: &Circuit, o: &Opts, tran: Option<TranSpec>) -> f64 {
+    let (Some(t), 2) = (tran, o.bloc) else {
+        return 0.0;
+    };
+    let longest = fs_spec::wave::lt_maxstep(Some(t.tstop), t.tmax, o.maxstep);
+    BLOC_BRACKET_REL_GATES
+        * match &c.pop {
+            Some(p) => fs_spec::fmin(longest, p.maxperiod / crate::pop::PARTS),
+            None => fs_spec::fmin(longest, 1e-7),
+        }
 }
 
 /// The planner; `keep` yields the circuit the plan holds (called once, after the plan succeeded).
@@ -1456,7 +1495,7 @@ fn plan_inner(
     if let Some(chunk) = crate::mt::chunk_size(ni, mt_work) {
         let mut out: Vec<GroupRecipe> = Vec::with_capacity(recipes.len());
         for r in recipes.drain(..) {
-            if r.insts.len() <= chunk {
+            if r.insts.len() <= chunk || r.kind.whole() {
                 out.push(r);
                 continue;
             }
@@ -1516,6 +1555,8 @@ fn plan_inner(
         dec_behav: Vec::new(),
         dec_knee: Vec::new(),
         dec_loc: Vec::new(),
+        dec_gate: Vec::new(),
+        gate_delay: gate_delay(c, &opts, tran),
         err: None,
     };
     for (gi, r) in recipes.iter_mut().enumerate() {
@@ -2411,6 +2452,8 @@ fn finish(
                 | InstKind::Laplace
                 | InstKind::LtADevice
                 | InstKind::LtMachine
+                | InstKind::SxLogic
+                | InstKind::SxDigital
                 | InstKind::Va
         ) {
             for &t in &inst.terminals {
@@ -2497,6 +2540,8 @@ fn finish(
         dec_behav: std::mem::take(&mut pl.dec_behav),
         dec_knee: std::mem::take(&mut pl.dec_knee),
         dec_loc: std::mem::take(&mut pl.dec_loc),
+        dec_gate: std::mem::take(&mut pl.dec_gate),
+        gate_delay: pl.gate_delay,
         caps,
         inds,
         cagg,
@@ -2536,7 +2581,9 @@ fn finish(
                 c, run.tnom, run.temp,
             ))
             // LTspice's model-parameter limits: after the node warnings, as LTspice
-            .chain(fs_dev::modelwarn::model_param_warnings(c))
+            .chain(fs_dev::modelwarn::model_param_warnings(
+                c, run.tnom, run.temp,
+            ))
             .chain(fs_dev::modelwarn::ignored_param_warnings(c, run.temp))
             .chain(fs_dev::linear::coupling_warnings(c))
             .collect(),
@@ -2597,6 +2644,8 @@ fn dc_groups(inst: &fs_ir::Instance) -> Vec<Vec<UnknownId>> {
         | InstKind::Cccs
         | InstKind::BehavioralI
         | InstKind::Mutual
+        // (its resistances are resistors of their own)
+        | InstKind::SxLogic
         // `.machine` outputs are current sources
         | InstKind::LtMachine => Vec::new(),
         InstKind::Laplace => {
@@ -2841,7 +2890,7 @@ fn lt_type_rank(inst: &fs_ir::Instance) -> u8 {
         }
         K::Vsource => 21,
         K::Igbt => 22,
-        K::LtADevice | K::LtMachine | K::Ibis => 23,
+        K::LtADevice | K::LtMachine | K::SxLogic | K::SxDigital | K::Ibis => 23,
         // Verilog-A instances have no current columns yet
         K::Va => 24,
         K::Mutual => 24,

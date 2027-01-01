@@ -45,6 +45,15 @@ pub enum Applied {
     Duplicate,
 }
 
+/// Options of a PSpice deck that only steer PSpice's own solver (the way to an operating point,
+/// the order of its matrix, threads) or what its output file lists: accepted there, not used,
+/// named in one notice. A key that can change a result, or whose meaning is not certain,
+/// is not in this list and declines as in every deck.
+pub const PSPICE_UNUSED: [&str; 11] = [
+    "advconv", "stepgmin", "preorder", "threads", "expand", "library", "list", "node", "opts",
+    "nomod", "nopage",
+];
+
 /// A fastspice-only key (`fsmode`, `fs_*`): no LTspice semantics to follow.
 pub fn is_fastspice_key(key: &str) -> bool {
     key == "fsmode" || key.starts_with("fs_")

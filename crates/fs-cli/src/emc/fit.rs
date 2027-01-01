@@ -254,7 +254,9 @@ fn told(p: &Prepared, a: &fit::Answer, f: &[f64]) -> Fitted {
         Some(unexplained(a, f))
     } else if !a.carries() {
         Some(
-            "it does not carry over to the lines kept out: a part may be missing in the deck"
+            "the lines kept out of the fit got better by less than half as much as those used, so \
+             the values may suit only the lines used: too few lines for so many values, or a part \
+             is missing in the deck"
                 .into(),
         )
     } else {

@@ -110,7 +110,7 @@ pub(super) const fn linear(f0: f64, f1: f64, l0: f64, l1: f64) -> Seg {
 }
 
 impl Seg {
-    fn at(&self, f: f64) -> f64 {
+    pub(super) fn at(&self, f: f64) -> f64 {
         if self.linear {
             self.l0 + (self.l1 - self.l0) * ((f - self.f0) / (self.f1 - self.f0))
         } else if self.l0 == self.l1 {
@@ -138,6 +138,15 @@ pub struct Table {
     pub peak: &'static [Seg],
     pub qp: &'static [Seg],
     pub average: &'static [Seg],
+    /// What `qp` is held against: the peak in [`Table::peaks`].
+    pub first: Detector,
+    /// Limits of the user ([`super::own`]).
+    pub own: bool,
+    /// `peak` in the place of `qp`, for a pass with [`crate::QpModel::Peak`]. Only for `own`: the
+    /// built-in peak limits are above 1 GHz.
+    pub peaks: Option<&'static Table>,
+    /// Why a part of the limits is open: the receiver does not read there.
+    pub unread: Option<&'static str>,
 }
 
 /// The basis of the tables: no line, no distance.
@@ -152,12 +161,17 @@ pub(super) const NONE: Table = Table {
     peak: &[],
     qp: &[],
     average: &[],
+    first: Detector::QuasiPeak,
+    own: false,
+    peaks: None,
+    unread: None,
 };
 
-/// The same limits have the same name and distance.
+/// The same limits have the same name and distance; two tables of the user can share a name.
 impl PartialEq for Table {
     fn eq(&self, o: &Table) -> bool {
-        self.id == o.id && self.distance == o.distance
+        let lines = |t: &Table| [t.peak, t.qp, t.average];
+        self.id == o.id && self.distance == o.distance && (!self.own || lines(self) == lines(o))
     }
 }
 impl Eq for Table {}

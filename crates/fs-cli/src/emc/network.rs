@@ -51,7 +51,7 @@ pub struct Circuitry {
 }
 
 /// The parts that stay; the rest is replaced by its recorded currents.
-pub(super) fn linear(k: InstKind) -> bool {
+pub(crate) fn linear(k: InstKind) -> bool {
     use InstKind as K;
     matches!(
         k,
@@ -235,7 +235,7 @@ fn value(key: &str, v: f64) -> Param {
     }
 }
 
-pub(super) fn element(name: &str, kind: InstKind, nodes: &[usize], v: f64) -> Instance {
+pub(crate) fn element(name: &str, kind: InstKind, nodes: &[usize], v: f64) -> Instance {
     Instance {
         name: name.into(),
         kind,

@@ -650,3 +650,19 @@ def test_the_python_line_in_a_folder_behind_a_link(tmp_path):
     c.save(tmp_path / "link" / "a.net")
     with pytest.raises(fastspice.ParseError, match="NOPE(.|\n)*made at .*test_circuit.py:"):
         fastspice.run(c)
+
+
+def test_an_s_parameter_part_wired_by_port_names(tmp_path):
+    rows = "".join(f"{f} 0 0 1 0 1 0 0 0\n" for f in range(5))
+    (tmp_path / "t.s2p").write_text("! Port1: IN\n! Port2: U1 VDD\n# GHz S RI R 50\n" + rows)
+
+    def part(x):
+        c = Circuit("t", folder=tmp_path)
+        c.V("a", 0, 1)
+        c.R("b", 0, 1e3)
+        c.card('.snp T "t.s2p"\nX1 ' + x)
+        c.op()
+        return c
+    equal(fastspice.run(part('T "U1 VDD"=b in=a'), vectors="all"), fastspice.run(part("a b T"), vectors="all"))
+    with pytest.raises(fastspice.ParseError, match="without a node"):
+        fastspice.run(part("T in=a"))

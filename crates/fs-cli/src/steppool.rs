@@ -838,7 +838,9 @@ pub fn worker_main(deck: &Path, o: &Opts) -> i32 {
     let caches = engine::Caches::default();
     let _jitstats = engine::JitStatsOnDrop(&caches);
     let c0 = std::sync::Arc::clone(d.first());
-    let plan = job::OutputPlan::new(&c0, &o).fra(&c0, o.write_raw);
+    let plan = job::OutputPlan::new(&c0, &o)
+        .fra(&c0, o.write_raw)
+        .only(&c0, (!o.write_raw).then_some(&[]));
     let noise = crate::noisecols::of_steps(&c0, n, |i| d.circuit(i), &o);
     let ctl = Control {
         noise: noise.as_deref(),
@@ -892,7 +894,10 @@ pub fn worker_main(deck: &Path, o: &Opts) -> i32 {
                                 Default::default()
                             }
                         };
-                        let plan = job::point_plan(&c0, n, last, &o, o.write_raw, None);
+                        let mut plan = job::point_plan(&c0, n, last, &o, false, None);
+                        if let Some(p) = &mut plan {
+                            p.keep_rows = o.write_raw;
+                        }
                         if let Some(e) = bad {
                             return Err(e);
                         }
@@ -1505,6 +1510,7 @@ mod tests {
             points,
             margins,
             end: 1e-3,
+            doubt: vec![(1e3, 0.5)],
         };
         FraRun {
             outs: vec![

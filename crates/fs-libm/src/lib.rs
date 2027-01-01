@@ -68,8 +68,10 @@ mod x86;
     not(any(doc, doctest))
 ))]
 compile_error!(
-    "fastspice on x86-64 needs hardware FMA: build with -C target-cpu=x86-64-v3 (the \
-     workspace .cargo/config.toml sets it unless RUSTFLAGS overrides it)"
+    "fastspice on x86-64 needs hardware FMA: build with -C target-cpu=x86-64-v3. In a project of \
+     your own, put these two lines into the file .cargo/config.toml next to its Cargo.toml: \
+     [target.'cfg(target_arch = \"x86_64\")'] and rustflags = [\"-C\", \"target-cpu=x86-64-v3\"] \
+     (RUSTFLAGS overrides that file)"
 );
 
 /// True when `f64::mul_add` compiles to a hardware fma instruction (AArch64, x86-64 with FMA);

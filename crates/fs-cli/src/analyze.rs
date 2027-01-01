@@ -19,10 +19,14 @@ use fs_analysis::{PeriodSource, Run, RunSet, SettleOptions, Signal, StftOptions}
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+mod block;
 mod dsp;
 mod eye;
 mod impedance;
+mod parts;
 pub mod sparam;
+mod spdiff;
+pub mod tdr;
 
 /// Exit code of a negative result (e.g. not settled) with `--fail`.
 pub const EXIT_NEGATIVE: i32 = 9;
@@ -772,6 +776,7 @@ fn deck_opts(ltspice_lib: bool) -> crate::job::Opts {
         raw_stream: None,
         snp: None,
         lib_dirs: vec![],
+        library: None,
         dialect: None,
         stats: false,
         meas_precision: None,

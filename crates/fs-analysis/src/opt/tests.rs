@@ -777,3 +777,202 @@ fn stored_paths_along_slopes() {
     .1;
     assert_eq!([free, grid], ["a9e8aa4ff1026f6a", "6f9e1ccbabdfd37e"]);
 }
+
+// ------------------------------------------------------------------ lists without an order
+
+/// `n` places and a list of `m` parts, the last one empty. A part lowers eight values by its own
+/// amounts and has a price; nothing about it follows from its number.
+struct Lists {
+    n: usize,
+    price: Vec<f64>,
+    acts: Vec<[f64; 8]>,
+}
+
+impl Lists {
+    fn new(n: usize, m: usize, name: &str) -> Lists {
+        let u = |k: usize, j: usize| crate::draw::uniform("test", &[&name, &k, &j]);
+        let part = |k: usize| {
+            std::array::from_fn(|j| {
+                if k + 1 == m {
+                    0.0
+                } else {
+                    fs_libm::pow(u(k, j), 4.0)
+                }
+            })
+        };
+        let price = |k: usize| {
+            if k + 1 == m {
+                0.0
+            } else {
+                (1.0 + 9.0 * u(k, 99)).round() / 10.0
+            }
+        };
+        Lists {
+            n,
+            price: (0..m).map(price).collect(),
+            acts: (0..m).map(part).collect(),
+        }
+    }
+
+    /// The largest of the eight values; every place counts a little differently.
+    fn worst(&self, v: &[f64]) -> f64 {
+        let at = |j: usize| -> f64 {
+            let one = |(i, k): (usize, &f64)| {
+                self.acts[*k as usize][j] * (1.0 + 0.1 * ((i * j) % 5) as f64)
+            };
+            1.0 / (0.1 + v.iter().enumerate().map(one).sum::<f64>())
+        };
+        (0..8).map(at).fold(0.0, |a, b| if b > a { b } else { a })
+    }
+
+    fn total(&self, v: &[f64]) -> f64 {
+        v.iter().map(|k| self.price[*k as usize]).sum()
+    }
+
+    fn params(&self) -> Vec<Param> {
+        let one = |i| Param::choice(&format!("X{i}"), self.price.len(), 1).unwrap();
+        (0..self.n).map(one).collect()
+    }
+
+    /// The search with goals `worst` and `total`; every design that was run.
+    fn search(&self, g: &Goals, max: usize, seed: u64) -> (Search, Vec<Vec<f64>>) {
+        let o = Options {
+            max_designs: Some(max),
+            ..options(Method::Auto, seed)
+        };
+        let sum = Sum {
+            goal: 1,
+            of: vec![self.price.clone(); self.n],
+        };
+        let mut s = Search::with_sums(Space::new(self.params()).unwrap(), o, g, vec![sum]);
+        let mut all = vec![];
+        loop {
+            let batch = s.next_batch();
+            if batch.is_empty() {
+                return (s, all);
+            }
+            let one = |d: &Design| {
+                let row = vec![Some(self.worst(&d.values)), Some(self.total(&d.values))];
+                (g.judge(std::slice::from_ref(&row)).0, row)
+            };
+            s.tell(batch.iter().map(one).collect());
+            all.extend(batch.into_iter().map(|d| d.values));
+        }
+    }
+
+    /// The best of all combinations, counted without the search.
+    fn count(&self, ok: impl Fn(f64, f64) -> bool, key: impl Fn(f64, f64) -> f64) -> f64 {
+        let m = self.price.len();
+        let mut best = f64::INFINITY;
+        for mut k in 0..m.pow(self.n as u32) {
+            let v: Vec<f64> = (0..self.n)
+                .map(|_| {
+                    let l = k % m;
+                    k /= m;
+                    l as f64
+                })
+                .collect();
+            let (w, t) = (self.worst(&v), self.total(&v));
+            if ok(w, t) {
+                let x = key(w, t);
+                best = if x < best { x } else { best };
+            }
+        }
+        best
+    }
+}
+
+#[test]
+fn a_full_list_of_choices_finds_the_counted_best() {
+    let l = Lists::new(3, 7, "small");
+    let limit = 1.3 * l.count(|_, t| t < 2.0, |w, _| w);
+    // least price under a limit
+    let g = goals(&[("worst", limits(None, Some(limit))), ("total", MIN)]);
+    let (s, all) = l.search(&g, 343, 1);
+    let best = l.count(|w, _| w <= limit, |_, t| t);
+    assert_eq!(s.stop(), Some(Stop::AllCombinations));
+    assert!((s.best().unwrap().1.key - best).abs() < 1e-9);
+    // the start design comes first; what costs more than a good one gets no run
+    assert_eq!(all[0], [1.0; 3]);
+    let [over, dearer] = s.skipped();
+    assert!(over == 0 && dearer > 100, "{over} {dearer}");
+    // least value under a limit on the price
+    let g = goals(&[("worst", MIN), ("total", limits(None, Some(1.1)))]);
+    let (s, all) = l.search(&g, 343, 1);
+    let best = l.count(|_, t| t < 1.1 + 1e-9, |w, _| w);
+    assert_eq!(s.stop(), Some(Stop::AllCombinations));
+    assert_eq!(s.best().unwrap().1.key.to_bits(), best.to_bits());
+    assert!(all[1..].iter().all(|v| l.total(v) < 1.1 + 1e-9));
+    assert!(s.skipped()[0] > 0 && s.skipped()[1] == 0);
+}
+
+/// Searches on one made-up list: how many there were, and how many found the counted best.
+fn genetic_searches(name: &str) -> (usize, usize) {
+    let l = Lists::new(5, 6, name);
+    let limit = 2.0 * l.count(|_, _| true, |w, _| w);
+    // a limit as it is typed: one decimal
+    let cheap = (10.0 * l.count(|w, _| w <= limit, |_, t| t)).round() / 10.0;
+    let least = l.count(|_, t| t < cheap + 1e-9, |w, _| w);
+    let price = goals(&[("worst", limits(None, Some(limit))), ("total", MIN)]);
+    let value = goals(&[("worst", MIN), ("total", limits(None, Some(cheap)))]);
+    let (mut n, mut hit) = (0, 0);
+    for (g, best) in [(price, cheap), (value, least)] {
+        for seed in 1..=2 {
+            let (s, all) = l.search(&g, 1500, seed);
+            assert!(matches!(
+                s.stop(),
+                Some(Stop::NoBetter(_) | Stop::MaxDesigns)
+            ));
+            let (b, score) = s.best().unwrap();
+            assert_eq!(score.class, 0, "{name} {seed}");
+            assert!(
+                score.key > best - 1e-9 && score.key < 1.5 * best,
+                "{name} {seed}"
+            );
+            (n, hit) = (n + 1, hit + usize::from(score.key < best + 1e-9));
+            // only the start design may be over the limit of a sum
+            if g.goals()[1].is_limit() {
+                assert!(all[1..].iter().all(|v| l.total(v) < cheap + 1e-9));
+            }
+            // the other choices at every place, but for those that are ruled out
+            let near = s.neighbours().unwrap();
+            assert!(near.iter().all(|x| x.score >= score));
+            assert!(near.iter().all(|x| all[x.design - 1] != b.values));
+            assert!(s.at_edge().is_empty());
+            // nothing but the seed decides the path
+            if (name, seed) == ("a", 1) {
+                assert_eq!(l.search(&g, 1500, seed).1, all);
+                assert_ne!(l.search(&g, 1500, 9).1, all);
+            }
+        }
+    }
+    (n, hit)
+}
+
+#[test]
+fn the_genetic_search_finds_good_choices() {
+    let jobs = ["a", "b", "c"].map(|name| std::thread::spawn(move || genetic_searches(name)));
+    let all = jobs.map(|j| j.join().unwrap());
+    let (n, hit) = all.iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    assert!(4 * hit >= 3 * n, "{hit} of {n}");
+}
+
+#[test]
+fn choices_without_a_result_end_the_search() {
+    let l = Lists::new(5, 8, "none");
+    let o = options(Method::Auto, 1);
+    let g = goals(&[("worst", MIN)]);
+    let (s, _) = run(l.params(), o, &g, |_| vec![None]);
+    assert_eq!(s.stop(), Some(Stop::NoResult));
+    assert!(s.designs().0 < 60);
+}
+
+#[test]
+fn sums_are_decimal_numbers() {
+    let s = Sum {
+        goal: 0,
+        of: vec![vec![0.0, 0.1]; 3],
+    };
+    assert_eq!(s.total(&[1.0; 3]), 0.3);
+    assert!(Param::choice("X1", 1, 0).is_err());
+}

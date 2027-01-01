@@ -108,6 +108,8 @@ pub enum QpModel {
     /// response of the standard in all bands.
     #[default]
     Diode,
+    /// None: the peak stands in the place of the quasi-peak, for limits of the peak.
+    Peak,
 }
 
 impl Band {
@@ -398,6 +400,8 @@ pub struct Receiver {
     mm: usize,
     qp: QpConst,
     diode: Option<DiodeQp>,
+    /// The peak is read in the place of the quasi-peak ([`QpModel::Peak`]).
+    peak: bool,
     /// The window without the joint of its ends; the average is read from it unless `repeats`.
     alone: Option<Alone>,
     /// The record holds so many whole periods; its values, to make `alone` when it is needed.
@@ -528,6 +532,7 @@ impl Receiver {
             mm,
             qp: QpConst::new(mm, rec.period, &b),
             diode: None,
+            peak: false,
             alone: None,
             repeats: None,
             beats: None,
@@ -591,6 +596,7 @@ impl Receiver {
         let period = 1.0 / self.df;
         self.diode = (model == QpModel::Diode && self.band.has_qp())
             .then(|| DiodeQp::new(self.mm, period, &self.band));
+        self.peak = model == QpModel::Peak;
         self
     }
 
@@ -694,13 +700,14 @@ impl Receiver {
 
     /// Detector readings at the tuned frequency fc (QP only `with_qp`, else NaN).
     pub fn read(&mut self, fc: f64, with_qp: bool) -> Reading {
-        let with_qp = with_qp && self.band.has_qp();
+        let with_qp = with_qp && self.band.has_qp() && !self.peak;
         let mm = self.mm;
         let mut s = std::mem::replace(&mut self.scratch, Scratch::new(0, 0));
         let env = &mut s.envs[..mm];
         let (mx, sum) = (self.lines).envelope(fc, |_| true, &mut s.ar, &mut s.ai, env);
         if let Some(r) = &self.rare {
-            let x = r.read(fc, env, mx, with_qp);
+            let mut x = r.read(fc, env, mx, with_qp);
+            x.qp = if self.peak { mx } else { x.qp };
             self.scratch = s;
             return x;
         }
@@ -714,6 +721,8 @@ impl Receiver {
                 let (lo, hi) = qp_bisect(env, self.qp.kc, self.qp.ec, self.qp.ed, hi);
                 self.qp.finish(env, lo, hi, &mut s.v, &mut s.vi)
             }
+        } else if self.peak {
+            mx
         } else {
             f64::NAN
         };
@@ -732,7 +741,7 @@ impl Receiver {
     /// Readings at `freqs`, with the QP bisections of QP_LANES frequencies run side by side;
     /// each reading is bit-identical to [`Receiver::read`].
     fn read_block(&self, freqs: &[f64], with_qp: bool, s: &mut Scratch) -> Vec<Reading> {
-        let with_qp = with_qp && self.band.has_qp();
+        let with_qp = with_qp && self.band.has_qp() && !self.peak;
         let mm = self.mm;
         let mut out = Vec::with_capacity(freqs.len());
         for fs in freqs.chunks(QP_LANES) {
@@ -784,6 +793,9 @@ impl Receiver {
                     self.qp.finish(env, lo[l], hi[l], &mut s.v, &mut s.vi)
                 };
             }
+        }
+        if self.peak {
+            out.iter_mut().for_each(|r| r.qp = r.pk);
         }
         out
     }

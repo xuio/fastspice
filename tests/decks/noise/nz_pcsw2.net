@@ -1,4 +1,4 @@
-* noise: PSpice ISWITCH on side of the transition, and with ION<IOFF
+* noise: ISWITCH on side of the transition, and with ION<IOFF
 V1 in 0 AC 1
 R1 in a 10k
 W1 a 0 Vc SWI

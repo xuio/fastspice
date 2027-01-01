@@ -11,7 +11,8 @@
 //!   `N = max(1, ceil(tavgmin * f_base))`; the phase runs on continuously across segments.
 //! - stimulus: `A * sum_m sin(m theta)`, `A = pp(f_base)/2 / max_x |sum_m sin(m x)|`.
 //! - estimator: rectangular DFT over the last `N T_base` of the segment (exact integral of the
-//!   piecewise-linear trace), gain = X_out / X_in.
+//!   piecewise-linear trace), gain = X_out / X_in. In a circuit with a clock (`Schedule::tsw`)
+//!   of the running mean over one clock period, with a step cap of 1/100 of it.
 //!
 //! Known black-box gaps (documented, not reproduced): LTspice's first (highest-frequency) point
 //! is biased (0.22 dB / 1.5 deg on p1, about 1 dB / 9 deg in zm mode); the start phase of
@@ -264,7 +265,7 @@ impl FraParams {
             theta = wrap(theta + 2.0 * PI * fbase * len);
             t += len;
         }
-        Ok(Schedule { segs })
+        Ok(Schedule { segs, tsw: 0.0 })
     }
 }
 
@@ -372,6 +373,17 @@ impl Segment {
         (self.t1 - self.nper / self.fbase, self.t1)
     }
 
+    /// The two frequencies nearest to `tone` that hold a whole number of periods in the window
+    /// and are no tone of the segment: what the window shows there is not the response to the
+    /// stimulus (switching jitter, a loop that has not settled, a loop that is not linear).
+    pub fn beside(&self, tone: &Tone) -> [f64; 2] {
+        let n = |t: &Tone| self.nper as i64 * i64::from(t.mult);
+        let near = (1..).flat_map(|d| [n(tone) - d, n(tone) + d]);
+        let mut free = near.filter(|&k| k > 0 && !self.tones.iter().any(|t| n(t) == k));
+        let mut next = || free.next().unwrap_or(1) as f64 * self.fbase / self.nper;
+        [next(), next()]
+    }
+
     /// The step cap inside the segment.
     pub fn cap(&self) -> f64 {
         self.t_hi() / FRA_STEPS_PER_PERIOD.value
@@ -392,11 +404,26 @@ impl Segment {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Schedule {
     pub segs: Vec<Segment>,
+    /// The switching period of the circuit (0: none known), set for a `.fra` card only.
+    /// It caps the step ([`Schedule::cap`]) and the analysis averages over it ([`dft_avg`]).
+    pub tsw: f64,
 }
 
 const ENC_VERSION: f64 = 1.0;
 
 impl Schedule {
+    /// The step cap inside segment `i`: also 1/100 of the switching period. At the
+    /// step control's own steps the switching instants scatter by about 0.1 ns, more than a
+    /// small tone moves them.
+    pub fn cap(&self, i: usize) -> f64 {
+        let c = self.segs[i].cap();
+        if self.tsw > 0.0 {
+            fmin(c, self.tsw / FRA_STEPS_PER_PERIOD.value)
+        } else {
+            c
+        }
+    }
+
     /// End of the last segment (the device's analysis end).
     pub fn end(&self) -> f64 {
         self.segs.last().map_or(0.0, |s| s.t1)
@@ -432,7 +459,7 @@ impl Schedule {
     }
 
     /// Flat form for `fs_ir::Wave::args`: version, count, then per segment t0, t1, fbase,
-    /// theta0, amp, nper, ntones, (mult, freq, pp) per tone.
+    /// theta0, amp, nper, ntones, (mult, freq, pp) per tone; last `tsw` when there is one.
     pub fn encode(&self) -> Vec<f64> {
         let mut v = vec![ENC_VERSION, self.segs.len() as f64];
         for s in &self.segs {
@@ -441,6 +468,9 @@ impl Schedule {
             for t in &s.tones {
                 v.extend([f64::from(t.mult), t.freq, t.pp]);
             }
+        }
+        if self.tsw > 0.0 {
+            v.push(self.tsw);
         }
         v
     }
@@ -490,10 +520,11 @@ impl Schedule {
                 tones,
             });
         }
-        if it.next().is_some() {
+        let tsw = it.next().unwrap_or(0.0);
+        if it.next().is_some() || !(tsw >= 0.0 && tsw.is_finite()) {
             return Err(bad());
         }
-        Ok(Schedule { segs })
+        Ok(Schedule { segs, tsw })
     }
 }
 
@@ -543,6 +574,62 @@ pub fn dft(t: &[f64], v: &[f64], f: f64, a: f64, b: f64) -> Option<(f64, f64)> {
     push(b, yb, x0, y0);
     if points < 1 {
         return None;
+    }
+    Some((re, im))
+}
+
+/// [`dft`] of the running mean of `v` over the last `l`: what repeats with the period `l`
+/// (switching ripple) is gone before the transform, also when `[a, b]` is no whole number of these
+/// periods; a tone keeps a factor that depends on its frequency only. `l = 0`: [`dft`].
+pub fn dft_avg(t: &[f64], v: &[f64], f: f64, a: f64, b: f64, l: f64) -> Option<(f64, f64)> {
+    if !(l > 0.0) {
+        return dft(t, v, f, a, b);
+    }
+    // (offset in the piece, weight) of the 3 point Gauss rule
+    const GAUSS: [(f64, f64); 3] = [
+        (0.112_701_665_379_258_3, 5.0 / 18.0),
+        (0.5, 8.0 / 18.0),
+        (0.887_298_334_620_741_7, 5.0 / 18.0),
+    ];
+    let n = t.len();
+    if n < 2 || !(t[0] <= a - l) {
+        return None;
+    }
+    // v(x) counts with (1/l) int e^{-jw(u - a)} du over the u in [a, b] with x in [u - l, u]
+    let w = 2.0 * PI * f;
+    let e = |x: f64| {
+        let (s, c) = fs_libm::sincos(w * (x - a));
+        (c, -s)
+    };
+    let weight = |x: f64| {
+        let ((r0, i0), (r1, i1)) = (e(fmax(x, a)), e(fmin(x + l, b)));
+        // (e0 - e1) / (j w l)
+        ((i0 - i1) / (w * l), (r1 - r0) / (w * l))
+    };
+    // between the ramps the weight is e^{-jw(x - a)} times its value at a
+    let (mid, h) = (dft(t, v, f, a, b - l)?, weight(a));
+    let mut re = mid.0 * h.0 - mid.1 * h.1;
+    let mut im = mid.0 * h.1 + mid.1 * h.0;
+    for (x0, x1) in [(a - l, a), (b - l, b)] {
+        let mut i = t.partition_point(|&x| x <= x0).max(1);
+        let mut p = x0;
+        while p < x1 && i < n {
+            let q = fmin(t[i], x1);
+            let k = f64::ceil((q - p) / (l / 16.0));
+            let g = (q - p) / fmax(k, 1.0);
+            let slope = (v[i] - v[i - 1]) / (t[i] - t[i - 1]);
+            for j in 0..k as usize {
+                for (o, c) in GAUSS {
+                    let x = p + (j as f64 + o) * g;
+                    let y = c * g * (v[i - 1] + (x - t[i - 1]) * slope);
+                    let z = weight(x);
+                    re += y * z.0;
+                    im += y * z.1;
+                }
+            }
+            p = q;
+            i += 1;
+        }
     }
     Some((re, im))
 }
@@ -680,6 +767,33 @@ mod tests {
         }
     }
 
+    /// The ratio of two small tones under a ripple 500 times larger, the window 62.5 and
+    /// 3.9 ripple periods long. Expected values: the numbers the traces are made of.
+    #[test]
+    fn dft_avg_takes_the_ripple_out() {
+        let l = 2e-6;
+        let t: Vec<f64> = (0..200_001).map(|k| k as f64 * 2e-9).collect();
+        for f in [8e3, 128e3] {
+            let tr = |amp: f64, ph: f64, r: f64| -> Vec<f64> {
+                let saw = |x: f64| r * ((x / l).fract() - 0.3) + 5.0;
+                let sin = |x: f64| amp * fs_libm::sin(2.0 * PI * f * x + ph);
+                t.iter().map(|&x| saw(x) + sin(x)).collect()
+            };
+            let (y, x) = (tr(2e-4, 0.7, 0.1), tr(1e-4, 0.0, 0.05));
+            let (a, b) = (2.1e-4, 2.1e-4 + 1.0 / f);
+            let g = |l: f64| {
+                let z = |v: &[f64]| dft_avg(&t, v, f, a, b, l).unwrap();
+                cdiv(z(&y), z(&x))
+            };
+            let err = |g: (f64, f64)| {
+                let (s, c) = fs_libm::sincos(0.7);
+                fs_libm::hypot(g.0 - 2.0 * c, g.1 - 2.0 * s)
+            };
+            assert!(err(g(l)) < 0.02, "{f}: {:?}", g(l));
+            assert!(err(g(0.0)) > 0.2, "{f}: {:?}", g(0.0));
+        }
+    }
+
     /// Gain = -T, T = A / (1 + jf)^3: the phase of T passes -180 deg at sqrt(3) with A / 8.
     #[test]
     fn a_gain_margin_needs_no_crossover() {
@@ -760,6 +874,7 @@ mod tests {
         check(
             &Schedule {
                 segs: s.segs[6..].to_vec(),
+                tsw: 0.0,
             },
             &[
                 (&[8e3], 0.00392409),
@@ -833,6 +948,7 @@ mod tests {
         check(
             &Schedule {
                 segs: s.segs[..2].to_vec(),
+                tsw: 0.0,
             },
             &[(&[80e3], 0.000141625), (&[67271.7], 0.000282679)],
         );

@@ -106,7 +106,13 @@ where
         }
         let study = slots[*d].get(|| open(*d))?;
         let set = study.check(std::slice::from_ref(spec))?.swap_remove(0);
-        let line = request(spec.index, spec.point, study.o.steps_of(spec.index), &set);
+        let line = request(
+            spec.index,
+            spec.point,
+            study.o.steps_of(spec.index),
+            &set,
+            &None,
+        );
         let mut r = study.on_worker(spec.index, line, &stop);
         if let Some(r) = &mut r {
             judge(&study.o.goals, r);
@@ -116,7 +122,10 @@ where
     let mut end = Ok(());
     par::ordered_each(
         runs.len(),
-        share.jobs.max(1),
+        (
+            share.jobs.max(1),
+            share.jobs.max(1) * par::WINDOW_PER_THREAD,
+        ),
         &budget,
         |i| &bytes[runs[i].0],
         |i, stop| {

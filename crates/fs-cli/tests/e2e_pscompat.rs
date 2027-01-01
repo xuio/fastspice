@@ -179,3 +179,44 @@ fn unknown_word_after_the_value_declines() {
         }
     }
 }
+
+/// The settings of a PSpice deck change no bit, and SKIPBP starts from the IC= values:
+/// v(b) = 1 - 0.75 exp(-t/RC), i(L) = 1 mA (1 - 0.8 exp(-t R/L)).
+#[test]
+fn settings_of_a_pspice_deck_change_nothing() {
+    let ckt = "V1 a 0 1\nR1 a b 1k\nC1 b 0 1u IC=0.25\nR2 a c 1k\nL1 c 0 1 IC=0.2m Rser=0\n";
+    let set = ".lib \"nom.lib\"\n.OPTIONS ADVCONV STEPGMIN PREORDER THREADS=8\n\
+               .OPTIONS EXPAND LIBRARY LIST NODE OPTS NOMOD NOPAGE\n\
+               .AUTOCONVERGE ITL1=1000 ITL2=1000 ITL4=1000 RELTOL=0.05 ABSTOL=1.0E-6 VNTOL=.001 \
+               PIVTOL=1.0E-10\n";
+    let ps = &["--dialect", "pspice"];
+    let plain = run("ps_plain", &format!("{ckt}.tran 0 5m 0 5u uic"), ps).unwrap();
+    let with = run("ps_set", &format!("{ckt}{set}.TRAN 0 5m 0 5u SKIPBP"), ps).unwrap();
+    assert_eq!(bits(&plain.plots), bits(&with.plots));
+    assert!(
+        with.stderr.contains("not used: ADVCONV, "),
+        "{}",
+        with.stderr
+    );
+    let p = &with.plots[0];
+    let (t, v, i) = (real(p, "time"), real(p, "v(b)"), real(p, "i(l1)"));
+    assert!(t.len() > 900 && t.last().is_some_and(|t| (t - 5e-3).abs() < 1e-9));
+    // before its first point a `uic` run writes LTspice's unsolved vector (0 at t = 0) and a row
+    // interpolated from it
+    let rows = t.iter().zip(v).zip(i).filter(|r| *r.0.0 > 0.9e-10);
+    for ((t, v), i) in rows {
+        let e = fs_libm::exp(-t / 1e-3);
+        assert!((v - (1.0 - 0.75 * e)).abs() < 1e-5, "t={t} v={v}");
+        assert!((i - 1e-3 * (1.0 - 0.8 * e)).abs() < 1e-8, "t={t} i={i}");
+    }
+    // with the operating point the bias comes from the circuit, .ac and .dc run too
+    for card in [".op", ".dc V1 0 1 0.5", ".ac dec 5 10 10k"] {
+        let a = run("ps_a", &format!("{ckt}{card}"), ps).unwrap();
+        let b = run("ps_b", &format!("{ckt}{set}{card}"), ps).unwrap();
+        assert_eq!(bits(&a.plots), bits(&b.plots), "{card}");
+    }
+    let e = run("ps_c", &format!("{ckt}.options icres=1\n.op"), ps)
+        .err()
+        .unwrap();
+    assert!(e.contains("lt:option:icres"), "{e}");
+}

@@ -39,6 +39,7 @@ use fs_out::meas::parse::parse_meas;
 use fs_out::plot::C64;
 use fs_out::post::MeasPrecision;
 use fs_sparam::stored;
+use fs_spec::stack::until;
 
 use crate::engine;
 use crate::job::{self, Control, JobError, JobRequest, Opts, StepLimit, VecData, VectorSel};
@@ -57,6 +58,9 @@ pub const RUN_WORKER_FLAG: &str = "--jobs-run-worker";
 /// Its options for other parts on the board (`PART=MODEL`), and for their model files.
 pub const SWAP_FLAG: &str = "--jobs-swap";
 pub const SWAP_FILE_FLAG: &str = "--jobs-swap-file";
+/// A place whose part is chosen per run, then its choices, one flag for each.
+pub const PLACE_FLAG: &str = "--jobs-place";
+pub const PLACE_PART_FLAG: &str = "--jobs-place-part";
 /// ... and for the values the goals name themselves ([`fs_front::Swaps::values`]).
 pub const VALUE_FLAG: &str = "--jobs-value";
 
@@ -66,7 +70,12 @@ pub fn swap_args(s: &fs_front::Swaps) -> Vec<String> {
         (s.parts.iter()).flat_map(|p| [SWAP_FLAG.into(), format!("{}={}", p.elem, p.model)]);
     let files = (s.files.iter()).flat_map(|f| [SWAP_FILE_FLAG.into(), f.to_string_lossy().into()]);
     let values = (s.values.iter()).flat_map(|v| [VALUE_FLAG.into(), v.clone()]);
-    parts.chain(files).chain(values).collect()
+    let places = s.places.iter().flat_map(|p| {
+        let part = |c: &String| [PLACE_PART_FLAG.into(), c.clone()];
+        let all: Vec<String> = p.choices.iter().flat_map(part).collect();
+        [vec![PLACE_FLAG.into(), p.elem.clone()], all].concat()
+    });
+    parts.chain(files).chain(values).chain(places).collect()
 }
 
 /// One run: the deck with these values.
@@ -237,6 +246,36 @@ pub trait WaveReader: Send + Sync + std::fmt::Debug {
     }
 }
 
+/// How a run of an `.ac` study is done ([`engine::Short`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// The whole circuit, as `fastspice -b` does it: every result that is reported.
+    Whole,
+    /// With what the runs have in common: for the search.
+    Short,
+    /// The result of [`Way::Whole`], and a check that the short way gives the same. Else the run has
+    /// the notice [`SHORT_OFF`].
+    Both,
+}
+
+/// [`Way::Both`] found a difference: the study has to go [`Way::Whole`].
+pub const SHORT_OFF: &str = "fs:study:short_off";
+/// What the user is told then.
+pub const SHORT_WARNING: &str = "the short calculation of the .ac runs did not agree with the whole \
+     circuit, so every run solves the whole circuit";
+/// Runs from which it pays to look for the common part.
+const SHORT_FROM: usize = 50;
+
+/// `o` for a study after [`SHORT_OFF`]; the option is in the header of its journal.
+pub fn whole_only(o: &Opts) -> Opts {
+    let mut o = o.clone();
+    o.options.push((engine::AC_SHORT.into(), -1.0));
+    o
+}
+
+/// Whether the parts that change are looked at one by one (`true`: [`Way::Both`]), and their names.
+type Ask = Option<(bool, Vec<String>)>;
+
 #[derive(Clone, Debug)]
 pub struct StudyOptions {
     pub opts: Opts,
@@ -282,6 +321,10 @@ impl StudyOptions {
         self.max_steps.into_iter().chain(l).min()
     }
 }
+
+/// Results of a study on several machines that may wait for an earlier run: a machine that went
+/// silent holds its runs for up to [`crate::wire::DEAD_AFTER`], and the others go on meanwhile.
+const AHEAD: usize = 4096;
 
 /// Two states agree within this part of a value, or this many V or A, the accuracy of a run
 /// (default reltol and vntol): another gain in the matrix rounds the last digits in another way,
@@ -396,6 +439,10 @@ pub struct Study {
     pub unknowns: usize,
     /// Its S-parameter files.
     pub snps: Vec<fs_ir::SnpBlock>,
+    /// The runs may go [`Way::Short`]: an `.ac` that nothing forbids it.
+    ac: bool,
+    /// The elements that change in it; empty: every run is [`Way::Whole`].
+    changing: Vec<String>,
 }
 
 impl Study {
@@ -477,6 +524,12 @@ impl Study {
             points: d.circuits.len(),
             unknowns: d.circuits[0].unknowns.len(),
             snps: d.circuits[0].snps.clone(),
+            ac: matches!(d.circuits[0].analyses[..], [Analysis::Ac { hb: false, .. }])
+                && !d.circuits[0].snps.is_empty()
+                && !(d.circuits[0].options.other.iter()).any(|p| {
+                    p.key == engine::AC_SHORT && !matches!(p.value, fs_ir::Value::Num(x) if x > 0.0)
+                }),
+            changing: Vec::new(),
             o,
             procs,
             there: there.transpose()?,
@@ -493,6 +546,58 @@ impl Study {
         } else {
             part
         }
+    }
+
+    /// About `runs` runs will change what `set` names, and nothing else: the list of changing parts,
+    /// before the first run ([`Way`]).
+    pub fn shorten(&mut self, set: &[Override], runs: usize) -> Result<(), StudyError> {
+        if self.ac && runs >= SHORT_FROM {
+            let set = self
+                .catalog
+                .resolve(set)
+                .map_err(|e| StudyError::Input(e.0))?;
+            let mut names: Vec<String> = (set.slots().iter())
+                .filter_map(|(s, _)| match s {
+                    Slot::Main(n) | Slot::Part(n) | Slot::Inst(n, _) | Slot::Copy(n, _) => {
+                        Some(n.clone())
+                    }
+                    Slot::Param(_) | Slot::Temp | Slot::Model(..) => None,
+                })
+                .collect();
+            names.sort_unstable();
+            names.dedup();
+            self.changing = names;
+        }
+        Ok(())
+    }
+
+    /// One run as a study with these values does it on the short way.
+    pub fn short_again(&mut self, set: &[Override]) -> Result<RunResult, StudyError> {
+        self.shorten(set, SHORT_FROM)?;
+        let spec = RunSpec {
+            overrides: set.to_vec(),
+            ..RunSpec::default()
+        };
+        let mut out = internal(0, String::new());
+        self.run_batch_by(
+            &[spec],
+            |_| Way::Short,
+            None,
+            |r| {
+                out = r;
+                ControlFlow::Break(())
+            },
+        )?;
+        Ok(out)
+    }
+
+    /// Runs may differ from [`Way::Whole`] in the last digits.
+    pub fn is_short(&self) -> bool {
+        !self.changing.is_empty()
+    }
+
+    fn ask(&self, way: Way) -> Ask {
+        (way != Way::Whole && self.is_short()).then(|| (way == Way::Both, self.changing.clone()))
     }
 
     /// The working memory of one run, bytes (0 without [`StudyOptions::mem`]).
@@ -543,6 +648,17 @@ impl Study {
         &self,
         specs: &[RunSpec],
         cancel: Option<&AtomicBool>,
+        sink: impl FnMut(RunResult) -> ControlFlow<()>,
+    ) -> Result<(), StudyError> {
+        self.run_batch_by(specs, |_| Way::Whole, cancel, sink)
+    }
+
+    /// [`Study::run_batch`], each run the way `way` says (by its place in `specs`).
+    pub fn run_batch_by(
+        &self,
+        specs: &[RunSpec],
+        way: impl Fn(usize) -> Way + Sync,
+        cancel: Option<&AtomicBool>,
         mut sink: impl FnMut(RunResult) -> ControlFlow<()>,
     ) -> Result<(), StudyError> {
         let sets = self.check(specs)?;
@@ -551,20 +667,25 @@ impl Study {
             Some(h) => (h.lanes(), None),
             None => (self.o.jobs.max(1), self.o.mem),
         };
+        let mut window = jobs.saturating_mul(par::WINDOW_PER_THREAD);
+        if self.o.hosts.is_some() {
+            window = window.max(AHEAD);
+        }
         let budget = MemBudget::new(mem.unwrap_or(u64::MAX));
         let stopped = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
         let mut cancelled = false;
-        par::ordered(
+        par::ordered_each(
             specs.len(),
-            jobs,
+            (jobs, window),
             &budget,
-            &self.each,
+            |_| &self.each,
             |i, stop| {
                 let line = request(
                     specs[i].index,
                     specs[i].point,
                     self.o.steps_of(specs[i].index),
                     &sets[i],
+                    &self.ask(way(i)),
                 );
                 let stop = || stop.is_some_and(|c| c.load(Ordering::Relaxed)) || stopped();
                 self.on_worker(specs[i].index, line, &stop)
@@ -666,6 +787,7 @@ impl Study {
         w.time_limit = self.o.time_limit;
         w.settled.clone_from(&self.o.settled);
         let max = self.o.steps_of(spec.index);
+        w.shorten(&self.ask(Way::Both));
         let (mut r, text) = w.run(spec.index, spec.point, max, &set, cancel, &req);
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) && r.status == Status::Failed {
             return Err(JobError::Cancelled.into());
@@ -759,7 +881,7 @@ impl WaveReader for Keep {
 }
 
 /// Why a `.meas` has no value, in words.
-fn stop_text(s: &Stop) -> String {
+pub(crate) fn stop_text(s: &Stop) -> String {
     match s {
         Stop::Error(m) => m.clone(),
         Stop::Fail(r) => match r {
@@ -1053,6 +1175,8 @@ struct Runner {
     reader: Option<Arc<dyn WaveReader>>,
     time_limit: Option<Duration>,
     settled: Option<Settled>,
+    /// The short way of the last list of changing elements.
+    short: Option<(Vec<String>, Option<Arc<engine::Short>>)>,
 }
 
 /// The longest step of the `.tran` of `c`.
@@ -1084,6 +1208,28 @@ impl Runner {
             reader: None,
             time_limit: None,
             settled: None,
+            short: None,
+        }
+    }
+
+    /// The next run goes the way `ask`. What the runs share comes from the deck as written and the
+    /// list of names, never from a run: so it is the same in every worker and after a restart.
+    fn shorten(&mut self, ask: &Ask) {
+        self.caches.short = None;
+        let (Some((both, names)), Ok(src)) = (ask, &mut self.src) else {
+            return;
+        };
+        if self.short.as_ref().is_none_or(|s| s.0 != *names) {
+            let d = job::source_run(src, &Resolved::default(), Some(0), &self.o).ok();
+            let s = d.and_then(|(d, _)| {
+                engine::short(d.circuits.first()?, names, self.o.spec, &self.caches)
+            });
+            self.short = Some((names.clone(), s));
+        }
+        self.caches.short = self.short.as_ref().and_then(|s| s.1.clone());
+        if let Some(s) = &self.caches.short {
+            s.both.store(*both, Ordering::Relaxed);
+            s.off.store(false, Ordering::Relaxed);
         }
     }
 
@@ -1119,7 +1265,8 @@ impl Runner {
         stop: Option<&AtomicBool>,
     ) -> Option<Arc<TranState>> {
         let src = self.src.as_mut().ok()?;
-        let (mut d, _) = job::source_run(src, set, None, &self.o).ok()?;
+        let end = self.time_limit.map(|d| Instant::now() + d);
+        let (mut d, _) = until(end, || job::source_run(src, set, None, &self.o)).ok()?;
         let c = Arc::make_mut(&mut d.circuits[0]);
         if c.tran_start.is_some() || c.tran_save.is_some() {
             return None;
@@ -1129,7 +1276,7 @@ impl Runner {
         c.meas.clear();
         c.tran_save = Some(TranSave::default());
         let ctl = Control {
-            deadline: self.time_limit.map(|d| Instant::now() + d),
+            deadline: end,
             cancel: stop,
             limit: None,
             noise: None,
@@ -1150,7 +1297,8 @@ impl Runner {
 
     fn answer(&mut self, line: &str, stop: Option<&AtomicBool>) -> String {
         match parse_request(line) {
-            Some((index, point, max, set)) => {
+            Some((index, point, max, set, ask)) => {
+                self.shorten(&ask);
                 let req = JobRequest::default();
                 self.run(index, point, max, &set, stop, &req).0
             }
@@ -1185,9 +1333,14 @@ impl Runner {
             noise: None,
         };
         let mut applied = Vec::new();
+        let read = |src: &mut _| {
+            until(ctl.deadline, || {
+                job::source_run_in(src, set, point, &self.o, ctl)
+            })
+        };
         let r = match &mut self.src {
             Err(e) => Err(e.clone()),
-            Ok(src) => job::source_run(src, set, point, &self.o).and_then(|(mut d, a)| {
+            Ok(src) => read(src).and_then(|(mut d, a)| {
                 applied = a;
                 if let Some(s) = from {
                     let c = Arc::make_mut(&mut d.circuits[0]);
@@ -1221,6 +1374,11 @@ impl Runner {
                 log = j.log;
                 out.status = Status::Ok;
                 out.notices = j.notices.into_iter().map(|n| n.message).collect();
+                if let Some(s) = &self.caches.short
+                    && s.off.load(Ordering::Relaxed)
+                {
+                    out.notices.push(SHORT_OFF.into());
+                }
                 out.points = (j.steps.into_iter())
                     .map(|mut s| PointValues {
                         values: (std::mem::take(&mut s.meas).into_iter())
@@ -1329,6 +1487,7 @@ impl Line {
             Slot::Inst(n, p) => ("i", n.as_str(), p.as_str()),
             Slot::Copy(n, p) => ("c", n.as_str(), p.as_str()),
             Slot::Model(n, p) => ("m", n.as_str(), p.as_str()),
+            Slot::Part(n) => ("x", n.as_str(), ""),
         };
         self.text(k).text(n).text(p)
     }
@@ -1369,6 +1528,7 @@ impl Fields<'_> {
             "i" => Slot::Inst(n, p),
             "c" => Slot::Copy(n, p),
             "m" => Slot::Model(n, p),
+            "x" => Slot::Part(n),
             _ => return None,
         })
     }
@@ -1378,7 +1538,13 @@ impl Fields<'_> {
     }
 }
 
-fn request(index: u64, point: Option<usize>, max: Option<u64>, set: &Resolved) -> String {
+fn request(
+    index: u64,
+    point: Option<usize>,
+    max: Option<u64>,
+    set: &Resolved,
+    ask: &Ask,
+) -> String {
     let mut l = Line::default();
     l.text("run").int(index);
     l.text(&point.map_or("-".into(), |p| p.to_string()));
@@ -1395,10 +1561,14 @@ fn request(index: u64, point: Option<usize>, max: Option<u64>, set: &Resolved) -
             l.text(k).num(*v);
         }
     }
+    if let Some((both, names)) = ask {
+        l.int(u64::from(*both)).int(names.len() as u64);
+        names.iter().for_each(|n| _ = l.text(n));
+    }
     l.0
 }
 
-type Request = (u64, Option<usize>, Option<u64>, Resolved);
+type Request = (u64, Option<usize>, Option<u64>, Resolved, Ask);
 
 fn parse_request(line: &str) -> Option<Request> {
     let mut f = Fields(line.split('\t'));
@@ -1433,7 +1603,12 @@ fn parse_request(line: &str) -> Option<Request> {
     for (slot, ops) in slots {
         set.push(slot, ops);
     }
-    Some((index, point, max, set))
+    // (a line without this part is a whole run)
+    let ask = match f.int() {
+        Some(both) => Some((both == 1, f.list(Fields::text)?)),
+        None => None,
+    };
+    Some((index, point, max, set, ask))
 }
 
 impl RunResult {

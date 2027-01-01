@@ -33,6 +33,8 @@ use super::peaks;
 use super::plan::{Plan, Plane, Port, Test, Variant};
 use super::progress;
 use super::report::{Report, Word};
+use super::tests::curves::files;
+use super::tests::emission::own_file;
 use super::tests::{self, Ctx, Group, Info, OwnReader, Reader, Refuse, Setup};
 use super::tone::{self, AM_ORDERS, Arriving, ORDERS, ToneWaves, Way, param};
 use crate::halving::{Halving, Near};
@@ -41,7 +43,7 @@ use crate::study::many::{self, Share};
 use crate::study::{
     Columns, RunSpec, Settled, Status, Study, StudyError, StudyOptions, Value, WaveReader, Waves,
 };
-use crate::study_file::exit;
+use crate::study_file::{Data, exit};
 use crate::study_journal::{Entry, Header, Journal, Point};
 use crate::tol::run::{Failure, entry};
 use crate::tune::{self, Tune};
@@ -441,8 +443,16 @@ impl Prepared {
                             n => format!("{}/{}/{n}", t.name, p.name),
                         };
                         let mut unit = |s: &Setup, way, rests, name| {
-                            let made =
+                            let mut made =
                                 deck::make((&plan, &board), (p, t), (s, way), v, &path, &fo)?;
+                            let tol = tests::touch::RELTOL;
+                            if t.kind == "touch-current" && fine[0].is_none_or(|v| v > tol) {
+                                // below the title: the first setting in a deck counts
+                                let at = made.text.iter().position(|c| *c == b'\n');
+                                let at = at.map_or(0, |k| k + 1);
+                                let card = format!(".options reltol={tol:e}\n");
+                                made.text.splice(at..at, card.into_bytes());
+                            }
                             let mut s = s.clone();
                             Ok(Unit {
                                 parts: parts_of((&board, p), v, &made, (&path, &fo), &mut s.notes),
@@ -1631,6 +1641,20 @@ pub fn header(
         if let Ok(b) = std::fs::read(f) {
             let name = f.file_name().unwrap_or_default().to_string_lossy();
             h.file(&format!("variant {name}"), &b);
+        }
+    }
+    for t in &p.plan.tests {
+        let mut names = Vec::new();
+        if let Some(Data::Text(s)) = t.keys.get("limits").map(|n| &n.data) {
+            names.extend(own_file(&p.plan.dir, s).map(|_| s.trim()));
+        }
+        if let Some(n) = t.keys.get("curves") {
+            files(n, &mut names);
+        }
+        for s in names {
+            if let Ok(b) = std::fs::read(p.plan.dir.join(s)) {
+                h.file(s, &b);
+            }
         }
     }
     h.engine_options(&so.opts);

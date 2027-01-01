@@ -102,3 +102,32 @@ def test_tolerance_check(deck, tmp_path):
     assert r.report["tolerance"]["status"] == "not_run"
     with pytest.raises(ValueError, match="R9"):
         fastspice.optimize(deck, PARAM, goal, tolerance={"R9": "5%"})
+
+
+def test_real_parts_from_a_list(tmp_path):
+    (tmp_path / "more.lib").write_text(".subckt big a b\nR1 a b 300\n.ends\n")
+    p = tmp_path / "p.cir"
+    p.write_text("* t\nV1 in 0 5\nR1 in out 1k\nX1 out 0 res\nX2 out 0 res r=2k\n"
+                 ".subckt res a b params: r=1k\nR1 a b {r}\n.ends\n"
+                 ".op\n.meas op v max V(out)\n.end\n")
+    parts = {"r": [{"part": "res", "cost": 1}, {"part": "res r=2k", "cost": 2}, {"part": "open"},
+                   {"part": "big", "file": str(tmp_path / "more.lib"), "cost": 4}]}
+    param = {"X1": {"parts": "r"}, "X2": {"parts": "r"}}
+    ohm = {"res": 1e3, "res r=2k": 2e3, "open": float("inf"), "big": 300}
+    price = {"res": 1, "res r=2k": 2, "open": 0, "big": 4}
+
+    def v(a, b):
+        return 5 / (1 + 1e3 * (1 / ohm[a] + 1 / ohm[b]))
+    # every pair, by hand
+    cost, _ = min((price[a] + price[b], v(a, b)) for a in ohm for b in ohm if v(a, b) <= 1.4)
+    goal = {"v": {"max": 1.4}, "total.cost": "minimize"}
+    r = fastspice.optimize(p, param, goal, parts=parts, tolerance={"R1": "1%"}, tolerance_runs=20)
+    assert r.goals["total.cost"] == cost and r.report["proven"] and "PROVEN" in str(r)
+    assert r.goals["v"] == pytest.approx(v(r.best["X1"], r.best["X2"]), rel=1e-6)
+    assert fastspice.optimize(p, param, {"v": {"max": 1.4}, "total": {"cost": "minimize"}},
+                              parts=parts).best == r.best
+    # a run of the check has the parts that were found
+    r.tolerance.save_run(3, tmp_path / "x.raw")
+    assert (tmp_path / "x.raw").is_file()
+    none = fastspice.optimize(p, param, {"v": {"max": 0.5}}, parts=parts)
+    assert none.result == "missed" and none.best == {} and not none.ok

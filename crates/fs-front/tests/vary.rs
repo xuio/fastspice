@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use fs_front::vary::{Nominal, Op, Override, Slot};
-use fs_front::{FrontOptions, Source, Swap, Swaps, load, typed};
+use fs_front::{FrontOptions, Place, Source, Swap, Swaps, load, typed};
 use fs_ir::Circuit;
 
 struct Dir(PathBuf);
@@ -417,8 +417,7 @@ fn a_swap_is_the_deck_with_the_name_typed_in() {
                     .filter(|f| !f.is_empty())
                     .map(PathBuf::from)
                     .collect(),
-                values: Vec::new(),
-                text: None,
+                ..Swaps::default()
             },
             ..FrontOptions::default()
         };
@@ -480,4 +479,179 @@ fn a_swap_is_the_deck_with_the_name_typed_in() {
     let other = deck.replace("d1 D(IS=1e-15)", "d1 D(IS=1e-14)");
     let (_, diags, _) = open(&other, &[("d1", "d2")], "new.lib");
     assert!(format!("{:?}", diags.list).contains("in the deck already"));
+}
+
+/// `.scale` on a place follows the part of the run; an open one has nothing to scale, neither in
+/// the run nor in the deck that is written.
+#[test]
+fn a_scaled_place_may_be_open() {
+    let d = Dir::new("scaled_place");
+    let path = d.0.join("a.cir");
+    let sub = "V1 a 0 1\nR1 a b 1k\n.subckt small p q\nC1 p q 1u\n.ends\n.subckt big p q\n\
+        C1 p q 10u\n.ends\n.op\n.end\n";
+    let list = ["big", "open", "small"];
+    let place = |elem: &str| Place {
+        elem: elem.into(),
+        choices: list.iter().map(|c| c.to_string()).collect(),
+    };
+    let opts = FrontOptions {
+        swaps: Swaps {
+            places: vec![place("X7"), place("X8")],
+            ..Swaps::default()
+        },
+        ..FrontOptions::default()
+    };
+    for (card, one, none) in [
+        (".scale X7 C=0.5", "", ""),
+        (".scale X7 X8 C=0.5", ".scale X8 C=0.5\n", ""),
+        (".scale X* C=0.5", ".scale X* C=0.5\n", ""),
+    ] {
+        let line = |x: &str, k: usize| match list[k] {
+            "open" => String::new(),
+            p => format!("{x} b 0 {p}\n"),
+        };
+        let deck = |k: usize, l: usize, card: &str| {
+            let (x7, x8) = (line("X7", k), line("X8", l));
+            format!("* t\n{x7}{x8}{card}{sub}")
+        };
+        let own = deck(2, 2, &format!("{card}\n"));
+        std::fs::write(&path, &own).unwrap();
+        let mut s = Source::open(&path, &opts).unwrap();
+        let cat = s.catalog();
+        for (k, l, card) in [
+            (0, 2, format!("{card}\n")),
+            (1, 0, one.into()),
+            (1, 1, none.into()),
+        ] {
+            let o = |x: &str, k: usize| Override {
+                target: x.into(),
+                op: Op::Set(k as f64),
+            };
+            let set = cat.resolve(&[o("X7", k), o("X8", l)]).unwrap();
+            let want = physics(&d.circuits(&deck(k, l, &card))[0]);
+            std::fs::write(&path, &own).unwrap();
+            let (c, _) = s.run(&set, None);
+            assert!(
+                !c.has_errors(),
+                "{card} {k} {l}: {}",
+                c.render_diagnostics()
+            );
+            assert_eq!(physics(&c.circuits[0]), want, "{card} {k} {l}");
+            let typed = typed::deck(&path, &opts, &set, &cat, "n").unwrap();
+            let typed = String::from_utf8(typed).unwrap();
+            assert_eq!(physics(&d.circuits(&typed)[0]), want, "{typed}");
+        }
+    }
+}
+
+/// A place takes the part a run names by its number: the same circuit as the deck with that part
+/// typed on the X line, and none when it is open. Also as a deck written by [`typed::deck`].
+#[test]
+fn a_place_is_the_deck_with_the_part_typed_in() {
+    let d = Dir::new("place");
+    let deck = "* t\nV1 a 0 1\nR1 a b 1k\nX7 b 0 small\nX8 b 0 small\nC9 b 0 1u\nX3 b 0 box\n\
+        .subckt small p q\nC1 p q 1u\n.ends\n.subckt box p q\nX7 p q small\n.ends\n.op\n.end\n";
+    std::fs::write(
+        d.0.join("parts.lib"),
+        ".subckt big p q\nC1 p 1 10u\nR1 1 q 5m\n.ends\n.subckt any p q params: c=1u r=1m\n\
+         C1 p 1 {c}\nR1 1 q {r}\n.ends\n.subckt three p q s\nR1 p q 1\nR2 q s 1\n.ends\n",
+    )
+    .unwrap();
+    // 1 uF in series with 10 mOhm, as a one-port
+    let mut s1p = String::from("# HZ S RI R 50\n");
+    for f in [1e5, 3e5, 1e6, 3e6, 1e7] {
+        let (re, im) = (0.01, -1.0 / (2.0 * std::f64::consts::PI * f * 1e-6));
+        // (z - 50) / (z + 50)
+        let (a, b, c) = (re - 50.0, im, re + 50.0);
+        let n = c * c + im * im;
+        s1p += &format!("{f:e} {} {}\n", (a * c + b * im) / n, (b * c - a * im) / n);
+    }
+    std::fs::write(d.0.join("p.s1p"), s1p).unwrap();
+    let list = [
+        "big",
+        "open",
+        "SMALL",
+        "any c=3u r=2m",
+        "p.s1p dc=open",
+        "three",
+    ];
+    let options = |elem: &str, list: &[&str]| FrontOptions {
+        swaps: Swaps {
+            places: vec![Place {
+                elem: elem.into(),
+                choices: list.iter().map(|c| c.to_string()).collect(),
+            }],
+            files: vec![PathBuf::from("parts.lib")],
+            ..Swaps::default()
+        },
+        ..FrontOptions::default()
+    };
+    let path = d.0.join("a.cir");
+    let open = |text: &str, elem: &str, list: &[&str]| {
+        std::fs::write(&path, text).unwrap();
+        Source::open(&path, &options(elem, list)).unwrap()
+    };
+    let mut s = open(deck, "X7", &list);
+    let cat = s.catalog();
+    let a = cat.assign(&["x7"]).unwrap();
+    assert_eq!(a[0].slot, Slot::Part("x7".into()));
+    // the deck's own part is number 2 of the list
+    assert_eq!(a[0].nominal, Nominal::Num(2.0));
+    let set = |k: f64| {
+        let o = Override {
+            target: "X7".into(),
+            op: Op::Set(k),
+        };
+        cat.resolve(&[o]).unwrap()
+    };
+    for (k, part) in list.iter().enumerate().take(5) {
+        let line = match *part {
+            "open" => String::new(),
+            p => format!("X7 b 0 {p}\n"),
+        };
+        let text =
+            (deck.replacen("X7 b 0 small\n", &line, 1)).replace(".op", ".lib parts.lib\n.op");
+        let want = physics(&d.circuits(&text)[0]);
+        std::fs::write(&path, deck).unwrap();
+        let (c, applied) = s.run(&set(k as f64), None);
+        assert!(!c.has_errors(), "{part}: {}", c.render_diagnostics());
+        assert_eq!(applied[0].value, k as f64);
+        assert_eq!(physics(&c.circuits[0]), want, "{part}");
+        let typed = typed::deck(&path, &options("X7", &list), &set(k as f64), &cat, "n").unwrap();
+        let typed = String::from_utf8(typed).unwrap();
+        assert_eq!(physics(&d.circuits(&typed)[0]), want, "{typed}");
+    }
+    // another number of pins, a number that is not in the list
+    for (k, want) in [(5.0, "nodes"), (6.0, "parts 0 to 5"), (0.5, "parts 0 to 5")] {
+        let (c, _) = s.run(&set(k), None);
+        assert!(c.has_errors(), "{k}");
+        assert!(
+            c.render_diagnostics().contains(want),
+            "{}",
+            c.render_diagnostics()
+        );
+    }
+    let more = |x: &str| deck.replacen("X7 b 0 small", x, 1);
+    for (text, elem, list, want) in [
+        (deck.into(), "C9", &["big", "open"][..], "XC9 b 0 PART"),
+        (deck.into(), "X3.X7", &["big", "open"], "top level"),
+        (deck.into(), "V1", &["big", "open"], "an X line only"),
+        (deck.into(), "X7", &["huge", "open"], "no subcircuit huge"),
+        (deck.into(), "X7", &["big 0", "open"], "is not the name"),
+        (deck.into(), "X7", &["any c={gauss(1)}", "open"], "random"),
+        (
+            more("X7 b 0 small m=3"),
+            "X7",
+            &["big", "open"],
+            "`m=3` on its line",
+        ),
+        (more("X7 b 0 nothing"), "X7", &["big", "open"], "NODES PART"),
+    ] {
+        let s = open(&text, elem, list);
+        let m = format!("{:?}", s.diagnostics().list);
+        assert!(m.contains(want), "{want}: {m}");
+    }
+    // the words of the deck's own part are in the list
+    let mut s = open(&more("X7 b 0 any c=3u  R=2m"), "X7", &list);
+    assert_eq!(s.catalog().places, [("x7".to_string(), Some(3))]);
 }

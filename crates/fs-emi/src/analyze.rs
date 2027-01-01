@@ -4,7 +4,7 @@
 //! concatenated, a final-table point re-tuned in the last band whose range holds it.
 
 use crate::judge::{Found, Judge, points, show};
-use crate::limits::{FinalRow, LimitClass, Retuned, dbu_of_peak, final_table, limit_at};
+use crate::limits::{Detector, FinalRow, LimitClass, Retuned, dbu_of_peak, final_table, limit_at};
 use crate::rare::{self, unrest};
 use crate::record::{Record, even_step, max_step};
 use crate::rx::{
@@ -251,6 +251,8 @@ pub struct Measurement {
     pub verdict: Option<Verdict>,
     /// Human-readable notices (resolution, skipped bands, incomplete coverage).
     pub notices: Vec<String>,
+    /// The peak against its limits, with the peak in the rows as `qp`.
+    pub peaks: Option<Box<Measurement>>,
 }
 
 fn eng(v: f64, unit: &str) -> String {
@@ -287,16 +289,43 @@ pub fn eng_fmt(v: f64, unit: &str) -> String {
 /// `limited`: whether the limits apply to this trace (a LISN line voltage; not CM / DM, not a
 /// current).
 pub fn measure(x: &[f64], y: &[f64], lo: f64, hi: f64, o: &Options, limited: bool) -> Measurement {
+    let peaks = o.limits.filter(|_| limited).and_then(LimitClass::peaks);
+    let Some(peaks) = peaks else {
+        return one(x, y, lo, hi, o, limited);
+    };
+    let other = o.limits.is_some_and(|c| c.has_first() || c.has_avg());
+    let mut m = one(x, y, lo, hi, o, other);
+    let with = Options {
+        limits: Some(peaks),
+        det: Detectors {
+            pk: false,
+            qp: true,
+            av: false,
+        },
+        qp_model: QpModel::Peak,
+        ..o.clone()
+    };
+    let p = one(x, y, lo, hi, &with, true);
+    m.verdict = (m.verdict.into_iter().chain(p.verdict)).reduce(Verdict::worse);
+    let more = p.notices.iter().filter(|n| !m.notices.contains(n));
+    m.notices.extend(more.cloned().collect::<Vec<_>>());
+    m.peaks = Some(Box::new(p));
+    m
+}
+
+/// [`measure`] against the limits of the quasi-peak and the average.
+fn one(x: &[f64], y: &[f64], lo: f64, hi: f64, o: &Options, limited: bool) -> Measurement {
     let period = hi - lo;
     let least = |b: &Band| match o.every {
         Some(_) => rare::shortest(b),
         None => 5.0 / b.rbw,
     };
+    let whole = |c: LimitClass| c.own().is_some() || c.range().0 < BAND_B.f0;
     let bands: Vec<Band> = match &o.bands {
         Some(b) => b.clone(),
         // limits below 150 kHz: band A is the measurement, so a window too short for it is a
         // reported skip (and an INCOMPLETE verdict), not silently dropped
-        None if o.limits.is_some_and(|c| c.range().0 < BAND_B.f0) => match o.limits {
+        None if o.limits.is_some_and(whole) => match o.limits {
             Some(LimitClass::Table(t)) => t.bands(),
             _ => vec![BAND_A],
         },
@@ -426,7 +455,11 @@ pub fn measure(x: &[f64], y: &[f64], lo: f64, hi: f64, o: &Options, limited: boo
     let mut worst = vec![];
     let mut verdict = None;
     if let Some(cls) = limits {
-        for (name, lv, which) in [("QP", &qp, true), ("AVG", &av, false)] {
+        let first = match cls.first() {
+            Detector::Peak => "PK",
+            _ => "QP",
+        };
+        for (name, lv, which) in [(first, &qp, true), ("AVG", &av, false)] {
             let Some(lv) = lv else { continue };
             if let Some((m, f)) = crate::limits::worst_margin(&freq, lv, |f| {
                 crate::limits::limit_at(cls, f).and_then(|l| if which { Some(l.qp) } else { l.avg })
@@ -585,6 +618,7 @@ pub fn measure(x: &[f64], y: &[f64], lo: f64, hi: f64, o: &Options, limited: boo
         worst,
         verdict,
         notices,
+        peaks: None,
     }
 }
 
@@ -621,11 +655,16 @@ fn not_covered(
                 _ if lo < BAND_B.f0 => "A".into(),
                 _ => "B".into(),
             },
-            if cls.has_avg() { "QP or AVG" } else { "QP" }
+            match cls.has_avg() {
+                _ if cls.first() == Detector::Peak => "the peak",
+                true => "QP or AVG",
+                false => "QP",
+            }
         ));
         return open;
     }
-    if !qp {
+    open.extend(cls.own().and_then(|t| t.unread).map(String::from));
+    if !qp && cls.has_first() {
         open.push(
             "--det leaves out the quasi-peak detector, and the average says nothing about its limit"
                 .into(),

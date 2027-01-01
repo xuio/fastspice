@@ -720,7 +720,30 @@ impl Curve {
         let u = log2(f / self.f[i - 1]) / log2(self.f[i] / self.f[i - 1]);
         Some(self.db[i - 1] + u * (self.db[i] - self.db[i - 1]))
     }
+
+    /// [`Curve::at`], but `None` between two points more than [`HOLE`] apart, too.
+    pub fn near(&self, f: f64) -> Option<f64> {
+        // 0.03 GHz of a file may not be 30 MHz to the last bit
+        let end = |x: f64| ((f - x).abs() < 1e-9 * x).then_some(x);
+        let f = (end(self.f[0]).or(end(self.f[self.f.len() - 1]))).unwrap_or(f);
+        let i = (self.f.partition_point(|&x| x <= f)).clamp(1, self.f.len() - 1);
+        (self.f[i] <= HOLE * self.f[i - 1]).then(|| self.at(f))?
+    }
+
+    /// Where [`Curve::near`] has no value from `lo` to `hi`.
+    pub fn holes(&self, lo: f64, hi: f64) -> Vec<(f64, f64)> {
+        let inside = (self.f.windows(2).map(|w| (w[0], w[1]))).filter(|w| w.1 > HOLE * w.0);
+        ([(lo, self.f[0])].into_iter().chain(inside))
+            .chain([(self.f[self.f.len() - 1], hi)])
+            .map(|(a, b)| (if a > lo { a } else { lo }, if b < hi { b } else { hi }))
+            .filter(|(a, b)| *a < b * (1.0 - 1e-9))
+            .collect()
+    }
 }
+
+/// Points of a curve further apart than this are not joined: across a resonance of quality 5 a
+/// straight line is then at most 0.9 dB off, with 1.2 it would be 2.6 dB.
+const HOLE: f64 = 1.1;
 
 /// Which quantity of the run at the connector is known.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -164,6 +164,31 @@ impl<'a> Elab<'a> {
         self.vary_text(&Slot::Param(name.to_string()), text, env)
     }
 
+    /// The X line `card` as it is in this run: with another part on a place, or `None` for an
+    /// open one.
+    pub(super) fn vary_place<'c>(
+        &mut self,
+        card: &'c ElemCard,
+        env: usize,
+    ) -> Result<Option<&'c ElemCard>, LErr>
+    where
+        'a: 'c,
+    {
+        let lib = self.lib;
+        if env != 0 || lib.places.is_empty() {
+            return Ok(Some(card));
+        }
+        let name = self.cache.tokens(&card.text)[0].to_lowercase();
+        let Some(p) = lib.places.iter().find(|p| p.name == name) else {
+            return Ok(Some(card));
+        };
+        let own = p.own.map_or(String::new(), |k| k.to_string());
+        match self.vary_text(&Slot::Part(name), &own, env)? {
+            Some(k) => (p.card(&k)).map_err(|m| err("fs:vary:value", format!("{}: {m}", p.name))),
+            None => Ok(Some(card)),
+        }
+    }
+
     /// Start of an element card: the `key=value` parameters of the run.
     pub(super) fn vary_card(
         &mut self,

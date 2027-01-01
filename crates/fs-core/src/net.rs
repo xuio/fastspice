@@ -408,16 +408,26 @@ impl<'a> NetRun<'a> {
         })
     }
 
+    /// Whether there is a network to solve.
+    pub fn any(&self) -> bool {
+        !self.nets.is_empty()
+    }
+
+    /// Whether one wants noise: its sources are those of the last `Engine::ac_freq`.
+    pub fn noise(&self) -> bool {
+        self.nets.iter().any(|n| n.noise.is_some())
+    }
+
     /// Solve every network at the frequencies of one chunk, before its rows are written.
-    /// `fdep`: the frequency-dependent part (re, im) of the matrix; then one frequency per call,
-    /// the one of the last `ac_freq`.
+    /// `fdep`: the frequency-dependent part (re, im) of the matrix per frequency; with
+    /// [`NetRun::noise`] one frequency per call, the one of the last `ac_freq`.
     /// Err: the first frequency that failed (the rows before it are valid) and the error.
     pub fn solve<E: Engine>(
         &mut self,
         p: &Plan,
         e: &mut E,
         freqs: &[f64],
-        fdep: Option<(&[f64], &[f64])>,
+        fdep: Option<&[(Vec<f64>, Vec<f64>)]>,
     ) -> Result<(), (usize, SimError)> {
         self.vals.clear();
         self.next = 0;
@@ -446,13 +456,17 @@ impl<'a> NetRun<'a> {
             let mut zs: Vec<&mut [C64]> = z.iter_mut().map(Vec::as_mut_slice).collect();
             let r = match fdep {
                 None => e.ac_multi_gc_lanes(AcSys::Reference, &net.gc, &ws, &rhs, &mut xs, &mut zs),
-                Some((fre, fim)) => {
-                    assert_eq!(m, 1, "frequency-dependent: one frequency at a time");
+                Some(fs) => {
                     let (g, c) = (net.gc.g(), net.gc.c());
-                    let y: Vec<C64> = (0..g.len())
-                        .map(|s| C64::new(g[s] + fre[s], ws[0] * c[s] + fim[s]))
+                    let ys: Vec<Vec<C64>> = (ws.iter().zip(fs))
+                        .map(|(w, (fre, fim))| {
+                            (0..g.len())
+                                .map(|s| C64::new(g[s] + fre[s], w * c[s] + fim[s]))
+                                .collect()
+                        })
                         .collect();
-                    e.ac_multi_lanes(AcSys::Reference, &[&y], &rhs, &mut xs, &mut zs)
+                    let yr: Vec<&[C64]> = ys.iter().map(Vec::as_slice).collect();
+                    e.ac_multi_lanes(AcSys::Reference, &yr, &rhs, &mut xs, &mut zs)
                 }
             };
             let done = r.as_ref().err().map_or(m, |(l, _)| *l);

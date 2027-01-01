@@ -46,13 +46,19 @@ def ddr(*args, **kwargs):
         "fastspice.ddr: this source build does not contain the memory interface test; the released "
         "fastspice programs, the Python wheels, the npm package and the playground do")
 
+def link(*args, **kwargs):
+    """The eye of a data link: in the released wheels, not in this source build."""
+    raise Unavailable(
+        "fastspice.link: this source build does not contain the eye of a data link; the released "
+        "fastspice programs, the Python wheels and the npm package do")
+
 
 __all__ = [
     "run", "run_many", "plan", "Circuit", "analyze", "AnalysisError", "Result", "Results", "Step", "Plan",
     "PlanPoint", "Fra", "SParams", "Spectrum", "HbSteps", "Sidebands",
     "Study", "RunResult", "scale", "add", "settle", "load_state", "State",
     "optimize", "OptResult", "tolerance", "TolResult", "StudyError",
-    "emc", "EmcResult", "ddr",
+    "emc", "EmcResult", "ddr", "link",
     "pulses", "pulse_lib", "write_pulse", "PulseError", "write_rlgc", "ibis",
     "SPEC_VERSION",
     "SPEC_VERSIONS", "NONDETERMINISTIC_STATS", "__version__",

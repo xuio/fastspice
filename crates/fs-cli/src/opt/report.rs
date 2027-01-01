@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use fs_analysis::json::{self, Obj};
-use fs_analysis::opt::{Goal, Param, Reached, Score, Slopes, Stop, Want};
+use fs_analysis::opt::{Goal, Neighbour, Param, Reached, Score, Slopes, Stop, Want};
 
 use super::input::{Input, Start, method_name};
 use super::{Done, Outcome, Tolerance};
@@ -106,6 +106,16 @@ fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
+/// The value of parameter `i` as a text: the part on a place, else the number.
+fn shown(o: &Outcome, i: usize, v: f64) -> String {
+    part(o, i, v).map_or_else(|| value(v), str::to_string)
+}
+
+fn part(o: &Outcome, i: usize, v: f64) -> Option<&str> {
+    let x = o.input.places.place(&o.input.space.params()[i].name)?;
+    x.list.get(v as usize).map(|p| p.text.as_str())
+}
+
 fn missed(goals: &[Goal], d: &Done) -> Vec<String> {
     (goals.iter().zip(&d.reached))
         .filter_map(|(g, r)| match (r.value, r.margin) {
@@ -172,6 +182,7 @@ fn headline(o: &Outcome) -> String {
         Some(b) => match b.score.class {
             0 if goals.iter().all(|g| !g.is_limit()) => "FINISHED".into(),
             0 => "ALL LIMITS MET".to_string(),
+            1 if o.none_meets() => "NO DESIGN MEETS ALL LIMITS".into(),
             1 => format!(
                 "LIMITS NOT MET: closest design {}",
                 missed(goals, b).join(", ")
@@ -235,7 +246,10 @@ fn no_effect(o: &Outcome) -> Vec<&Param> {
     (o.input.space.params().iter().enumerate())
         .filter(|(i, _)| {
             let mut n = near.iter().filter(|n| n.param == *i).peekable();
-            n.peek().is_some() && n.all(|n| bits(&o.designs[n.design - 1]) == bits(b))
+            let as_best = |d: &Done| {
+                bits(d) == bits(b) || o.searched_best.as_ref().is_some_and(|b| bits(d) == bits(b))
+            };
+            n.peek().is_some() && n.all(|n| as_best(&o.designs[n.design - 1]))
         })
         .map(|(_, p)| p)
         .collect()
@@ -248,10 +262,11 @@ fn start(o: &Outcome, i: usize) -> String {
         Start::Study if o.name.is_empty() => "given",
         Start::Study => "study file",
         Start::Deck => "deck",
+        Start::First => "first of the list",
         Start::Middle(_) => "middle of the range",
     };
     let v = o.input.space.params()[i].start_value();
-    format!("start {} ({from})", value(v))
+    format!("start {} ({from})", shown(o, i, v))
 }
 
 fn warnings(o: &Outcome) -> Vec<String> {
@@ -281,10 +296,11 @@ fn warnings(o: &Outcome) -> Vec<String> {
         ));
     }
     for p in no_effect(o) {
-        w.push(format!(
-            "{}: one step up or down changes no goal; does the deck use it?",
-            p.name
-        ));
+        let what = match p.is_choice() {
+            true => "no other part changes a goal; is it connected?",
+            false => "one step up or down changes no goal; does the deck use it?",
+        };
+        w.push(format!("{}: {what}", p.name));
     }
     w
 }
@@ -295,13 +311,14 @@ pub fn text(o: &Outcome) -> String {
     s.push_str(&way(o));
     let goals = o.input.goals.goals();
     let params = o.input.space.params();
-    if let Some(b) = o.best().filter(|b| b.score.class < 2) {
+    let best = o.best().filter(|b| b.score.class < 2 && !o.none_meets());
+    if let Some(b) = best {
         let edge = |i: usize| (o.edges.iter()).find(|e| e.0 == i).map(|e| e.1);
         let rows: Vec<Vec<String>> = (params.iter().enumerate())
             .map(|(i, p)| {
                 vec![
                     p.name.clone(),
-                    value(b.values[i]),
+                    shown(o, i, b.values[i]),
                     start(o, i),
                     match edge(i) {
                         Some(true) => "upper end of its range".into(),
@@ -322,6 +339,8 @@ pub fn text(o: &Outcome) -> String {
         let start = o.designs.first();
         for (i, (g, r)) in goals.iter().zip(&b.reached).enumerate() {
             let last = match r.margin {
+                // a total can be just at its limit: 0 %, not -0 %
+                Some(0.0) if g.name.starts_with("total.") => "0 %".into(),
                 Some(m) => format!("{} %", plain(100.0 * m, 2)),
                 None => match start.and_then(|d| d.reached[i].value) {
                     Some(v) => format!("(start design: {})", measured(v, g)),
@@ -334,7 +353,8 @@ pub fn text(o: &Outcome) -> String {
                 limit(g),
                 last,
             ];
-            let note = [unit(o.input.parts[i]), &b.at[i]];
+            // a total has no measured part
+            let note = [o.input.parts.get(i).map_or("", |p| unit(*p)), &b.at[i]];
             let note: Vec<&str> = note.into_iter().filter(|n| !n.is_empty()).collect();
             if !note.is_empty() {
                 row.push(note.join(", "));
@@ -353,6 +373,17 @@ pub fn text(o: &Outcome) -> String {
             );
         }
     }
+    if o.none_meets() {
+        none_meets(o, &mut s);
+    }
+    let [over, dearer] = o.not_run;
+    if over + dearer > 0 {
+        let _ = writeln!(
+            s,
+            "designs that got no run: {over} over the limit of a total, {dearer} with a worse total \
+             than a design that meets all limits"
+        );
+    }
     if o.best().is_none_or(|b| b.score.class == 2) {
         let rows = (params.iter().enumerate()).map(|(i, p)| vec![p.name.clone(), start(o, i)]);
         columns(&mut s, &rows.collect::<Vec<_>>());
@@ -366,11 +397,38 @@ pub fn text(o: &Outcome) -> String {
     for f in &o.files {
         let _ = writeln!(s, "waveforms of the best design: {}", f.display());
     }
-    if o.best().is_some_and(|b| b.score.class < 2) {
+    if o.proven() && best.is_some() {
+        s.push_str("PROVEN: of all combinations of the lists none is better.\n");
+    } else if best.is_some() {
         s.push_str("Best design found, not proven to be the best possible.\n");
     }
     tolerance(o, &mut s);
     s
+}
+
+/// How close each limit came by itself.
+fn none_meets(o: &Outcome, s: &mut String) {
+    let mut rows = vec![
+        ["goal", "closest", "wanted", "margin"]
+            .map(String::from)
+            .to_vec(),
+    ];
+    for (i, g) in o.input.goals.goals().iter().enumerate() {
+        let all = o.designs.iter().map(|d| &d.reached[i]);
+        let closest = all
+            .filter_map(|r| r.value.zip(r.margin))
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((v, m)) = closest {
+            let m = format!("{} %", plain(100.0 * m, 2));
+            rows.push(vec![g.name.clone(), measured(v, g), limit(g), m]);
+        }
+    }
+    s.push_str("each goal by itself, over all designs that were run:\n");
+    columns(s, &rows);
+    s.push_str(match o.proven() {
+        true => "PROVEN: no combination of the lists meets all limits.\n",
+        false => "This does not prove that there is none; a larger max_designs searches on.\n",
+    });
 }
 
 /// The second part of the report: the tolerance check.
@@ -440,6 +498,9 @@ fn check(o: &Outcome, b: &Done, s: &mut String) {
         return;
     };
     let bad: Vec<_> = near.iter().filter(|n| n.score.class > 0).collect();
+    if !o.input.places.places.is_empty() {
+        return next_best(o, b, near, s);
+    }
     let grid = o.input.space.params().iter().any(|p| p.levels().is_none());
     let what = match b.score.class {
         0 if goals.iter().any(Goal::is_limit) => {
@@ -479,6 +540,40 @@ fn check(o: &Outcome, b: &Done, s: &mut String) {
     }
 }
 
+/// The final check of a study with places: per place what came closest of the other parts.
+fn next_best(o: &Outcome, b: &Done, near: &[Neighbour], s: &mut String) {
+    let goals = o.input.goals.goals();
+    let objective = goals.iter().position(|g| !g.is_limit());
+    let mut rows = vec![];
+    for (i, p) in o.input.space.params().iter().enumerate() {
+        let next = (near.iter().filter(|n| n.param == i)).min_by_key(|n| n.score);
+        let row = match next.map(|n| (n, &o.designs[n.design - 1])) {
+            None => vec!["-".into(), "every other one is ruled out by a total".into()],
+            Some((n, d)) => {
+                let how = match objective.filter(|_| n.score.class == 0) {
+                    Some(k) => d.reached[k].value.map_or(String::new(), |v| {
+                        format!("{} {}", goals[k].name, measured(v, &goals[k]))
+                    }),
+                    None if n.score.class == 0 => "meets all limits too".into(),
+                    None => missed(goals, d).join(", "),
+                };
+                vec![shown(o, i, d.values[i]), how]
+            }
+        };
+        rows.push([vec![p.name.clone()], row].concat());
+    }
+    let better = match b.score.class == 0 && o.input.goals.limits_only() {
+        true => "",
+        false => ", none is better",
+    };
+    let n = count(near.len(), "design");
+    let _ = writeln!(
+        s,
+        "Every other part at every place, one at a time ({n}){better}. The closest:"
+    );
+    columns(s, &rows);
+}
+
 /// One line for a terminal.
 pub fn progress(i: &Input, designs: usize, runs: u64, best: usize, s: Score) -> String {
     let state = match s.class {
@@ -506,7 +601,7 @@ pub fn json(o: &Outcome) -> String {
     let goals = o.input.goals.goals();
     let params = o.input.space.params();
     let start = o.designs.first();
-    let best = o.best().filter(|b| b.score.class < 2);
+    let best = o.best().filter(|b| b.score.class < 2 && !o.none_meets());
     let result = match (o.stop, o.best().map(|b| b.score.class)) {
         (None, _) => "cancelled",
         (_, Some(0)) => "met",
@@ -529,15 +624,14 @@ pub fn json(o: &Outcome) -> String {
     };
     let value_of = |d: Option<&Done>, i: usize| d.and_then(|d| d.reached[i].value);
     let ps = params.iter().enumerate().map(|(i, p)| {
-        Obj::new()
-            .str("name", &p.name)
-            .opt("value", best.map(|b| b.values[i]))
-            .num("start", p.start_value())
+        named(o, i, best.map(|b| b.values[i]))
+            .raw("start", json_value(o, i, p.start_value()))
             .str(
                 "start_from",
                 match &o.input.starts[i] {
                     Start::Study => "study",
                     Start::Deck => "deck",
+                    Start::First => "first",
                     Start::Middle(_) => "middle",
                 },
             )
@@ -562,12 +656,10 @@ pub fn json(o: &Outcome) -> String {
             .opt("start_value", value_of(start, i))
             .finish()
     });
-    let near = o.neighbours.as_ref().map(|l| {
+    let near = o.neighbours.as_ref().filter(|_| best.is_some()).map(|l| {
         json::arr(l.iter().map(|n| {
             let d = &o.designs[n.design - 1];
-            Obj::new()
-                .str("name", &params[n.param].name)
-                .num("value", d.values[n.param])
+            named(o, n.param, Some(d.values[n.param]))
                 .int("design", n.design)
                 .bool("meets_limits", n.score.class == 0)
                 .raw(
@@ -582,7 +674,8 @@ pub fn json(o: &Outcome) -> String {
             .fold(Obj::new(), |j, (n, v)| j.num(n, *v))
             .finish()
     });
-    Obj::new()
+    let number = o.best.filter(|_| !o.none_meets());
+    let head = Obj::new()
         .str("format", "fastspice-opt-1")
         .str("study", &o.name)
         .str("deck", &o.deck)
@@ -595,7 +688,7 @@ pub fn json(o: &Outcome) -> String {
         .int("designs_with_check", o.designs.len())
         .int("runs", o.runs)
         .int("repeats", o.repeats)
-        .raw("best", o.best.map_or("null".into(), |b| b.to_string()))
+        .raw("best", number.map_or("null".into(), |b| b.to_string()))
         .raw("params", json::arr(ps))
         .raw("goals", json::arr(gs))
         .raw("neighbours", near.unwrap_or_else(|| "null".into()))
@@ -611,8 +704,25 @@ pub fn json(o: &Outcome) -> String {
             "warnings",
             json::arr(warnings(o).iter().map(|w| json::str(w))),
         )
-        .raw("tolerance", tolerance_json(o))
-        .finish()
+        .raw("tolerance", tolerance_json(o));
+    if o.input.places.places.is_empty() {
+        return head.finish();
+    }
+    (head
+        .int("over_a_total", o.not_run[0])
+        .int("worse_total", o.not_run[1]))
+    .bool("proven", o.proven())
+    .finish()
+}
+
+/// `"name": ..., "value": ...` of parameter `i`.
+fn named(o: &Outcome, i: usize, v: Option<f64>) -> Obj {
+    let v = v.map_or("null".into(), |v| json_value(o, i, v));
+    (Obj::new().str("name", &o.input.space.params()[i].name)).raw("value", v)
+}
+
+fn json_value(o: &Outcome, i: usize, v: f64) -> String {
+    part(o, i, v).map_or_else(|| json::opt(Some(v)), json::str)
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@
 //! See `README.md` for the API and the invariants.
 
 mod ac;
+mod acfix;
 mod bias;
 mod bpprobe;
 mod check;
@@ -19,6 +20,8 @@ mod engine;
 mod g16cut;
 mod guards;
 mod hb;
+mod heat;
+mod heatround;
 mod hooks;
 mod inspect;
 mod jit;
@@ -34,6 +37,7 @@ mod oppin;
 mod options;
 mod parts;
 mod plan;
+pub mod pop;
 mod sim;
 mod spot;
 mod steady;
@@ -52,6 +56,7 @@ mod transtate;
 /// with the same API, so the switch was this one line.
 use fs_lu as lu;
 
+pub use acfix::Kept;
 #[doc(hidden)]
 pub use bpprobe::BypassProbe;
 pub use check::DiffReport;
@@ -74,7 +79,7 @@ pub use parts::parts;
 pub use plan::{Plan, PlanOptions, PlanStats, plan, plan_shared, plan_shared_cached, plan_with};
 pub use plan::{node_names, terminal_currents};
 pub use sim::{
-    EdgeHits, ExecTier, G1Cuts, G12Hit, G16Hit, G17Hit, GuardStats, OpPath, RunStats, Sim,
+    EdgeHits, ExecTier, G1Cuts, G12Hit, G16Hit, G17Hit, GuardStats, OpPath, OpStart, RunStats, Sim,
     SimError, Unchecked, fp_env_check,
 };
 pub use steady::SteadyReport;

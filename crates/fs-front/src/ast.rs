@@ -40,6 +40,18 @@ pub enum Ast {
     },
 }
 
+impl Ast {
+    /// A comparison or a combination of comparisons: its value is true or false.
+    fn is_condition(&self) -> bool {
+        use BinOp::{And, Eq, Ge, Gt, Le, Lt, Ne, Or, Xor};
+        match self {
+            Ast::Bin(op, ..) => matches!(op, Eq | Ne | Lt | Le | Gt | Ge | And | Or | Xor),
+            Ast::Syn(_, x) => x.is_condition(),
+            _ => false,
+        }
+    }
+}
+
 /// Spellings LTspice accepts only in some contexts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Syn {
@@ -243,6 +255,17 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, ExprError> {
                 toks.push(Tok::Op(if glued { NAME_NE } else { op }));
                 i += op.len();
             }
+            // `table[x1, y1, x2, y2](x)`, the brackets of this word only
+            None if c == '['
+                && matches!(toks.last(), Some(Tok::Id(w)) if w.eq_ignore_ascii_case("table")) =>
+            {
+                toks.push(Tok::Op("["));
+                i += 1;
+            }
+            None if c == ']' && toks.contains(&Tok::Op("[")) => {
+                toks.push(Tok::Op("]"));
+                i += 1;
+            }
             None => return Err(ExprError(format!("unexpected character {c:?} in {s:?}"))),
         }
     }
@@ -255,7 +278,7 @@ const NAME_NE: &str = "!=(name)";
 /// Expression syntax of a dialect: which operators exist and how they bind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Syntax {
-    /// LTspice/PSpice: `^` is XOR (low precedence); `**` is power, right-associative and
+    /// LTspice: `^` is XOR (low precedence); `**` is power, right-associative and
     /// looser than unary minus (`-2**2` = 4, `2**3**2` = 512).
     #[default]
     Lt,
@@ -263,6 +286,9 @@ pub enum Syntax {
     /// tighter than unary minus: `-2^2` = -4, `2^3^2` = 64 (oracle probes
     /// tests/decks/front/ng/ng_expr*).
     Ng,
+    /// PSpice files (P10): as LTspice, but `^` is `**`, and both are left-associative:
+    /// `-2^2` = 4, `2^3^2` = 64. Between two conditions `^` is the exclusive or.
+    Ps,
 }
 
 /// Binding power of the LTspice boolean operators `|`, `^`, `&` (one level, below comparisons).
@@ -279,13 +305,19 @@ fn binary(op: &str, syn: Syntax) -> Option<(u8, BinOp)> {
         // ngspice: `&&` binds tighter than `||` (C precedence)
         return Some((BOOL_BP + 2, BinOp::And));
     }
+    if syn == Syntax::Ps && op == "^" {
+        return binary("**", syn);
+    }
     Some(match op {
         // `|`, `^` and `&` share one level, left-associative: `1|0&0` = 0, `1^1&0` = 0,
         // `1|1^1` = 0 in B sources, `.param` and `.meas` (LTspice 17.2.4 probes
         // tests/decks/front/exprbool)
         "||" | "|" => (BOOL_BP, BinOp::Or),
         "^" => (BOOL_BP, BinOp::Xor),
-        "&&" | "&" => (BOOL_BP, BinOp::And),
+        // LTspice has no `&&` and no `||`; where they are read (files for SIMetrix), `&&` binds
+        // tighter
+        "&&" => (BOOL_BP + 1, BinOp::And),
+        "&" => (BOOL_BP, BinOp::And),
         "==" | "=" => (5, BinOp::Eq),
         "!=" | "<>" | NAME_NE => (5, BinOp::Ne),
         "<" => (5, BinOp::Lt),
@@ -331,9 +363,14 @@ impl Parser<'_> {
     }
 
     fn expr(&mut self, min_bp: u8) -> Result<Ast, ExprError> {
+        fs_spec::stack::check(0);
         let mut left = self.prefix()?;
+        let mut terms = 0;
         while let Some(Tok::Op(o)) = self.peek() {
             let op = *o;
+            // each one puts what is there a level deeper
+            terms += 1;
+            fs_spec::stack::check(terms);
             if op == "?" && min_bp <= 1 {
                 self.pos += 1;
                 let a = self.expr(0)?;
@@ -342,16 +379,19 @@ impl Parser<'_> {
                 left = Ast::Tern(Box::new(left), Box::new(a), Box::new(b));
                 continue;
             }
-            let Some((bp, bop)) = binary(op, self.syn) else {
+            let Some((bp, mut bop)) = binary(op, self.syn) else {
                 break;
             };
             if bp < min_bp {
                 break;
             }
             self.pos += 1;
-            // LTspice `**` is right-associative; ngspice's power is left-associative
+            // LTspice `**` is right-associative; the others' power is left-associative
             let right_assoc = bop == BinOp::Pow && self.syn == Syntax::Lt;
             let right = self.expr(if right_assoc { bp } else { bp + 1 })?;
+            if bop == BinOp::Pow && op == "^" && left.is_condition() && right.is_condition() {
+                bop = BinOp::Xor;
+            }
             left = Ast::Bin(bop, Box::new(left), Box::new(right));
             let syn = match op {
                 "&&" => Some(Syn::AndAnd),
@@ -411,7 +451,7 @@ impl Parser<'_> {
                 // ngspice has one number reader for both contexts; LTspice's B-source reader
                 // (`lt_value`) is its own
                 let n = match self.syn {
-                    Syntax::Lt => lt_value(&text).unwrap_or(p),
+                    Syntax::Lt | Syntax::Ps => lt_value(&text).unwrap_or(p),
                     Syntax::Ng => p,
                 };
                 Ok(if n.to_bits() == p.to_bits() {
@@ -454,6 +494,19 @@ impl Parser<'_> {
                     }
                     self.take_op(")")?;
                     Ok(Ast::Call(name.to_ascii_lowercase(), args))
+                } else if self.peek_op("[") {
+                    // SIMetrix's `table[pairs](x)` (public reference, Using Expressions) is
+                    // `table(x, pairs)`
+                    let mut args = vec![Ast::Num(0.0)];
+                    while args.len() == 1 || self.peek_op(",") {
+                        self.pos += 1;
+                        args.push(self.expr(0)?);
+                    }
+                    self.take_op("]")?;
+                    self.take_op("(")?;
+                    args[0] = self.expr(0)?;
+                    self.take_op(")")?;
+                    Ok(Ast::Call("table".into(), args))
                 } else {
                     Ok(Ast::Name(name.to_ascii_lowercase()))
                 }

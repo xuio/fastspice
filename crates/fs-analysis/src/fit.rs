@@ -69,9 +69,11 @@ impl Answer {
         4 * (a + b) >= 3 * (self.left[0].len() + self.left[1].len())
     }
 
-    /// The lines kept out got better by at least half as much as those used.
+    /// The lines kept out got better by at least half as much as those used, in dB or as a part
+    /// of what they were off before (they may have been nearer from the start).
     pub fn carries(&self) -> bool {
-        self.before.1 - self.after.1 >= 0.5 * (self.before.0 - self.after.0)
+        let ([a, b], [c, d]) = ([self.before.0, self.after.0], [self.before.1, self.after.1]);
+        c - d >= 0.5 * (a - b) || (c - d) * a >= 0.5 * (a - b) * c
     }
 
     pub fn word(&self, i: usize) -> Word {

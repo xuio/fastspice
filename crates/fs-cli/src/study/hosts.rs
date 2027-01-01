@@ -289,8 +289,9 @@ impl Hosts {
     pub(super) fn lanes(&self) -> usize {
         let all = lock(&self.0.all);
         let of = |h: &Host| match h.state {
-            State::Starting => h.spec.jobs.unwrap_or(UNKNOWN),
-            _ => h.slots,
+            State::Ready => h.slots,
+            // (one that was dropped may come back)
+            _ => h.spec.jobs.unwrap_or(UNKNOWN),
         };
         all.hosts.iter().map(of).sum()
     }
@@ -307,6 +308,8 @@ impl Drop for Hosts {
         {
             let mut all = lock(&self.0.all);
             all.closed = true;
+            // a machine that waits for its next try ends at once
+            self.0.change.notify_all();
             for h in &mut all.hosts {
                 if h.runs.0 > 0 {
                     warn(
@@ -478,35 +481,46 @@ impl Inner {
         (unit, over(c))
     }
 
-    /// Keeps the connection to the machine `i`.
+    /// Keeps the connection to the machine `i`. After [`MAX_HOST_FAILURES`] without a finished run
+    /// it is dropped, so nothing waits for it, and tried again until the study ends
+    /// ([`dist::pause`]).
     fn serve(self: Arc<Self>, i: usize) {
-        for failed in 1.. {
-            let r = self.link(i, failed == 1);
+        let (mut first, mut failed) = (true, 0);
+        loop {
+            let before = lock(&self.all).hosts[i].runs.0;
+            let r = self.link(i, std::mem::take(&mut first));
             let mut all = lock(&self.all);
             if all.closed {
                 return;
             }
             let h = &mut all.hosts[i];
+            failed = if h.runs.0 > before { 1 } else { failed + 1 };
+            let busy = h.busy;
             h.forget();
-            h.state = if r.is_err() || failed >= MAX_HOST_FAILURES {
+            let out = h.state == State::Dropped;
+            let over = r.is_err();
+            h.state = if over || failed >= MAX_HOST_FAILURES {
                 State::Dropped
             } else {
                 State::Starting
             };
             match r {
+                // it came back as another build: the others go on without it
+                Err(m) if out => warn(&h.spec, &format!("{m}; not tried again")),
                 Err(m) => all.error = Some(StudyError::Input(vec![m])),
-                Ok(why) if h.state == State::Dropped => {
-                    warn(&h.spec, &format!("{why}; dropped after {failed} failures"));
-                }
-                Ok(why) => warn(&h.spec, &format!("{why}; reconnecting")),
+                // said once
+                Ok(_) if out => {}
+                Ok(why) => warn(&h.spec, &dist::lost(&why, busy, "run", failed)),
             }
-            let over = all.hosts[i].state == State::Dropped;
-            drop(all);
             self.change.notify_all();
             if over {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(500 << failed.min(4)));
+            let pause = dist::pause(failed);
+            let wait = self.change.wait_timeout_while(all, pause, |a| !a.closed);
+            if wait.unwrap_or_else(|e| e.into_inner()).0.closed {
+                return;
+            }
         }
     }
 
@@ -590,7 +604,11 @@ impl Inner {
                 if let Some(m) = info.other_build(&h.spec) {
                     return Ok(Some(m));
                 }
+                let back = h.state == State::Dropped;
                 h.ready(info.slots);
+                if back {
+                    warn(&h.spec, "is back and takes runs again");
+                }
             }
             wire::R_PONG => {
                 h.fits = h.slots;
@@ -633,6 +651,8 @@ impl Inner {
                     h.ended.insert(unit, (kind, note));
                 }
             }
+            // (a try that failed is not told)
+            wire::R_FAIL if h.state == State::Dropped => {}
             wire::R_FAIL => warn(&h.spec, &d.str()?),
             k => return Err(io::Error::other(format!("unexpected frame kind {k}"))),
         }

@@ -37,24 +37,18 @@ fn message<'a>(d: &'a Deck, key: &str) -> &'a str {
         .map_or_else(|| panic!("no {key}: {:?}", d.diagnostics), |x| &x.message)
 }
 
-/// The FREQ decline holds for every analysis, and its text says so.
+/// A FREQ table runs in `.op`, `.dc` and `.ac`; `.tran` is refused and names the way out.
 #[test]
-fn freq_table_decline_names_every_analysis() {
-    for (k, card) in [".ac dec 5 1 1k", ".tran 1m"].iter().enumerate() {
-        for (up, dp) in [(Dialect::PSpice, "ps"), (Dialect::LtSpice, "lt")] {
-            let d = deck_as(
-                &format!("freq{k}{dp}"),
-                &format!(
-                    "V1 a 0 AC 1\nE1 b 0 FREQ {{V(a)}} = (1,0,0) (1k,-3,-45)\nR1 b 0 1k\n{card}"
-                ),
-                Some(up),
-            );
-            let key = format!("{dp}:abm:freq");
-            assert_eq!(stops(&d), [key.as_str()]);
-            let m = message(&d, &key);
-            assert!(m.contains("any analysis"), "{m}");
-            assert!(!m.contains("transient"), "{m}");
-        }
+fn a_freq_table_has_no_tran() {
+    for up in [Dialect::PSpice, Dialect::LtSpice] {
+        let d = |card: &str| {
+            let t = "V1 a 0 AC 1\nE1 b 0 FREQ {V(a)} = (1,0,0) (1k,-3,-45)\nR1 b 0 1k\n";
+            deck_as(&format!("freq{up:?}"), &format!("{t}{card}"), Some(up))
+        };
+        assert_eq!(stops(&d(".ac dec 5 1 1k")), [""; 0]);
+        let t = d(".tran 1m");
+        assert_eq!(stops(&t), ["lt:abm:freq:tran"]);
+        assert!(message(&t, "lt:abm:freq:tran").contains(".snp"));
     }
 }
 
@@ -129,7 +123,7 @@ fn resistor_model_after_value() {
         let d = run("nl", "R1 in 0 100 noiseless", ".model noiseless R (TC1=1)");
         assert_eq!(num(inst(&d, "r1"), "noiseless"), Some(1.0));
         assert_eq!(num(inst(&d, "r1"), "mtc1"), None);
-        // the model's R: replaced by the value in ngspice, declined in PSpice (not probed)
+        // the model's R: replaced by the value in ngspice, declined in PSpice files
         let d = run("scale", "R1 in 0 100 RMOD", ".model RMOD R (R=2)");
         if dl != Dialect::PSpice {
             assert_eq!(num(inst(&d, "r1"), "value"), Some(100.0));
@@ -300,7 +294,7 @@ fn file_of_the_card_decides() {
     assert_eq!(find(&d, "m1").temp, None);
     assert_eq!(find(&d, "d1").temp, Some(85.0));
     assert_eq!(num(&find(&d, "r1"), "mtc1"), None);
-    // what is not known of PSpice stays a decline
+    // two readings are possible in a PSpice file: a decline
     let d = run("psr", ps, l2, "R=2", "");
     assert_eq!(stops(&d), ["lt:elem:R:model"]);
     let d = run("psb", ps, "LEVEL=8", "TC1=2m", "");
@@ -442,5 +436,84 @@ fn assertion_unsupported_is_loud() {
                 assert!(s.iter().all(|x| x == w), "{p}: {s:?}");
             }
         }
+    }
+}
+
+/// Settings of PSpice's own solver and output file do not stop a PSpice deck and are named
+/// in one notice; a setting that can change a result does, and so do all of them elsewhere.
+#[test]
+fn settings_of_a_pspice_deck() {
+    let ckt = "V1 a 0 1\nR1 a b 1k\nC1 b 0 1u IC=0.25\n.lib \"nom.lib\"\n";
+    let set = ".OPTIONS ADVCONV STEPGMIN\n.options PREORDER THREADS= 8 RELTOL=1m LIST\n\
+               .AUTOCONVERGE ITL1=1000 ITL2=1000 ITL4=1000 RELTOL=0.05 ABSTOL=1.0E-6 VNTOL=.001 \
+               PIVTOL=1.0E-10\n.options advconv\n";
+    let tran = ".EXTERNAL INPUT a\n.TRAN/OP 0 1m 0 1u SKIPBP\n";
+    let d = deck_as("set", &format!("{ckt}{set}{tran}"), Some(Dialect::PSpice));
+    assert_eq!(stops(&d), [""; 0]);
+    let m = message(&d, "ps:settings-not-used");
+    assert!(
+        m.starts_with("not used: ADVCONV, STEPGMIN, PREORDER, THREADS, LIST, .AUTOCONVERGE, .EXTERNAL, /OP OF .TRAN ("),
+        "{m}"
+    );
+    assert_eq!(
+        d.diagnostics
+            .iter()
+            .filter(|x| x.key == "ps:settings-not-used")
+            .count(),
+        1
+    );
+    assert!(message(&d, "lt:include:missing").contains("--lib"));
+    let c = &d.circuits[0];
+    assert_eq!(c.options.reltol, Some(1e-3));
+    assert!(c.options.other.is_empty(), "{:?}", c.options.other);
+    assert!(matches!(
+        c.analyses[0],
+        fs_ir::Analysis::Tran { uic: true, .. }
+    ));
+    // not in the list: left for the core, which declines it by name
+    let d = deck_as(
+        "res",
+        &format!("{ckt}.options icres=1\n{tran}"),
+        Some(Dialect::PSpice),
+    );
+    assert_eq!(&*d.circuits[0].options.other[0].key, "icres");
+    // every other deck as before
+    for up in [Dialect::LtSpice, Dialect::Ngspice] {
+        let d = |t: &str| deck_as(&format!("set{up:?}"), t, Some(up));
+        let o = d("V1 a 0 1\nR1 a 0 1k\n.options advconv\n.op");
+        assert_eq!(&*o.circuits[0].options.other[0].key, "advconv");
+        assert_eq!(
+            stops(&d("V1 a 0 1\nR1 a 0 1k\n.tran 1m skipbp")),
+            ["syntax:tran"]
+        );
+        assert_eq!(
+            stops(&d("V1 a 0 1\nR1 a 0 1k\n.lib nom.lib\n.op")),
+            ["lt:include:missing"]
+        );
+        for w in ["autoconverge", "external", "tran/op"] {
+            let a = d(&format!("V1 a 0 1\nR1 a 0 1k\n.{w} 1m\n.op"));
+            assert!(stops(&a)[0].ends_with(&format!(":dot:unknown:{w}")));
+        }
+    }
+}
+
+/// Without PSpice's library a part that only it defines stops the run, whatever its kind.
+#[test]
+fn a_part_of_the_missing_library_stops() {
+    for part in [
+        "D1 a 0 D1N4148",
+        "Q1 a a 0 Q2N2222",
+        "X1 a 0 uA741",
+        "R1 a 0 RMOD 1k",
+        "C1 a 0 CMOD 1u",
+        "L1 a 0 LMOD 1u",
+        "S1 a 0 a 0 SMOD",
+        "L1 a 0 1u\nL2 a 0 1u\nK1 L1 L2 0.9 KCORE",
+        "L1 a 0 10\nK1 L1 0.9 KCORE",
+    ] {
+        let t = format!("V1 a 0 1\nR9 a 0 1k\n{part}\n.lib \"nom.lib\"\n.op");
+        let d = deck_as("nom", &t, Some(Dialect::PSpice));
+        println!("{part}: {:?}", d.diagnostics);
+        assert!(!stops(&d).is_empty(), "{part}: {:?}", d.diagnostics);
     }
 }

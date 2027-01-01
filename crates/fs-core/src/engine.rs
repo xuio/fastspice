@@ -238,6 +238,8 @@ pub(crate) struct Bufs {
     pub snap_s0: Vec<f64>,
     /// G7 scratch (LU dimension).
     pub g7: Vec<f64>,
+    /// (op.rs `op_loose`): G7 with the wide limit for node voltages.
+    pub g7_loose: bool,
     /// G17 scratch: residual, then correction (LU dimension), and the unrefined iterate.
     pub g17_r: Vec<f64>,
     pub g17_x: Vec<f64>,
@@ -695,8 +697,9 @@ pub(crate) fn fused_rows(
 /// of that kind is at most `G7_E_REL` times the largest `|x_k|` of that kind; NaN fails. A
 /// near-singular matrix (e.g. a step far below the time constants of the circuit) gives an `e`
 /// as large as the solution or larger, and the node test with `e` would then accept any
-/// iterate.
-pub(crate) fn g7_meaningful(p: &Plan, b: &Bufs) -> bool {
+/// iterate. In a transient (`tran`) branch currents may also be uncertain by `G7_TRAN_E_ABSTOL *
+/// abstol`: after an edge in a quiet circuit they are all still near 0.
+pub(crate) fn g7_meaningful(p: &Plan, b: &Bufs, tran: bool) -> bool {
     // per kind (node, branch) the running maxima in scalars, updated by selects: the same
     // `fmax` sequence per kind as indexing a 2-array by kind, without its store-to-load chain
     let (mut en, mut eb, mut xn, mut xb) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
@@ -713,7 +716,17 @@ pub(crate) fn g7_meaningful(p: &Plan, b: &Bufs) -> bool {
         (eb, xb) = if br { (e_b, x_b) } else { (eb, xb) };
     }
     let rel = fs_spec::guards::G7_E_REL;
-    en <= rel * xn && eb <= rel * xb
+    let rel_n = if b.g7_loose {
+        fs_spec::guards::G7_LOOSE_E_REL
+    } else {
+        rel
+    };
+    let floor = if tran {
+        fs_spec::guards::G7_TRAN_E_ABSTOL * p.opts.abstol
+    } else {
+        0.0
+    };
+    en <= rel_n * xn && eb <= fs_spec::fmax(rel * xb, floor)
 }
 
 /// G17 componentwise probe move test: the
@@ -1128,6 +1141,11 @@ pub(crate) trait Engine {
     /// an extended-precision residual of the last load's system moves some unknown beyond the
     /// node-test tolerance (the double-precision solve does not resolve the node test).
     fn solve_unresolved(&mut self) -> bool;
+    /// (op.rs `op_loose`): G7 with the wide limit for node voltages from now on.
+    fn g7_loose(&mut self, on: bool);
+    /// The node voltage of the committed iterate with the largest attainable precision
+    /// (G7's estimate), when that is beyond G7's usual limit.
+    fn g7_beyond(&mut self) -> Option<(usize, f64)>;
     /// The OP was found by inspection: forwarded to every group's `Group::op_by_inspection`.
     fn op_by_inspection(&mut self);
     /// The OP last resort (op.rs `last_resort`): forwarded to every group's
@@ -1172,6 +1190,10 @@ pub(crate) trait Engine {
     fn ac_load(&mut self, ic: &IterCx) -> Result<(), IterOut>;
     /// The frequency-dependent cells at `omega` (`Group::ac_freq`).
     fn ac_freq(&mut self, omega: f64);
+    /// [`Engine::ac_freq`], needed only for the instances `of`.
+    fn ac_freq_of(&mut self, omega: f64, _of: &[bool]) {
+        self.ac_freq(omega);
+    }
     /// `.tf`: the rows with an undefined DC gain (`Group::tf_undefined`), after `ac_load`.
     fn tf_undefined(&self, out: &mut Vec<fs_ir::UnknownId>);
     fn ac_bufs(&self) -> &AcBufs;
@@ -1322,6 +1344,8 @@ pub(crate) trait Engine {
     /// `.dc`: a point is about to be solved; `Group::dc_point` on every group, with the present
     /// unknowns as the previous point's solution unless `first`.
     fn dc_point(&mut self, sc: &StepCx, first: bool, last: bool);
+    /// `.dc temp`: the last accepted point's states `(slot, value)`; `Group::dc_memory`.
+    fn dc_memory(&mut self, kept: &[(usize, f64)]);
     /// `.hb`: the selected groups (by plan group index) enter the transient phase and
     /// write their CONST cells; the other groups keep the operating point's phase.
     fn hb_begin(&mut self, sel: &[bool]) -> Result<(), String>;
@@ -1433,6 +1457,9 @@ impl AcLu {
 
 /// Small-signal cell arrays of one engine (per class, indexed like `Bufs::cells`).
 pub(crate) struct AcBufs {
+    /// The cells of the operating point's own matrix (`.heat`): unlike `g` with the parts that have
+    /// their rows per frequency and with what holds a node that only capacitors lead to.
+    pub op: [Vec<f64>; 3],
     pub g: [Vec<f64>; 3],
     pub c: [Vec<f64>; 3],
     pub sre: [Vec<f64>; 3],
@@ -1980,6 +2007,7 @@ impl<'p, F: TierImpl> Rt<'p, F> {
             snap_x: vec![0.0; p.n_unk],
             snap_s0: vec![0.0; p.n_states],
             g7: vec![0.0; p.n],
+            g7_loose: false,
             g17_r: vec![0.0; p.n],
             g17_x: vec![0.0; p.n_unk],
             g17_ys: vec![0.0; p.n + 1],
@@ -3068,7 +3096,7 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
                 res_passes += 1;
                 g7_estimate(self.p, &mut self.b);
             }
-            if !g7_meaningful(self.p, &self.b) {
+            if !g7_meaningful(self.p, &self.b, ic.mode.phase == Phase::Tran) {
                 // no significant digits: G7 grants nothing (outcome unchanged)
                 g7_void = true;
             } else if conv || g7_node_test(self.p, &self.b) {
@@ -3664,6 +3692,26 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         }
     }
 
+    fn g7_loose(&mut self, on: bool) {
+        self.b.g7_loose = on;
+    }
+
+    fn g7_beyond(&mut self) -> Option<(usize, f64)> {
+        let (p, b) = (self.p, &mut self.b);
+        // the estimate reads `x_new`, the committed iterate is `x`
+        std::mem::swap(&mut b.x, &mut b.x_new);
+        g7_estimate(p, b);
+        std::mem::swap(&mut b.x, &mut b.x_new);
+        let node = |&i: &usize| !matches!(p.unk_kind[i], fs_ir::UnknownKind::Branch);
+        let top = (1..p.n_unk).filter(node);
+        let xn = (top.clone()).fold(0.0, |m, i| fs_spec::fmax(m, b.x[i].abs()));
+        let (u, e) = top.fold((0, 0.0), |(u, m), i| {
+            let e = b.g7[i - 1].abs();
+            if e > m { (i, e) } else { (u, m) }
+        });
+        (e > fs_spec::guards::G7_E_REL * xn).then_some((u, e))
+    }
+
     fn solve_unresolved(&mut self) -> bool {
         let (p, b) = (self.p, &mut self.b);
         dd_residual(rows(p), &b.a, &b.x, &b.rhs, &mut b.g17_r);
@@ -3908,6 +3956,7 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         let p = self.p;
         let zero = |k: usize| vec![0.0; p.n_cells[k]];
         let mut a = Box::new(AcBufs {
+            op: self.b.cells.clone(),
             g: [
                 self.b.cells[0].clone(),
                 self.b.cells[1].clone(),
@@ -3994,6 +4043,11 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
     }
 
     fn ac_freq(&mut self, omega: f64) {
+        self.ac_freq_of(omega, &[]);
+    }
+
+    /// (empty `of`: all)
+    fn ac_freq_of(&mut self, omega: f64, of: &[bool]) {
         use fs_dev::api::{AcCx, AcFreq};
         let Some(a) = self.ac.as_deref_mut() else {
             return;
@@ -4013,7 +4067,11 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
                 re: [r0, r1, r2],
                 im: [i0, i1, i2],
             };
-            self.b.groups[pos].1.ac_freq(&cx, omega, &mut out);
+            let (gi, g) = &mut self.b.groups[pos];
+            let insts = &self.p.groups[*gi].insts;
+            if of.is_empty() || insts.iter().any(|&i| of[i as usize]) {
+                g.ac_freq_of(&cx, omega, of, &mut out);
+            }
         }
         // the frequency-dependent part of the groups' own-row probes
         for &pos in &a.freq_groups {
@@ -4331,6 +4389,15 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         }
     }
 
+    fn dc_memory(&mut self, kept: &[(usize, f64)]) {
+        for &(s, v) in kept {
+            self.b.st[1][s] = v;
+        }
+        for (_, g) in self.b.groups.iter_mut() {
+            g.dc_memory();
+        }
+    }
+
     fn dc_point(&mut self, sc: &StepCx, first: bool, last: bool) {
         let b = &mut self.b;
         for (_, g) in b.groups.iter_mut() {
@@ -4343,6 +4410,9 @@ impl<F: TierImpl> Engine for Rt<'_, F> {
         self.b.x.fill(0.0);
         for (_, g) in &self.b.groups {
             g.uic_row(&mut self.b.x);
+        }
+        for &n in self.p.circuit.heats.iter().flat_map(|h| &h.cold) {
+            self.b.x[n as usize] = keep[n as usize];
         }
         self.output(out);
         self.b.x.copy_from_slice(&keep);

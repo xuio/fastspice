@@ -4,6 +4,7 @@
 //! The limits decide the set-up: they belong to a V-network, a delta network, an asymmetric
 //! network, a current probe, a voltage probe or a CDNE ([`With`]).
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fs_emi::LimitClass;
@@ -13,9 +14,10 @@ use fs_emi::standards::cispr16_1_2 as std16;
 use super::scan::{Line, ROWS, Scan, bands, needs};
 use super::{Ctx, Group, Info, Reader, Refuse, Setup, TestType, Verdict, place};
 use crate::emc::deck::{REF, RET, outer};
-use crate::emc::plan::Port;
+use crate::emc::plan::{Port, texts};
 use crate::emcnet::{self, cm};
-use crate::study_file::{Data, Entry, number};
+use crate::emi;
+use crate::study_file::{Data, Entry, Problems, number, number_text};
 
 pub struct Emission;
 
@@ -76,11 +78,45 @@ impl<'a> Keys<'a> {
         }
         Ok(own.or(self.0.port.mains.map(|f| 1.0 / f)))
     }
+    /// Limits of the user: the rows themselves, or a file; `None`: `limits` has another name.
+    fn own(&self, fits: impl Fn(With) -> bool) -> Result<Option<LimitClass>, Refuse> {
+        let Some(e) = self.get("limits") else {
+            return Ok(None);
+        };
+        let own = match &e.value.data {
+            Data::List(_) => {
+                let mut p = Problems::new("");
+                let rows = texts(e, "limits", &mut p);
+                p.check().map_err(|p| Refuse::Plan(p.to_string()))?;
+                let name = format!("limits of [test.{}]", self.0.test.name);
+                limits::own(&name, rows.iter().map(String::as_str), number_text, true)
+            }
+            Data::Text(s) => match own_file(&self.0.plan.dir, s) {
+                Some(f) => emi::own_limits(&f, true),
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let own = own.map_err(Refuse::Plan)?;
+        match fits(own.with()) {
+            true => Ok(Some(own)),
+            false => Err(Refuse::Plan(format!(
+                "{}: limits in {} are not for this test",
+                own.id(),
+                own.unit()
+            ))),
+        }
+    }
     /// Limits of a test that is not conducted emission.
     pub fn table(&self, with: With) -> Result<LimitClass, Refuse> {
-        let all: Vec<&str> = (limits::all().filter(|t| t.with == with))
+        if let Some(l) = self.own(|w| w == with)? {
+            return Ok(l);
+        }
+        let mut all: Vec<&str> = (limits::all().filter(|t| t.with == with))
             .map(|t| t.id)
             .collect();
+        // one entry per distance
+        all.dedup();
         let name = self.text("limits")?.ok_or(Refuse::Plan(format!(
             "limits is missing: what the readings are held against, as \"{}\"",
             all[0]
@@ -98,6 +134,9 @@ impl<'a> Keys<'a> {
     }
     /// The limits by their name.
     pub fn limits(&self) -> Result<LimitClass, Refuse> {
+        if let Some(l) = self.own(|w| !matches!(w, With::Clamp | With::Antenna))? {
+            return Ok(l);
+        }
         let name = self.text("limits")?.ok_or(Refuse::Plan(
             "limits is missing: what the readings are held against, as \"cispr32b\"".into(),
         ))?;
@@ -127,6 +166,11 @@ impl<'a> Keys<'a> {
             },
         ))
     }
+}
+
+/// The file that `limits` of a plan in `dir` names; no built-in name has a dot.
+pub fn own_file(dir: &Path, limits: &str) -> Option<PathBuf> {
+    limits.contains('.').then(|| dir.join(limits.trim()))
 }
 
 fn ground(n: &str) -> bool {
@@ -428,8 +472,9 @@ impl TestType for Emission {
             );
         }
         let (long, step) = needs(limits, top, period);
+        let what = (limits.own()).map_or("quasi-peak and average, ", |_| "");
         notes.push(format!(
-            "limits: {}; quasi-peak and average, the highest readings of all lines",
+            "limits: {}; {what}the highest readings of all lines",
             limits.label()
         ));
         let mut whole = Setup {
@@ -457,6 +502,7 @@ impl TestType for Emission {
                 shift: 0.0,
                 unit: limits.unit(),
                 top,
+                curves: 0,
                 rows,
                 ranges: !c.plan.variants.is_empty(),
             }))

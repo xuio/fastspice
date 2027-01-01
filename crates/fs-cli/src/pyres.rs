@@ -111,8 +111,7 @@ pub fn worker_run(deck: &Path, o: &Opts, p: &PyJob) -> i32 {
         vectors: p.vectors.clone(),
         log: p.log,
         raw,
-        fra_old: None,
-        from_state: false,
+        ..JobRequest::default()
     };
     let ctl = Control {
         deadline,
@@ -465,9 +464,7 @@ fn get_step(d: &mut Dec<'_>) -> io::Result<StepResult> {
         messages,
         fra,
         // not in the file: only library callers read them, from their own runs
-        ahead: Vec::new(),
-        state: None,
-        period: None,
+        ..StepResult::default()
     })
 }
 
@@ -675,11 +672,10 @@ mod tests {
                         points: vec![(1e3, (1.0, -2.0), 0.01, Some((3.0, 4.0)))],
                         margins: Some(fs_spec::fra::Margins::NoCrossover),
                         end: 1e-3,
+                        doubt: vec![(1e3, 0.5)],
                     },
                 }],
-                ahead: Vec::new(),
-                state: None,
-                period: None,
+                ..StepResult::default()
             }],
             stepped: true,
             warnings: vec![Finding {

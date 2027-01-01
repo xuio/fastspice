@@ -257,7 +257,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "fs-analysis"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-dsp",
  "fs-emi",
@@ -268,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "fs-cli"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-analysis",
  "fs-core",
@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "fs-core"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-dev",
  "fs-dsp",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "fs-dev"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-expr",
  "fs-exprjit",
@@ -331,14 +331,14 @@ dependencies = [
 
 [[package]]
 name = "fs-dsp"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-libm",
 ]
 
 [[package]]
 name = "fs-emi"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-dsp",
  "fs-libm",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "fs-expr"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-ir",
  "fs-libm",
@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "fs-exprjit"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -371,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "fs-front"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-expr",
  "fs-ibis",
@@ -385,11 +385,11 @@ dependencies = [
 
 [[package]]
 name = "fs-ibis"
-version = "1.2.0"
+version = "1.3.0"
 
 [[package]]
 name = "fs-ir"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "fs-jit"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -409,11 +409,11 @@ dependencies = [
 
 [[package]]
 name = "fs-libm"
-version = "1.2.0"
+version = "1.3.0"
 
 [[package]]
 name = "fs-lu"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-libm",
  "fs-spec",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "fs-out"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-dsp",
  "fs-ir",
@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "fs-pwl"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-front",
  "fs-ir",
@@ -440,7 +440,7 @@ dependencies = [
 
 [[package]]
 name = "fs-py"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-cli",
  "fs-front",
@@ -454,7 +454,7 @@ dependencies = [
 
 [[package]]
 name = "fs-rssexec"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-spec",
  "libc",
@@ -462,7 +462,7 @@ dependencies = [
 
 [[package]]
 name = "fs-sparam"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-libm",
  "fs-lu",
@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "fs-spec"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-ir",
  "fs-libm",
@@ -480,18 +480,18 @@ dependencies = [
 
 [[package]]
 name = "fs-testgen"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-ir",
 ]
 
 [[package]]
 name = "fs-testkit"
-version = "1.2.0"
+version = "1.3.0"
 
 [[package]]
 name = "fs-va"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-libm",
  "fs-spec",
@@ -499,7 +499,7 @@ dependencies = [
 
 [[package]]
 name = "fs-wavecmp"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "fs-ir",
  "fs-libm",

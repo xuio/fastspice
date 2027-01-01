@@ -1,11 +1,12 @@
 //! What the optimizer reads from a study file and checks against the deck before anything runs.
 
-use fs_analysis::opt::{Goals, Kind, Method, Param, Series, Space, Want};
+use fs_analysis::opt::{Goals, Kind, Method, Param, Series, Space, Sum, Want};
 use fs_front::Source;
 use fs_front::vary::{Catalog, Nominal, Op, Override, Slot};
 use fs_out::AnalysisKind;
 use fs_out::meas::parse::{MeasSpec, parse_meas};
 
+use super::parts::Parts;
 use crate::study::{Part, reads_real};
 use crate::study_file::{self as file, Data, Entry, Problems, Span, StudyFile};
 
@@ -14,9 +15,13 @@ pub struct Input {
     pub space: Space,
     /// Per parameter: where its start value comes from.
     pub starts: Vec<Start>,
+    /// The measured ones, then the totals.
     pub goals: Goals,
-    /// How each goal reads a complex value.
+    /// How each measured goal reads a complex value.
     pub parts: Vec<Part>,
+    /// The places with a list of real parts, and the totals over them.
+    pub places: Parts,
+    pub sums: Vec<Sum>,
     pub method: Method,
     pub max_designs: Option<usize>,
     /// Every combination of the operating conditions, at least one (empty).
@@ -38,6 +43,8 @@ pub enum Start {
     Study,
     /// The value the deck has.
     Deck,
+    /// The first part of a list, which does not have the deck's.
+    First,
     /// The middle of the range, and why it is not the deck's value.
     Middle(String),
 }
@@ -52,11 +59,16 @@ pub fn method_name(m: Method) -> &'static str {
 }
 
 /// Reads `[optimize]`, `[param]`, `[goal]` and `[condition]` of `f` for the deck `src` with the
-/// cards `of`.
-pub fn read(f: &StudyFile, src: &mut Source, of: &Cards) -> Result<Input, Problems> {
+/// cards `of`. `places`: its `[parts]`.
+pub fn read(f: &StudyFile, src: &mut Source, of: &Cards, places: Parts) -> Result<Input, Problems> {
     let cat = &src.catalog();
     let mut p = Problems::new(&f.name);
     let (method, max_designs) = options(f, &mut p);
+    let chosen = !places.places.is_empty();
+    if chosen && method != Method::Auto {
+        let m = "[optimize] method: a study with [parts] has its own search; leave method out";
+        p.at(f.table("optimize").map_or(0, |e| e.line), m);
+    }
     let cards: Vec<MeasSpec> = (of.meas.iter())
         .filter_map(|m| parse_meas(m, AnalysisKind::Tran).ok())
         .collect();
@@ -73,6 +85,13 @@ pub fn read(f: &StudyFile, src: &mut Source, of: &Cards) -> Result<Input, Proble
                      each of them in the deck and give X as the parameter"
                 ),
             );
+            return None;
+        }
+        let held = places.holds(name);
+        if let Some(x) = held.filter(|_| table != "param" || places.place(name).is_none()) {
+            let m =
+                format!("{what}: the search chooses the part on {x}, so nothing of it is fixed");
+            p.at(line, m);
             return None;
         }
         let a = match cat.assign(&[name]) {
@@ -105,6 +124,8 @@ pub fn read(f: &StudyFile, src: &mut Source, of: &Cards) -> Result<Input, Proble
     let mut params = vec![];
     // per parameter: the deck's value, when the study file gives no start
     let mut open = vec![];
+    // per place: its number among the parameters, and where its start comes from
+    let mut first = vec![];
     match f.table("param") {
         None => p.at(0, "[param] is missing: what may the optimizer change?"),
         Some(t) => {
@@ -114,9 +135,32 @@ pub fn read(f: &StudyFile, src: &mut Source, of: &Cards) -> Result<Input, Proble
             }
             for e in list {
                 let known = name("param", e.key.trim(), e.line, &mut p);
+                if let Some(x) = places.place(&e.key) {
+                    let own = match known {
+                        Some(Nominal::Num(k)) => Some(k as usize),
+                        _ => None,
+                    };
+                    let from = match (x.start, own) {
+                        (Some(_), _) => Start::Study,
+                        (None, Some(_)) => Start::Deck,
+                        (None, None) => Start::First,
+                    };
+                    first.push((params.len(), from));
+                    let start = x.start.or(own).unwrap_or(0);
+                    match Param::choice(&x.name, x.list.len(), start) {
+                        Ok(x) => params.push(x),
+                        Err(m) => p.at(e.line, m),
+                    }
+                    open.push(None);
+                    continue;
+                }
                 if let Some((x, start)) = param(e, &mut p)
                     && let Some(v) = known
                 {
+                    if chosen && x.levels().is_none() {
+                        let m = "next to places with [parts] give a series, values or integer";
+                        p.at(e.line, format!("[param] {}: {m}", x.name));
+                    }
                     params.push(x);
                     open.push((!start).then_some(v));
                 }
@@ -168,18 +212,7 @@ pub fn read(f: &StudyFile, src: &mut Source, of: &Cards) -> Result<Input, Proble
             );
             continue;
         };
-        goals.push((
-            name.clone(),
-            match g.want {
-                file::Want::Limits { min, max } => Want::Limits {
-                    min,
-                    max,
-                    scale: g.scale,
-                },
-                file::Want::Minimize => Want::Minimize,
-                file::Want::Maximize => Want::Maximize,
-            },
-        ));
+        goals.push(wanted(g));
         parts.push(match g.part {
             file::Part::Db if reads_real(card, &cards, &of.funcs) => Part::Re,
             file::Part::Db => Part::Db,
@@ -190,13 +223,25 @@ pub fn read(f: &StudyFile, src: &mut Source, of: &Cards) -> Result<Input, Proble
         });
     }
     p.check()?;
+    goals.extend(f.totals.iter().map(wanted));
     let goals = Goals::new(&goals).map_err(|m| {
         // `goal NAME: ...` belongs to the line of NAME
         let of = |g: &&file::Goal| m.starts_with(&format!("goal {}:", g.name));
-        p.at(f.goals.iter().find(of).map_or(0, |g| g.line), &m);
+        p.at(
+            f.goals
+                .iter()
+                .chain(&f.totals)
+                .find(of)
+                .map_or(0, |g| g.line),
+            &m,
+        );
         p.clone()
     })?;
-    let starts = deck_starts(f, src, cat, &mut params, &open);
+    let mut starts = deck_starts(f, src, cat, &mut params, &open);
+    for (i, from) in first {
+        starts[i] = from;
+    }
+    let sums = places.sums(f, &params);
     let space = Space::new(params).map_err(|m| {
         p.at(0, m);
         p.clone()
@@ -206,11 +251,26 @@ pub fn read(f: &StudyFile, src: &mut Source, of: &Cards) -> Result<Input, Proble
         starts,
         goals,
         parts,
+        places,
+        sums,
         method,
         max_designs,
         conditions: f.combinations(),
         warnings,
     })
+}
+
+fn wanted(g: &file::Goal) -> (String, Want) {
+    let want = match g.want {
+        file::Want::Limits { min, max } => Want::Limits {
+            min,
+            max,
+            scale: g.scale,
+        },
+        file::Want::Minimize => Want::Minimize,
+        file::Want::Maximize => Want::Maximize,
+    };
+    (g.name.clone(), want)
 }
 
 fn options(f: &StudyFile, p: &mut Problems) -> (Method, Option<usize>) {

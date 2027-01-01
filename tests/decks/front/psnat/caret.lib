@@ -1,0 +1,10 @@
+* The power sign, own circuit (P10)
+* Simulator: PSPICE
+.SUBCKT PW a
+.param X={1+(2^3)}
+.func CUBE(Y) {Y^3}
+R1 a 0 {X}
+R2 a 0 {1+(2^3)}
+R3 a 0 {1+CUBE(2)}
+R4 a 0 {if(1<2, 2+(2^3), 0)}
+.ENDS

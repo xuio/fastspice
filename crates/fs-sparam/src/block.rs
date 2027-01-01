@@ -807,6 +807,28 @@ mod tests {
     }
 
     #[test]
+    fn a_first_point_far_below_the_second() {
+        // skin effect: S goes with the root of the frequency, not with its square
+        let z = |f: f64| {
+            let k = 3.0 * (f / 1e9).sqrt();
+            C64::new(2.0 + k, std::f64::consts::TAU * f * 5e-9 + k)
+        };
+        for first in [1e3, 1e5, 4e6] {
+            let mut f = vec![first];
+            f.extend((1..100).map(|k| k as f64 * 1e8));
+            let (b, ..) = block(net(&f, z), Dc::Data);
+            let mut s = [C64::default(); 4];
+            for k in 0..=100 {
+                let f = first + (1e8 - first) * k as f64 / 100.0;
+                b.s(f, &mut s);
+                let e = s.iter().zip(series(z(f)));
+                let e = e.map(|(a, b)| abs(sub(*a, b))).fold(0.0, fs_libm_max);
+                assert!(e < 5e-3, "{e} at {f} Hz, first point {first} Hz");
+            }
+        }
+    }
+
+    #[test]
     fn dc_from_the_low_end_or_the_user() {
         let grid: Vec<f64> = (1..=100).map(|k| k as f64 * 1e6).collect();
         let (b, d, _) = block(net(&grid, rl), Dc::Data);

@@ -1,4 +1,4 @@
-* P1b: model parameters on the next line without + are declined with that cause
+* P1b: model parameters on the next line without + are the model's, with a warning
 .include plain.lib
 V1 a 0 0.6
 X1 a 0 PLAIN_D

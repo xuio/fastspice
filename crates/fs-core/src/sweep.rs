@@ -32,7 +32,7 @@ use fs_lu::{C64, Scalar};
 use crate::ac::{DcLevel, DcSpec, DcTarget, TfOut, TfSpec, dc_step, engine_err};
 use crate::engine::Engine;
 use crate::newton::{Cycle, newton};
-use crate::op::{op, op_checked};
+use crate::op::{note_uncertain, op, op_checked, op_loose};
 use crate::plan::Plan;
 use crate::sim::{Diag, OpPath, RunStats, SimError};
 
@@ -208,7 +208,11 @@ fn run_dc_points<E: Engine>(
             )));
         }
         let mut done = false;
+        let void0 = stats.guards.g7_void;
         if k > 0 {
+            // the previous point is the last accepted one: a switch inside its hysteresis band
+            // keeps that point's state
+            e.copy_state(0, 1);
             e.s3(&sc, gshunt).map_err(|x| engine_err(x, ".dc step"))?;
             // the continued Newton (INITFLOAT, `itl2`); if it fails, LTspice's direct Newton
             // from the iterate it left (INITJCT, the OP direct limit; LTspice 17.2.4 logs
@@ -243,7 +247,9 @@ fn run_dc_points<E: Engine>(
             }
         }
         if !done {
-            let path = op(e, &sc, Phase::DcOp, stats, &mut cyc).map_err(|err| match err {
+            let r = op(e, &sc, Phase::DcOp, stats, &mut cyc)
+                .or_else(|err| op_loose(e, &sc, Phase::DcOp, stats, &mut cyc, err, void0));
+            let path = r.map_err(|err| match crate::heat::why(p, err, false) {
                 SimError::OpFailed { reason } => SimError::OpFailed {
                     reason: format!(".dc point {} = {v:e}: {reason}", lv.name),
                 },
@@ -258,6 +264,11 @@ fn run_dc_points<E: Engine>(
             } else {
                 stats.dc_point_paths.push(path);
             }
+        }
+        note_uncertain(e, stats, void0);
+        if !p.circuit.heats.is_empty() {
+            let at = format!(" at {} = {v:.6}", lv.name);
+            crate::heat::balance(p, e, &sc, Phase::DcOp, stats, Some(&at))?;
         }
         crate::bias::at_dc(p, &lv.values, k, e.x(), stats);
         if k == 0 && p.circuit.dc_drop_first {

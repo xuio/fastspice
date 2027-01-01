@@ -445,6 +445,18 @@ fn sampled(
     Some(("sample".into(), text))
 }
 
+/// The row that decides among those `of` takes; the first of equal ones.
+fn worst(rows: &[Row], of: impl Fn(&Row) -> bool) -> Option<usize> {
+    (0..rows.len()).filter(|i| of(&rows[*i])).reduce(|a, b| {
+        let (x, y) = (&rows[a], &rows[b]);
+        let m = |r: &Row| r.margin_db.unwrap_or(f64::NEG_INFINITY);
+        match y.word.cmp(&x.word).then(m(x).total_cmp(&m(y))) {
+            std::cmp::Ordering::Greater => b,
+            _ => a,
+        }
+    })
+}
+
 impl Report {
     pub fn new(p: &Prepared, d: &Done) -> Report {
         let mut tests: Vec<TestReport> = Vec::new();
@@ -542,6 +554,16 @@ impl Report {
                         r.rows
                             .extend(readings(p.at(run), &**own, e, u.info.verdict));
                     }
+                    if matches!(&u.setup.reader, Reader::Own(own) if own.worst_only()) {
+                        let all = std::mem::take(&mut r.rows);
+                        for (i, x) in all.iter().enumerate() {
+                            // a run without a result has no quantity
+                            let same = |y: &Row| y.criterion == x.criterion;
+                            if x.criterion == "-" || worst(&all, same) == Some(i) {
+                                r.rows.push(x.clone());
+                            }
+                        }
+                    }
                     if u.variant.is_some()
                         && let Some(base) = groups(p).into_iter().find(|b| {
                             let b = &p.units[b[0]];
@@ -577,14 +599,7 @@ impl Report {
                     continue;
                 }
             }
-            r.worst = (0..r.rows.len()).reduce(|a, b| {
-                let (x, y) = (&r.rows[a], &r.rows[b]);
-                let m = |r: &Row| r.margin_db.unwrap_or(f64::NEG_INFINITY);
-                match y.word.cmp(&x.word).then(m(x).total_cmp(&m(y))) {
-                    std::cmp::Ordering::Greater => b,
-                    _ => a,
-                }
-            });
+            r.worst = worst(&r.rows, |_| true);
             if let Some(w) = r.worst {
                 r.word = r.rows[w].word;
                 r.reason.clone_from(&r.rows[w].reason);

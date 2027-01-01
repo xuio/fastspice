@@ -64,6 +64,11 @@ fn work(tag: &str) -> PathBuf {
 /// The batch of `decks` (written to a fresh directory with `inc.lib`) with `args`; host warnings
 /// (`fastspice: --hosts ...`) are returned apart from the deck stderr.
 fn run(tag: &str, decks: &[(&str, &str)], args: &[String]) -> (Out, String) {
+    run_retry(tag, decks, args, "60")
+}
+
+/// [`run`]; a dropped host is tried again every `retry` seconds.
+fn run_retry(tag: &str, decks: &[(&str, &str)], args: &[String], retry: &str) -> (Out, String) {
     let dir = work(tag);
     std::fs::create_dir_all(dir.join("models")).unwrap();
     std::fs::write(dir.join("models").join("inc.lib"), INC).unwrap();
@@ -82,6 +87,7 @@ fn run(tag: &str, decks: &[(&str, &str)], args: &[String]) -> (Out, String) {
         .args(&paths)
         .arg("--stats")
         .args(args)
+        .env("FASTSPICE_HOSTS_RETRY", retry)
         .output_timeout()
         .expect("run fastspice");
     let all = common::norm_dir(&String::from_utf8_lossy(&o.stderr), &dir);
@@ -300,6 +306,39 @@ fn unreachable_and_lost_hosts() {
         "{}",
         none.stderr
     );
+}
+
+/// A machine that was dropped after three failures gets decks again when it is back; one
+/// that then does not even answer holds nothing up. The other machine takes 0.06 s per deck.
+#[test]
+fn a_dropped_machine_comes_back() {
+    let names: Vec<String> = (0..100).map(|i| format!("d{i}")).collect();
+    let decks: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), OP)).collect();
+    let (one, _) = run("back1", &decks, &[]);
+    let case = |tag: &str, host: &str| {
+        let (_caches, h) = hosts(tag, &[host, "slow"]);
+        let t = std::time::Instant::now();
+        let (par, w) = run_retry(tag, &decks, &h, "1");
+        same(&one, &par, host);
+        assert!(t.elapsed().as_secs() < 60, "{:?} {w}", t.elapsed());
+        let first = w.find("under way there are done again; reconnecting");
+        let out = w.find("dropped after 3 failures");
+        assert!(first.is_some() && first < out, "{w}");
+        (w.find("is back and takes decks again"), out, w)
+    };
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let (back, _, w) = case("stuck", "stuck2@x");
+            assert!(back.is_none(), "{w}");
+        });
+        let (back, out, w) = case("back", "back2@x");
+        assert!(back > out, "{w}");
+        let end = w
+            .lines()
+            .find(|l| l.contains("back2@x: ") && l.contains(" deck(s), "));
+        let n = end.and_then(|l| l.split(": ").nth(2)?.split(' ').next()?.parse::<u32>().ok());
+        assert!(n > Some(2), "{w}");
+    });
 }
 
 /// A machine whose line goes silent holds the end of a batch for some seconds only.

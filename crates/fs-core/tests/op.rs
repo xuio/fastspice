@@ -182,7 +182,7 @@ fn warm_start_continues_from_the_previous_point() {
     let d = fs_front::load(&p, &fs_front::FrontOptions::default()).expect("deck loads");
     assert!(!d.has_errors(), "{}", d.render_diagnostics());
     assert_eq!(d.circuits.len(), 5, "one circuit per temperature");
-    let solve = |c: &fs_ir::Circuit, start: Option<Vec<f64>>| {
+    let solve = |c: &fs_ir::Circuit, start: Option<fs_core::OpStart>| {
         let p = plan(c, &PlanOptions::default()).unwrap_or_else(|d| panic!("{d:?}"));
         let mut sim = Sim::new(&p).unwrap();
         sim.keep_op_solution();
@@ -193,11 +193,11 @@ fn warm_start_continues_from_the_previous_point() {
         let st = sim
             .run_op(ExecTier::Check, &mut w)
             .unwrap_or_else(|e| panic!("{e:?}"));
-        (st, sim.op_solution().to_vec())
+        (st, sim.op_solution().clone())
     };
     let (_, mut prev) = solve(&d.circuits[0], None);
     let (mut n_warm, mut n_cold) = (0, 0);
-    assert!(!prev.is_empty());
+    assert!(!prev.0.is_empty());
     for c in &d.circuits[1..] {
         let (cold, xc) = solve(c, None);
         let (warm, xw) = solve(c, Some(prev.clone()));
@@ -211,19 +211,19 @@ fn warm_start_continues_from_the_previous_point() {
             cold.op_iterations
         );
         (n_warm, n_cold) = (n_warm + warm.op_iterations, n_cold + cold.op_iterations);
-        for (a, b) in xw.iter().zip(&xc) {
+        for (a, b) in xw.0.iter().zip(&xc.0) {
             assert!(
                 (a - b).abs() <= 1e-6 * fs_spec::fmax(b.abs(), 1e-6),
                 "temp {}: {a} {b}",
                 c.temp
             );
         }
-        let (bad, xb) = solve(c, Some(vec![0.5; prev.len() + 1]));
+        let (bad, xb) = solve(c, Some((vec![0.5; prev.0.len() + 1], prev.1)));
         assert_eq!(bad.op_path, cold.op_path);
         assert_eq!(bad.op_iterations, cold.op_iterations);
         assert_eq!(
-            xb.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-            xc.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+            xb.0.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            xc.0.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
         );
         prev = xw;
     }

@@ -328,6 +328,8 @@ pub(super) struct DelayLane {
     pub out_a: Vec<(CellId, f64)>,
     pub out_b: Vec<(CellId, f64)>,
     pub unstable: bool,
+    /// A sum of first-order terms ([`super::polesum`]): whether H(0) is infinite.
+    pub summed: Option<bool>,
     /// Delays above 0, rising.
     delays: Vec<f64>,
     /// Delays above 0 at which the step control reads the stored input: those of the taps, and of the
@@ -380,6 +382,7 @@ impl DelayLane {
             out_a: Vec::new(),
             out_b: Vec::new(),
             unstable: blocks.iter().any(|b| super::unstable(&b.r)),
+            summed: None,
             ab: vec![(0.0, 0.0); blocks.len()],
             blocks,
             delays,

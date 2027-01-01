@@ -418,6 +418,21 @@ def test_timeout(tmp_path):
     assert [r.error for r in rs] == ["timeout", None]
 
 
+@pytest.mark.parametrize("card", [".ac lin 400000 1 1g", ".dc V1 0 1 1u"])
+def test_timeout_in_a_sweep(tmp_path, card):
+    """`.ac` and `.dc` end too, however they are started."""
+    stages = "".join(f"R{k} n{k - 1} n{k} 10\nC{k} n{k} 0 1p\nD{k} n{k} 0 DX\n" for k in range(1, 201))
+    deck = tmp_path / "sweep.net"
+    deck.write_text(f"* sweep\nV1 n0 0 1 AC 1\n{stages}.model DX D(IS=1e-14)\n.save V(n1)\n{card}\n.end\n")
+    t0 = time.monotonic()
+    for d in (deck, fastspice.Circuit.load(deck)):
+        with pytest.raises(fastspice.Timeout):
+            fastspice.run(d, timeout=0.2)
+    rs = fastspice.run_many([deck, DECKS / "analytic" / "rc_step.net"], jobs=2, timeout=0.2)
+    assert [r.error for r in rs] == ["timeout", None]
+    assert time.monotonic() - t0 < 10
+
+
 def test_keyboard_interrupt_cancels(tmp_path):
     deck = tmp_path / "long.net"
     deck.write_text(LONG_DECK)

@@ -1,0 +1,12 @@
+* ^ in a deck for LTspice is the exclusive or (R1 = R2 = R3 = 1, R4 = 2), in the library the power (9, 9, 9, 10)
+.include caret.lib
+X1 a PW
+V1 a 0 1
+.param X={1+(2^3)}
+.func CUBE(Y) {Y^3}
+R1 a 0 {X}
+R2 a 0 {1+(2^3)}
+R3 a 0 {1+CUBE(2)}
+R4 a 0 {if(1<2, 2+(2^3), 0)}
+.op
+.end

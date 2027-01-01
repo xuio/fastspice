@@ -104,9 +104,18 @@ pub struct Param {
 
 #[derive(Clone, Debug)]
 enum Axis {
-    Continuous { lo: f64, hi: f64, log: bool },
-    Integer { lo: f64, levels: usize },
+    Continuous {
+        lo: f64,
+        hi: f64,
+        log: bool,
+    },
+    Integer {
+        lo: f64,
+        levels: usize,
+    },
     List(Vec<f64>),
+    /// The numbers 0, 1, ... of things that have no order.
+    Choice(usize),
 }
 
 /// The decimal exponent of a finite value other than 0.
@@ -214,6 +223,16 @@ impl Param {
         Param::new(name, Axis::List(v), ends, start)
     }
 
+    /// One of `count` things without an order: the values are their numbers from 0 on.
+    pub fn choice(name: &str, count: usize, start: usize) -> Result<Param, String> {
+        let last = count.saturating_sub(1) as f64;
+        Param::new(name, Axis::Choice(count), (0.0, last), Some(start as f64))
+    }
+
+    pub fn is_choice(&self) -> bool {
+        matches!(self.axis, Axis::Choice(_))
+    }
+
     fn new(name: &str, axis: Axis, ends: (f64, f64), start: Option<f64>) -> Result<Param, String> {
         let mut p = Param {
             name: name.to_string(),
@@ -266,6 +285,7 @@ impl Param {
             Axis::Continuous { .. } => None,
             Axis::Integer { levels, .. } => Some(*levels),
             Axis::List(v) => Some(v.len()),
+            Axis::Choice(m) => Some(*m),
         }
     }
 
@@ -299,6 +319,7 @@ impl Param {
             }
             Axis::Integer { lo, levels } => lo + self.level(x, *levels) as f64 + 0.0,
             Axis::List(v) => v[self.level(x, v.len())],
+            Axis::Choice(m) => self.level(x, *m) as f64,
         }
     }
 
@@ -311,6 +332,7 @@ impl Param {
             }
             Axis::Continuous { lo, hi, .. } => (v - lo) / (hi - lo),
             Axis::Integer { lo, levels } => (v - lo) / (levels - 1) as f64,
+            Axis::Choice(m) => v / (m - 1) as f64,
             Axis::List(l) => {
                 let mut best = 0;
                 for (i, c) in l.iter().enumerate() {
@@ -339,6 +361,9 @@ impl Param {
 
     /// Whether the value at `x` is the lowest (-1) or highest (1) one allowed, else 0.
     pub fn at_edge(&self, x: f64) -> i32 {
+        if self.is_choice() {
+            return 0;
+        }
         let v = self.value(x);
         i32::from(v == self.value(1.0)) - i32::from(v == self.value(0.0))
     }
@@ -401,7 +426,12 @@ impl Space {
                         let c = i as f64 / (m - 1) as f64;
                         let mut y = x.clone();
                         y.push(c);
-                        (d + (c - s).abs(), y)
+                        let far = if p.is_choice() {
+                            f64::from(u8::from(c != s))
+                        } else {
+                            (c - s).abs()
+                        };
+                        (d + far, y)
                     })
                 })
                 .collect();
@@ -410,11 +440,66 @@ impl Space {
         pts.into_iter().map(|p| p.1).collect()
     }
 
+    /// Number of grid values of each parameter (continuous: 1).
+    pub(super) fn grid(&self) -> Vec<usize> {
+        self.0.iter().map(|p| p.levels().unwrap_or(1)).collect()
+    }
+
+    /// The point with these grid values, by number.
+    pub(super) fn point(&self, levels: &[usize]) -> Vec<f64> {
+        let at = |(p, l): (&Param, &usize)| *l as f64 * p.grid_step();
+        self.0.iter().zip(levels).map(at).collect()
+    }
+
+    pub(super) fn values_at(&self, levels: &[usize]) -> Vec<f64> {
+        self.values(&self.point(levels))
+    }
+
+    pub(super) fn levels_of(&self, x: &[f64]) -> Vec<usize> {
+        let of = |((p, x), m): ((&Param, &f64), usize)| p.level(*x, m);
+        self.0.iter().zip(x).zip(self.grid()).map(of).collect()
+    }
+
+    /// Every other grid value of every parameter, one at a time.
+    pub(super) fn changes(&self, levels: &[usize]) -> Vec<Vec<usize>> {
+        let mut out = vec![];
+        for (i, m) in self.grid().into_iter().enumerate() {
+            for k in (0..m).filter(|k| *k != levels[i]) {
+                let mut y = levels.to_vec();
+                y[i] = k;
+                out.push(y);
+            }
+        }
+        out
+    }
+
+    /// Designs of the final check at most.
+    pub(super) fn steps(&self) -> usize {
+        let of = |p: &Param| {
+            if let Axis::Choice(m) = p.axis {
+                m - 1
+            } else {
+                2
+            }
+        };
+        self.0.iter().map(of).sum()
+    }
+
     /// One step down and up in each parameter: a grid step, or 1 % of a continuous range (cut
-    /// at the edge). (parameter, up, point); steps that leave the range are missing.
+    /// at the edge); of things without an order every other one. (parameter, up, point); steps
+    /// that leave the range are missing.
     pub(super) fn neighbours(&self, x: &[f64]) -> Vec<(usize, bool, Vec<f64>)> {
         let mut out = vec![];
         for (i, p) in self.0.iter().enumerate() {
+            if let Axis::Choice(m) = p.axis {
+                let l = p.level(x[i], m);
+                for k in (0..m).filter(|k| *k != l) {
+                    let mut y = x.to_vec();
+                    y[i] = k as f64 / (m - 1) as f64;
+                    out.push((i, k > l, y));
+                }
+                continue;
+            }
             for up in [false, true] {
                 let mut y = x.to_vec();
                 y[i] = match p.levels() {

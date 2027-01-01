@@ -55,6 +55,17 @@ fn converter_with_a_file_of_its_leads() {
     assert!(s.contains("0 failed"), "{s}");
 }
 
+/// Guide 5.7, "Impedance along a line".
+#[test]
+fn trace_with_a_narrow_stretch_and_a_via() {
+    let d = Dir::new("trace");
+    let s = d.run(
+        9,
+        "analyze sparam trace.cir --tdr 1,tol=10%,er=4 --fail --no-ltspice-lib",
+    );
+    assert!(s.contains("outside the tolerance at 2 place(s)"), "{s}");
+}
+
 #[test]
 fn coupled_traces() {
     let s = Dir::new("pair").run(0, "-b pair.cir --no-ltspice-lib");

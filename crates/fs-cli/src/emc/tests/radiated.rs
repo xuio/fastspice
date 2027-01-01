@@ -20,6 +20,7 @@ use fs_libm::sqrt;
 use std::f64::consts::PI;
 
 use super::cable::Cable;
+use super::curves;
 use super::emission::{Keys, ammeters};
 use super::loops::{self, Loop};
 use super::scan::{Line, Scan, bands, needs};
@@ -40,7 +41,7 @@ static INFO: Info = Info {
     standard: STANDARD,
     summary: "estimate of the field of a cable and of loops on the board, 30 MHz to 1 GHz",
     keys: &[
-        "limits", "distance", "loops", "period", "length", "to", "rows",
+        "limits", "distance", "loops", "curves", "period", "length", "to", "rows",
     ],
 };
 
@@ -137,7 +138,17 @@ impl TestType for Radiated {
             "distance is missing: from the edge of board and cable to the antenna, as {} (m)",
             first.distance.unwrap_or(10.0)
         )))?;
-        let (table, shift) = limits::field(first.id, distance).map_err(wrong)?;
+        let (table, shift) = match first.own {
+            false => limits::field(first.id, distance).map_err(wrong)?,
+            true if first.distance == Some(distance) => (first, 0.0),
+            true => {
+                let own = first.distance.unwrap_or(0.0);
+                return Err(wrong(format!(
+                    "distance = {distance}: the limits in {} are for {own} m",
+                    first.id
+                )));
+            }
+        };
         let limits = LimitClass::Table(table);
         let (lo, hi) = limits.range();
         if lo > radiate::F_MAX * 0.999 {
@@ -154,9 +165,12 @@ impl TestType for Radiated {
             return Err(wrong("to: there is no limit up to this frequency".into()));
         }
         let loops = loops::of(c)?;
-        let cable = Cable::of(c.port)?;
+        let (mut read, said) = curves::of(c, distance)?;
+        let curves = read.len();
+        let mut cable = Cable::of(c.port)?;
+        let left = cable.take_if(|_| curves > 0).is_some();
         let has = cable.is_some();
-        if !has && loops.is_empty() {
+        if !has && loops.is_empty() && curves == 0 {
             return Err(wrong(format!(
                 "nothing to radiate is given: [port.{}] cable = {{ length, board, height, radius }} (m), \
                  or loops = [{{ part = \"L1\", area = 1e-4 }}] (m2) in the test",
@@ -165,7 +179,17 @@ impl TestType for Radiated {
         }
         let period = k.period()?;
         let (mut cards, mut notes) = (Vec::new(), radiate::notes());
-        let mut read = Vec::new();
+        if !has && loops.is_empty() {
+            notes[0] = "estimate, no verdict".into();
+        }
+        notes.extend(said);
+        if left {
+            notes.push(
+                "the cable of the port is not estimated beside curves: its circuit has an open end; \
+                 give it a test of its own"
+                    .into(),
+            );
+        }
         let mut settled = Vec::new();
         if let Some(cable) = &cable {
             let wire = cable.antenna(radiate::Site::GroundPlane)?;
@@ -202,10 +226,16 @@ impl TestType for Radiated {
         }
         for l in &loops {
             let part = &l.part;
+            let signal = format!("I({part})");
+            if read.iter().any(|x| x.signal.eq_ignore_ascii_case(&signal)) {
+                return Err(wrong(format!(
+                    "loops: {part} drives a curve too; it counts once"
+                )));
+            }
             let curve = source(l).and_then(|(one, n)| loop_curve(&one, n, distance, lo, top));
             read.push(Line {
                 name: format!("loop {part}"),
-                signal: format!("I({part})"),
+                signal,
                 factor: Some(curve.map_err(|m| wrong(format!("loops: {part}: {m}")))?),
                 silent: Some("no current flows in this loop"),
             });
@@ -219,7 +249,13 @@ impl TestType for Radiated {
                     .into(),
             );
         }
-        if read.len() > 1 {
+        if curves > 0 && read.len() > 1 {
+            notes.push(
+                "every curve and loop is judged by itself; the largest possible sum is that of the \
+                 curves, for the worst phases"
+                    .into(),
+            );
+        } else if read.len() > 1 {
             notes.push(
                 "cable and loops are listed each by itself; two of the same size can add up to 6 dB"
                     .into(),
@@ -254,6 +290,7 @@ impl TestType for Radiated {
                 shift,
                 unit: limits.unit(),
                 top,
+                curves,
                 rows: k.rows()?,
                 ranges: !c.plan.variants.is_empty(),
             })),
