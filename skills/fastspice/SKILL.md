@@ -6,7 +6,7 @@ description: Run LTspice-compatible netlists with FastSpice, screen batches of c
 # FastSpice
 
 Check `fastspice --version` or `python -c "import fastspice; print(fastspice.__version__)"`.
-Use the CLI and Python binding independently. FastSpice 1.2.0 accepts LTspice
+Use the CLI and Python binding independently. FastSpice 1.2.0 and later accept LTspice
 `.asc` schematics directly. Keep custom `.asy` symbols and model files with the schematic.
 Inspect connectivity with `fastspice netlist board.asc`. Older versions need an exported netlist.
 

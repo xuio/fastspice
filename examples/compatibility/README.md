@@ -7,7 +7,7 @@ python examples/compatibility/check.py examples/batch-simulation examples/compat
 python examples/compatibility/check.py path/to/directory path/to/another.cir
 ```
 
-FastSpice 1.2.0 reads LTspice `.asc` schematics directly. The [RC example](step.asc)
+FastSpice 1.2.0 and later read LTspice `.asc` schematics directly. The [RC example](step.asc)
 uses built-in pin locations for basic parts. For custom symbols, keep the `.asy`
 files and models with the schematic. Run `fastspice -b examples/compatibility/step.asc`
 to measure about 0.6321 V at 101 µs.

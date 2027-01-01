@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: xuio.FastSpice
+PackageVersion: 1.3.0
+InstallerType: zip
+NestedInstallerType: portable
+UpgradeBehavior: uninstallPrevious
+Commands:
+- fastspice
+Installers:
+- Architecture: x64
+  NestedInstallerFiles:
+  - RelativeFilePath: fastspice-1.3.0-x86_64-pc-windows-msvc\fastspice.exe
+    PortableCommandAlias: fastspice
+  - RelativeFilePath: fastspice-1.3.0-x86_64-pc-windows-msvc\fastspice-ami.exe
+    PortableCommandAlias: fastspice-ami
+  InstallationMetadata:
+    Files:
+    - RelativeFilePath: fastspice-1.3.0-x86_64-pc-windows-msvc\fastspice.exe
+      FileType: launch
+      InvocationParameter: --version
+  InstallerUrl: https://github.com/xuio/fastspice/releases/download/v1.3.0/fastspice-1.3.0-x86_64-pc-windows-msvc.zip
+  InstallerSha256: 486812609A52B55C123305FC5F93FECB1AA5C3212A3DA1E8EB798AC2BFFB5FC8
+- Architecture: arm64
+  NestedInstallerFiles:
+  - RelativeFilePath: fastspice-1.3.0-aarch64-pc-windows-msvc\fastspice.exe
+    PortableCommandAlias: fastspice
+  InstallationMetadata:
+    Files:
+    - RelativeFilePath: fastspice-1.3.0-aarch64-pc-windows-msvc\fastspice.exe
+      FileType: launch
+      InvocationParameter: --version
+  InstallerUrl: https://github.com/xuio/fastspice/releases/download/v1.3.0/fastspice-1.3.0-aarch64-pc-windows-msvc.zip
+  InstallerSha256: 212E6236D0E5B3FF44FE88B62D618CCC2844F4203716077EF8B0EC5C9FB4F2F8
+ManifestType: installer
+ManifestVersion: 1.28.0

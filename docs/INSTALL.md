@@ -44,8 +44,8 @@ fastspice --version
 
 The installer uses `sh`, `curl`, `tar`, `mktemp` and either `sha256sum` or `shasum`.
 For a project-specific binary, run `FASTSPICE_BIN_DIR="$PWD/bin" sh install-fastspice.sh`.
-Use the absolute binary path in jobs that start with a clean environment. Remove
-the installed binary to uninstall it.
+Use the absolute binary path in jobs that start with a clean environment. To uninstall,
+remove `fastspice` and any `fastspice-ami` or `fastspice-ami.exe` helpers the installer placed there.
 
 For an offline host, download the matching archive and [SHA256SUMS](https://github.com/xuio/fastspice/releases/download/v1.3.0/SHA256SUMS)
 on a connected machine. Compare the archive digest before extracting it. Linux builds
@@ -96,12 +96,12 @@ The Linux CLI image is available for arm64 and x86-64-v3. In a POSIX shell,
 mount the circuit directory with its includes and a writable output directory.
 
 ```sh
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" ghcr.io/xuio/fastspice:1.2.0 -b nominal.net
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" ghcr.io/xuio/fastspice:1.3.0 -b nominal.net
 ```
 
 For reproducible builds, pin the [multi-architecture image](https://github.com/xuio/setup-fastspice#docker)
-to `ghcr.io/xuio/fastspice@sha256:7272b212ce69a1214a204e90976b405ec199820f5312ee6d474084385c885951`.
-The image runs the CLI directly and contains no shell.
+to `ghcr.io/xuio/fastspice@sha256:f31e4ae725b0c85208f9fbfe28e57e87f7d56fcff6835a21fbdcef0262a056c6`.
+The image runs the CLI directly. It includes neither a shell nor Wine.
 
 ## Continuous integration
 
@@ -163,14 +163,20 @@ npm install @fastspice/browser
 import { createFastspice } from "@fastspice/browser";
 ```
 
-To match the playground’s 1.3.0 engine, pin `@fastspice/browser@1.3.0`.
+Check `npm view @fastspice/browser version` before pinning a version. The
+registry and GitHub releases can update at different times.
 For Vite, set `optimizeDeps: { exclude: ["@fastspice/browser"] }` and
 `worker: { format: "es" }`. The [npm example](https://www.npmjs.com/package/@fastspice/browser#readme)
 runs an RC transient and reads the measured voltage.
 
-The [GitHub release tarball](https://github.com/xuio/fastspice/releases/download/v1.3.0/fastspice-1.3.0.tgz)
-uses the unscoped name `fastspice`. For that build, follow the
-[tarball guide](../web/packages/fastspice/) for import paths and Vite configuration.
+To match the playground’s 1.3.0 engine exactly, install the GitHub release tarball.
+
+```sh
+npm install https://github.com/xuio/fastspice/releases/download/v1.3.0/fastspice-1.3.0.tgz
+```
+
+This build uses the unscoped name `fastspice` for imports and Vite configuration.
+See the [tarball guide](../web/packages/fastspice/) for a working example.
 
 ## Verify a simulation
 

@@ -57,6 +57,7 @@ jobs:
               pacman -U --noconfirm fastspice-bin-*.pkg.tar.zst
               fastspice --version
               test -x /usr/bin/fastspice-ami
+              test -x /usr/bin/fastspice-ami.exe
               cp *.pkg.tar.zst /out/'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

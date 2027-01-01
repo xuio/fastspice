@@ -288,7 +288,7 @@ a directory of `.net` and `.cir` files. Omit it to install only.
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: xuio/setup-fastspice@4356a5433b1b33862ee3310d87b5528f59119c77 # FastSpice 1.2.0
+  - uses: xuio/setup-fastspice@f3a374f4e45ea514e01408bbc094d0b5ebfe6477 # FastSpice 1.3.0
     with:
       path: circuits
       jobs: auto

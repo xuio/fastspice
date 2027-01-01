@@ -55,7 +55,7 @@ ${tools.map((t) => `- [${t.name}](${t.url}) — ${t.description}`).join("\n")}
   const reference = `# FastSpice technical reference
 
 [FastSpice](${site}) simulates SPICE netlists in a browser with WebAssembly or locally with the CLI and Python.
-FastSpice 1.2.0 reads LTspice .asc schematics, .net and .cir files. Include custom .asy symbols and model dependencies.
+FastSpice 1.2.0 and later read LTspice .asc schematics, .net and .cir files. Include custom .asy symbols and model dependencies.
 Run \`fastspice -b step.asc\` on [the RC schematic](${site}guides/step.asc) to measure approximately 0.6321 V at 101 µs.
 The schematic editor in the buck optimizer has a fixed layout.
 
